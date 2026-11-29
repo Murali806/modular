@@ -58,6 +58,10 @@ Click a block to inspect its calculation; use **Full model diagram** to
 return. The overview can be collapsed and remains available offline,
 without JavaScript and in print. Diagram validation is recorded in
 `evidence/architecture_model_diagram_validation.json` beside the parent guide.
+The math page uses the full window width, and the diagram fits that width by
+default. **Enlarge diagram** provides larger labels with local scrolling on
+narrow screens; uncheck it to fit the complete diagram again. This control
+also works without JavaScript, and printing always fits the diagram.
 
 The animation uses the actual D=4096, F=11008, 32 layers, 32 heads × 128
 channels and 32000-token vocabulary. Prefill is T=512; decode is T=1 after

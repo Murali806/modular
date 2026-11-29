@@ -255,6 +255,7 @@ def build_companions(nav, sources, header, footer, md, refs_html):
         text=text.replace('</body>','<script src="architecture_model.js"></script><script src="architecture_costs.js"></script></body>')
         (OUT/(slug+'.html')).write_text(text)
     text=header('Animate the math: matrices, residuals and KV memory','Explore full-size tensor coordinates, complete reductions and the 512 → 513 token cache boundary.','architecture',nav)
+    text=text.replace('<main id="main">','<main id="main" class="math-page">')
     text=text.replace('</head>','<link rel="stylesheet" href="architecture.css"></head>')
     text+=navigation('architecture_math')+math_shell()
     text+='<section id="math-transcript"><h2>The mathematical sequence · portable / print</h2>'+md('''

@@ -13,7 +13,15 @@ async function context(options={}){
 }
 async function open(slug,p=page){await p.goto(url(slug));}
 async function seek(i,p=page){await p.locator('#math-seek').evaluate((el,i)=>{el.value=i;el.dispatchEvent(new Event('input',{bubbles:true}));},i);}
-async function fit(p=page){const dims=await p.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);assert.ok(dims[0]<=dims[1]+1,p.url()+': '+dims);}
+async function fit(p=page){
+  const dims=await p.evaluate(()=>{
+    const containers=[document.documentElement,...document.querySelectorAll('.matrix-scroll')];
+    if(document.querySelector('#model-overview')?.open&&!document.querySelector('#model-map-enlarge')?.checked)
+      containers.push(document.querySelector('.model-map-scroll'));
+    return containers.map(e=>({name:e.className||e.tagName,width:e.clientWidth,scroll:e.scrollWidth}));
+  });
+  for(const d of dims)assert.ok(d.scroll<=d.width+1,p.url()+': '+JSON.stringify(d));
+}
 async function stage(id){await page.selectOption('#math-stage',id);}
 async function number(id,v,p=page){await p.locator('#'+id).fill(String(v));await p.locator('#'+id).press('Tab');}
 const close=(a,b)=>assert.ok(Math.abs(a-b)<=1e-10*Math.max(1,Math.abs(a),Math.abs(b)),`${a} != ${b}`);
@@ -240,6 +248,7 @@ async function playbackAndWindows(){
   await page.keyboard.press('Escape');assert.equal(await page.locator('#detail-card').isVisible(),false);
   await page.locator('[data-held-window] [data-window-close]').click();
   await stage('qk');await page.locator('#math-fullscreen').click();await page.waitForFunction(()=>document.fullscreenElement?.id==='math-animation');
+  await fit();
   await page.locator('#math-sources [data-source]').click();await page.locator('#source-body .source-line.target').waitFor({state:'visible'});
   assert.equal(await page.locator('#source-card').evaluate(n=>n.parentElement.id),'math-animation');
   await page.locator('#source-card [data-window-expand]').click();assert.equal(await page.locator('#source-card').getAttribute('data-card-expanded'),'true');
@@ -252,6 +261,30 @@ async function playbackAndWindows(){
 }
 
 async function layouts(){
+  await open('architecture_math');report.mathWidths=[];
+  for(const width of [2560,1920,1440,1280,1024,1001,1000,900,851,768,650,550,390,320]){
+    await page.setViewportSize({width,height:1100});
+    for(const id of ['embedding','q','down','qk','pv','head']){
+      await stage(id);await page.locator('#math-last-row').click();await page.locator('#math-last-col').click();await fit();
+    }
+    const workbench=await page.locator('#math-animation').boundingBox();
+    assert.ok(workbench.width>=width-41,'Math explorer should use the available window width');
+    report.mathWidths.push({viewport:width,workbench:workbench.width});
+  }
+  await page.setViewportSize({width:1024,height:1100});
+  await page.locator('#model-overview').screenshot({path:'/tmp/llama_model_fit_1024.png'});
+  await page.locator('#model-map-enlarge').check();await fit();
+  assert.ok(await page.locator('.model-map-scroll').evaluate(e=>e.scrollWidth>e.clientWidth));
+  await page.locator('#model-sample').click();assert.equal(await page.evaluate(()=>LlamaMath.snapshot().stage),'sample');
+  await page.locator('.model-return').click();await page.locator('#model-map-enlarge').uncheck();await fit();
+  await page.locator('#model-map-enlarge').focus();await page.keyboard.press('Space');
+  assert.equal(await page.locator('#model-map-enlarge').isChecked(),true);
+  await page.emulateMedia({media:'print'});
+  assert.equal(await page.locator('#model-map-enlarge').isVisible(),false);
+  assert.ok(await page.locator('#model-map').evaluate(e=>e.getBoundingClientRect().width<=e.parentElement.clientWidth+1));
+  await page.emulateMedia({media:'screen'});await page.locator('#model-map-enlarge').uncheck();
+  await page.setViewportSize({width:1440,height:1100});
+  report.checks.push('320–2560px: full window width, complete default diagram and matrix values; optional enlargement, keyboard toggle, return to fit; print overrides enlargement');
   const mobile=await context({viewport:{width:390,height:844}}),p=await mobile.newPage();
   for(const slug of ['architecture','architecture_01_prefill','architecture_02_decode','architecture_math']){
     await open(slug,p);await fit(p);report.mobilePages++;
@@ -284,6 +317,10 @@ async function layouts(){
       assert.ok((await n.locator('#math-transcript').textContent()).includes('11008'));
       assert.equal(await n.locator('#model-map').isVisible(),true);
       assert.ok((await n.locator('.model-portable').textContent()).includes('REPEAT ×32'));
+      await n.setViewportSize({width:390,height:844});await fit(n);
+      await n.locator('#model-map-enlarge').check();
+      assert.ok(await n.locator('.model-map-scroll').evaluate(e=>e.scrollWidth>e.clientWidth));
+      await n.locator('#model-map-enlarge').uncheck();await fit(n);
     }else assert.equal(await n.locator('.architecture-ledger tbody tr:not(.layer-band)').count(),23);
   }
   await nojs.close();await open('architecture_math');await stage('softmax');

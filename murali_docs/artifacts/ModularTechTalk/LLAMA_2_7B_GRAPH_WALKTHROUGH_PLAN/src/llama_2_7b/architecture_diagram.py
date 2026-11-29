@@ -6,7 +6,8 @@ def model_diagram():
     parts = ['''<details class="model-overview" id="model-overview" open>
 <summary>Full model block diagram · token IDs → 32 decoder layers → next token</summary>
 <div class="model-map-toolbar"><p>Choose a block to open its calculation. <b id="model-map-context">Prefill · T=512 active, C=0 cached, L=512 total</b></p><a href="#math-event">Current calculation ↓</a></div>
-<div class="model-map-scroll" tabindex="0" aria-label="Full model diagram; scroll horizontally on narrow screens">
+<input type="checkbox" id="model-map-enlarge" aria-controls="model-map"><label class="model-map-size" for="model-map-enlarge">Enlarge diagram <small>(scroll to explore)</small></label>
+<div class="model-map-scroll" tabindex="0" aria-label="Full model diagram; fits the window by default. Enable Enlarge diagram for larger labels and horizontal scrolling.">
 <svg id="model-map" viewBox="0 0 1380 890" role="group" aria-labelledby="model-map-title model-map-description">
 <title id="model-map-title">Llama 2 7B: full model and one expanded decoder block</title>
 <desc id="model-map-description">Prompt tokenization feeds embeddings, 32 distinct decoder layers, last-row selection, final RMSNorm, an untied language-model head and sampling. The sampled ID returns to embedding on the next decode. Each layer has pre-norm attention, Q/K/V projections, RoPE on Q and K, retained K/V, causal softmax, a value mixture and an attention residual. Its pre-norm feed-forward branch uses SiLU on the gate, multiplication by the up branch, a down projection and a second residual.</desc>

@@ -61,14 +61,24 @@
 .overview-mask{fill:#758896;fill-opacity:.2}
 
 .math-layer-caption{padding:.5rem 1rem 0;margin:0;font-size:.69rem;color:#4d6570}.math-layer-rail{padding-top:.35rem}
+/* Use the window width for the math explorer; keep the other lessons' reading measure. */
+.math-page{max-width:none;padding-inline:clamp(.5rem,1vw,1.25rem)}
+@media(max-width:1000px){.math-matrices{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch}.math-matrices article{flex:1 1 300px}.math-matrices .math-operator{align-self:center}}
+@media(max-width:650px){.math-matrices article,.math-matrices .math-operator{flex-basis:100%}}
+@media(max-width:360px){.math-matrices article{padding:.4rem}}
+
 /* Complete model map and the expanded block share the existing stage state. */
-.model-overview{margin:.8rem 1rem 1rem;border:1px solid #a9bdc8;background:#fff;scroll-margin-top:7rem}
+.model-overview{margin:.8rem .5rem 1rem;border:1px solid #a9bdc8;background:#fff;scroll-margin-top:7rem}
 .model-overview>summary{padding:.75rem 1rem;font-size:.91rem;background:#f6faf8}
 .model-map-toolbar{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:.5rem 1rem}
 .model-map-toolbar p{flex:1;margin:0;font-size:.76rem}.model-map-toolbar b{display:block;color:#096649;margin-top:.25rem}
 .model-map-toolbar a{font-size:.75rem;white-space:nowrap}
+#model-map-enlarge{margin:.25rem .4rem .65rem 1rem;accent-color:var(--green);vertical-align:middle}
+.model-map-size{font-size:.76rem;cursor:pointer}
+.model-map-size small{color:#526873}
 .model-map-scroll{width:100%;overflow-x:auto;overscroll-behavior-x:contain}
-#model-map{display:block;width:100%;min-width:1040px;height:auto}
+#model-map{display:block;width:100%;min-width:0;height:auto}
+@media screen{#model-map-enlarge:checked~.model-map-scroll #model-map{min-width:1380px}}
 #model-map text{font-family:system-ui,-apple-system,sans-serif;fill:#293f4a}
 #model-map .model-whole{fill:#f5f8fa;stroke:#b8cad3}
 #model-map .model-decoder-frame{fill:#fbfcfa;stroke:#a5beb1;stroke-dasharray:7 4}
@@ -110,7 +120,5 @@
 .model-portable pre{font-size:11px;margin:0}
 .model-return{display:inline-block;font-size:.74rem;margin:.4rem 1rem 0}
 #math-event{scroll-margin-top:8rem}
-@media(max-width:650px){.model-overview{margin:.7rem}.model-overview>summary{font-size:.82rem}.model-map-toolbar{padding:.5rem .7rem}.model-map-toolbar p{font-size:.7rem}.model-map-scroll:after{content:"Scroll across the diagram to follow every branch →";display:block;font-size:.68rem;padding:.4rem .7rem;color:#526873}.model-overview,#math-event{scroll-margin-top:1rem}}
-@media print{.model-overview{border:0;margin:0;break-inside:avoid}.model-map-scroll{overflow:visible}#model-map{min-width:0;width:100%}.model-map-toolbar a,.model-return{display:none}.model-map-footer,.model-map-note{font-size:8pt}.model-portable{break-inside:auto}#model-map .model-node.active rect{stroke:#6a7e89;stroke-width:1.5}}
-
-@media(max-width:650px){.model-map-toolbar:after{content:"Scroll sideways to follow the whole diagram →";display:block;flex-basis:100%;font-size:.68rem;color:#526873}}
+@media(max-width:650px){.model-overview{margin:.7rem .5rem}.model-overview>summary{font-size:.82rem}.model-map-toolbar{padding:.5rem .7rem}.model-map-toolbar p{font-size:.7rem}.model-overview,#math-event{scroll-margin-top:1rem}}
+@media print{.math-page{padding:0}.model-overview{border:0;margin:0;break-inside:avoid}.model-map-scroll{overflow:visible}#model-map{min-width:0;width:100%}.model-map-toolbar a,.model-return,#model-map-enlarge,.model-map-size{display:none}.model-map-footer,.model-map-note{font-size:8pt}.model-portable{break-inside:auto}#model-map .model-node.active rect{stroke:#6a7e89;stroke-width:1.5}}
