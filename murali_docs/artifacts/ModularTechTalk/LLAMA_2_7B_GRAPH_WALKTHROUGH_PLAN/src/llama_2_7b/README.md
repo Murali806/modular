@@ -70,21 +70,42 @@ block** follows the currently selected math stage. Softmax routes to the
 prefill or decode answer according to the selected pass; return links restore
 that pass, stage and layer.
 
-`qna_index.html` keeps the complete original 23-stage table and maps it to
-seven focused topic pages containing all 11 answered questions. The supplied
-conversation is preserved byte for byte in `qna_conversation.md`; rendering
-does not rewrite its answers. Each answer also exposes its exact Markdown.
-Added stage diagrams and the source-specific RoPE pair-order note are outside
-the original answers. Stages without a dedicated question link to their
-original table entry and existing math/cost views.
+`qna_index.html` maps every model stage to ten focused topic pages containing
+all 11 complete answers from **Download the new conversation transcript.md**.
+This 83,028-byte full export replaces the earlier partial answers. It contains
+10 question texts; the final decode answer has no recorded question, which is
+labeled explicitly. The supplied file is preserved byte for byte in
+`qna_conversation.md`, with SHA-256
+`f8acbdf9ade97aa4bdb4d604da31f5432ecd020bd8ac5dc627161c6e50bf44e8`.
+
+The full export has plain-text equations and unfenced ASCII diagrams.
+`render_original()` wraps exact source slices without rewriting them:
+diagram spaces/tabs remain monospaced, prose and exported equations wrap,
+and answer-section links use the existing numbered headings. Visible answer
+text, exact-answer Markdown and downloadable bytes are checked against the
+source. Exported equation repetitions remain as supplied.
+
+The four full RoPE answers have separate pages; previous
+`qna_rope.html#qa-07`, `#qa-08` and `#qa-09` links forward to the corresponding
+page while retaining stage/pass/layer. Without JavaScript those fragments
+provide ordinary links. Added stage diagrams and source-specific RoPE notes
+remain outside original answers.
+
+The new transcript refers to the 23-stage table but omits it. Its original
+text is retained separately in `qna_stage_context.md` and labeled as context
+from the preceding export. Stages without a dedicated question link to that
+table entry and the existing math/cost views.
 
 `architecture_qna.py` parses the snapshot and generates the pages, hashes
-and shared links. `qna.css` and `qna_reader.js` provide portable reading,
+and shared links. Manifest source spans and hashes cover every question and
+answer; only blank lines and exchange separators lie outside those spans.
+`qna.css` and `qna_reader.js` provide portable reading,
 printing and context-preserving return links. No external rendering service
 or additional download is required.
 The shared `qna_conversation.js` supplies the exact original text to an
 offline download handler; the ordinary Markdown link remains usable without
-JavaScript. This avoids browser restrictions on direct `file://` downloads.
+JavaScript. Downloads use the supplied full transcript's original filename.
+This avoids browser restrictions on direct `file://` downloads.
 
 The animation uses the actual D=4096, F=11008, 32 layers, 32 heads × 128
 channels and 32000-token vocabulary. Prefill is T=512; decode is T=1 after

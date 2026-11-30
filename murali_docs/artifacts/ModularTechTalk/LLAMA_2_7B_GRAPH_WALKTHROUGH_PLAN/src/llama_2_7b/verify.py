@@ -142,22 +142,52 @@ def main():
     assert re.search(r'<a class="tree-doc-link"[^>]*href="'+re.escape(new_link)+'"', startup)
 
     files = [p for p in OUT.rglob('*') if p.is_file()]
-    from architecture_qna import CONVERSATION, GROUPS, OWNERS, STAGES, conversation
+    from architecture_qna import CONVERSATION, STAGE_CONTEXT, SOURCE_NAME, GROUPS, OWNERS, STAGES, conversation, render_original, sections
     from build import md
     pairs, original_rows = conversation()
     qa_manifest = json.loads((OUT/'qna_manifest.json').read_text())
     assert (OUT/'qna_conversation.md').read_bytes() == CONVERSATION.read_bytes(), 'conversation snapshot drift'
     assert qa_manifest['sha256'] == sha(CONVERSATION.read_bytes())
+    assert qa_manifest['source_name'] == SOURCE_NAME == 'Download the new conversation transcript.md'
+    assert qa_manifest['sha256'] == 'f8acbdf9ade97aa4bdb4d604da31f5432ecd020bd8ac5dc627161c6e50bf44e8'
+    assert qa_manifest['bytes'] == CONVERSATION.stat().st_size == 83028
+    assert qa_manifest['recorded_questions'] == 10 and qa_manifest['missing_question_ids'] == [11]
+    assert (OUT/'qna_stage_context.md').read_bytes() == STAGE_CONTEXT.read_bytes()
+    assert qa_manifest['stage_context_sha256'] == sha(STAGE_CONTEXT.read_bytes())
     original_js = (OUT/'qna_conversation.js').read_text()
     assert json.loads(original_js.removeprefix('window.LlamaQnAMarkdown=').rstrip(';\n')) == CONVERSATION.read_text()
     assert len(qa_manifest['questions']) == len(pairs) == 11
+    source_text = CONVERSATION.read_bytes().decode('utf-8')
+    spans = []
     for pair in pairs:
         text = (OUT/(OWNERS[pair['id']]+'.html')).read_text()
-        assert md(pair['question']) in text, ('question changed', pair['id'])
-        assert '<div class="qa-answer"><b class="qa-answer-label">Answer · original</b>'+md(pair['answer'])+'</div>' in text, ('answer changed', pair['id'])
+        prefix = f'qa-{pair["id"]:02d}'
+        if pair['question']:
+            assert render_original(pair['question'], f'question-{pair["id"]:02d}') in text, ('question changed', pair['id'])
+        else:
+            assert 'qa-missing-question' in text and 'data-qa-question-original' not in text
+        assert '<div class="qa-original" data-qa-original>'+render_original(pair['answer'],prefix)+'</div>' in text, ('answer changed', pair['id'])
         assert '<pre data-qa-markdown>'+html.escape(pair['answer'])+'</pre>' in text, ('Markdown changed', pair['id'])
         saved = next(q for q in qa_manifest['questions'] if q['id']==pair['id'])
         assert saved['answer_sha256'] == sha(pair['answer'].encode())
+        for kind in ('question', 'answer'):
+            span = saved[kind+'_span']
+            if span is None:
+                assert not pair[kind] and saved[kind+'_sha256'] is None
+            else:
+                spans.append(span)
+                assert source_text[slice(*span)] == pair[kind], ('source slice changed', pair['id'], kind)
+                assert saved[kind+'_sha256'] == sha(pair[kind].encode())
+        for anchor, title in sections(pair['answer'],prefix):
+            assert f'id="{anchor}"' in text
+            assert {'anchor':anchor,'title':title} in saved['sections']
+    # Independently prove the parser omitted only blank lines and conversation
+    # separators, never an exchange, equation or diagram between source spans.
+    last = 0
+    for start,end in sorted(spans):
+        assert re.fullmatch(r'[\r\n \t-]*', source_text[last:start]), ('unparsed transcript content',last,start)
+        last = end
+    assert not source_text[last:].strip()
     index = (OUT/'qna_index.html').read_text()
     for stage, original in zip(STAGES,original_rows):
         assert f'id="stage-{stage}"' in index
@@ -171,7 +201,8 @@ def main():
                   total_bytes=sum(p.stat().st_size for p in files),
                   largest_file_bytes=max(p.stat().st_size for p in files),
                   largest_html_bytes=max(p.stat().st_size for p in OUT.glob('*.html')),
-                  original_qna_answers=len(pairs), qna_pages=len(GROUPS)+1,
+                  original_qna_answers=len(pairs), recorded_qna_questions=qa_manifest['recorded_questions'],
+                  qna_pages=len(GROUPS)+1, full_transcript_bytes=qa_manifest['bytes'],
                   original_conversation_sha256=qa_manifest['sha256'])
     print(json.dumps(report, indent=2))
 

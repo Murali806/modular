@@ -1,0 +1,575 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>06 → 08 · Where the 64 rotations are used · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>06 → 08 · Where the 64 rotations are used</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>128 Q values → 64 pairs → rotate each pair → 128 Q′ values
+128 K values → 64 pairs → rotate each pair → 128 K′ values
+Q′ [512,128] × K′ᵀ [128,512] → scores [512,512] per head</pre></section><aside class="qa-source-note"><b>SOURCE · pair ordering in this animation</b>
+<p>The original answer below uses adjacent pairs <code>(0,1), (2,3), …</code>.
+This animation uses the safetensors split-half layout:
+<code>(0,64), (1,65), …, (63,127)</code>. Both describe 64 rotations per
+128-channel head; pair ordering follows the tensor representation. The original
+answers are preserved below.</p>
+<a href="sources.html?file=rope&amp;line=177">Inspect the interleaved and split-half source branches ↗</a></aside><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_rope.html#qa-06">What happens in Stage 06, heads and RoPE?</a><a href="qna_rope_mental_model.html#qa-07">What is a mental model for RoPE and causal masking?</a><a href="qna_rope_rotations.html#qa-08">Where are the 64 rotations used?</a><a href="qna_rope_qkv.html#qa-09">Why rotate Q and K, but leave V unchanged?</a></nav><section class="qa-pair" id="qa-08" data-qa-id="8"><h2>Where are the 64 rotations used?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">in this RoPE step 5 =&gt; we generate 64 rotations, but you did not explain where do we use this  or what we do with this?</div></div></div><p class="qa-provenance">Full transcript · answer lines 2775–3052</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-08-section-1">1. Start with one Q head</a><a href="#qa-08-section-2">2. Take one pair</a><a href="#qa-08-section-3">3. Do that to all 64 pairs</a><a href="#qa-08-section-4">4. Exactly the same happens to K</a><a href="#qa-08-section-5">5. Then what do we do with Q&#x27; and K&#x27;?</a><a href="#qa-08-section-6">6. Tiny example</a><a href="#qa-08-section-7">7. Why rotate both Q and K?</a><a href="#qa-08-section-8">8. Now expand back to your actual tensor</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Exactly. The missing link is: the 64 rotations are not outputs that we keep separately. Each rotation is immediately applied to one pair of Q values and one pair of K values, replacing those values with rotated values.</div>
+
+<div class="qa-prose">Let’s follow one head all the way through.</div>
+
+<h3 id="qa-08-section-1">1. Start with one Q head</h3>
+
+<div class="qa-prose">For one token, one head contains 128 numbers:</div>
+
+<div class="qa-formula">Q=[q0,q1,q2,q3,…,q126,q127]Q=[q_0,q_1,q_2,q_3,\ldots,q_{126},q_{127}]</div>
+
+<div class="qa-prose">RoPE groups them into 64 pairs:</div>
+
+<div class="qa-formula">(q0,q1),(q2,q3),…,(q126,q127)(q_0,q_1),(q_2,q_3),\ldots,(q_{126},q_{127})</div>
+
+<div class="qa-prose">So when I said &quot;64 rotations&quot;, I mean:</div>
+
+<div class="qa-prose">Perform 64 separate 2-D rotation operations on these 64 pairs.</div>
+
+<h3 id="qa-08-section-2">2. Take one pair</h3>
+
+<div class="qa-prose">Suppose for token position 10:</div>
+
+<div class="qa-prose">(q0,q1)=(3,4)(q_0,q_1)=(3,4)</div>
+
+<div class="qa-prose">RoPE determines an angle for pair 0:</div>
+
+<div class="qa-formula">θ10,0=10ω0\theta_{10,0}=10\omega_0</div>
+
+<div class="qa-prose">Suppose, purely for illustration:</div>
+
+<div class="qa-formula">θ10,0=30∘\theta_{10,0}=30^\circ</div>
+
+<div class="qa-prose">We calculate:</div>
+
+<div class="qa-formula">q0′=q0cos⁡θ−q1sin⁡θq&#x27;_0=q_0\cos\theta-q_1\sin\theta q1′=q0sin⁡θ+q1cos⁡θq&#x27;_1=q_0\sin\theta+q_1\cos\theta</div>
+
+<div class="qa-prose">Previously we got approximately:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">(q0′,q1′)=(0.598,4.964)(q&#x27;_0,q&#x27;_1)=(0.598,4.964)
+What do we do with these numbers?</pre>
+
+<div class="qa-prose">They replace the original pair:</div>
+
+<div class="qa-formula">(3,4)→(0.598,4.964)(3,4) \rightarrow (0.598,4.964)</div>
+
+<div class="qa-prose">That&#x27;s the critical point.</div>
+
+<div class="qa-prose">We don&#x27;t create a separate &quot;rotation tensor&quot; and feed that somewhere else.</div>
+
+<h3 id="qa-08-section-3">3. Do that to all 64 pairs</h3>
+
+<div class="qa-prose">Original Q head:</div>
+
+<div class="qa-formula">[q0,q1,q2,q3,…,q126,q127][q_0,q_1,q_2,q_3,\ldots,q_{126},q_{127}]</div>
+
+<div class="qa-prose">Perform:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0:
+(q0,q1)    → rotation θ0  → (q&#x27;0,q&#x27;1)
+
+Pair 1:
+(q2,q3)    → rotation θ1  → (q&#x27;2,q&#x27;3)
+
+Pair 2:
+(q4,q5)    → rotation θ2  → (q&#x27;4,q&#x27;5)</pre>
+
+<div class="qa-prose">...</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 63:
+(q126,q127) → rotation θ63 → (q&#x27;126,q&#x27;127)</pre>
+
+
+<div class="qa-prose">Now put those 64 rotated pairs back together:</div>
+
+<div class="qa-formula">Q′=[q0′,q1′,q2′,q3′,…,q126′,q127′]Q&#x27;= [q&#x27;_0,q&#x27;_1,q&#x27;_2,q&#x27;_3,\ldots,q&#x27;_{126},q&#x27;_{127}]</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-formula">Q[128]→64 pair rotationsQ′[128]\boxed{ Q[128]\xrightarrow{\text{64 pair rotations}}Q&#x27;[128] }</div>
+
+<div class="qa-prose">The result is still 128 values.</div>
+
+<h3 id="qa-08-section-4">4. Exactly the same happens to K</h3>
+
+<div class="qa-prose">Suppose one K head is:</div>
+
+<div class="qa-formula">K=[k0,k1,…,k127]K=[k_0,k_1,\ldots,k_{127}]</div>
+
+<div class="qa-prose">Use the same position-dependent angles:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">(k0,k1)       → rotate → (k&#x27;0,k&#x27;1)
+(k2,k3)       → rotate → (k&#x27;2,k&#x27;3)
+...
+(k126,k127)   → rotate → (k&#x27;126,k&#x27;127)</pre>
+
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-formula">K′=[k0′,k1′,…,k127′]K&#x27;=[k&#x27;_0,k&#x27;_1,\ldots,k&#x27;_{127}]</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">K[128]→64 pair rotationsK′[128]\boxed{ K[128]\xrightarrow{\text{64 pair rotations}}K&#x27;[128] }
+</pre><h3 id="qa-08-section-5">5. Then what do we do with Q&#x27; and K&#x27;?</h3>
+
+<div class="qa-prose">This is where the whole purpose becomes clear.</div>
+
+<div class="qa-prose">Q&#x27; and K&#x27; go into the attention calculation in Stage 08:</div>
+
+<div class="qa-formula">Score=Q′K′T\boxed{Score=Q&#x27;K&#x27;^T}</div>
+
+<div class="qa-prose">For one attention head:</div>
+
+<div class="qa-prose">Q′=[512,128]Q&#x27;=[512,128]</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-prose">K′=[512,128]K&#x27;=[512,128]</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">Q′[512,128]×K′T[128,512]Q&#x27;[512,128]\times K&#x27;^T[128,512]</div>
+
+<div class="qa-prose">produces:</div>
+
+<div class="qa-prose">Scores=[512,512]Scores=[512,512]</div>
+
+<div class="qa-prose">So the rotated numbers directly participate in the Q-K dot products.</div>
+
+<h3 id="qa-08-section-6">6. Tiny example</h3>
+
+<div class="qa-prose">Let&#x27;s reduce head dimension from 128 to only 4 so we can see everything.</div>
+
+<div class="qa-prose">Suppose:</div>
+
+<div class="qa-prose">Q=[3,4,2,1]Q=[3,4,2,1]</div>
+
+<div class="qa-prose">That&#x27;s two pairs:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0 = (3,4)
+Pair 1 = (2,1)</pre>
+
+
+<div class="qa-prose">Imagine RoPE rotations produce:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0:
+(3,4) → (0.60,4.96)
+
+Pair 1:
+(2,1) → (1.80,1.32)</pre>
+
+
+<div class="qa-prose">We reconstruct Q&#x27;:</div>
+
+<div class="qa-prose">Q′=[0.60,4.96,1.80,1.32]Q&#x27;=[0.60,4.96,1.80,1.32]</div>
+
+<div class="qa-prose">Suppose a key, after its own RoPE rotation, is:</div>
+
+<div class="qa-prose">K′=[0.5,3.0,1.2,0.8]K&#x27;=[0.5,3.0,1.2,0.8]</div>
+
+<div class="qa-prose">Now attention computes their dot product:</div>
+
+<div class="qa-formula">Q′⋅K′Q&#x27;\cdot K&#x27; =(0.60)(0.5)+(4.96)(3.0)+(1.80)(1.2)+(1.32)(0.8)=(0.60)(0.5) +(4.96)(3.0) +(1.80)(1.2) +(1.32)(0.8) =0.30+14.88+2.16+1.056=0.30+14.88+2.16+1.056 =18.396=\boxed{18.396}</div>
+
+<div class="qa-prose">That value becomes part of the attention score.</div>
+
+<div class="qa-formula">For the actual model, instead of 4 multiplications, you have 128 multiplications per head-to-head token comparison, followed by summation and scaling by 1/1281/\sqrt{128}.</div>
+
+<h3 id="qa-08-section-7">7. Why rotate both Q and K?</h3>
+
+<div class="qa-prose">This is actually the beautiful part of RoPE.</div>
+
+<div class="qa-prose">Suppose:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Query token position = 10
+Key token position   = 7</pre>
+
+
+<div class="qa-prose">Q uses rotation associated with position 10:</div>
+
+<div class="qa-prose">Q10′=R10Q10Q&#x27;_{10}=R_{10}Q_{10}</div>
+
+<div class="qa-prose">K uses rotation associated with position 7:</div>
+
+<div class="qa-prose">K7′=R7K7K&#x27;_7=R_7K_7</div>
+
+<div class="qa-prose">Attention calculates:</div>
+
+<div class="qa-formula">Q10′⋅K7′Q&#x27;_{10}\cdot K&#x27;_7</div>
+
+<div class="qa-prose">or:</div>
+
+<div class="qa-prose">(R10Q)T(R7K)(R_{10}Q)^T(R_7K)</div>
+
+<div class="qa-prose">Because rotation matrices satisfy:</div>
+
+<div class="qa-prose">R10TR7=R7−10R_{10}^TR_7=R_{7-10}</div>
+
+<div class="qa-prose">we get:</div>
+
+<div class="qa-prose">QTR−3KQ^TR_{-3}K</div>
+
+<div class="qa-prose">Notice:</div>
+
+<div class="qa-prose">7−10=−37-10=-3</div>
+
+<div class="qa-prose">So the resulting Q-K dot product naturally contains information saying:</div>
+
+<div class="qa-prose">This key is 3 positions behind the query.</div>
+
+<div class="qa-prose">That&#x27;s the reason for doing the rotations before computing attention.</div>
+
+<h3 id="qa-08-section-8">8. Now expand back to your actual tensor</h3>
+
+<div class="qa-prose">You started with:</div>
+
+<div class="qa-prose">Q=[512,32,128]Q=[512,32,128]</div>
+
+<div class="qa-prose">For each of the 512 tokens:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">for each of the 32 heads
+take its 128 values
+split into 64 pairs
+rotate those 64 pairs based on the token&#x27;s position
+reassemble them into 128 values.</pre>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">Q[512,32,128]→Q′[512,32,128]Q[512,32,128] \rightarrow Q&#x27;[512,32,128]</div>
+
+<div class="qa-prose">Same for K:</div>
+
+<div class="qa-formula">K[512,32,128]→K′[512,32,128]K[512,32,128] \rightarrow K&#x27;[512,32,128]</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-prose">                    Stage 06</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q [512,32,128]
+        │
+        │ each 128-vector
+        ▼
+     64 pairs
+        │
+        │ rotate each pair
+        │ using token position
+        ▼
+Q&#x27; [512,32,128]
+        │
+        │
+        │        K&#x27; [512,32,128]
+        │             │
+        └──────┬──────┘
+               │
+               ▼
+          Stage 08
+           Q&#x27; × K&#x27;ᵀ
+               │
+               ▼
+       attention scores</pre>
+
+<div class="qa-prose">The key mental model</div>
+
+<div class="qa-prose">Don&#x27;t think:</div>
+
+<div class="qa-prose">&quot;RoPE generates 64 rotation values. Where do those values go?&quot;</div>
+
+<div class="qa-prose">Instead think:</div>
+
+<div class="qa-prose">RoPE uses 64 rotation angles to transform the 64 pairs making up one 128-dimensional Q/K vector.</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-formula">128 original Q values→64 pairs64 rotations128 position-encoded Q′ values\boxed{ 128\ original\ Q\ values \xrightarrow[\text{64 pairs}]{\text{64 rotations}} 128\ position\text{-}encoded\ Q&#x27;\ values }</div>
+
+<div class="qa-prose">and then those Q&#x27; and K&#x27; values are the actual values used in Q′K′TQ&#x27;K&#x27;^T during attention.</div>
+
+<div class="qa-prose">The rotation is the operation; the rotated Q&#x27;/K&#x27; vectors are the result we use.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Exactly. The missing link is: the 64 rotations are not outputs that we keep separately. Each rotation is immediately applied to one pair of Q values and one pair of K values, replacing those values with rotated values.
+
+Let’s follow one head all the way through.
+
+1. Start with one Q head
+
+For one token, one head contains 128 numbers:
+
+Q=[q0,q1,q2,q3,…,q126,q127]Q=[q_0,q_1,q_2,q_3,\ldots,q_{126},q_{127}]
+
+RoPE groups them into 64 pairs:
+
+(q0,q1),(q2,q3),…,(q126,q127)(q_0,q_1),(q_2,q_3),\ldots,(q_{126},q_{127})
+
+So when I said &quot;64 rotations&quot;, I mean:
+
+Perform 64 separate 2-D rotation operations on these 64 pairs.
+
+2. Take one pair
+
+Suppose for token position 10:
+
+(q0,q1)=(3,4)(q_0,q_1)=(3,4)
+
+RoPE determines an angle for pair 0:
+
+θ10,0=10ω0\theta_{10,0}=10\omega_0
+
+Suppose, purely for illustration:
+
+θ10,0=30∘\theta_{10,0}=30^\circ
+
+We calculate:
+
+q0′=q0cos⁡θ−q1sin⁡θq&#x27;_0=q_0\cos\theta-q_1\sin\theta q1′=q0sin⁡θ+q1cos⁡θq&#x27;_1=q_0\sin\theta+q_1\cos\theta
+
+Previously we got approximately:
+
+(q0′,q1′)=(0.598,4.964)(q&#x27;_0,q&#x27;_1)=(0.598,4.964)
+What do we do with these numbers?
+
+They replace the original pair:
+
+(3,4)→(0.598,4.964)(3,4) \rightarrow (0.598,4.964)
+
+That&#x27;s the critical point.
+
+We don&#x27;t create a separate &quot;rotation tensor&quot; and feed that somewhere else.
+
+3. Do that to all 64 pairs
+
+Original Q head:
+
+[q0,q1,q2,q3,…,q126,q127][q_0,q_1,q_2,q_3,\ldots,q_{126},q_{127}]
+
+Perform:
+
+Pair 0:
+(q0,q1)    → rotation θ0  → (q&#x27;0,q&#x27;1)
+
+Pair 1:
+(q2,q3)    → rotation θ1  → (q&#x27;2,q&#x27;3)
+
+Pair 2:
+(q4,q5)    → rotation θ2  → (q&#x27;4,q&#x27;5)
+
+...
+
+Pair 63:
+(q126,q127) → rotation θ63 → (q&#x27;126,q&#x27;127)
+
+
+Now put those 64 rotated pairs back together:
+
+Q′=[q0′,q1′,q2′,q3′,…,q126′,q127′]Q&#x27;= [q&#x27;_0,q&#x27;_1,q&#x27;_2,q&#x27;_3,\ldots,q&#x27;_{126},q&#x27;_{127}]
+
+So:
+
+Q[128]→64 pair rotationsQ′[128]\boxed{ Q[128]\xrightarrow{\text{64 pair rotations}}Q&#x27;[128] }
+
+The result is still 128 values.
+
+4. Exactly the same happens to K
+
+Suppose one K head is:
+
+K=[k0,k1,…,k127]K=[k_0,k_1,\ldots,k_{127}]
+
+Use the same position-dependent angles:
+
+(k0,k1)       → rotate → (k&#x27;0,k&#x27;1)
+(k2,k3)       → rotate → (k&#x27;2,k&#x27;3)
+...
+(k126,k127)   → rotate → (k&#x27;126,k&#x27;127)
+
+
+giving:
+
+K′=[k0′,k1′,…,k127′]K&#x27;=[k&#x27;_0,k&#x27;_1,\ldots,k&#x27;_{127}]
+
+Therefore:
+
+K[128]→64 pair rotationsK′[128]\boxed{ K[128]\xrightarrow{\text{64 pair rotations}}K&#x27;[128] }
+5. Then what do we do with Q&#x27; and K&#x27;?
+
+This is where the whole purpose becomes clear.
+
+Q&#x27; and K&#x27; go into the attention calculation in Stage 08:
+
+Score=Q′K′T\boxed{Score=Q&#x27;K&#x27;^T}
+
+For one attention head:
+
+Q′=[512,128]Q&#x27;=[512,128]
+
+and:
+
+K′=[512,128]K&#x27;=[512,128]
+
+Therefore:
+
+Q′[512,128]×K′T[128,512]Q&#x27;[512,128]\times K&#x27;^T[128,512]
+
+produces:
+
+Scores=[512,512]Scores=[512,512]
+
+So the rotated numbers directly participate in the Q-K dot products.
+
+6. Tiny example
+
+Let&#x27;s reduce head dimension from 128 to only 4 so we can see everything.
+
+Suppose:
+
+Q=[3,4,2,1]Q=[3,4,2,1]
+
+That&#x27;s two pairs:
+
+Pair 0 = (3,4)
+Pair 1 = (2,1)
+
+
+Imagine RoPE rotations produce:
+
+Pair 0:
+(3,4) → (0.60,4.96)
+
+Pair 1:
+(2,1) → (1.80,1.32)
+
+
+We reconstruct Q&#x27;:
+
+Q′=[0.60,4.96,1.80,1.32]Q&#x27;=[0.60,4.96,1.80,1.32]
+
+Suppose a key, after its own RoPE rotation, is:
+
+K′=[0.5,3.0,1.2,0.8]K&#x27;=[0.5,3.0,1.2,0.8]
+
+Now attention computes their dot product:
+
+Q′⋅K′Q&#x27;\cdot K&#x27; =(0.60)(0.5)+(4.96)(3.0)+(1.80)(1.2)+(1.32)(0.8)=(0.60)(0.5) +(4.96)(3.0) +(1.80)(1.2) +(1.32)(0.8) =0.30+14.88+2.16+1.056=0.30+14.88+2.16+1.056 =18.396=\boxed{18.396}
+
+That value becomes part of the attention score.
+
+For the actual model, instead of 4 multiplications, you have 128 multiplications per head-to-head token comparison, followed by summation and scaling by 1/1281/\sqrt{128}.
+
+7. Why rotate both Q and K?
+
+This is actually the beautiful part of RoPE.
+
+Suppose:
+
+Query token position = 10
+Key token position   = 7
+
+
+Q uses rotation associated with position 10:
+
+Q10′=R10Q10Q&#x27;_{10}=R_{10}Q_{10}
+
+K uses rotation associated with position 7:
+
+K7′=R7K7K&#x27;_7=R_7K_7
+
+Attention calculates:
+
+Q10′⋅K7′Q&#x27;_{10}\cdot K&#x27;_7
+
+or:
+
+(R10Q)T(R7K)(R_{10}Q)^T(R_7K)
+
+Because rotation matrices satisfy:
+
+R10TR7=R7−10R_{10}^TR_7=R_{7-10}
+
+we get:
+
+QTR−3KQ^TR_{-3}K
+
+Notice:
+
+7−10=−37-10=-3
+
+So the resulting Q-K dot product naturally contains information saying:
+
+This key is 3 positions behind the query.
+
+That&#x27;s the reason for doing the rotations before computing attention.
+
+8. Now expand back to your actual tensor
+
+You started with:
+
+Q=[512,32,128]Q=[512,32,128]
+
+For each of the 512 tokens:
+
+for each of the 32 heads
+take its 128 values
+split into 64 pairs
+rotate those 64 pairs based on the token&#x27;s position
+reassemble them into 128 values.
+
+Therefore:
+
+Q[512,32,128]→Q′[512,32,128]Q[512,32,128] \rightarrow Q&#x27;[512,32,128]
+
+Same for K:
+
+K[512,32,128]→K′[512,32,128]K[512,32,128] \rightarrow K&#x27;[512,32,128]
+
+Then:
+
+                    Stage 06
+
+Q [512,32,128]
+        │
+        │ each 128-vector
+        ▼
+     64 pairs
+        │
+        │ rotate each pair
+        │ using token position
+        ▼
+Q&#x27; [512,32,128]
+        │
+        │
+        │        K&#x27; [512,32,128]
+        │             │
+        └──────┬──────┘
+               │
+               ▼
+          Stage 08
+           Q&#x27; × K&#x27;ᵀ
+               │
+               ▼
+       attention scores
+
+The key mental model
+
+Don&#x27;t think:
+
+&quot;RoPE generates 64 rotation values. Where do those values go?&quot;
+
+Instead think:
+
+RoPE uses 64 rotation angles to transform the 64 pairs making up one 128-dimensional Q/K vector.
+
+So:
+
+128 original Q values→64 pairs64 rotations128 position-encoded Q′ values\boxed{ 128\ original\ Q\ values \xrightarrow[\text{64 pairs}]{\text{64 rotations}} 128\ position\text{-}encoded\ Q&#x27;\ values }
+
+and then those Q&#x27; and K&#x27; values are the actual values used in Q′K′TQ&#x27;K&#x27;^T during attention.
+
+The rotation is the operation; the rotated Q&#x27;/K&#x27; vectors are the result we use.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-rope">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-rope">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

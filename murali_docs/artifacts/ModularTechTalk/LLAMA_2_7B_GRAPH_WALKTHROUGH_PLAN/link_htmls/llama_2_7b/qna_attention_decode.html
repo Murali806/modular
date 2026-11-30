@@ -4,37 +4,758 @@
 <a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=decode#math-event">Return to animation block</a>
 <a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
 <a href="architecture_02_decode.html">Decode + costs</a>
-<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>cached prefix: positions 0…511
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>cached prefix: positions 0…511
 new token at 512 → append K′,V at position 512
 one head: Q′ [1,128] × K′ᵀ [128,513] → S [1,513]
 all 513 keys are legal → softmax → P [1,513]
-P [1,513] × V [513,128] → context [1,128]</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-11">How does Stage 09 work during decode?</a></nav><section class="qa-pair" id="qa-11" data-qa-id="11"><h2>How does Stage 09 work during decode?</h2><div class="qa-question"><b>Question · original</b><p>How does Stage 09 work in the decode stage?</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Decode usually processes one new query token against all keys already in the KV cache, including the new token's key after append.</p>
-<p>After 512-token prefill, the first decode forward has:</p>
-<ul>
-<li>new Q': <code>[1,32,128]</code></li>
-<li>K cache length after append: 513</li>
-<li>scores: <code>[1,32,1,513]</code></li>
-</ul>
-<p>The single query is at position 512 and all available keys are positions 0 through 512. Therefore there are normally no future positions present to mask. The causal mask is semantically retained but trivial for this row.</p>
-<p>Softmax is still required across the 513 scores:</p>
-<p><code>P_j = exp(S_j-row_max) / sum_k exp(S_k-row_max)</code></p>
-<p>The result <code>[1,32,1,513]</code> sums to 1 across cache length for every head. Stage 10 uses these weights to mix V vectors 0 through 512.</p>
-<p>At the next decode step the cache length is 514, then 515, and so on. Decode attention cost therefore grows linearly with context length even though only one new query is processed.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Decode usually processes one new query token against all keys already in the KV cache, including the new token&#x27;s key after append.
+P [1,513] × V [513,128] → context [1,128]</pre></section><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_attention_decode.html#qa-11">How does Stage 09 work during decode?</a></nav><section class="qa-pair" id="qa-11" data-qa-id="11"><h2>How does Stage 09 work during decode?</h2><aside class="qa-missing-question">The full transcript contains this decode answer without its question text. The topic heading above is added navigation context.</aside><p class="qa-provenance">Full transcript · answer lines 3865–4237</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-11-section-1">1. Compare prefill vs decode</a><a href="#qa-11-section-2">2. Stage 09 receives [1,32,1,513]</a><a href="#qa-11-section-3">3. What happens to the causal mask?</a><a href="#qa-11-section-4">4. So is Stage 09 still necessary?</a><a href="#qa-11-section-5">5. Small decode example</a><a href="#qa-11-section-6">6. Then Stage 10 uses those probabilities</a><a href="#qa-11-section-7">7. Now generate another token</a><a href="#qa-11-section-8">8. This repeats during decode</a><a href="#qa-11-section-9">9. Important connection to KV cache</a><a href="#qa-11-section-10">10. Prefill vs decode mental model</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Yes. Stage 09 becomes much simpler during decode than during the 512-token prefill. The key reason is that decode normally processes only one new query token, and that token is allowed to attend to all tokens already present in the KV cache, including itself after its K/V are appended.</div>
 
-After 512-token prefill, the first decode forward has:
+<div class="qa-prose">Assume your initial prefill of 512 tokens is complete and we are generating the first new token.</div>
 
-- new Q&#x27;: `[1,32,128]`
-- K cache length after append: 513
-- scores: `[1,32,1,513]`
+<h3 id="qa-11-section-1">1. Compare prefill vs decode</h3>
+<div class="qa-prose">Prefill</div>
 
-The single query is at position 512 and all available keys are positions 0 through 512. Therefore there are normally no future positions present to mask. The causal mask is semantically retained but trivial for this row.
+<div class="qa-prose">You had 512 queries against 512 keys:</div>
 
-Softmax is still required across the 513 scores:
+<div class="qa-prose">Q′=[512,32,128]Q&#x27;=[512,32,128] K′=[512,32,128]K&#x27;=[512,32,128]</div>
 
-`P_j = exp(S_j-row_max) / sum_k exp(S_k-row_max)`
+<div class="qa-prose">For each head:</div>
 
-The result `[1,32,1,513]` sums to 1 across cache length for every head. Stage 10 uses these weights to mix V vectors 0 through 512.
+<div class="qa-formula">[512,128]×[128,512]→[512,512][512,128]\times[128,512] \rightarrow[512,512]</div>
 
-At the next decode step the cache length is 514, then 515, and so on. Decode attention cost therefore grows linearly with context length even though only one new query is processed.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=decode#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-softmax">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-softmax">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
-Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+<div class="qa-prose">Across 32 heads:</div>
+
+<div class="qa-prose">Scores=[1,32,512,512]Scores=[1,32,512,512]</div>
+
+<div class="qa-prose">Stage 09 needed the triangular causal mask because, for example, query token 10 must not see tokens 11–511.</div>
+
+<div class="qa-prose">Decode</div>
+
+<div class="qa-prose">Suppose 512 tokens are already cached and we are processing token at position 512.</div>
+
+<div class="qa-prose">There is only one new query:</div>
+
+<div class="qa-prose">Q512′=[1,32,128]Q&#x27;_{512}=[1,32,128]</div>
+
+<div class="qa-prose">After generating K/V for this token, the cache contains positions:</div>
+
+<div class="qa-formula">0,1,…,511,5120,1,\ldots,511,512</div>
+
+<div class="qa-prose">so:</div>
+
+<div class="qa-prose">Kcache=[1,513,32,128]K_{cache}=[1,513,32,128]</div>
+
+<div class="qa-prose">Per head:</div>
+
+<div class="qa-prose">Q′=[1,128]Q&#x27;=[1,128]</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-prose">K′T=[128,513]K&#x27;^T=[128,513]</div>
+
+<div class="qa-prose">Therefore Stage 08 produces:</div>
+
+<div class="qa-formula">[1,128]×[128,513]=[1,513][1,128]\times[128,513] = [1,513]</div>
+
+<div class="qa-prose">Across 32 heads:</div>
+
+<div class="qa-formula">Scores=[1,32,1,513]\boxed{Scores=[1,32,1,513]}</div>
+
+<div class="qa-prose">That is the major difference.</div>
+
+<h3 id="qa-11-section-2">2. Stage 09 receives [1,32,1,513]</h3>
+
+<div class="qa-prose">For one particular head, you can imagine:</div>
+
+<div class="qa-prose">New query = token 512</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                 Key positions
+          0      1      2       ...    511    512</pre>
+
+<div class="qa-prose">Score    2.1    0.7    4.2      ...    3.6    5.1</div>
+
+
+<div class="qa-prose">There is only one query row.</div>
+
+<div class="qa-prose">Stage 09 now asks:</div>
+
+<div class="qa-prose">Which of these 513 positions is token 512 legally allowed to see?</div>
+
+<div class="qa-prose">Answer:</div>
+
+<div class="qa-formula">0,1,2,…,511,5120,1,2,\ldots,511,512</div>
+
+<div class="qa-prose">All of them.</div>
+
+<div class="qa-prose">Why?</div>
+
+<div class="qa-prose">Because they&#x27;re all past or current positions relative to position 512.</div>
+
+<h3 id="qa-11-section-3">3. What happens to the causal mask?</h3>
+
+<div class="qa-prose">Recall the rule from your table:</div>
+
+<div class="qa-formula">j&gt;C+i→−∞j&gt;C+i \rightarrow-\infty</div>
+
+<div class="qa-prose">For this decode operation, think of the query&#x27;s absolute position as 512.</div>
+
+<div class="qa-prose">The legal keys satisfy:</div>
+
+<div class="qa-formula">j≤512j\le512</div>
+
+<div class="qa-prose">Our cache only contains:</div>
+
+<div class="qa-prose">j=0...512j=0...512</div>
+
+<div class="qa-prose">Therefore there are no future positions to mask.</div>
+
+<div class="qa-prose">Conceptually:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Key:    0    1    2    3 .... 511  512
+        ↓    ↓    ↓    ↓       ↓    ↓
+       OK   OK   OK   OK .... OK   OK</pre>
+
+
+<div class="qa-prose">So unlike the prefill case, you do not see a triangular pattern involving 513 query rows.</div>
+
+<div class="qa-prose">For ordinary single-token autoregressive decode, the single query is already the newest position.</div>
+
+<h3 id="qa-11-section-4">4. So is Stage 09 still necessary?</h3>
+
+<div class="qa-prose">Yes.</div>
+
+<div class="qa-prose">The causal masking portion may effectively do nothing for this simple decode row, but softmax is still essential.</div>
+
+<div class="qa-prose">Suppose one head generated scores:</div>
+
+<div class="qa-formula">S=[2.1,0.7,4.2,…,3.6,5.1]S=[2.1,0.7,4.2,\ldots,3.6,5.1]</div>
+
+<div class="qa-prose">Stage 09 still calculates:</div>
+
+<div class="qa-formula">Pj=exp⁡(Sj−row_max)∑kexp⁡(Sk−row_max)P_j= \frac{\exp(S_j-row\_max)} {\sum_k\exp(S_k-row\_max)}</div>
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-formula">P=[p0,p1,p2,…,p511,p512]P=[p_0,p_1,p_2,\ldots,p_{511},p_{512}]</div>
+
+<div class="qa-prose">such that:</div>
+
+<div class="qa-formula">∑j=0512pj=1\boxed{\sum_{j=0}^{512}p_j=1}</div>
+
+<div class="qa-prose">These are the attention weights.</div>
+
+<h3 id="qa-11-section-5">5. Small decode example</h3>
+
+<div class="qa-prose">Let&#x27;s pretend we had only 4 cached tokens:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">positions:
+0, 1, 2, 3</pre>
+
+
+<div class="qa-prose">Now we&#x27;re processing the new token at:</div>
+
+<div class="qa-prose">position 4</div>
+
+
+<div class="qa-prose">After appending its K/V:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">KV cache:
+0, 1, 2, 3, 4</pre>
+
+
+<div class="qa-prose">Suppose Stage 08 gives one head:</div>
+
+<div class="qa-prose">S=[1,3,2,5,4]S=[1,3,2,5,4]</div>
+
+<div class="qa-prose">Because query position = 4, all five keys are legal.</div>
+
+<div class="qa-formula">No scores need to become −∞-\infty:</div>
+
+<div class="qa-prose">[1,3,2,5,4][1,3,2,5,4]</div>
+
+<div class="qa-prose">Now Stage 09 performs softmax.</div>
+
+<div class="qa-prose">First:</div>
+
+<div class="qa-formula">row_max=5row\_max=5</div>
+
+<div class="qa-prose">Subtract it:</div>
+
+<div class="qa-prose">[−4,−2,−3,0,−1][-4,-2,-3,0,-1]</div>
+
+<div class="qa-prose">Exponentiate:</div>
+
+<div class="qa-prose">[e−4,e−2,e−3,e0,e−1][e^{-4},e^{-2},e^{-3},e^0,e^{-1}]</div>
+
+<div class="qa-prose">approximately:</div>
+
+<div class="qa-prose">[0.0183,0.1353,0.0498,1,0.3679][0.0183,0.1353,0.0498,1,0.3679]</div>
+
+<div class="qa-prose">Sum:</div>
+
+<div class="qa-prose">1.57131.5713</div>
+
+<div class="qa-prose">Normalize:</div>
+
+<div class="qa-formula">P≈[0.0116,  0.0861,  0.0317,  0.6364,  0.2341]P\approx [0.0116,\;0.0861,\;0.0317,\;0.6364,\;0.2341]</div>
+
+<div class="qa-prose">So the model decides:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Position 0 →  1.2%
+Position 1 →  8.6%
+Position 2 →  3.2%
+Position 3 → 63.6%  ← strongest attention
+Position 4 → 23.4%  ← itself
+             ─────
+             100%</pre>
+
+<h3 id="qa-11-section-6">6. Then Stage 10 uses those probabilities</h3>
+
+<div class="qa-prose">The V cache contains:</div>
+
+<div class="qa-prose">V0,V1,V2,V3,V4V_0,V_1,V_2,V_3,V_4</div>
+
+<div class="qa-prose">Stage 10 computes:</div>
+
+<div class="qa-prose">Output=0.0116V0+0.0861V1+0.0317V2+0.6364V3+0.2341V4Output= 0.0116V_0+ 0.0861V_1+ 0.0317V_2+ 0.6364V_3+ 0.2341V_4</div>
+
+<div class="qa-prose">So Stage 09 is effectively telling Stage 10:</div>
+
+<div class="qa-prose">For this new token, here is how much information to retrieve from every previous/current token.</div>
+
+<h3 id="qa-11-section-7">7. Now generate another token</h3>
+
+<div class="qa-prose">After the model finishes this forward pass and sampling produces another token, that token is processed at position 513.</div>
+
+<div class="qa-prose">Now:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Old positions:
+0 ... 512
+
+New position:
+513</pre>
+
+
+<div class="qa-prose">After its K/V are appended:</div>
+
+<div class="qa-prose">Kcache=[1,514,32,128]K_{cache}=[1,514,32,128]</div>
+
+<div class="qa-prose">New Q:</div>
+
+<div class="qa-prose">Q513′=[1,32,128]Q&#x27;_{513}=[1,32,128]</div>
+
+<div class="qa-prose">Stage 08:</div>
+
+<div class="qa-formula">[1,128]×[128,514][1,128]\times[128,514]</div>
+
+<div class="qa-prose">per head, producing:</div>
+
+<div class="qa-prose">[1,514][1,514]</div>
+
+<div class="qa-prose">Across 32 heads:</div>
+
+<div class="qa-prose">[1,32,1,514][1,32,1,514]</div>
+
+<div class="qa-prose">Stage 09 softmax operates over those 514 scores:</div>
+
+<div class="qa-formula">P=[p0,p1,…,p513]P=[p_0,p_1,\ldots,p_{513}]</div>
+
+<div class="qa-prose">Again:</div>
+
+<div class="qa-formula">∑jPj=1\sum_jP_j=1</div>
+
+<div class="qa-prose">Then Stage 10 retrieves from all 514 V vectors.</div>
+
+<h3 id="qa-11-section-8">8. This repeats during decode</h3>
+
+<div class="qa-prose">Starting after a 512-token prefill:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Decode forward	New position	KV length	Stage 09 conceptual shapeFirst	512	513	[1,32,1,513]
+Second	513	514	[1,32,1,514]
+Third	514	515	[1,32,1,515]
+...	...	...	...
+100th	611	612	[1,32,1,612]</pre>
+
+<div class="qa-prose">This is why decode attention cost grows with context length.</div>
+
+<div class="qa-prose">Even though we&#x27;re processing only one new query, that query has to compare against an increasing number of cached keys.</div>
+
+<h3 id="qa-11-section-9">9. Important connection to KV cache</h3>
+
+<div class="qa-prose">This is precisely why we stored K and V.</div>
+
+<div class="qa-prose">Without KV cache, when processing token 512 we&#x27;d have to recreate K/V for:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">0
+1
+2
+...
+511</pre>
+
+
+<div class="qa-prose">again.</div>
+
+<div class="qa-prose">Instead:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                       KV CACHE
+              ┌────────────────────────┐
+Old tokens →  │ K&#x27;0 ... K&#x27;511          │
+              │ V0  ... V511           │
+              └────────────────────────┘
+                         +
+              new K&#x27;512 / V512
+                         │
+                         ▼
+
+New Q&#x27;512 ────→ compare with K&#x27;0...K&#x27;512
+                         │
+                     Stage 08
+                         │
+                         ▼
+                 513 raw scores
+                         │
+                     Stage 09
+                         │
+                      softmax
+                         │
+                         ▼
+                 513 probabilities
+                         │
+                     Stage 10
+                         │
+                         ▼
+             weighted combination of
+                   V0...V512</pre>
+
+<h3 id="qa-11-section-10">10. Prefill vs decode mental model</h3>
+<div class="qa-prose">Prefill</div>
+
+<div class="qa-prose">There are many query positions simultaneously:</div>
+
+<div class="qa-formula">512 Qs×512 Ks512\ Qs\times512\ Ks</div>
+
+<div class="qa-prose">So causal masking is critical:</div>
+
+<div class="qa-prose">Every query can only access its past and itself.</div>
+
+<div class="qa-prose">Conceptually:</div>
+
+<div class="qa-prose">[32,512,512][32,512,512]</div>
+
+<div class="qa-prose">attention score matrices.</div>
+
+<div class="qa-prose">Decode</div>
+
+<div class="qa-prose">There is ordinarily one new query:</div>
+
+<div class="qa-formula">1 Q×L Ks1\ Q\times L\ Ks</div>
+
+<div class="qa-prose">And that query is already the newest token.</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-prose">All cached positions are legal.</div>
+
+<div class="qa-prose">Conceptually:</div>
+
+<div class="qa-prose">[32,1,L][32,1,L]</div>
+
+<div class="qa-prose">Then softmax across LL.</div>
+
+<div class="qa-prose">The key takeaway</div>
+
+<div class="qa-prose">For the exact sequence we&#x27;ve been discussing:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">512-token prefill
+[1,32,512,512]→causal mask + softmax[1,32,512,512]\boxed{ [1,32,512,512] \xrightarrow{\text{causal mask + softmax}} [1,32,512,512] }</pre>
+
+<div class="qa-prose">There are many future positions to mask.</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">First decode forward
+[1,32,1,513]→softmax[1,32,1,513]\boxed{ [1,32,1,513] \xrightarrow{\text{softmax}} [1,32,1,513] }</pre>
+
+<div class="qa-prose">There are normally no actual future entries present to mask, because the one query is the newest token.</div>
+
+<div class="qa-prose">So during ordinary one-token decode, I would mentally simplify Stage 09 to:</div>
+
+<div class="qa-formula">scores against ALL cached keys→softmax across cache length→attention percentages\boxed{ \text{scores against ALL cached keys} \rightarrow \text{softmax across cache length} \rightarrow \text{attention percentages} }</div>
+
+<div class="qa-prose">The mask remains part of the attention semantics, but for a single newest query against only valid past/current cached keys, it is effectively trivial.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. Stage 09 becomes much simpler during decode than during the 512-token prefill. The key reason is that decode normally processes only one new query token, and that token is allowed to attend to all tokens already present in the KV cache, including itself after its K/V are appended.
+
+Assume your initial prefill of 512 tokens is complete and we are generating the first new token.
+
+1. Compare prefill vs decode
+Prefill
+
+You had 512 queries against 512 keys:
+
+Q′=[512,32,128]Q&#x27;=[512,32,128] K′=[512,32,128]K&#x27;=[512,32,128]
+
+For each head:
+
+[512,128]×[128,512]→[512,512][512,128]\times[128,512] \rightarrow[512,512]
+
+Across 32 heads:
+
+Scores=[1,32,512,512]Scores=[1,32,512,512]
+
+Stage 09 needed the triangular causal mask because, for example, query token 10 must not see tokens 11–511.
+
+Decode
+
+Suppose 512 tokens are already cached and we are processing token at position 512.
+
+There is only one new query:
+
+Q512′=[1,32,128]Q&#x27;_{512}=[1,32,128]
+
+After generating K/V for this token, the cache contains positions:
+
+0,1,…,511,5120,1,\ldots,511,512
+
+so:
+
+Kcache=[1,513,32,128]K_{cache}=[1,513,32,128]
+
+Per head:
+
+Q′=[1,128]Q&#x27;=[1,128]
+
+and:
+
+K′T=[128,513]K&#x27;^T=[128,513]
+
+Therefore Stage 08 produces:
+
+[1,128]×[128,513]=[1,513][1,128]\times[128,513] = [1,513]
+
+Across 32 heads:
+
+Scores=[1,32,1,513]\boxed{Scores=[1,32,1,513]}
+
+That is the major difference.
+
+2. Stage 09 receives [1,32,1,513]
+
+For one particular head, you can imagine:
+
+New query = token 512
+
+                 Key positions
+          0      1      2       ...    511    512
+
+Score    2.1    0.7    4.2      ...    3.6    5.1
+
+
+There is only one query row.
+
+Stage 09 now asks:
+
+Which of these 513 positions is token 512 legally allowed to see?
+
+Answer:
+
+0,1,2,…,511,5120,1,2,\ldots,511,512
+
+All of them.
+
+Why?
+
+Because they&#x27;re all past or current positions relative to position 512.
+
+3. What happens to the causal mask?
+
+Recall the rule from your table:
+
+j&gt;C+i→−∞j&gt;C+i \rightarrow-\infty
+
+For this decode operation, think of the query&#x27;s absolute position as 512.
+
+The legal keys satisfy:
+
+j≤512j\le512
+
+Our cache only contains:
+
+j=0...512j=0...512
+
+Therefore there are no future positions to mask.
+
+Conceptually:
+
+Key:    0    1    2    3 .... 511  512
+        ↓    ↓    ↓    ↓       ↓    ↓
+       OK   OK   OK   OK .... OK   OK
+
+
+So unlike the prefill case, you do not see a triangular pattern involving 513 query rows.
+
+For ordinary single-token autoregressive decode, the single query is already the newest position.
+
+4. So is Stage 09 still necessary?
+
+Yes.
+
+The causal masking portion may effectively do nothing for this simple decode row, but softmax is still essential.
+
+Suppose one head generated scores:
+
+S=[2.1,0.7,4.2,…,3.6,5.1]S=[2.1,0.7,4.2,\ldots,3.6,5.1]
+
+Stage 09 still calculates:
+
+Pj=exp⁡(Sj−row_max)∑kexp⁡(Sk−row_max)P_j= \frac{\exp(S_j-row\_max)} {\sum_k\exp(S_k-row\_max)}
+
+giving:
+
+P=[p0,p1,p2,…,p511,p512]P=[p_0,p_1,p_2,\ldots,p_{511},p_{512}]
+
+such that:
+
+∑j=0512pj=1\boxed{\sum_{j=0}^{512}p_j=1}
+
+These are the attention weights.
+
+5. Small decode example
+
+Let&#x27;s pretend we had only 4 cached tokens:
+
+positions:
+0, 1, 2, 3
+
+
+Now we&#x27;re processing the new token at:
+
+position 4
+
+
+After appending its K/V:
+
+KV cache:
+0, 1, 2, 3, 4
+
+
+Suppose Stage 08 gives one head:
+
+S=[1,3,2,5,4]S=[1,3,2,5,4]
+
+Because query position = 4, all five keys are legal.
+
+No scores need to become −∞-\infty:
+
+[1,3,2,5,4][1,3,2,5,4]
+
+Now Stage 09 performs softmax.
+
+First:
+
+row_max=5row\_max=5
+
+Subtract it:
+
+[−4,−2,−3,0,−1][-4,-2,-3,0,-1]
+
+Exponentiate:
+
+[e−4,e−2,e−3,e0,e−1][e^{-4},e^{-2},e^{-3},e^0,e^{-1}]
+
+approximately:
+
+[0.0183,0.1353,0.0498,1,0.3679][0.0183,0.1353,0.0498,1,0.3679]
+
+Sum:
+
+1.57131.5713
+
+Normalize:
+
+P≈[0.0116,  0.0861,  0.0317,  0.6364,  0.2341]P\approx [0.0116,\;0.0861,\;0.0317,\;0.6364,\;0.2341]
+
+So the model decides:
+
+Position 0 →  1.2%
+Position 1 →  8.6%
+Position 2 →  3.2%
+Position 3 → 63.6%  ← strongest attention
+Position 4 → 23.4%  ← itself
+             ─────
+             100%
+
+6. Then Stage 10 uses those probabilities
+
+The V cache contains:
+
+V0,V1,V2,V3,V4V_0,V_1,V_2,V_3,V_4
+
+Stage 10 computes:
+
+Output=0.0116V0+0.0861V1+0.0317V2+0.6364V3+0.2341V4Output= 0.0116V_0+ 0.0861V_1+ 0.0317V_2+ 0.6364V_3+ 0.2341V_4
+
+So Stage 09 is effectively telling Stage 10:
+
+For this new token, here is how much information to retrieve from every previous/current token.
+
+7. Now generate another token
+
+After the model finishes this forward pass and sampling produces another token, that token is processed at position 513.
+
+Now:
+
+Old positions:
+0 ... 512
+
+New position:
+513
+
+
+After its K/V are appended:
+
+Kcache=[1,514,32,128]K_{cache}=[1,514,32,128]
+
+New Q:
+
+Q513′=[1,32,128]Q&#x27;_{513}=[1,32,128]
+
+Stage 08:
+
+[1,128]×[128,514][1,128]\times[128,514]
+
+per head, producing:
+
+[1,514][1,514]
+
+Across 32 heads:
+
+[1,32,1,514][1,32,1,514]
+
+Stage 09 softmax operates over those 514 scores:
+
+P=[p0,p1,…,p513]P=[p_0,p_1,\ldots,p_{513}]
+
+Again:
+
+∑jPj=1\sum_jP_j=1
+
+Then Stage 10 retrieves from all 514 V vectors.
+
+8. This repeats during decode
+
+Starting after a 512-token prefill:
+
+Decode forward	New position	KV length	Stage 09 conceptual shapeFirst	512	513	[1,32,1,513]
+Second	513	514	[1,32,1,514]
+Third	514	515	[1,32,1,515]
+...	...	...	...
+100th	611	612	[1,32,1,612]
+
+This is why decode attention cost grows with context length.
+
+Even though we&#x27;re processing only one new query, that query has to compare against an increasing number of cached keys.
+
+9. Important connection to KV cache
+
+This is precisely why we stored K and V.
+
+Without KV cache, when processing token 512 we&#x27;d have to recreate K/V for:
+
+0
+1
+2
+...
+511
+
+
+again.
+
+Instead:
+
+                       KV CACHE
+              ┌────────────────────────┐
+Old tokens →  │ K&#x27;0 ... K&#x27;511          │
+              │ V0  ... V511           │
+              └────────────────────────┘
+                         +
+              new K&#x27;512 / V512
+                         │
+                         ▼
+
+New Q&#x27;512 ────→ compare with K&#x27;0...K&#x27;512
+                         │
+                     Stage 08
+                         │
+                         ▼
+                 513 raw scores
+                         │
+                     Stage 09
+                         │
+                      softmax
+                         │
+                         ▼
+                 513 probabilities
+                         │
+                     Stage 10
+                         │
+                         ▼
+             weighted combination of
+                   V0...V512
+
+10. Prefill vs decode mental model
+Prefill
+
+There are many query positions simultaneously:
+
+512 Qs×512 Ks512\ Qs\times512\ Ks
+
+So causal masking is critical:
+
+Every query can only access its past and itself.
+
+Conceptually:
+
+[32,512,512][32,512,512]
+
+attention score matrices.
+
+Decode
+
+There is ordinarily one new query:
+
+1 Q×L Ks1\ Q\times L\ Ks
+
+And that query is already the newest token.
+
+Therefore:
+
+All cached positions are legal.
+
+Conceptually:
+
+[32,1,L][32,1,L]
+
+Then softmax across LL.
+
+The key takeaway
+
+For the exact sequence we&#x27;ve been discussing:
+
+512-token prefill
+[1,32,512,512]→causal mask + softmax[1,32,512,512]\boxed{ [1,32,512,512] \xrightarrow{\text{causal mask + softmax}} [1,32,512,512] }
+
+There are many future positions to mask.
+
+First decode forward
+[1,32,1,513]→softmax[1,32,1,513]\boxed{ [1,32,1,513] \xrightarrow{\text{softmax}} [1,32,1,513] }
+
+There are normally no actual future entries present to mask, because the one query is the newest token.
+
+So during ordinary one-token decode, I would mentally simplify Stage 09 to:
+
+scores against ALL cached keys→softmax across cache length→attention percentages\boxed{ \text{scores against ALL cached keys} \rightarrow \text{softmax across cache length} \rightarrow \text{attention percentages} }
+
+The mask remains part of the attention semantics, but for a single newest query against only valid past/current cached keys, it is effectively trivial.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=decode#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-softmax">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-softmax">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
 </main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

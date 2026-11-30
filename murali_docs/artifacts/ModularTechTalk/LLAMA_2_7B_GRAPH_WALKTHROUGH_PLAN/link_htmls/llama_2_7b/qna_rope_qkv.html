@@ -1,0 +1,672 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>06 → 10 · Why rotate Q/K and keep V unchanged · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>06 → 10 · Why rotate Q/K and keep V unchanged</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>Q + position → Q′ ─┐
+                  ├→ Q′K′ᵀ → mask + softmax → P ─┐
+K + position → K′ ─┘                            ├→ P × V → context
+V ─────────────────────────────────────────────┘</pre></section><aside class="qa-source-note"><b>SOURCE · pair ordering in this animation</b>
+<p>The original answer below uses adjacent pairs <code>(0,1), (2,3), …</code>.
+This animation uses the safetensors split-half layout:
+<code>(0,64), (1,65), …, (63,127)</code>. Both describe 64 rotations per
+128-channel head; pair ordering follows the tensor representation. The original
+answers are preserved below.</p>
+<a href="sources.html?file=rope&amp;line=177">Inspect the interleaved and split-half source branches ↗</a></aside><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_rope.html#qa-06">What happens in Stage 06, heads and RoPE?</a><a href="qna_rope_mental_model.html#qa-07">What is a mental model for RoPE and causal masking?</a><a href="qna_rope_rotations.html#qa-08">Where are the 64 rotations used?</a><a href="qna_rope_qkv.html#qa-09">Why rotate Q and K, but leave V unchanged?</a></nav><section class="qa-pair" id="qa-09" data-qa-id="9"><h2>Why rotate Q and K, but leave V unchanged?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">Q. why is it only applyed for Q &amp; K projections , but not for V?</div></div></div><p class="qa-provenance">Full transcript · answer lines 3058–3383</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-09-section-1">1. Remember the complete attention equation</a><a href="#qa-09-section-2">2. Mental model for Q, K, V</a><a href="#qa-09-section-3">3. Position matters during matching</a><a href="#qa-09-section-4">4. Once we&#x27;ve selected how much to attend, position has done its job</a><a href="#qa-09-section-5">5. Walk through a tiny example</a><a href="#qa-09-section-6">6. Another way to visualize it</a><a href="#qa-09-section-7">7. There&#x27;s also an important mathematical reason</a><a href="#qa-09-section-8">8. What would happen if we rotated V too?</a><a href="#qa-09-section-9">9. This also explains the KV cache</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Exactly. The reason is tied to the different jobs of Q/K versus V:</div>
+
+<div class="qa-prose">Q and K determine where/which token to attend to. V determines what information to retrieve from that token.</div>
+
+<div class="qa-prose">RoPE is needed for the first job, so it is applied to Q and K.</div>
+
+<h3 id="qa-09-section-1">1. Remember the complete attention equation</h3>
+
+<div class="qa-prose">For one attention head:</div>
+
+<div class="qa-formula">Attention(Q,K,V)=softmax(Q′K′T128+mask)V\boxed{ Attention(Q,K,V) = softmax\left(\frac{Q&#x27;K&#x27;^T}{\sqrt{128}} + mask\right)V }</div>
+
+<div class="qa-prose">Notice two distinct phases:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Phase A: Decide WHO to attend to
+Q′K′TQ&#x27;K&#x27;^T</pre>
+
+<div class="qa-prose">Q and K participate in calculating the attention scores.</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Phase B: Retrieve WHAT they contain
+PVP V</pre>
+
+<div class="qa-prose">where:</div>
+
+<div class="qa-formula">P=softmax(Q′K′T/128)P=softmax(Q&#x27;K&#x27;^T/\sqrt{128})</div>
+
+<div class="qa-prose">V does not participate in deciding the attention score.</div>
+
+<div class="qa-prose">That&#x27;s the key.</div>
+
+<h3 id="qa-09-section-2">2. Mental model for Q, K, V</h3>
+
+<div class="qa-prose">Imagine 512 documents sitting in a library.</div>
+
+<div class="qa-prose">Each token is one document.</div>
+
+<div class="qa-prose">For every document, we create:</div>
+
+<div class="qa-prose">Q = Query</div>
+
+<div class="qa-prose">&quot;What information am I looking for?&quot;</div>
+
+<div class="qa-prose">K = Key</div>
+
+<div class="qa-prose">&quot;What kind of information do I represent?&quot;</div>
+
+<div class="qa-prose">V = Value</div>
+
+<div class="qa-prose">&quot;Here is the actual information I contain.&quot;</div>
+
+<div class="qa-prose">So:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q = SEARCH REQUEST
+K = SEARCH LABEL
+V = PAYLOAD / CONTENT</pre>
+
+
+<div class="qa-prose">The matching happens using:</div>
+
+<div class="qa-formula">Q⋅KQ\cdot K</div>
+
+<div class="qa-prose">not:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q⋅VQ\cdot V
+</pre><h3 id="qa-09-section-3">3. Position matters during matching</h3>
+
+<div class="qa-prose">Suppose the current token is at position 100.</div>
+
+<div class="qa-prose">Maybe it should strongly attend to something at position 99.</div>
+
+<div class="qa-prose">So we want the matching operation to know:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Query:
+    content information
+    +
+    &quot;I am at position 100&quot;
+
+Key:
+    content information
+    +
+    &quot;I am at position 99&quot;</pre>
+
+
+<div class="qa-prose">RoPE provides that position relationship:</div>
+
+<div class="qa-formula">Q100→RoPE(position=100)Q100′Q_{100} \xrightarrow{RoPE(position=100)} Q&#x27;_{100} K99→RoPE(position=99)K99′K_{99} \xrightarrow{RoPE(position=99)} K&#x27;_{99}</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">Q100′⋅K99′Q&#x27;_{100}\cdot K&#x27;_{99}</div>
+
+<div class="qa-prose">contains information related to their relative distance:</div>
+
+<div class="qa-prose">99−100=−199-100=-1</div>
+
+<div class="qa-prose">So the score can reflect:</div>
+
+<div class="qa-prose">this relevant token is one position before me.</div>
+
+<h3 id="qa-09-section-4">4. Once we&#x27;ve selected how much to attend, position has done its job</h3>
+
+<div class="qa-prose">Suppose after QK + softmax we get:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                       Attention weight
+Token 0                     0.01
+Token 1                     0.02
+...
+Token 97                    0.05
+Token 98                    0.10
+Token 99                    0.60    ← important
+Token 100                   0.20
+...</pre>
+
+
+<div class="qa-prose">Those weights already incorporate the positional effect because they came from:</div>
+
+<div class="qa-prose">Q′K′TQ&#x27;K&#x27;^T</div>
+
+<div class="qa-prose">Now the model says:</div>
+
+<div class="qa-prose">Give me 60% of the information carried by token 99.</div>
+
+<div class="qa-prose">That&#x27;s when V comes in:</div>
+
+<div class="qa-formula">0.60×V990.60\times V_{99}</div>
+
+<div class="qa-prose">There is no need to position-rotate V99V_{99}.</div>
+
+<div class="qa-prose">Its job is simply to supply the content/payload.</div>
+
+<h3 id="qa-09-section-5">5. Walk through a tiny example</h3>
+
+<div class="qa-prose">Suppose we have only 3 tokens.</div>
+
+<div class="qa-prose">Their queries and keys go through RoPE:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 0: Q&#x27;0, K&#x27;0, V0
+Token 1: Q&#x27;1, K&#x27;1, V1
+Token 2: Q&#x27;2, K&#x27;2, V2</pre>
+
+
+<div class="qa-prose">We&#x27;re calculating attention for Token 2.</div>
+
+<div class="qa-prose">First calculate:</div>
+
+<div class="qa-formula">Q2′⋅K0′Q&#x27;_2\cdot K&#x27;_0 Q2′⋅K1′Q&#x27;_2\cdot K&#x27;_1 Q2′⋅K2′Q&#x27;_2\cdot K&#x27;_2</div>
+
+<div class="qa-prose">Suppose the resulting softmax is:</div>
+
+<div class="qa-formula">P=[0.1,  0.7,  0.2]P=[0.1,\;0.7,\;0.2]</div>
+
+<div class="qa-prose">The positional relationship has already influenced those numbers.</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-prose">Output=0.1V0+0.7V1+0.2V2Output = 0.1V_0+0.7V_1+0.2V_2</div>
+
+<div class="qa-prose">So V is simply weighted using the decision that Q/K already made.</div>
+
+<h3 id="qa-09-section-6">6. Another way to visualize it</h3>
+
+<div class="qa-prose">Think of Q and K as producing an address/routing decision, while V contains the data.</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q + position
+      ↓
+     RoPE
+      ↓
+     Q&#x27;
+       \
+        \
+         Q&#x27; · K&#x27;  → attention score
+        /
+       /
+K + position
+      ↓
+     RoPE
+      ↓
+     K&#x27;
+
+
+V ─────────────────────────────┐
+                               │
+                               ▼
+Attention probabilities ────→ × V
+                               │
+                               ▼
+                          retrieved data</pre>
+
+
+<div class="qa-prose">Therefore:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">RoPE controls routing, not the payload\boxed{\text{RoPE controls routing, not the payload}}
+</pre><h3 id="qa-09-section-7">7. There&#x27;s also an important mathematical reason</h3>
+
+<div class="qa-prose">Suppose query position is mm, and key position is nn.</div>
+
+<div class="qa-prose">After RoPE:</div>
+
+<div class="qa-prose">Qm′=RmQmQ&#x27;_m=R_mQ_m</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-prose">Kn′=RnKnK&#x27;_n=R_nK_n</div>
+
+<div class="qa-prose">The attention dot product becomes:</div>
+
+<div class="qa-prose">(Qm′)TKn′(Q&#x27;_m)^T K&#x27;_n</div>
+
+<div class="qa-prose">Substitute:</div>
+
+<div class="qa-prose">(RmQm)T(RnKn)(R_mQ_m)^T(R_nK_n)</div>
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-prose">QmTRmTRnKnQ_m^T R_m^T R_n K_n</div>
+
+<div class="qa-prose">Rotation matrices give:</div>
+
+<div class="qa-prose">RmTRn=Rn−mR_m^TR_n=R_{n-m}</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">(Qm′)TKn′=QmTRn−mKn\boxed{ (Q&#x27;_m)^TK&#x27;_n = Q_m^T R_{n-m}K_n }</div>
+
+<div class="qa-prose">Look at the important term:</div>
+
+<div class="qa-formula">n−m\boxed{n-m}</div>
+
+<div class="qa-prose">That&#x27;s the relative position between query and key.</div>
+
+<div class="qa-prose">So RoPE on Q and K causes the attention score to naturally depend on relative position.</div>
+
+<div class="qa-prose">There is no equivalent need in VV, because V isn&#x27;t involved in this dot product.</div>
+
+<h3 id="qa-09-section-8">8. What would happen if we rotated V too?</h3>
+
+<div class="qa-prose">Mathematically, you could design an architecture that transforms V based on position.</div>
+
+<div class="qa-prose">But then:</div>
+
+<div class="qa-prose">PVPV</div>
+
+<div class="qa-prose">would retrieve a position-rotated payload.</div>
+
+<div class="qa-prose">That changes the meaning of the representation being aggregated.</div>
+
+<div class="qa-prose">For standard RoPE attention, that&#x27;s unnecessary. We want:</div>
+
+<div class="qa-prose">Position to influence how much I retrieve from token jj</div>
+
+<div class="qa-prose">rather than:</div>
+
+<div class="qa-prose">Position to modify the content I retrieve from token jj.</div>
+
+<div class="qa-prose">So standard RoPE intentionally keeps:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">V′=V\boxed{V&#x27;=V}
+</pre><h3 id="qa-09-section-9">9. This also explains the KV cache</h3>
+
+<div class="qa-prose">During your 512-token prefill:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q → RoPE → Q&#x27;
+            │
+            └── temporary
+                needed for current attention
+
+
+K → RoPE → K&#x27;
+            │
+            └── STORE in K cache
+
+
+V ─────────→ V
+             │
+             └── STORE in V cache</pre>
+
+
+<div class="qa-prose">Hence the cache contains:</div>
+
+<div class="qa-prose">K0..511′K&#x27;_{0..511}</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-prose">V0..511V_{0..511}</div>
+
+<div class="qa-prose">not Q.</div>
+
+<div class="qa-prose">At the next decode token, position 512:</div>
+
+<div class="qa-prose">Q512′Q&#x27;_{512}</div>
+
+<div class="qa-prose">is generated and compared against the cached keys:</div>
+
+<div class="qa-formula">Q512′×[K0′,K1′,…,K512′]TQ&#x27;_{512} \times [K&#x27;_0,K&#x27;_1,\ldots,K&#x27;_{512}]^T</div>
+
+<div class="qa-prose">That decides which previous positions matter.</div>
+
+<div class="qa-prose">The resulting weights are then used against:</div>
+
+<div class="qa-formula">[V0,V1,…,V512][V_0,V_1,\ldots,V_{512}]</div>
+
+<div class="qa-prose">to retrieve what those positions contain.</div>
+
+<div class="qa-prose">The mental model I&#x27;d keep</div>
+
+<div class="qa-prose">Think about Q, K, V + RoPE this way:</div>
+
+<div class="qa-formula">Q=&quot;What am I searching for?&quot;\boxed{ Q = \text{&quot;What am I searching for?&quot;} } K=&quot;What can I offer?&quot;\boxed{ K = \text{&quot;What can I offer?&quot;} } V=&quot;Here is the actual information I carry.&quot;\boxed{ V = \text{&quot;Here is the actual information I carry.&quot;} }</div>
+
+<div class="qa-prose">RoPE adds:</div>
+
+<div class="qa-formula">&quot;and where am I relative to you?&quot;\boxed{\text{&quot;and where am I relative to you?&quot;}}</div>
+
+<div class="qa-prose">to the Q/K matching process.</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-prose">Q + position → Q′</div>
+
+<div class="qa-prose">K + position → K′</div>
+
+<div class="qa-prose">Q′ × K′ → WHERE / HOW MUCH to attend</div>
+
+<div class="qa-prose">V → WHAT information to retrieve</div>
+
+<div class="qa-prose">That&#x27;s why standard RoPE is applied to Q and K, but not V.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Exactly. The reason is tied to the different jobs of Q/K versus V:
+
+Q and K determine where/which token to attend to. V determines what information to retrieve from that token.
+
+RoPE is needed for the first job, so it is applied to Q and K.
+
+1. Remember the complete attention equation
+
+For one attention head:
+
+Attention(Q,K,V)=softmax(Q′K′T128+mask)V\boxed{ Attention(Q,K,V) = softmax\left(\frac{Q&#x27;K&#x27;^T}{\sqrt{128}} + mask\right)V }
+
+Notice two distinct phases:
+
+Phase A: Decide WHO to attend to
+Q′K′TQ&#x27;K&#x27;^T
+
+Q and K participate in calculating the attention scores.
+
+Phase B: Retrieve WHAT they contain
+PVP V
+
+where:
+
+P=softmax(Q′K′T/128)P=softmax(Q&#x27;K&#x27;^T/\sqrt{128})
+
+V does not participate in deciding the attention score.
+
+That&#x27;s the key.
+
+2. Mental model for Q, K, V
+
+Imagine 512 documents sitting in a library.
+
+Each token is one document.
+
+For every document, we create:
+
+Q = Query
+
+&quot;What information am I looking for?&quot;
+
+K = Key
+
+&quot;What kind of information do I represent?&quot;
+
+V = Value
+
+&quot;Here is the actual information I contain.&quot;
+
+So:
+
+Q = SEARCH REQUEST
+K = SEARCH LABEL
+V = PAYLOAD / CONTENT
+
+
+The matching happens using:
+
+Q⋅KQ\cdot K
+
+not:
+
+Q⋅VQ\cdot V
+3. Position matters during matching
+
+Suppose the current token is at position 100.
+
+Maybe it should strongly attend to something at position 99.
+
+So we want the matching operation to know:
+
+Query:
+    content information
+    +
+    &quot;I am at position 100&quot;
+
+Key:
+    content information
+    +
+    &quot;I am at position 99&quot;
+
+
+RoPE provides that position relationship:
+
+Q100→RoPE(position=100)Q100′Q_{100} \xrightarrow{RoPE(position=100)} Q&#x27;_{100} K99→RoPE(position=99)K99′K_{99} \xrightarrow{RoPE(position=99)} K&#x27;_{99}
+
+Then:
+
+Q100′⋅K99′Q&#x27;_{100}\cdot K&#x27;_{99}
+
+contains information related to their relative distance:
+
+99−100=−199-100=-1
+
+So the score can reflect:
+
+this relevant token is one position before me.
+
+4. Once we&#x27;ve selected how much to attend, position has done its job
+
+Suppose after QK + softmax we get:
+
+                       Attention weight
+Token 0                     0.01
+Token 1                     0.02
+...
+Token 97                    0.05
+Token 98                    0.10
+Token 99                    0.60    ← important
+Token 100                   0.20
+...
+
+
+Those weights already incorporate the positional effect because they came from:
+
+Q′K′TQ&#x27;K&#x27;^T
+
+Now the model says:
+
+Give me 60% of the information carried by token 99.
+
+That&#x27;s when V comes in:
+
+0.60×V990.60\times V_{99}
+
+There is no need to position-rotate V99V_{99}.
+
+Its job is simply to supply the content/payload.
+
+5. Walk through a tiny example
+
+Suppose we have only 3 tokens.
+
+Their queries and keys go through RoPE:
+
+Token 0: Q&#x27;0, K&#x27;0, V0
+Token 1: Q&#x27;1, K&#x27;1, V1
+Token 2: Q&#x27;2, K&#x27;2, V2
+
+
+We&#x27;re calculating attention for Token 2.
+
+First calculate:
+
+Q2′⋅K0′Q&#x27;_2\cdot K&#x27;_0 Q2′⋅K1′Q&#x27;_2\cdot K&#x27;_1 Q2′⋅K2′Q&#x27;_2\cdot K&#x27;_2
+
+Suppose the resulting softmax is:
+
+P=[0.1,  0.7,  0.2]P=[0.1,\;0.7,\;0.2]
+
+The positional relationship has already influenced those numbers.
+
+Then:
+
+Output=0.1V0+0.7V1+0.2V2Output = 0.1V_0+0.7V_1+0.2V_2
+
+So V is simply weighted using the decision that Q/K already made.
+
+6. Another way to visualize it
+
+Think of Q and K as producing an address/routing decision, while V contains the data.
+
+Q + position
+      ↓
+     RoPE
+      ↓
+     Q&#x27;
+       \
+        \
+         Q&#x27; · K&#x27;  → attention score
+        /
+       /
+K + position
+      ↓
+     RoPE
+      ↓
+     K&#x27;
+
+
+V ─────────────────────────────┐
+                               │
+                               ▼
+Attention probabilities ────→ × V
+                               │
+                               ▼
+                          retrieved data
+
+
+Therefore:
+
+RoPE controls routing, not the payload\boxed{\text{RoPE controls routing, not the payload}}
+7. There&#x27;s also an important mathematical reason
+
+Suppose query position is mm, and key position is nn.
+
+After RoPE:
+
+Qm′=RmQmQ&#x27;_m=R_mQ_m
+
+and:
+
+Kn′=RnKnK&#x27;_n=R_nK_n
+
+The attention dot product becomes:
+
+(Qm′)TKn′(Q&#x27;_m)^T K&#x27;_n
+
+Substitute:
+
+(RmQm)T(RnKn)(R_mQ_m)^T(R_nK_n)
+
+giving:
+
+QmTRmTRnKnQ_m^T R_m^T R_n K_n
+
+Rotation matrices give:
+
+RmTRn=Rn−mR_m^TR_n=R_{n-m}
+
+Therefore:
+
+(Qm′)TKn′=QmTRn−mKn\boxed{ (Q&#x27;_m)^TK&#x27;_n = Q_m^T R_{n-m}K_n }
+
+Look at the important term:
+
+n−m\boxed{n-m}
+
+That&#x27;s the relative position between query and key.
+
+So RoPE on Q and K causes the attention score to naturally depend on relative position.
+
+There is no equivalent need in VV, because V isn&#x27;t involved in this dot product.
+
+8. What would happen if we rotated V too?
+
+Mathematically, you could design an architecture that transforms V based on position.
+
+But then:
+
+PVPV
+
+would retrieve a position-rotated payload.
+
+That changes the meaning of the representation being aggregated.
+
+For standard RoPE attention, that&#x27;s unnecessary. We want:
+
+Position to influence how much I retrieve from token jj
+
+rather than:
+
+Position to modify the content I retrieve from token jj.
+
+So standard RoPE intentionally keeps:
+
+V′=V\boxed{V&#x27;=V}
+9. This also explains the KV cache
+
+During your 512-token prefill:
+
+Q → RoPE → Q&#x27;
+            │
+            └── temporary
+                needed for current attention
+
+
+K → RoPE → K&#x27;
+            │
+            └── STORE in K cache
+
+
+V ─────────→ V
+             │
+             └── STORE in V cache
+
+
+Hence the cache contains:
+
+K0..511′K&#x27;_{0..511}
+
+and:
+
+V0..511V_{0..511}
+
+not Q.
+
+At the next decode token, position 512:
+
+Q512′Q&#x27;_{512}
+
+is generated and compared against the cached keys:
+
+Q512′×[K0′,K1′,…,K512′]TQ&#x27;_{512} \times [K&#x27;_0,K&#x27;_1,\ldots,K&#x27;_{512}]^T
+
+That decides which previous positions matter.
+
+The resulting weights are then used against:
+
+[V0,V1,…,V512][V_0,V_1,\ldots,V_{512}]
+
+to retrieve what those positions contain.
+
+The mental model I&#x27;d keep
+
+Think about Q, K, V + RoPE this way:
+
+Q=&quot;What am I searching for?&quot;\boxed{ Q = \text{&quot;What am I searching for?&quot;} } K=&quot;What can I offer?&quot;\boxed{ K = \text{&quot;What can I offer?&quot;} } V=&quot;Here is the actual information I carry.&quot;\boxed{ V = \text{&quot;Here is the actual information I carry.&quot;} }
+
+RoPE adds:
+
+&quot;and where am I relative to you?&quot;\boxed{\text{&quot;and where am I relative to you?&quot;}}
+
+to the Q/K matching process.
+
+So:
+
+Q + position → Q′
+
+K + position → K′
+
+Q′ × K′ → WHERE / HOW MUCH to attend
+
+V → WHAT information to retrieve
+
+That&#x27;s why standard RoPE is applied to Q and K, but not V.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-rope">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-rope">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

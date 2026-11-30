@@ -4,178 +4,981 @@
 <a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=head&amp;pass=prefill#math-event">Return to animation block</a>
 <a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
 <a href="architecture_02_decode.html">Decode + costs</a>
-<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>last hidden [1,4096] → final RMSNorm
-        → W_headᵀ [4096,32000] → logits [1,32000] → sampling</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-01">What is Stage 21, and why is it needed?</a></nav><section class="qa-pair" id="qa-01" data-qa-id="1"><h2>What is Stage 21, and why is it needed?</h2><details class="qa-question"><summary>Original question and its full stage-table context</summary><p>Every stage in one pass. Select a stage for its calculation.</p>
-<h3>Model configuration and stage table</h3>
-<table>
-<thead>
-<tr>
-<th>Stage</th>
-<th>Input shape</th>
-<th>Output shape</th>
-<th>Key operation</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>00 Tokenizer / input IDs</td>
-<td><code>text</code></td>
-<td><code>[512]</code></td>
-<td>Host tokenization prepares prompt IDs once.</td>
-</tr>
-<tr>
-<td>01 Embedding</td>
-<td><code>[512]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>X = E[token_ids]</code>; <code>E [32000,4096]</code>; 250 MiB.</td>
-</tr>
-<tr>
-<td>02 Pre-attention RMSNorm</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>x * rsqrt(mean(x^2)+1e-5) * gamma</code>; <code>gamma [4096]</code>; 8 KiB/layer.</td>
-</tr>
-<tr>
-<td>03 Q projection</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>W_Q [4096,4096]</code>; <code>Y=A*W_Q^T</code>; 32 MiB/layer.</td>
-</tr>
-<tr>
-<td>04 K projection</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>W_K [4096,4096]</code>; <code>Y=A*W_K^T</code>; 32 MiB/layer.</td>
-</tr>
-<tr>
-<td>05 V projection</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>W_V [4096,4096]</code>; <code>Y=A*W_V^T</code>; 32 MiB/layer.</td>
-</tr>
-<tr>
-<td>06 Heads + RoPE</td>
-<td>Q,K,V <code>[512,4096]</code></td>
-<td>Q',K',V <code>[512,32,128]</code></td>
-<td>View as 32 heads x 128 channels. Rotate Q and K by position; V unchanged.</td>
-</tr>
-<tr>
-<td>07 Append layer KV</td>
-<td>K',V each <code>[512,32,128]</code></td>
-<td>cache K,V each <code>[1,512,32,128]</code></td>
-<td>Store K' and V for this layer.</td>
-</tr>
-<tr>
-<td>08 Attention scores</td>
-<td>Q' <code>[512,32,128]</code>, K cache <code>[1,512,32,128]</code></td>
-<td><code>[1,32,512,512]</code></td>
-<td><code>S=Q'K'^T/sqrt(128)</code>.</td>
-</tr>
-<tr>
-<td>09 Causal mask + softmax</td>
-<td><code>[1,32,512,512]</code></td>
-<td>same</td>
-<td>Future positions become <code>-inf</code>; softmax rows sum to 1.</td>
-</tr>
-<tr>
-<td>10 Weighted values + merge</td>
-<td>P <code>[1,32,512,512]</code>, V cache <code>[1,512,32,128]</code></td>
-<td><code>[512,4096]</code></td>
-<td>Per head <code>P[T,L]*V[L,128]</code>; concatenate heads.</td>
-</tr>
-<tr>
-<td>11 Output projection</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>W_O [4096,4096]</code>; 32 MiB/layer.</td>
-</tr>
-<tr>
-<td>12 Attention residual</td>
-<td>two <code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>H=X+attention_output</code>.</td>
-</tr>
-<tr>
-<td>13 Post-attention RMSNorm</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td>RMSNorm; 8 KiB/layer.</td>
-</tr>
-<tr>
-<td>14 FFN gate</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,11008]</code></td>
-<td><code>W_gate [11008,4096]</code>; 86 MiB/layer.</td>
-</tr>
-<tr>
-<td>15 FFN up</td>
-<td><code>[512,4096]</code></td>
-<td><code>[512,11008]</code></td>
-<td><code>W_up [11008,4096]</code>; 86 MiB/layer.</td>
-</tr>
-<tr>
-<td>16 SiLU(gate) x up</td>
-<td>G,U <code>[512,11008]</code></td>
-<td><code>[512,11008]</code></td>
-<td><code>Z=SiLU(G) elementwise-multiply U</code>.</td>
-</tr>
-<tr>
-<td>17 FFN down</td>
-<td><code>[512,11008]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>W_down [4096,11008]</code>; 86 MiB/layer.</td>
-</tr>
-<tr>
-<td>18 FFN residual</td>
-<td>two <code>[512,4096]</code></td>
-<td><code>[512,4096]</code></td>
-<td><code>X_next=H+FFN_output</code>; repeat stages 02-18 for 32 layers.</td>
-</tr>
-<tr>
-<td>19 Select last active row</td>
-<td><code>[512,4096]</code></td>
-<td><code>[1,4096]</code></td>
-<td>Gather last active token before final norm/head.</td>
-</tr>
-<tr>
-<td>20 Final RMSNorm</td>
-<td><code>[1,4096]</code></td>
-<td><code>[1,4096]</code></td>
-<td>RMSNorm; 8 KiB.</td>
-</tr>
-<tr>
-<td>21 Untied LM head + cast</td>
-<td><code>[1,4096]</code></td>
-<td><code>[1,32000]</code></td>
-<td><code>W_head [32000,4096]</code>; FP32 logits; 250 MiB.</td>
-</tr>
-<tr>
-<td>22 Sampling</td>
-<td><code>[1,32000]</code></td>
-<td><code>[1]</code></td>
-<td>Greedy/configured policy. Sampled token gets KV on its next forward pass.</td>
-</tr>
-</tbody>
-</table>
-<p>Question: What is the meaning of step 21, and why is it needed?</p></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Step 21 converts the model's internal 4096-dimensional representation into one score for every vocabulary token. Without it, the transformer has a meaningful hidden vector but cannot select a token ID.</p>
-<pre><code class="language-text">[1,4096] final normalized hidden state
-        x W_head^T [4096,32000]
-        -&gt; [1,32000] logits
-</code></pre>
-<p><code>W_head [32000,4096]</code> contains one learned 4096-dimensional output vector per vocabulary token. Each logit is a dot product:</p>
-<p><code>logit_j = sum_i h_i * W_head[j,i]</code></p>
-<p>The logits are unnormalized next-token scores. Stage 22 applies greedy selection or a sampling policy. "Untied" means the output matrix is separate from embedding matrix <code>E</code>, even though both have shape <code>[32000,4096]</code>. At 2 bytes/weight, it occupies 250 MiB.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Step 21 converts the model&#x27;s internal 4096-dimensional representation into one score for every vocabulary token. Without it, the transformer has a meaningful hidden vector but cannot select a token ID.
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>last hidden [1,4096] → final RMSNorm
+        → W_headᵀ [4096,32000] → logits [1,32000] → sampling</pre></section><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_lm_head.html#qa-01">What is Stage 21, and why is it needed?</a></nav><section class="qa-pair" id="qa-01" data-qa-id="1"><h2>What is Stage 21, and why is it needed?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">Q. what is meaning of the 21st stage/step =&gt; why is it needed?</div></div></div><p class="qa-provenance">Full transcript · answer lines 3–488</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-01-section-1">1. Why do we need Step 21?</a><a href="#qa-01-section-2">2. What is W_head?</a><a href="#qa-01-section-3">3. What does the matrix multiplication actually calculate?</a><a href="#qa-01-section-4">4. What is a logit?</a><a href="#qa-01-section-5">5. Why can&#x27;t Step 20 directly output the token?</a><a href="#qa-01-section-6">6. Why is it called an LM Head?</a><a href="#qa-01-section-7">7. What does “Untied” mean?</a><a href="#qa-01-section-8">8. Why does your table say 250 MiB?</a><a href="#qa-01-section-9">9. Why only [1,4096] goes through the LM head?</a><a href="#qa-01-section-10">10. And what does “+ cast” mean?</a><a href="#qa-01-section-11">11. Full intuition</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Yes. Step 21, “Untied LM head + cast,” is the step that converts the model’s internal representation into one score for every possible vocabulary token. Without it, the transformer has a meaningful 4096-dimensional hidden vector, but it still does not know which token ID to output.</div>
 
-```text
-[1,4096] final normalized hidden state
-        x W_head^T [4096,32000]
-        -&gt; [1,32000] logits
-```
+<div class="qa-prose">What enters step 21?</div>
 
-`W_head [32000,4096]` contains one learned 4096-dimensional output vector per vocabulary token. Each logit is a dot product:
+<div class="qa-prose">After the 32 transformer layers:</div>
 
-`logit_j = sum_i h_i * W_head[j,i]`
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Step 19: select last token
+      [512, 4096]
+            ↓
+         [1, 4096]
 
-The logits are unnormalized next-token scores. Stage 22 applies greedy selection or a sampling policy. &quot;Untied&quot; means the output matrix is separate from embedding matrix `E`, even though both have shape `[32000,4096]`. At 2 bytes/weight, it occupies 250 MiB.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=head&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-head">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-head">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
-Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+Step 20: Final RMSNorm
+         [1, 4096]
+            ↓
+         [1, 4096]
+
+Step 21: LM Head
+         [1, 4096]
+             ×
+      W_head.T [4096, 32000]
+             ↓
+       [1, 32000] logits
+
+Step 22: Sampling
+       [1, 32000]
+             ↓
+          token ID</pre>
+
+
+<div class="qa-prose">So Step 21 is essentially:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">logits=norm_last×WheadT\text{logits} = \text{norm\_last} \times W_{head}^{T}
+</pre><h3 id="qa-01-section-1">1. Why do we need Step 21?</h3>
+
+<div class="qa-prose">Imagine the model has finished processing this prompt:</div>
+
+<div class="qa-prose">&quot;The capital of France is&quot;</div>
+
+<div class="qa-prose">After the final transformer layer, suppose the last token is represented internally as:</div>
+
+<div class="qa-formula">h=[h0,h1,h2,…,h4095]h = [h_0,h_1,h_2,\dots,h_{4095}]</div>
+
+<div class="qa-prose">Shape:</div>
+
+<div class="qa-prose">[1, 4096]</div>
+
+
+<div class="qa-prose">This is not a token ID.</div>
+
+<div class="qa-prose">Those 4096 numbers encode the model&#x27;s learned representation of the context:</div>
+
+<div class="qa-prose">The user is talking about France, geography, capital cities, and we&#x27;re probably looking for a city next.</div>
+
+<div class="qa-prose">But eventually the model must select one of the 32,000 tokens in its vocabulary.</div>
+
+<div class="qa-prose">For example:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">token 0
+token 1
+...
+token 8532  → &quot; Paris&quot;
+...
+token 31999</pre>
+
+
+<div class="qa-prose">Therefore we need a mapping:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">4096-dimensional model representation
+                ↓
+        32000 token scores</pre>
+
+
+<div class="qa-prose">That mapping is the LM head.</div>
+
+<h3 id="qa-01-section-2">2. What is W_head?</h3>
+
+<div class="qa-prose">Your table says:</div>
+
+<div class="qa-prose">W_head [32000, 4096]</div>
+
+
+<div class="qa-prose">You can think of this as one learned 4096-dimensional vector for every vocabulary token.</div>
+
+<div class="qa-prose">Conceptually:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">               4096 dimensions
+                     ────────────────→
+
+token 0      [ w00  w01  w02 ... w4095 ]
+token 1      [ w10  w11  w12 ... w4095 ]
+token 2      [ ...                     ]
+...
+&quot; Paris&quot;     [ ... 4096 learned values ]
+...
+token 31999  [ ...                     ]
+
+ ↑
+32000
+tokens</pre>
+
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-formula">Whead∈R32000×4096W_{head} \in \mathbb{R}^{32000\times4096}</div>
+
+<div class="qa-prose">The model compares its current hidden vector against every one of these 32,000 learned token vectors.</div>
+
+<h3 id="qa-01-section-3">3. What does the matrix multiplication actually calculate?</h3>
+
+<div class="qa-prose">Input:</div>
+
+<div class="qa-prose">h = [1, 4096]</div>
+
+
+<div class="qa-prose">Weight:</div>
+
+<div class="qa-prose">W_head = [32000, 4096]</div>
+
+
+<div class="qa-prose">Therefore:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">h [1,4096]
+   ×
+W_head.T [4096,32000]</pre>
+
+<div class="qa-prose">          ↓</div>
+
+<div class="qa-prose">logits [1,32000]</div>
+
+
+<div class="qa-prose">Each output value is essentially a dot product:</div>
+
+<div class="qa-formula">logitj=∑i=04095hiWhead[j,i]logit_j = \sum_{i=0}^{4095}h_i W_{head}[j,i]</div>
+
+<div class="qa-prose">So there are 32,000 dot products.</div>
+
+<div class="qa-prose">One per possible token.</div>
+
+<h3 id="qa-01-section-4">4. What is a logit?</h3>
+
+<div class="qa-prose">A logit is an unnormalized score for a candidate next token.</div>
+
+<div class="qa-prose">You might get something conceptually like:</div>
+
+<div class="qa-prose">Token              Logit</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">&quot; Paris&quot;            12.8
+&quot; Lyon&quot;              7.1
+&quot; France&quot;            5.9
+&quot; London&quot;            3.2
+&quot; Tokyo&quot;            -1.1
+...</pre>
+
+
+<div class="qa-prose">Higher means:</div>
+
+<div class="qa-prose">According to the model, this token is a better continuation of the current sequence.</div>
+
+<div class="qa-prose">Important distinction:</div>
+
+<div class="qa-prose">A logit is not yet a probability.</div>
+
+<div class="qa-prose">For example:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">12.8
+7.1
+5.9</pre>
+
+
+<div class="qa-prose">don&#x27;t mean 12.8%, 7.1%, etc.</div>
+
+<div class="qa-prose">The sampler in Step 22 can convert/manipulate those scores using temperature, softmax, top-k, top-p, greedy selection, etc.</div>
+
+<h3 id="qa-01-section-5">5. Why can&#x27;t Step 20 directly output the token?</h3>
+
+<div class="qa-prose">Because Step 20 gives:</div>
+
+<div class="qa-prose">[1,4096]</div>
+
+
+<div class="qa-prose">Those 4096 values belong to the model&#x27;s hidden feature space.</div>
+
+<div class="qa-prose">But tokens live in a completely different space:</div>
+
+<div class="qa-prose">vocabulary = 32000 possibilities</div>
+
+
+<div class="qa-prose">So we need:</div>
+
+<div class="qa-prose">hidden space                 vocabulary space</div>
+
+<div class="qa-prose">4096 features     ───────→     32000 scores</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[1,4096]                     [1,32000]
+              LM HEAD</pre>
+
+
+<div class="qa-prose">The LM head is therefore essentially a classifier over the entire vocabulary.</div>
+
+<div class="qa-prose">This is very similar to the last layer of a conventional neural-network classifier.</div>
+
+<div class="qa-prose">For example, an MNIST model might do:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">hidden representation
+        ↓
+10 output neurons
+        ↓
+scores for digits 0–9</pre>
+
+
+<div class="qa-prose">An LLM does:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">hidden representation
+        ↓
+32000 output neurons
+        ↓
+scores for vocabulary tokens</pre>
+
+
+<div class="qa-prose">The main difference is simply scale.</div>
+
+<h3 id="qa-01-section-6">6. Why is it called an LM Head?</h3>
+
+<div class="qa-prose">LM means Language Model.</div>
+
+<div class="qa-prose">The transformer produces a general hidden representation:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Transformer
+      ↓
+hidden states</pre>
+
+
+<div class="qa-prose">The language-modeling head converts those hidden states into predictions over the vocabulary:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">hidden state
+     ↓
+LM head
+     ↓
+vocabulary logits</pre>
+
+
+<div class="qa-prose">Hence the name:</div>
+
+<div class="qa-prose">Language Model Head → LM Head</div>
+
+<h3 id="qa-01-section-7">7. What does “Untied” mean?</h3>
+
+<div class="qa-prose">This is an important part of your table.</div>
+
+<div class="qa-prose">You already had an embedding matrix in Step 01:</div>
+
+<div class="qa-prose">E [32000,4096]</div>
+
+
+<div class="qa-prose">The embedding does:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">token ID
+   ↓
+E[token_id]
+   ↓
+4096-dimensional vector</pre>
+
+
+<div class="qa-prose">Interestingly, the LM head has exactly the same dimensions:</div>
+
+<div class="qa-prose">W_head [32000,4096]</div>
+
+
+<div class="qa-prose">There are two possible architectures.</div>
+
+<div class="qa-prose">Tied weights</div>
+
+<div class="qa-prose">The model uses the same matrix for input embeddings and output prediction:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Whead=EW_{head}=E
+           SAME WEIGHTS
+
+token ID ─────→ Embedding E
+                  ↑
+                  │
+             Transformer
+                  │
+                  ↓
+            output × Eᵀ
+                  ↓
+                logits</pre>
+
+<div class="qa-prose">Untied weights</div>
+
+<div class="qa-prose">Your table explicitly says:</div>
+
+<div class="qa-prose">Untied LM head</div>
+
+<div class="qa-prose">That means:</div>
+
+<div class="qa-formula">Whead≠EW_{head}\neq E</div>
+
+<div class="qa-prose">They are separate learned matrices.</div>
+
+<div class="qa-prose">Embedding:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">E [32000,4096]
+       ↓
+Transformer
+       ↓
+W_head [32000,4096]
+       ↓
+logits</pre>
+
+
+<div class="qa-prose">Even though their shapes are identical, their parameter values are separate.</div>
+
+<h3 id="qa-01-section-8">8. Why does your table say 250 MiB?</h3>
+
+<div class="qa-prose">Because:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">32000 × 4096
+= 131,072,000 parameters</pre>
+
+
+<div class="qa-prose">If the weights are FP16/BF16:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">131,072,000 × 2 bytes
+= 262,144,000 bytes
+= 250 MiB</pre>
+
+
+<div class="qa-prose">So:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">W_head
+32000 × 4096
+      ↓
+~131 million weights
+      ↓
+× 2 bytes
+      ↓
+250 MiB</pre>
+
+
+<div class="qa-prose">Notice something interesting in your architecture:</div>
+
+<div class="qa-prose">Embedding      = 250 MiB</div>
+
+<div class="qa-prose">LM head        = 250 MiB</div>
+
+
+<div class="qa-prose">Because they are untied, together they consume approximately:</div>
+
+<div class="qa-prose">500 MiB</div>
+
+
+<div class="qa-prose">If weight tying were used, one 250 MiB matrix could conceptually serve both roles.</div>
+
+<h3 id="qa-01-section-9">9. Why only [1,4096] goes through the LM head?</h3>
+
+<div class="qa-prose">This connects directly to Step 19.</div>
+
+<div class="qa-prose">During prefill you processed:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">512 tokens
+      ↓
+[512,4096]</pre>
+
+
+<div class="qa-prose">But for autoregressive generation, you only need to answer:</div>
+
+<div class="qa-prose">What token should come after the entire prompt?</div>
+
+<div class="qa-prose">You don&#x27;t need logits for all 512 previous positions.</div>
+
+<div class="qa-prose">So Step 19 gathers only:</div>
+
+<div class="qa-prose">hidden[511]</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[512,4096]
+      ↓
+[1,4096]</pre>
+
+
+<div class="qa-prose">Then:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[1,4096]
+   ↓
+final norm
+   ↓
+[1,4096]
+   ↓
+LM head
+   ↓
+[1,32000]</pre>
+
+
+<div class="qa-prose">This saves a huge amount of computation compared with doing:</div>
+
+<div class="qa-prose">[512,4096] × [4096,32000]</div>
+
+<div class="qa-prose">→ [512,32000]</div>
+
+
+<div class="qa-prose">when only the final token&#x27;s prediction is needed.</div>
+
+<h3 id="qa-01-section-10">10. And what does “+ cast” mean?</h3>
+
+<div class="qa-prose">Your row says:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Untied LM head + cast
+ logits = FP32(norm_last × W_headᵀ)</pre>
+
+<div class="qa-prose">The weights/activations may be stored or computed in lower precision such as:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">FP16
+BF16
+INT8
+etc.</pre>
+
+
+<div class="qa-prose">but the resulting logits are converted, or cast, to FP32 before the sampling operations.</div>
+
+<div class="qa-prose">Conceptually:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">FP16/BF16 hidden
+      ×
+FP16/BF16 weights
+      ↓
+matrix multiplication
+      ↓
+FP32 logits
+      ↓
+sampling</pre>
+
+
+<div class="qa-prose">FP32 logits give the downstream probability/sampling operations better numerical precision.</div>
+
+<div class="qa-prose">The precise accumulation/casting behavior can depend on the implementation and hardware, so the important thing here is the table&#x27;s stated output contract: FP32 logits.</div>
+
+<h3 id="qa-01-section-11">11. Full intuition</h3>
+
+<div class="qa-prose">The easiest mental model is:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                Transformer understands context
+                           │
+                           ▼
+                  [1 × 4096] features
+                           │
+                           │ Step 21
+                           ▼
+                     LM HEAD
+                           │
+              &quot;Which vocabulary token
+                matches this context?&quot;
+                           │
+                           ▼
+                  [1 × 32000] scores
+                           │
+                           │ Step 22
+                           ▼
+                       Sampler
+                           │
+                           ▼
+                     Token 8532
+                           │
+                           ▼
+                        &quot;Paris&quot;</pre>
+
+
+<div class="qa-prose">So Step 21 does not choose the next word/token.</div>
+
+<div class="qa-prose">It only says:</div>
+
+<div class="qa-prose">Here is my score for each of the 32,000 possible next tokens.</div>
+
+<div class="qa-prose">Then Step 22 chooses a token according to greedy, temperature, top-k, top-p, or another sampling policy.</div>
+
+<div class="qa-prose">One subtle but important distinction</div>
+
+<div class="qa-prose">There are really three different spaces in your table:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Space	Shape	MeaningToken space	[1]	Discrete token ID
+Hidden/embedding space	[1,4096]	Model&#x27;s internal representation
+Vocabulary/logit space	[1,32000]	Score for every possible next token</pre>
+
+<div class="qa-prose">So the overall path is:</div>
+
+<div class="qa-prose">Token ID → embedding → 32 transformer layers → hidden representation → LM head → vocabulary logits → sampler → next token ID</div>
+
+<div class="qa-prose">That is the key reason Step 21 exists: it is the bridge from the transformer&#x27;s internal 4096-dimensional language representation back to actual vocabulary tokens.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. Step 21, “Untied LM head + cast,” is the step that converts the model’s internal representation into one score for every possible vocabulary token. Without it, the transformer has a meaningful 4096-dimensional hidden vector, but it still does not know which token ID to output.
+
+What enters step 21?
+
+After the 32 transformer layers:
+
+Step 19: select last token
+      [512, 4096]
+            ↓
+         [1, 4096]
+
+Step 20: Final RMSNorm
+         [1, 4096]
+            ↓
+         [1, 4096]
+
+Step 21: LM Head
+         [1, 4096]
+             ×
+      W_head.T [4096, 32000]
+             ↓
+       [1, 32000] logits
+
+Step 22: Sampling
+       [1, 32000]
+             ↓
+          token ID
+
+
+So Step 21 is essentially:
+
+logits=norm_last×WheadT\text{logits} = \text{norm\_last} \times W_{head}^{T}
+1. Why do we need Step 21?
+
+Imagine the model has finished processing this prompt:
+
+&quot;The capital of France is&quot;
+
+After the final transformer layer, suppose the last token is represented internally as:
+
+h=[h0,h1,h2,…,h4095]h = [h_0,h_1,h_2,\dots,h_{4095}]
+
+Shape:
+
+[1, 4096]
+
+
+This is not a token ID.
+
+Those 4096 numbers encode the model&#x27;s learned representation of the context:
+
+The user is talking about France, geography, capital cities, and we&#x27;re probably looking for a city next.
+
+But eventually the model must select one of the 32,000 tokens in its vocabulary.
+
+For example:
+
+token 0
+token 1
+...
+token 8532  → &quot; Paris&quot;
+...
+token 31999
+
+
+Therefore we need a mapping:
+
+4096-dimensional model representation
+                ↓
+        32000 token scores
+
+
+That mapping is the LM head.
+
+2. What is W_head?
+
+Your table says:
+
+W_head [32000, 4096]
+
+
+You can think of this as one learned 4096-dimensional vector for every vocabulary token.
+
+Conceptually:
+
+               4096 dimensions
+                     ────────────────→
+
+token 0      [ w00  w01  w02 ... w4095 ]
+token 1      [ w10  w11  w12 ... w4095 ]
+token 2      [ ...                     ]
+...
+&quot; Paris&quot;     [ ... 4096 learned values ]
+...
+token 31999  [ ...                     ]
+
+ ↑
+32000
+tokens
+
+
+So:
+
+Whead∈R32000×4096W_{head} \in \mathbb{R}^{32000\times4096}
+
+The model compares its current hidden vector against every one of these 32,000 learned token vectors.
+
+3. What does the matrix multiplication actually calculate?
+
+Input:
+
+h = [1, 4096]
+
+
+Weight:
+
+W_head = [32000, 4096]
+
+
+Therefore:
+
+h [1,4096]
+   ×
+W_head.T [4096,32000]
+
+          ↓
+
+logits [1,32000]
+
+
+Each output value is essentially a dot product:
+
+logitj=∑i=04095hiWhead[j,i]logit_j = \sum_{i=0}^{4095}h_i W_{head}[j,i]
+
+So there are 32,000 dot products.
+
+One per possible token.
+
+4. What is a logit?
+
+A logit is an unnormalized score for a candidate next token.
+
+You might get something conceptually like:
+
+Token              Logit
+
+&quot; Paris&quot;            12.8
+&quot; Lyon&quot;              7.1
+&quot; France&quot;            5.9
+&quot; London&quot;            3.2
+&quot; Tokyo&quot;            -1.1
+...
+
+
+Higher means:
+
+According to the model, this token is a better continuation of the current sequence.
+
+Important distinction:
+
+A logit is not yet a probability.
+
+For example:
+
+12.8
+7.1
+5.9
+
+
+don&#x27;t mean 12.8%, 7.1%, etc.
+
+The sampler in Step 22 can convert/manipulate those scores using temperature, softmax, top-k, top-p, greedy selection, etc.
+
+5. Why can&#x27;t Step 20 directly output the token?
+
+Because Step 20 gives:
+
+[1,4096]
+
+
+Those 4096 values belong to the model&#x27;s hidden feature space.
+
+But tokens live in a completely different space:
+
+vocabulary = 32000 possibilities
+
+
+So we need:
+
+hidden space                 vocabulary space
+
+4096 features     ───────→     32000 scores
+
+[1,4096]                     [1,32000]
+              LM HEAD
+
+
+The LM head is therefore essentially a classifier over the entire vocabulary.
+
+This is very similar to the last layer of a conventional neural-network classifier.
+
+For example, an MNIST model might do:
+
+hidden representation
+        ↓
+10 output neurons
+        ↓
+scores for digits 0–9
+
+
+An LLM does:
+
+hidden representation
+        ↓
+32000 output neurons
+        ↓
+scores for vocabulary tokens
+
+
+The main difference is simply scale.
+
+6. Why is it called an LM Head?
+
+LM means Language Model.
+
+The transformer produces a general hidden representation:
+
+Transformer
+      ↓
+hidden states
+
+
+The language-modeling head converts those hidden states into predictions over the vocabulary:
+
+hidden state
+     ↓
+LM head
+     ↓
+vocabulary logits
+
+
+Hence the name:
+
+Language Model Head → LM Head
+
+7. What does “Untied” mean?
+
+This is an important part of your table.
+
+You already had an embedding matrix in Step 01:
+
+E [32000,4096]
+
+
+The embedding does:
+
+token ID
+   ↓
+E[token_id]
+   ↓
+4096-dimensional vector
+
+
+Interestingly, the LM head has exactly the same dimensions:
+
+W_head [32000,4096]
+
+
+There are two possible architectures.
+
+Tied weights
+
+The model uses the same matrix for input embeddings and output prediction:
+
+Whead=EW_{head}=E
+           SAME WEIGHTS
+
+token ID ─────→ Embedding E
+                  ↑
+                  │
+             Transformer
+                  │
+                  ↓
+            output × Eᵀ
+                  ↓
+                logits
+
+Untied weights
+
+Your table explicitly says:
+
+Untied LM head
+
+That means:
+
+Whead≠EW_{head}\neq E
+
+They are separate learned matrices.
+
+Embedding:
+
+E [32000,4096]
+       ↓
+Transformer
+       ↓
+W_head [32000,4096]
+       ↓
+logits
+
+
+Even though their shapes are identical, their parameter values are separate.
+
+8. Why does your table say 250 MiB?
+
+Because:
+
+32000 × 4096
+= 131,072,000 parameters
+
+
+If the weights are FP16/BF16:
+
+131,072,000 × 2 bytes
+= 262,144,000 bytes
+= 250 MiB
+
+
+So:
+
+W_head
+32000 × 4096
+      ↓
+~131 million weights
+      ↓
+× 2 bytes
+      ↓
+250 MiB
+
+
+Notice something interesting in your architecture:
+
+Embedding      = 250 MiB
+
+LM head        = 250 MiB
+
+
+Because they are untied, together they consume approximately:
+
+500 MiB
+
+
+If weight tying were used, one 250 MiB matrix could conceptually serve both roles.
+
+9. Why only [1,4096] goes through the LM head?
+
+This connects directly to Step 19.
+
+During prefill you processed:
+
+512 tokens
+      ↓
+[512,4096]
+
+
+But for autoregressive generation, you only need to answer:
+
+What token should come after the entire prompt?
+
+You don&#x27;t need logits for all 512 previous positions.
+
+So Step 19 gathers only:
+
+hidden[511]
+
+[512,4096]
+      ↓
+[1,4096]
+
+
+Then:
+
+[1,4096]
+   ↓
+final norm
+   ↓
+[1,4096]
+   ↓
+LM head
+   ↓
+[1,32000]
+
+
+This saves a huge amount of computation compared with doing:
+
+[512,4096] × [4096,32000]
+
+→ [512,32000]
+
+
+when only the final token&#x27;s prediction is needed.
+
+10. And what does “+ cast” mean?
+
+Your row says:
+
+Untied LM head + cast
+ logits = FP32(norm_last × W_headᵀ)
+
+The weights/activations may be stored or computed in lower precision such as:
+
+FP16
+BF16
+INT8
+etc.
+
+
+but the resulting logits are converted, or cast, to FP32 before the sampling operations.
+
+Conceptually:
+
+FP16/BF16 hidden
+      ×
+FP16/BF16 weights
+      ↓
+matrix multiplication
+      ↓
+FP32 logits
+      ↓
+sampling
+
+
+FP32 logits give the downstream probability/sampling operations better numerical precision.
+
+The precise accumulation/casting behavior can depend on the implementation and hardware, so the important thing here is the table&#x27;s stated output contract: FP32 logits.
+
+11. Full intuition
+
+The easiest mental model is:
+
+                Transformer understands context
+                           │
+                           ▼
+                  [1 × 4096] features
+                           │
+                           │ Step 21
+                           ▼
+                     LM HEAD
+                           │
+              &quot;Which vocabulary token
+                matches this context?&quot;
+                           │
+                           ▼
+                  [1 × 32000] scores
+                           │
+                           │ Step 22
+                           ▼
+                       Sampler
+                           │
+                           ▼
+                     Token 8532
+                           │
+                           ▼
+                        &quot;Paris&quot;
+
+
+So Step 21 does not choose the next word/token.
+
+It only says:
+
+Here is my score for each of the 32,000 possible next tokens.
+
+Then Step 22 chooses a token according to greedy, temperature, top-k, top-p, or another sampling policy.
+
+One subtle but important distinction
+
+There are really three different spaces in your table:
+
+Space	Shape	MeaningToken space	[1]	Discrete token ID
+Hidden/embedding space	[1,4096]	Model&#x27;s internal representation
+Vocabulary/logit space	[1,32000]	Score for every possible next token
+
+So the overall path is:
+
+Token ID → embedding → 32 transformer layers → hidden representation → LM head → vocabulary logits → sampler → next token ID
+
+That is the key reason Step 21 exists: it is the bridge from the transformer&#x27;s internal 4096-dimensional language representation back to actual vocabulary tokens.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=head&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-head">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-head">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
 </main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

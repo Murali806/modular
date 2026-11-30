@@ -17,6 +17,14 @@ details.qa-question>*:not(summary){margin:.7rem}
 .qa-answer p,.qa-answer li{line-height:1.7}
 .qa-answer pre{font-size:14px;line-height:1.7;border-left:3px solid #096649}
 .qa-answer-label{font-size:.76rem;color:#096649}
+.qa-prose,.qa-formula{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin:.65rem 0}
+.qa-formula{font-family:monospace;font-size:.88em;background:#f6f7f4;padding:.65rem;border-radius:4px}
+.qa-original h3{font-size:1.06rem;margin:1.7rem 0 .6rem;scroll-margin-top:1rem}
+.qa-original .qa-diagram{white-space:pre;overflow:auto;max-width:100%;tab-size:8}
+.qa-provenance,.qa-export-note{font-size:.8rem;color:#4d606b;margin:1rem 0}
+.qa-contents{margin:1rem 0;border:1px solid #bbcbd2;border-radius:5px;padding:.6rem .8rem}
+.qa-contents nav{display:grid;gap:.5rem;padding:.7rem 0;font-size:.86rem}
+.qa-missing-question{padding:.7rem .9rem;background:#edf3f7;border-left:3px solid #245b97;font-size:.86rem}
 .qa-markdown summary{padding:.6rem .8rem;font-size:.8rem}
 .qa-markdown pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .qa-table-scroll{overflow:auto;max-width:100%}
@@ -28,4 +36,4 @@ details.qa-question>*:not(summary){margin:.7rem}
 .qa-question-index{line-height:1.9}
 .qa-footer{margin-top:2rem;padding-top:1rem;border-top:1px solid #bbcbd2;font-size:.78rem}
 @media(max-width:600px){.qa-pair{padding:.7rem}.qa-pair h2{font-size:1.15rem}.qa-answer{font-size:.94rem}.qa-location pre,.qa-answer pre{font-size:11px}.qa-topic-grid{grid-template-columns:1fr}}
-@media print{.qa-nav,.qa-question-nav,.qa-markdown,.site-header{display:none}.qna-page{padding:0}.qa-pair{border:0;padding:0;break-inside:auto}.qa-table-scroll{overflow:visible}.qa-stage-table{min-width:0;font-size:7pt}.qa-stage-table td{padding:3px}.qa-stage-links a{font-size:7pt}.qa-location pre,.qa-answer pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:9pt}details.qa-question>*:not(summary){display:block!important}}
+@media print{.qa-nav,.qa-question-nav,.qa-markdown,.qa-contents,.qa-export-note,.site-header{display:none}.qna-page{padding:0}.qa-pair{border:0;padding:0;break-inside:auto}.qa-table-scroll{overflow:visible}.qa-stage-table{min-width:0;font-size:7pt}.qa-stage-table td{padding:3px}.qa-stage-links a{font-size:7pt}.qa-location pre,.qa-answer pre,.qa-original .qa-diagram{white-space:pre-wrap;overflow-wrap:anywhere;font-size:9pt}details.qa-question>*:not(summary){display:block!important}}

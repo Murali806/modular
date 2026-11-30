@@ -1,5 +1,8 @@
 # Original conversation Q&A integration
 
+Historical partial-export validation. The current pages use the full export;
+see [full transcript validation](architecture_full_transcript_validation.md).
+
 **SOURCE · supplied Markdown; CPU-RUN · PASS · 2026-11-30**
 
 - Checkout before this change: `4c9a3f47d5ca35bdfdbd90bd7764a5b231920514`.

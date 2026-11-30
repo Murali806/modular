@@ -4,50 +4,866 @@
 <a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=norm1&amp;pass=prefill#math-event">Return to animation block</a>
 <a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
 <a href="architecture_02_decode.html">Decode + costs</a>
-<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>X [512,4096] → square → sum over 4096 channels → mean square [512,1]
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>X [512,4096] → square → sum over 4096 channels → mean square [512,1]
                  → + ε → reciprocal square root [512,1]
-X × broadcast scale × γ[layer,4096] → normalized X [512,4096]</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-05">What happens inside pre-attention RMSNorm? Is it layer-wise?</a></nav><section class="qa-pair" id="qa-05" data-qa-id="5"><h2>What happens inside pre-attention RMSNorm? Is it layer-wise?</h2><div class="qa-question"><b>Question · original</b><p>Explain the full math and each step within Stage 02, Pre-attention RMSNorm. Is it layer-wise?</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Yes. Stage 02 is performed independently in every decoder layer, with a different learned gamma vector per layer.</p>
-<p>For one token vector <code>x</code> of 4096 values:</p>
-<p><code>y_i = x_i / sqrt((1/4096)*sum_j(x_j^2) + epsilon) * gamma_i</code></p>
-<p>with <code>epsilon=1e-5</code>.</p>
-<p>Operations:</p>
-<ol>
-<li>Square all 4096 values.</li>
-<li>Sum and divide by 4096 to get mean square.</li>
-<li>Add epsilon.</li>
-<li>Compute reciprocal square root.</li>
-<li>Multiply all 4096 input values by that one per-token scale.</li>
-<li>Multiply elementwise by learned <code>gamma[4096]</code>.</li>
-</ol>
-<p>For <code>X[512,4096]</code>, the reduction creates 512 normalization factors, shape <code>[512,1]</code>, one per token. These factors broadcast over 4096 features. The shape stays <code>[512,4096]</code>.</p>
-<p>Layer <code>l</code> computes:</p>
-<p><code>N_l = RMSNorm(X_l, gamma_l)</code></p>
-<p>Each pre-attention gamma costs <code>4096*2 = 8 KiB</code>; 32 layers cost 256 KiB. Stage 13 has another independent gamma per layer, and Stage 20 has a separate final gamma.</p>
-<p>RMSNorm does not subtract the mean. It controls vector magnitude while learned gamma restores per-feature scaling flexibility.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. Stage 02 is performed independently in every decoder layer, with a different learned gamma vector per layer.
+X × broadcast scale × γ[layer,4096] → normalized X [512,4096]</pre></section><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_rmsnorm.html#qa-05">What happens inside pre-attention RMSNorm? Is it layer-wise?</a></nav><section class="qa-pair" id="qa-05" data-qa-id="5"><h2>What happens inside pre-attention RMSNorm? Is it layer-wise?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">explain stage 02 ?</div></div></div><p class="qa-provenance">Full transcript · answer lines 1179–1606</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-05-section-1">1. Where Stage 02 sits</a><a href="#qa-05-section-2">2. What does RMSNorm do?</a><a href="#qa-05-section-3">3. Let&#x27;s use a small example first</a><a href="#qa-05-section-4">4. What is γ\gamma?</a><a href="#qa-05-section-5">5. Now apply this to your actual 4096 dimensions</a><a href="#qa-05-section-6">6. Then do exactly the same for token 1</a><a href="#qa-05-section-7">7. Matrix/tensor view of the complete operation</a><a href="#qa-05-section-8">8. What happens next?</a><a href="#qa-05-section-9">9. Now the important layer-wise part</a><a href="#qa-05-section-10">10. How much weight memory does Stage 02 need?</a><a href="#qa-05-section-11">11. But Stage 13 is another RMSNorm</a><a href="#qa-05-section-12">12. Why normalization before attention?</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-formula">Yes. Stage 02, Pre-attention RMSNorm, is performed independently in every decoder layer. In your architecture, each of the 32 layers has its own RMSNorm weight vector γ\gamma of 4096 learned values.</div>
 
-For one token vector `x` of 4096 values:
+<div class="qa-prose">Let&#x27;s walk through the exact math for your 512-token prefill.</div>
 
-`y_i = x_i / sqrt((1/4096)*sum_j(x_j^2) + epsilon) * gamma_i`
+<h3 id="qa-05-section-1">1. Where Stage 02 sits</h3>
 
-with `epsilon=1e-5`.
+<div class="qa-prose">After embedding, you have:</div>
 
-Operations:
+<div class="qa-prose">X0=[512,4096]X_0=[512,4096]</div>
 
-1. Square all 4096 values.
-2. Sum and divide by 4096 to get mean square.
-3. Add epsilon.
-4. Compute reciprocal square root.
-5. Multiply all 4096 input values by that one per-token scale.
-6. Multiply elementwise by learned `gamma[4096]`.
+<div class="qa-prose">That means:</div>
 
-For `X[512,4096]`, the reduction creates 512 normalization factors, shape `[512,1]`, one per token. These factors broadcast over 4096 features. The shape stays `[512,4096]`.
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">512 token rows
+4096 hidden features per token</pre>
 
-Layer `l` computes:
+<div class="qa-prose">Then Layer 0 begins:</div>
 
-`N_l = RMSNorm(X_l, gamma_l)`
+<div class="qa-prose">Embedding output X0 [512,4096]</div>
 
-Each pre-attention gamma costs `4096*2 = 8 KiB`; 32 layers cost 256 KiB. Stage 13 has another independent gamma per layer, and Stage 20 has a separate final gamma.
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Layer 0
+   │
+   ├─ 02 RMSNorm ──→ normalized X0 [512,4096]
+   │
+   ├─ 03 Q projection
+   ├─ 04 K projection
+   ├─ 05 V projection
+   │
+   ...
+   ├─ 18 FFN residual
+   │
+   ▼
+X1 [512,4096]
 
-RMSNorm does not subtract the mean. It controls vector magnitude while learned gamma restores per-feature scaling flexibility.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=norm1&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-norm1">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-norm1">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
-Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+Layer 1
+   │
+   ├─ 02 RMSNorm   ← NEW RMSNorm with Layer 1&#x27;s γ
+   ...</pre>
+
+
+<div class="qa-prose">This repeats through Layer 31.</div>
+
+<div class="qa-prose">So there are effectively:</div>
+
+<div class="qa-formula">γ0,γ1,…,γ31\gamma_0,\gamma_1,\ldots,\gamma_{31}</div>
+
+<div class="qa-prose">where:</div>
+
+<div class="qa-formula">γl=[4096]\gamma_l=[4096]</div>
+
+<div class="qa-prose">These are separate learned parameters.</div>
+
+<h3 id="qa-05-section-2">2. What does RMSNorm do?</h3>
+
+<div class="qa-prose">For one token&#x27;s hidden vector:</div>
+
+<div class="qa-formula">x=[x0,x1,…,x4095]x=[x_0,x_1,\ldots,x_{4095}]</div>
+
+<div class="qa-prose">RMSNorm computes:</div>
+
+<div class="qa-formula">yi=xi14096∑j=04095xj2+ϵ×γi\boxed{ y_i = \frac{x_i} {\sqrt{\frac{1}{4096}\sum_{j=0}^{4095}x_j^2+\epsilon}} \times \gamma_i }</div>
+
+<div class="qa-prose">Your table uses:</div>
+
+<div class="qa-formula">ϵ=10−5\epsilon=10^{-5}</div>
+
+<div class="qa-prose">There are essentially four operations:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Square all 4096 values.
+Calculate their mean.
+Take reciprocal square root.
+Multiply every hidden value by that normalization factor and its learned γi\gamma_i.</pre>
+
+<div class="qa-prose">Importantly, each token is normalized independently.</div>
+
+<h3 id="qa-05-section-3">3. Let&#x27;s use a small example first</h3>
+
+<div class="qa-prose">Instead of 4096 dimensions, suppose one token has only 4:</div>
+
+<div class="qa-prose">x=[2,4,6,8]x=[2,4,6,8]</div>
+
+<div class="qa-prose">Assume temporarily:</div>
+
+<div class="qa-formula">γ=[1,1,1,1]\gamma=[1,1,1,1]</div>
+
+<div class="qa-prose">We&#x27;ll ignore the tiny epsilon for readability.</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Step A: Square every value
+x2=[4,16,36,64]x^2=[4,16,36,64]
+Step B: Calculate mean square
+mean(x2)=4+16+36+644mean(x^2)= \frac{4+16+36+64}{4} =1204=30=\frac{120}{4}=30
+Step C: Square root
+RMS=30=5.477RMS=\sqrt{30}=5.477</pre>
+
+<div class="qa-prose">This is where the name comes from:</div>
+
+<div class="qa-prose">Root Mean Square</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Step D: Reciprocal
+15.477=0.1826\frac1{5.477}=0.1826</pre>
+
+<div class="qa-prose">or directly:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">rsqrt(30)=0.1826rsqrt(30)=0.1826
+Step E: Normalize every element
+x×0.1826x\times0.1826</pre>
+
+<div class="qa-prose">so:</div>
+
+<div class="qa-formula">[2,4,6,8]×0.1826[2,4,6,8]\times0.1826</div>
+
+<div class="qa-prose">becomes approximately:</div>
+
+<div class="qa-formula">[0.365,  0.730,  1.096,  1.461][0.365,\;0.730,\;1.096,\;1.461]</div>
+
+<div class="qa-prose">If:</div>
+
+<div class="qa-formula">γ=[1,1,1,1]\gamma=[1,1,1,1]</div>
+
+<div class="qa-prose">that&#x27;s the output.</div>
+
+<h3 id="qa-05-section-4">4. What is γ\gamma?</h3>
+
+<div class="qa-prose">This is important.</div>
+
+<div class="qa-prose">Suppose the learned RMSNorm weights are:</div>
+
+<div class="qa-formula">γ=[0.8,1.1,0.9,1.2]\gamma=[0.8,1.1,0.9,1.2]</div>
+
+<div class="qa-prose">Now multiply element-wise:</div>
+
+<div class="qa-formula">[0.365,0.730,1.096,1.461]⊙[0.8,1.1,0.9,1.2][0.365,0.730,1.096,1.461] \odot [0.8,1.1,0.9,1.2]</div>
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-formula">[0.292,  0.803,  0.986,  1.753][0.292,\;0.803,\;0.986,\;1.753]</div>
+
+<div class="qa-prose">That&#x27;s the final RMSNorm output.</div>
+
+<div class="qa-prose">So:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">RMSNorm(x)=x×rsqrt(mean(x2)+ϵ)⊙γ\boxed{ RMSNorm(x)= x\times rsqrt(mean(x^2)+\epsilon)\odot\gamma }
+</pre><h3 id="qa-05-section-5">5. Now apply this to your actual 4096 dimensions</h3>
+
+<div class="qa-prose">Take token 0:</div>
+
+<div class="qa-formula">X[0]=[x0,x1,…,x4095]X[0]= [x_0,x_1,\ldots,x_{4095}]</div>
+
+<div class="qa-prose">First:</div>
+
+<div class="qa-formula">s=∑i=04095xi2s = \sum_{i=0}^{4095}x_i^2</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">m=s4096m=\frac{s}{4096}</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">r=1m+10−5r= \frac1{\sqrt{m+10^{-5}}}</div>
+
+<div class="qa-prose">Then every output feature is:</div>
+
+<div class="qa-formula">Y[i]=X[i]×r×γ[i]Y[i] = X[i]\times r\times\gamma[i]</div>
+
+<div class="qa-prose">for:</div>
+
+<div class="qa-formula">i=0,…,4095i=0,\ldots,4095</div>
+
+<div class="qa-prose">Result:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Y[0]=[4096]Y[0]=[4096]
+</pre><h3 id="qa-05-section-6">6. Then do exactly the same for token 1</h3>
+
+<div class="qa-prose">Token 1 contains a different vector:</div>
+
+<div class="qa-prose">X[1]=[x0′,x1′,...,x4095′]X[1]=[x_0&#x27;,x_1&#x27;,...,x_{4095}&#x27;]</div>
+
+<div class="qa-prose">Therefore it gets its own RMS calculation:</div>
+
+<div class="qa-formula">r1=114096∑iX[1,i]2+ϵr_1= \frac1{\sqrt{ \frac1{4096} \sum_iX[1,i]^2+\epsilon}}</div>
+
+<div class="qa-prose">Similarly:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 0 → one RMS value r0
+Token 1 → one RMS value r1
+Token 2 → one RMS value r2
+...
+Token 511 → one RMS value r511</pre>
+
+
+<div class="qa-prose">So for:</div>
+
+<div class="qa-prose">X=[512,4096]X=[512,4096]</div>
+
+<div class="qa-prose">you conceptually calculate:</div>
+
+<div class="qa-prose">RMS=[512,1]RMS=[512,1]</div>
+
+<div class="qa-prose">one normalization factor per token.</div>
+
+<div class="qa-prose">Then this broadcasts across 4096 features.</div>
+
+<h3 id="qa-05-section-7">7. Matrix/tensor view of the complete operation</h3>
+
+<div class="qa-prose">Input:</div>
+
+<div class="qa-prose">X=[512,4096]X=[512,4096]</div>
+
+<div class="qa-prose">First:</div>
+
+<div class="qa-prose">X2=[512,4096]X^2=[512,4096]</div>
+
+<div class="qa-prose">Then reduce across the 4096 dimension:</div>
+
+<div class="qa-formula">mean(X2, axis=−1)mean(X^2,\ axis=-1)</div>
+
+<div class="qa-prose">Shape:</div>
+
+<div class="qa-formula">[512,4096]→[512,1][512,4096]\rightarrow[512,1]</div>
+
+<div class="qa-prose">then:</div>
+
+<div class="qa-prose">r=rsqrt(mean(X2)+10−5)r=rsqrt(mean(X^2)+10^{-5})</div>
+
+<div class="qa-prose">Shape remains:</div>
+
+<div class="qa-prose">[512,1][512,1]</div>
+
+<div class="qa-prose">Broadcast:</div>
+
+<div class="qa-formula">X[512,4096]⊙r[512,1]X[512,4096]\odot r[512,1]</div>
+
+<div class="qa-prose">produces:</div>
+
+<div class="qa-prose">[512,4096][512,4096]</div>
+
+<div class="qa-prose">Then multiply by:</div>
+
+<div class="qa-formula">γ=[4096]\gamma=[4096]</div>
+
+<div class="qa-prose">which also broadcasts:</div>
+
+<div class="qa-formula">[512,4096]⊙[4096][512,4096]\odot[4096]</div>
+
+<div class="qa-prose">Final result:</div>
+
+<div class="qa-formula">Y=[512,4096]\boxed{Y=[512,4096]}</div>
+
+<div class="qa-prose">So RMSNorm does not change the tensor shape.</div>
+
+<h3 id="qa-05-section-8">8. What happens next?</h3>
+
+<div class="qa-prose">Now Stage 02&#x27;s normalized output:</div>
+
+<div class="qa-prose">Y=[512,4096]Y=[512,4096]</div>
+
+<div class="qa-prose">feeds the three attention projections:</div>
+
+<div class="qa-prose">Q=YWQTQ=YW_Q^T K=YWKTK=YW_K^T V=YWVTV=YW_V^T</div>
+
+<div class="qa-prose">In your example:</div>
+
+<div class="qa-prose">WQ=WK=WV=[4096,4096]W_Q=W_K=W_V=[4096,4096]</div>
+
+<div class="qa-prose">in terms of shape, but they contain different learned weight values.</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">[512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]</div>
+
+<div class="qa-prose">for Q, K and V.</div>
+
+<h3 id="qa-05-section-9">9. Now the important layer-wise part</h3>
+
+<div class="qa-prose">Suppose Layer 0 receives:</div>
+
+<div class="qa-prose">X0=[512,4096]X_0=[512,4096]</div>
+
+<div class="qa-prose">Layer 0 has:</div>
+
+<div class="qa-formula">γ0=[4096]\gamma_{0}=[4096]</div>
+
+<div class="qa-prose">and produces:</div>
+
+<div class="qa-formula">N0=RMSNorm(X0,γ0)N_0=RMSNorm(X_0,\gamma_0)</div>
+
+<div class="qa-prose">Then the rest of Layer 0 processes this, eventually producing:</div>
+
+<div class="qa-prose">X1=[512,4096]X_1=[512,4096]</div>
+
+<div class="qa-prose">Layer 1 now receives X1X_1.</div>
+
+<div class="qa-prose">But Layer 1 has a different learned gamma:</div>
+
+<div class="qa-formula">γ1=[4096]\gamma_1=[4096]</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">N1=RMSNorm(X1,γ1)N_1=RMSNorm(X_1,\gamma_1)</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">N1→Q1,K1,V1N_1\rightarrow Q_1,K_1,V_1</div>
+
+<div class="qa-prose">This continues:</div>
+
+<div class="qa-formula">Nl=RMSNorm(Xl,γl)\boxed{ N_l=RMSNorm(X_l,\gamma_l) }</div>
+
+<div class="qa-prose">for:</div>
+
+<div class="qa-prose">l=0,...,31l=0,...,31</div>
+
+<div class="qa-prose">So yes, Stage 02 happens 32 times during the forward pass, once per decoder layer.</div>
+
+<h3 id="qa-05-section-10">10. How much weight memory does Stage 02 need?</h3>
+
+<div class="qa-prose">Each decoder layer has:</div>
+
+<div class="qa-formula">γ=[4096]\gamma=[4096]</div>
+
+<div class="qa-prose">If gamma is FP16/BF16:</div>
+
+<div class="qa-formula">4096×2=8192 bytes4096\times2=8192\text{ bytes} =8 KiB per layer=\boxed{8\text{ KiB per layer}}</div>
+
+<div class="qa-prose">This agrees with your original table.</div>
+
+<div class="qa-prose">For 32 layers:</div>
+
+<div class="qa-formula">32×4096×232\times4096\times2 =262,144 bytes=262,144\text{ bytes} =256 KiB=\boxed{256\text{ KiB}}</div>
+
+<div class="qa-prose">So all 32 Pre-attention RMSNorm gamma weights together are only 256 KiB.</div>
+
+<div class="qa-prose">This is tiny compared with, for example, all WQW_Q matrices:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">32×4096×4096×2=1 GiB32\times4096\times4096\times2 =\boxed{1\text{ GiB}}
+</pre><h3 id="qa-05-section-11">11. But Stage 13 is another RMSNorm</h3>
+
+<div class="qa-prose">Don&#x27;t forget your architecture has two RMSNorms per decoder layer:</div>
+
+<div class="qa-prose">Layer N</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">X ─────────────────────────┐
+│                          │
+├→ 02 RMSNorm              │
+│       ↓                  │
+│    Attention             │
+│       ↓                  │
+└──── residual add ←───────┘
+        │
+        H
+        │
+├→ 13 RMSNorm
+│       ↓
+│      FFN
+│       ↓
+└──── residual add
+        │
+        ▼
+    Next layer</pre>
+
+
+<div class="qa-prose">Therefore each layer has something like:</div>
+
+<div class="qa-formula">γattn,l=[4096]\gamma_{\text{attn},l}=[4096]</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-formula">γffn,l=[4096]\gamma_{\text{ffn},l}=[4096]</div>
+
+<div class="qa-prose">They are separate learned weights.</div>
+
+<div class="qa-prose">Across 32 layers, just these two sets require:</div>
+
+<div class="qa-formula">32×2×4096×2=512 KiB32\times2\times4096\times2 =\boxed{512\text{ KiB}}</div>
+
+<div class="qa-prose">Then after all 32 layers, Stage 20 has yet another separate final RMSNorm gamma.</div>
+
+<h3 id="qa-05-section-12">12. Why normalization before attention?</h3>
+
+<div class="qa-prose">This architecture is using pre-normalization.</div>
+
+<div class="qa-prose">Conceptually, attention receives a controlled-scale representation:</div>
+
+<div class="qa-formula">X→RMSNorm(X)→Q,K,VX \rightarrow RMSNorm(X) \rightarrow Q,K,V</div>
+
+<div class="qa-prose">instead of directly doing:</div>
+
+<div class="qa-formula">X→Q,K,VX\rightarrow Q,K,V</div>
+
+<div class="qa-prose">Consider one token whose hidden vector has unusually large magnitude. Because:</div>
+
+<div class="qa-prose">Q=XWQTQ=XW_Q^T</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-prose">K=XWKTK=XW_K^T</div>
+
+<div class="qa-prose">large variations in XX&#x27;s magnitude would propagate into Q and K and consequently into:</div>
+
+<div class="qa-prose">QKTQK^T</div>
+
+<div class="qa-formula">RMSNorm controls the scale of the representation sent into these projections while γ\gamma still allows the network to learn appropriate per-feature scaling.</div>
+
+<div class="qa-prose">One detail worth remembering: RMSNorm vs LayerNorm</div>
+
+<div class="qa-prose">RMSNorm doesn&#x27;t subtract the mean.</div>
+
+<div class="qa-prose">RMSNorm:</div>
+
+<div class="qa-formula">yi=ximean(x2)+ϵγi\boxed{ y_i= \frac{x_i} {\sqrt{mean(x^2)+\epsilon}} \gamma_i }</div>
+
+<div class="qa-prose">LayerNorm instead involves centering:</div>
+
+<div class="qa-formula">xi−μx_i-\mu</div>
+
+<div class="qa-prose">before normalization.</div>
+
+<div class="qa-prose">So when thinking about Stage 02, don&#x27;t imagine:</div>
+
+<div class="qa-prose">&quot;make the 4096 features zero mean.&quot;</div>
+
+<div class="qa-prose">Instead think:</div>
+
+<div class="qa-prose">&quot;Measure the RMS magnitude of this token&#x27;s 4096-dimensional vector, rescale the entire token vector using that RMS, then apply 4096 learned per-feature gamma scales.&quot;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">For your 512-token case, the clean mental model is:
+[512,4096]⟶512 independent RMS calculations[512,4096]\boxed{ [512,4096] \overset{\text{512 independent RMS calculations}}{\longrightarrow} [512,4096] }</pre>
+
+<div class="qa-formula">and this happens independently in every one of the 32 decoder layers, using that layer&#x27;s own 4096-element γ\gamma vector.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. Stage 02, Pre-attention RMSNorm, is performed independently in every decoder layer. In your architecture, each of the 32 layers has its own RMSNorm weight vector γ\gamma of 4096 learned values.
+
+Let&#x27;s walk through the exact math for your 512-token prefill.
+
+1. Where Stage 02 sits
+
+After embedding, you have:
+
+X0=[512,4096]X_0=[512,4096]
+
+That means:
+
+512 token rows
+4096 hidden features per token
+
+Then Layer 0 begins:
+
+Embedding output X0 [512,4096]
+
+Layer 0
+   │
+   ├─ 02 RMSNorm ──→ normalized X0 [512,4096]
+   │
+   ├─ 03 Q projection
+   ├─ 04 K projection
+   ├─ 05 V projection
+   │
+   ...
+   ├─ 18 FFN residual
+   │
+   ▼
+X1 [512,4096]
+
+Layer 1
+   │
+   ├─ 02 RMSNorm   ← NEW RMSNorm with Layer 1&#x27;s γ
+   ...
+
+
+This repeats through Layer 31.
+
+So there are effectively:
+
+γ0,γ1,…,γ31\gamma_0,\gamma_1,\ldots,\gamma_{31}
+
+where:
+
+γl=[4096]\gamma_l=[4096]
+
+These are separate learned parameters.
+
+2. What does RMSNorm do?
+
+For one token&#x27;s hidden vector:
+
+x=[x0,x1,…,x4095]x=[x_0,x_1,\ldots,x_{4095}]
+
+RMSNorm computes:
+
+yi=xi14096∑j=04095xj2+ϵ×γi\boxed{ y_i = \frac{x_i} {\sqrt{\frac{1}{4096}\sum_{j=0}^{4095}x_j^2+\epsilon}} \times \gamma_i }
+
+Your table uses:
+
+ϵ=10−5\epsilon=10^{-5}
+
+There are essentially four operations:
+
+Square all 4096 values.
+Calculate their mean.
+Take reciprocal square root.
+Multiply every hidden value by that normalization factor and its learned γi\gamma_i.
+
+Importantly, each token is normalized independently.
+
+3. Let&#x27;s use a small example first
+
+Instead of 4096 dimensions, suppose one token has only 4:
+
+x=[2,4,6,8]x=[2,4,6,8]
+
+Assume temporarily:
+
+γ=[1,1,1,1]\gamma=[1,1,1,1]
+
+We&#x27;ll ignore the tiny epsilon for readability.
+
+Step A: Square every value
+x2=[4,16,36,64]x^2=[4,16,36,64]
+Step B: Calculate mean square
+mean(x2)=4+16+36+644mean(x^2)= \frac{4+16+36+64}{4} =1204=30=\frac{120}{4}=30
+Step C: Square root
+RMS=30=5.477RMS=\sqrt{30}=5.477
+
+This is where the name comes from:
+
+Root Mean Square
+
+Step D: Reciprocal
+15.477=0.1826\frac1{5.477}=0.1826
+
+or directly:
+
+rsqrt(30)=0.1826rsqrt(30)=0.1826
+Step E: Normalize every element
+x×0.1826x\times0.1826
+
+so:
+
+[2,4,6,8]×0.1826[2,4,6,8]\times0.1826
+
+becomes approximately:
+
+[0.365,  0.730,  1.096,  1.461][0.365,\;0.730,\;1.096,\;1.461]
+
+If:
+
+γ=[1,1,1,1]\gamma=[1,1,1,1]
+
+that&#x27;s the output.
+
+4. What is γ\gamma?
+
+This is important.
+
+Suppose the learned RMSNorm weights are:
+
+γ=[0.8,1.1,0.9,1.2]\gamma=[0.8,1.1,0.9,1.2]
+
+Now multiply element-wise:
+
+[0.365,0.730,1.096,1.461]⊙[0.8,1.1,0.9,1.2][0.365,0.730,1.096,1.461] \odot [0.8,1.1,0.9,1.2]
+
+giving:
+
+[0.292,  0.803,  0.986,  1.753][0.292,\;0.803,\;0.986,\;1.753]
+
+That&#x27;s the final RMSNorm output.
+
+So:
+
+RMSNorm(x)=x×rsqrt(mean(x2)+ϵ)⊙γ\boxed{ RMSNorm(x)= x\times rsqrt(mean(x^2)+\epsilon)\odot\gamma }
+5. Now apply this to your actual 4096 dimensions
+
+Take token 0:
+
+X[0]=[x0,x1,…,x4095]X[0]= [x_0,x_1,\ldots,x_{4095}]
+
+First:
+
+s=∑i=04095xi2s = \sum_{i=0}^{4095}x_i^2
+
+Then:
+
+m=s4096m=\frac{s}{4096}
+
+Then:
+
+r=1m+10−5r= \frac1{\sqrt{m+10^{-5}}}
+
+Then every output feature is:
+
+Y[i]=X[i]×r×γ[i]Y[i] = X[i]\times r\times\gamma[i]
+
+for:
+
+i=0,…,4095i=0,\ldots,4095
+
+Result:
+
+Y[0]=[4096]Y[0]=[4096]
+6. Then do exactly the same for token 1
+
+Token 1 contains a different vector:
+
+X[1]=[x0′,x1′,...,x4095′]X[1]=[x_0&#x27;,x_1&#x27;,...,x_{4095}&#x27;]
+
+Therefore it gets its own RMS calculation:
+
+r1=114096∑iX[1,i]2+ϵr_1= \frac1{\sqrt{ \frac1{4096} \sum_iX[1,i]^2+\epsilon}}
+
+Similarly:
+
+Token 0 → one RMS value r0
+Token 1 → one RMS value r1
+Token 2 → one RMS value r2
+...
+Token 511 → one RMS value r511
+
+
+So for:
+
+X=[512,4096]X=[512,4096]
+
+you conceptually calculate:
+
+RMS=[512,1]RMS=[512,1]
+
+one normalization factor per token.
+
+Then this broadcasts across 4096 features.
+
+7. Matrix/tensor view of the complete operation
+
+Input:
+
+X=[512,4096]X=[512,4096]
+
+First:
+
+X2=[512,4096]X^2=[512,4096]
+
+Then reduce across the 4096 dimension:
+
+mean(X2, axis=−1)mean(X^2,\ axis=-1)
+
+Shape:
+
+[512,4096]→[512,1][512,4096]\rightarrow[512,1]
+
+then:
+
+r=rsqrt(mean(X2)+10−5)r=rsqrt(mean(X^2)+10^{-5})
+
+Shape remains:
+
+[512,1][512,1]
+
+Broadcast:
+
+X[512,4096]⊙r[512,1]X[512,4096]\odot r[512,1]
+
+produces:
+
+[512,4096][512,4096]
+
+Then multiply by:
+
+γ=[4096]\gamma=[4096]
+
+which also broadcasts:
+
+[512,4096]⊙[4096][512,4096]\odot[4096]
+
+Final result:
+
+Y=[512,4096]\boxed{Y=[512,4096]}
+
+So RMSNorm does not change the tensor shape.
+
+8. What happens next?
+
+Now Stage 02&#x27;s normalized output:
+
+Y=[512,4096]Y=[512,4096]
+
+feeds the three attention projections:
+
+Q=YWQTQ=YW_Q^T K=YWKTK=YW_K^T V=YWVTV=YW_V^T
+
+In your example:
+
+WQ=WK=WV=[4096,4096]W_Q=W_K=W_V=[4096,4096]
+
+in terms of shape, but they contain different learned weight values.
+
+Therefore:
+
+[512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]
+
+for Q, K and V.
+
+9. Now the important layer-wise part
+
+Suppose Layer 0 receives:
+
+X0=[512,4096]X_0=[512,4096]
+
+Layer 0 has:
+
+γ0=[4096]\gamma_{0}=[4096]
+
+and produces:
+
+N0=RMSNorm(X0,γ0)N_0=RMSNorm(X_0,\gamma_0)
+
+Then the rest of Layer 0 processes this, eventually producing:
+
+X1=[512,4096]X_1=[512,4096]
+
+Layer 1 now receives X1X_1.
+
+But Layer 1 has a different learned gamma:
+
+γ1=[4096]\gamma_1=[4096]
+
+Therefore:
+
+N1=RMSNorm(X1,γ1)N_1=RMSNorm(X_1,\gamma_1)
+
+Then:
+
+N1→Q1,K1,V1N_1\rightarrow Q_1,K_1,V_1
+
+This continues:
+
+Nl=RMSNorm(Xl,γl)\boxed{ N_l=RMSNorm(X_l,\gamma_l) }
+
+for:
+
+l=0,...,31l=0,...,31
+
+So yes, Stage 02 happens 32 times during the forward pass, once per decoder layer.
+
+10. How much weight memory does Stage 02 need?
+
+Each decoder layer has:
+
+γ=[4096]\gamma=[4096]
+
+If gamma is FP16/BF16:
+
+4096×2=8192 bytes4096\times2=8192\text{ bytes} =8 KiB per layer=\boxed{8\text{ KiB per layer}}
+
+This agrees with your original table.
+
+For 32 layers:
+
+32×4096×232\times4096\times2 =262,144 bytes=262,144\text{ bytes} =256 KiB=\boxed{256\text{ KiB}}
+
+So all 32 Pre-attention RMSNorm gamma weights together are only 256 KiB.
+
+This is tiny compared with, for example, all WQW_Q matrices:
+
+32×4096×4096×2=1 GiB32\times4096\times4096\times2 =\boxed{1\text{ GiB}}
+11. But Stage 13 is another RMSNorm
+
+Don&#x27;t forget your architecture has two RMSNorms per decoder layer:
+
+Layer N
+
+X ─────────────────────────┐
+│                          │
+├→ 02 RMSNorm              │
+│       ↓                  │
+│    Attention             │
+│       ↓                  │
+└──── residual add ←───────┘
+        │
+        H
+        │
+├→ 13 RMSNorm
+│       ↓
+│      FFN
+│       ↓
+└──── residual add
+        │
+        ▼
+    Next layer
+
+
+Therefore each layer has something like:
+
+γattn,l=[4096]\gamma_{\text{attn},l}=[4096]
+
+and:
+
+γffn,l=[4096]\gamma_{\text{ffn},l}=[4096]
+
+They are separate learned weights.
+
+Across 32 layers, just these two sets require:
+
+32×2×4096×2=512 KiB32\times2\times4096\times2 =\boxed{512\text{ KiB}}
+
+Then after all 32 layers, Stage 20 has yet another separate final RMSNorm gamma.
+
+12. Why normalization before attention?
+
+This architecture is using pre-normalization.
+
+Conceptually, attention receives a controlled-scale representation:
+
+X→RMSNorm(X)→Q,K,VX \rightarrow RMSNorm(X) \rightarrow Q,K,V
+
+instead of directly doing:
+
+X→Q,K,VX\rightarrow Q,K,V
+
+Consider one token whose hidden vector has unusually large magnitude. Because:
+
+Q=XWQTQ=XW_Q^T
+
+and:
+
+K=XWKTK=XW_K^T
+
+large variations in XX&#x27;s magnitude would propagate into Q and K and consequently into:
+
+QKTQK^T
+
+RMSNorm controls the scale of the representation sent into these projections while γ\gamma still allows the network to learn appropriate per-feature scaling.
+
+One detail worth remembering: RMSNorm vs LayerNorm
+
+RMSNorm doesn&#x27;t subtract the mean.
+
+RMSNorm:
+
+yi=ximean(x2)+ϵγi\boxed{ y_i= \frac{x_i} {\sqrt{mean(x^2)+\epsilon}} \gamma_i }
+
+LayerNorm instead involves centering:
+
+xi−μx_i-\mu
+
+before normalization.
+
+So when thinking about Stage 02, don&#x27;t imagine:
+
+&quot;make the 4096 features zero mean.&quot;
+
+Instead think:
+
+&quot;Measure the RMS magnitude of this token&#x27;s 4096-dimensional vector, rescale the entire token vector using that RMS, then apply 4096 learned per-feature gamma scales.&quot;
+
+For your 512-token case, the clean mental model is:
+[512,4096]⟶512 independent RMS calculations[512,4096]\boxed{ [512,4096] \overset{\text{512 independent RMS calculations}}{\longrightarrow} [512,4096] }
+
+and this happens independently in every one of the 32 decoder layers, using that layer&#x27;s own 4096-element γ\gamma vector.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=norm1&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-norm1">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-norm1">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
 </main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

@@ -4,48 +4,957 @@
 <a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=prefill#math-event">Return to animation block</a>
 <a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
 <a href="architecture_02_decode.html">Decode + costs</a>
-<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>one head: Q′ [512,128] × K′ᵀ [128,512] → S [512,512]
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>one head: Q′ [512,128] × K′ᵀ [128,512] → S [512,512]
 query i → allowed keys 0…i → mask future keys → stable softmax
 P [512,512] × V [512,128] → context [512,128]
-repeat across 32 heads → merge [512,4096]</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-10">How does Stage 09 work during prefill?</a></nav><section class="qa-pair" id="qa-10" data-qa-id="10"><h2>How does Stage 09 work during prefill?</h2><div class="qa-question"><b>Question · original</b><p>Explain Stage 09 clearly.</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Stage 09 converts raw attention scores into legal, normalized attention weights. Shape stays <code>[1,32,512,512]</code>.</p>
-<p>For one head, Stage 08 produced <code>S[512,512]</code>, where row <code>i</code> is query token <code>i</code>, column <code>j</code> is key token <code>j</code>, and <code>S[i,j]</code> is their raw relevance score.</p>
-<h3>Causal mask</h3>
-<p>For initial prefill, <code>C=0</code>, so:</p>
-<p><code>j &gt; i -&gt; S[i,j] = -infinity</code></p>
-<p>This creates a lower-triangular valid region. Token <code>i</code> may attend only to keys 0 through <code>i</code>.</p>
-<h3>Stable softmax</h3>
-<p>For each row:</p>
-<p><code>m = max(valid scores)</code></p>
-<p><code>P_j = exp(S_j-m) / sum_k exp(S_k-m)</code></p>
-<p>Masked <code>-infinity</code> entries become zero because <code>exp(-infinity)=0</code>. Every output row sums to 1.</p>
-<p>Stage 10 then computes <code>P*V</code>. Therefore Stage 09 means:</p>
-<p><code>raw relevance scores -&gt; remove future positions -&gt; normalized mixing weights</code></p>
-<p>Optimized implementations such as FlashAttention may fuse/tile these operations instead of materializing the full score/probability tensor.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Stage 09 converts raw attention scores into legal, normalized attention weights. Shape stays `[1,32,512,512]`.
+repeat across 32 heads → merge [512,4096]</pre></section><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_attention_prefill.html#qa-10">How does Stage 09 work during prefill?</a></nav><section class="qa-pair" id="qa-10" data-qa-id="10"><h2>How does Stage 09 work during prefill?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">Q. now can you explain step 09 - clearly ??</div></div></div><p class="qa-provenance">Full transcript · answer lines 3388–3860</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-10-section-1">1. First recall what Stage 08 produced</a><a href="#qa-10-section-2">2. Why do we need causal masking?</a><a href="#qa-10-section-3">3. Causal-mask rule</a><a href="#qa-10-section-4">4. Small 4-token example</a><a href="#qa-10-section-5">5. Why specifically use −∞-\infty?</a><a href="#qa-10-section-6">6. Now softmax</a><a href="#qa-10-section-7">7. Let&#x27;s calculate one complete row</a><a href="#qa-10-section-8">8. But your table says exp(S - row_max)</a><a href="#qa-10-section-9">9. Example of stable softmax</a><a href="#qa-10-section-10">10. What does the 512 × 512 matrix look like after masking?</a><a href="#qa-10-section-11">11. Why does token 0 have probability 1 for itself?</a><a href="#qa-10-section-12">12. What happens for Token 511?</a><a href="#qa-10-section-13">13. Now connect softmax to V</a><a href="#qa-10-section-14">14. Connecting Stages 06 → 10</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Yes. Stage 09 takes the raw attention scores from Stage 08 and converts each row into usable attention weights. It does two main things:</div>
 
-For one head, Stage 08 produced `S[512,512]`, where row `i` is query token `i`, column `j` is key token `j`, and `S[i,j]` is their raw relevance score.
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Causal mask: prevent a token from looking into the future.
+Softmax: convert the remaining scores into positive weights that sum to 1.</pre>
 
-### Causal mask
+<div class="qa-prose">For your 512-token prefill:</div>
 
-For initial prefill, `C=0`, so:
+<div class="qa-formula">[1,32,512,512]→[1,32,512,512][1,32,512,512] \rightarrow [1,32,512,512]</div>
 
-`j &gt; i -&gt; S[i,j] = -infinity`
+<div class="qa-prose">The shape does not change. Only the values change.</div>
 
-This creates a lower-triangular valid region. Token `i` may attend only to keys 0 through `i`.
+<h3 id="qa-10-section-1">1. First recall what Stage 08 produced</h3>
 
-### Stable softmax
+<div class="qa-prose">For each head:</div>
 
-For each row:
+<div class="qa-formula">S=Q′K′T128S=\frac{Q&#x27;K&#x27;^T}{\sqrt{128}}</div>
 
-`m = max(valid scores)`
+<div class="qa-prose">For one head:</div>
 
-`P_j = exp(S_j-m) / sum_k exp(S_k-m)`
+<div class="qa-prose">Q′=[512,128]Q&#x27;=[512,128] K′T=[128,512]K&#x27;^T=[128,512]</div>
 
-Masked `-infinity` entries become zero because `exp(-infinity)=0`. Every output row sums to 1.
+<div class="qa-prose">therefore:</div>
 
-Stage 10 then computes `P*V`. Therefore Stage 09 means:
+<div class="qa-prose">S=[512,512]S=[512,512]</div>
 
-`raw relevance scores -&gt; remove future positions -&gt; normalized mixing weights`
+<div class="qa-prose">Think of this matrix as:</div>
 
-Optimized implementations such as FlashAttention may fuse/tile these operations instead of materializing the full score/probability tensor.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-softmax">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-softmax">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
-Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">row ii = query token ii
+column jj = key token jj
+S[i,j]S[i,j] = &quot;how strongly does token ii want to attend to token jj?&quot;</pre>
+
+<div class="qa-prose">So conceptually:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Query ↓ / Key →	Token 0	Token 1	Token 2	...	Token 511Token 0	score	score	score	...	score
+Token 1	score	score	score	...	score
+Token 2	score	score	score	...	score
+...	...	...	...	...	...
+Token 511	score	score	score	...	score</pre>
+
+<div class="qa-prose">And there are 32 such matrices, one per attention head.</div>
+
+<h3 id="qa-10-section-2">2. Why do we need causal masking?</h3>
+
+<div class="qa-prose">Suppose the text is:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 0: The
+Token 1: cat
+Token 2: sat
+Token 3: on
+Token 4: the
+Token 5: mat</pre>
+
+
+<div class="qa-prose">When processing Token 2, &quot;sat&quot;, the model is allowed to see:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">The cat sat
+ ↑   ↑   ↑
+ 0   1   2</pre>
+
+
+<div class="qa-prose">but it must not see:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">on the mat
+3  4   5</pre>
+
+
+<div class="qa-prose">because those are future tokens relative to position 2.</div>
+
+<div class="qa-prose">Otherwise, during autoregressive training/prediction, the model could cheat by looking at future information.</div>
+
+<h3 id="qa-10-section-3">3. Causal-mask rule</h3>
+
+<div class="qa-prose">Your table gives:</div>
+
+<div class="qa-formula">j&gt;C+i→−∞j &gt; C+i \rightarrow -\infty</div>
+
+<div class="qa-prose">For the initial 512-token prefill:</div>
+
+<div class="qa-prose">C=0C=0</div>
+
+<div class="qa-prose">so this simplifies to:</div>
+
+<div class="qa-formula">j&gt;i→−∞\boxed{j&gt;i\rightarrow-\infty}</div>
+
+<div class="qa-prose">where:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">ii = query row
+jj = key column</pre>
+
+<div class="qa-prose">In simple language:</div>
+
+<div class="qa-prose">If the key is to the right of the current query position, mask it.</div>
+
+<h3 id="qa-10-section-4">4. Small 4-token example</h3>
+
+<div class="qa-prose">Suppose Stage 08 produced these arbitrary raw attention scores:</div>
+
+<div class="qa-formula">S=[2431132531422514]S= \begin{bmatrix} 2&amp;4&amp;3&amp;1\\ 1&amp;3&amp;2&amp;5\\ 3&amp;1&amp;4&amp;2\\ 2&amp;5&amp;1&amp;4 \end{bmatrix}</div>
+
+<div class="qa-prose">Before masking:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">             Keys
+           0  1  2  3
+
+Query 0    2  4  3  1
+Query 1    1  3  2  5
+Query 2    3  1  4  2
+Query 3    2  5  1  4</pre>
+
+
+<div class="qa-prose">Now apply causal masking.</div>
+
+<div class="qa-prose">Query token 0</div>
+
+<div class="qa-prose">It may only attend to token 0.</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-prose">[2,4,3,1][2,4,3,1]</div>
+
+<div class="qa-prose">becomes:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[2,−∞,−∞,−∞][2,-\infty,-\infty,-\infty]
+Query token 1</pre>
+
+<div class="qa-prose">It may attend to:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">token 0
+token 1</pre>
+
+
+<div class="qa-prose">but not 2 or 3.</div>
+
+<div class="qa-prose">[1,3,2,5][1,3,2,5]</div>
+
+<div class="qa-prose">becomes:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[1,3,−∞,−∞][1,3,-\infty,-\infty]
+Query token 2</pre>
+
+<div class="qa-prose">Allowed:</div>
+
+<div class="qa-prose">0,1,2</div>
+
+
+<div class="qa-prose">Not allowed:</div>
+
+<div class="qa-prose">3</div>
+
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-prose">[3,1,4,2][3,1,4,2]</div>
+
+<div class="qa-prose">becomes:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">[3,1,4,−∞][3,1,4,-\infty]
+Query token 3</pre>
+
+<div class="qa-prose">All positions are past/current:</div>
+
+<div class="qa-prose">[2,5,1,4][2,5,1,4]</div>
+
+<div class="qa-prose">stays unchanged.</div>
+
+<div class="qa-prose">The complete masked matrix is therefore:</div>
+
+<div class="qa-formula">[2−∞−∞−∞13−∞−∞314−∞2514]\boxed{ \begin{bmatrix} 2&amp;-\infty&amp;-\infty&amp;-\infty\\ 1&amp;3&amp;-\infty&amp;-\infty\\ 3&amp;1&amp;4&amp;-\infty\\ 2&amp;5&amp;1&amp;4 \end{bmatrix}}</div>
+
+<div class="qa-prose">This triangular pattern is the causal attention mask.</div>
+
+<h3 id="qa-10-section-5">5. Why specifically use −∞-\infty?</h3>
+
+<div class="qa-prose">Because the next operation is softmax.</div>
+
+<div class="qa-prose">Softmax contains:</div>
+
+<div class="qa-prose">exe^{x}</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-formula">e−∞=0e^{-\infty}=0</div>
+
+<div class="qa-prose">So a masked position automatically receives:</div>
+
+<div class="qa-formula">0\boxed{0}</div>
+
+<div class="qa-prose">attention probability.</div>
+
+<div class="qa-prose">That&#x27;s the clever part.</div>
+
+<div class="qa-prose">Instead of separately telling softmax:</div>
+
+<div class="qa-prose">ignore positions 3, 4, 5...</div>
+
+<div class="qa-formula">we set their scores to −∞-\infty, and softmax naturally makes their probability zero.</div>
+
+<h3 id="qa-10-section-6">6. Now softmax</h3>
+
+<div class="qa-prose">After masking, each row contains allowed attention scores.</div>
+
+<div class="qa-prose">Softmax turns those scores into weights:</div>
+
+<div class="qa-formula">Pj=eSj∑keSkP_j=\frac{e^{S_j}}{\sum_k e^{S_k}}</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">∑jPj=1\boxed{\sum_jP_j=1}</div>
+
+<div class="qa-prose">for each valid row.</div>
+
+<h3 id="qa-10-section-7">7. Let&#x27;s calculate one complete row</h3>
+
+<div class="qa-prose">Take Query Token 1:</div>
+
+<div class="qa-formula">[1,3,−∞,−∞][1,3,-\infty,-\infty]</div>
+
+<div class="qa-prose">Naively:</div>
+
+<div class="qa-prose">e1=2.718e^1=2.718 e3=20.086e^3=20.086</div>
+
+<div class="qa-prose">and:</div>
+
+<div class="qa-formula">e−∞=0e^{-\infty}=0</div>
+
+<div class="qa-prose">Sum:</div>
+
+<div class="qa-prose">2.718+20.086=22.8042.718+20.086=22.804</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">P0=2.71822.804≈0.119P_0=\frac{2.718}{22.804}\approx0.119 P1=20.08622.804≈0.881P_1=\frac{20.086}{22.804}\approx0.881</div>
+
+<div class="qa-prose">Masked positions:</div>
+
+<div class="qa-prose">P2=0P_2=0 P3=0P_3=0</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-formula">[1,3,−∞,−∞]→[0.119,0.881,0,0]\boxed{ [1,3,-\infty,-\infty] \rightarrow [0.119,0.881,0,0] }</div>
+
+<div class="qa-prose">Interpretation:</div>
+
+<div class="qa-prose">Query token 1 retrieves about 11.9% from Value 0 and 88.1% from Value 1.</div>
+
+<div class="qa-prose">That interpretation becomes concrete in Stage 10.</div>
+
+<h3 id="qa-10-section-8">8. But your table says exp(S - row_max)</h3>
+
+<div class="qa-prose">Yes, and this is important.</div>
+
+<div class="qa-prose">Real implementations normally do not directly calculate:</div>
+
+<div class="qa-prose">eSe^{S}</div>
+
+<div class="qa-prose">because large scores can cause numeric overflow.</div>
+
+<div class="qa-prose">Instead, for each row they find:</div>
+
+<div class="qa-formula">m=max⁡(S)m=\max(S)</div>
+
+<div class="qa-prose">and subtract it:</div>
+
+<div class="qa-prose">S′=S−mS&#x27;=S-m</div>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">Pj=eSj−m∑keSk−mP_j= \frac{e^{S_j-m}} {\sum_k e^{S_k-m}}</div>
+
+<div class="qa-prose">This produces mathematically the same softmax probabilities, but is much more numerically stable.</div>
+
+<h3 id="qa-10-section-9">9. Example of stable softmax</h3>
+
+<div class="qa-prose">Again take:</div>
+
+<div class="qa-formula">[1,3,−∞,−∞][1,3,-\infty,-\infty]</div>
+
+<div class="qa-prose">Maximum:</div>
+
+<div class="qa-formula">row_max=3row\_max=3</div>
+
+<div class="qa-prose">Subtract 3:</div>
+
+<div class="qa-formula">[1−3,3−3,−∞,−∞][1-3,3-3,-\infty,-\infty]</div>
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-formula">[−2,0,−∞,−∞][-2,0,-\infty,-\infty]</div>
+
+<div class="qa-prose">Exponentiate:</div>
+
+<div class="qa-prose">[e−2,e0,0,0][e^{-2},e^0,0,0]</div>
+
+<div class="qa-prose">Approximately:</div>
+
+<div class="qa-prose">[0.1353,1,0,0][0.1353,1,0,0]</div>
+
+<div class="qa-prose">Row sum:</div>
+
+<div class="qa-prose">1.13531.1353</div>
+
+<div class="qa-prose">Normalize:</div>
+
+<div class="qa-formula">[0.13531.1353,11.1353,0,0]\left[ \frac{0.1353}{1.1353}, \frac1{1.1353}, 0, 0 \right]</div>
+
+<div class="qa-prose">giving:</div>
+
+<div class="qa-formula">[0.119, 0.881, 0, 0]\boxed{[0.119,\ 0.881,\ 0,\ 0]}</div>
+
+<div class="qa-prose">Same result.</div>
+
+<h3 id="qa-10-section-10">10. What does the 512 × 512 matrix look like after masking?</h3>
+
+<div class="qa-prose">For one head:</div>
+
+<div class="qa-prose">                    KEY POSITION</div>
+
+<div class="qa-prose">             0    1    2    3   ...  510 511</div>
+
+<div class="qa-prose">Query 0     valid  X    X    X   ...   X   X</div>
+
+<div class="qa-prose">Query 1     valid valid  X    X   ...   X   X</div>
+
+<div class="qa-prose">Query 2     valid valid valid X   ...   X   X</div>
+
+<div class="qa-prose">Query 3     valid valid valid valid ... X   X</div>
+
+<div class="qa-prose">...</div>
+
+<div class="qa-prose">Query 510   valid valid valid ... valid  X</div>
+
+<div class="qa-prose">Query 511   valid valid valid ... valid valid</div>
+
+
+<div class="qa-prose">where X means masked.</div>
+
+<div class="qa-prose">After softmax:</div>
+
+<div class="qa-prose">                    KEY POSITION</div>
+
+<div class="qa-prose">             0     1     2     3    ... 511</div>
+
+<div class="qa-prose">Query 0     1.0    0     0     0    ... 0</div>
+
+<div class="qa-prose">Query 1     p0     p1    0     0    ... 0</div>
+
+<div class="qa-prose">Query 2     p0     p1    p2    0    ... 0</div>
+
+<div class="qa-prose">...</div>
+
+<div class="qa-prose">Query 511   p0     p1    p2    p3   ... p511</div>
+
+
+<div class="qa-prose">Every row sums to:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">1\boxed{1}
+</pre><h3 id="qa-10-section-11">11. Why does token 0 have probability 1 for itself?</h3>
+
+<div class="qa-prose">During standard causal self-attention, token 0 has no earlier tokens.</div>
+
+<div class="qa-prose">Its only legal key is itself.</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">[S00,−∞,…][S_{00},-\infty,\ldots]</div>
+
+<div class="qa-prose">after softmax becomes:</div>
+
+<div class="qa-formula">[1,0,0,…]\boxed{[1,0,0,\ldots]}</div>
+
+<div class="qa-prose">This does not mean all attention heads learn that token 0 is extraordinarily important. It&#x27;s just the only legal position for that query.</div>
+
+<h3 id="qa-10-section-12">12. What happens for Token 511?</h3>
+
+<div class="qa-prose">This is especially relevant to your prefill.</div>
+
+<div class="qa-prose">For query position 511:</div>
+
+<div class="qa-prose">i=511i=511</div>
+
+<div class="qa-prose">Every key from:</div>
+
+<div class="qa-formula">j=0,…,511j=0,\ldots,511</div>
+
+<div class="qa-prose">is allowed.</div>
+
+<div class="qa-prose">Therefore there is no causal masking needed within those 512 positions for the last query row.</div>
+
+<div class="qa-prose">Its attention distribution might conceptually look like:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 0       0.002
+Token 1       0.001
+...
+Token 72      0.150
+...
+Token 400     0.080
+...
+Token 510     0.220
+Token 511     0.100
+              ─────
+Total         1.000</pre>
+
+
+<div class="qa-prose">The actual numbers are learned dynamically from Q/K similarity.</div>
+
+<div class="qa-prose">This final row is especially important because eventually the last token&#x27;s representation is used to predict the next token.</div>
+
+<h3 id="qa-10-section-13">13. Now connect softmax to V</h3>
+
+<div class="qa-prose">Stage 09 finishes with:</div>
+
+<div class="qa-prose">P=[1,32,512,512]P=[1,32,512,512]</div>
+
+<div class="qa-prose">These are attention probabilities/weights.</div>
+
+<div class="qa-prose">Stage 10 then uses:</div>
+
+<div class="qa-formula">P×VP\times V</div>
+
+<div class="qa-prose">For one head:</div>
+
+<div class="qa-prose">P=[512,512]P=[512,512] V=[512,128]V=[512,128]</div>
+
+<div class="qa-prose">therefore:</div>
+
+<div class="qa-formula">[512,512]×[512,128]→[512,128][512,512]\times[512,128] \rightarrow [512,128]</div>
+
+<div class="qa-prose">Let&#x27;s use our earlier Query Token 1:</div>
+
+<div class="qa-prose">P=[0.119,0.881,0,0]P=[0.119,0.881,0,0]</div>
+
+<div class="qa-prose">Then Stage 10 calculates:</div>
+
+<div class="qa-prose">Output1=0.119V0+0.881V1+0V2+0V3Output_1= 0.119V_0+ 0.881V_1+ 0V_2+ 0V_3</div>
+
+<div class="qa-prose">Therefore future values V2,V3V_2,V_3 contribute nothing.</div>
+
+<div class="qa-prose">Now you can see why the mask is critical.</div>
+
+<h3 id="qa-10-section-14">14. Connecting Stages 06 → 10</h3>
+
+<div class="qa-prose">This is the mental model I&#x27;d retain:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Stage 06: position encoding
+Q,K→Q′,K′Q,K\rightarrow Q&#x27;,K&#x27;</pre>
+
+<div class="qa-prose">&quot;Where are these tokens relative to each other?&quot;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Stage 08: calculate compatibility
+S=Q′K′T128S=\frac{Q&#x27;K&#x27;^T}{\sqrt{128}}</pre>
+
+<div class="qa-prose">&quot;How relevant is every key to every query?&quot;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Stage 09A: causal mask
+future scores→−∞future\ scores\rightarrow-\infty</pre>
+
+<div class="qa-prose">&quot;You are forbidden from looking into the future.&quot;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Stage 09B: softmax
+scores→probabilitiesscores\rightarrow probabilities</pre>
+
+<div class="qa-prose">&quot;Of the tokens you&#x27;re allowed to see, how much attention should each receive?&quot;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Stage 10
+P×VP\times V</pre>
+
+<div class="qa-prose">&quot;Retrieve and mix their actual information according to those weights.&quot;</div>
+
+<div class="qa-prose">So the simplest interpretation of Stage 09 is:</div>
+
+<div class="qa-formula">raw relevance scores→remove illegal future positions→convert legal scores into normalized mixing weights\boxed{ \text{raw relevance scores} \rightarrow \text{remove illegal future positions} \rightarrow \text{convert legal scores into normalized mixing weights} }</div>
+
+<div class="qa-prose">One subtle point for our next discussion: the [1,32,512,512] tensor is conceptually useful for understanding attention, but an optimized implementation such as FlashAttention does not necessarily materialize that entire matrix in memory. It can perform masking, softmax, and the V accumulation in tiled/fused operations.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. Stage 09 takes the raw attention scores from Stage 08 and converts each row into usable attention weights. It does two main things:
+
+Causal mask: prevent a token from looking into the future.
+Softmax: convert the remaining scores into positive weights that sum to 1.
+
+For your 512-token prefill:
+
+[1,32,512,512]→[1,32,512,512][1,32,512,512] \rightarrow [1,32,512,512]
+
+The shape does not change. Only the values change.
+
+1. First recall what Stage 08 produced
+
+For each head:
+
+S=Q′K′T128S=\frac{Q&#x27;K&#x27;^T}{\sqrt{128}}
+
+For one head:
+
+Q′=[512,128]Q&#x27;=[512,128] K′T=[128,512]K&#x27;^T=[128,512]
+
+therefore:
+
+S=[512,512]S=[512,512]
+
+Think of this matrix as:
+
+row ii = query token ii
+column jj = key token jj
+S[i,j]S[i,j] = &quot;how strongly does token ii want to attend to token jj?&quot;
+
+So conceptually:
+
+Query ↓ / Key →	Token 0	Token 1	Token 2	...	Token 511Token 0	score	score	score	...	score
+Token 1	score	score	score	...	score
+Token 2	score	score	score	...	score
+...	...	...	...	...	...
+Token 511	score	score	score	...	score
+
+And there are 32 such matrices, one per attention head.
+
+2. Why do we need causal masking?
+
+Suppose the text is:
+
+Token 0: The
+Token 1: cat
+Token 2: sat
+Token 3: on
+Token 4: the
+Token 5: mat
+
+
+When processing Token 2, &quot;sat&quot;, the model is allowed to see:
+
+The cat sat
+ ↑   ↑   ↑
+ 0   1   2
+
+
+but it must not see:
+
+on the mat
+3  4   5
+
+
+because those are future tokens relative to position 2.
+
+Otherwise, during autoregressive training/prediction, the model could cheat by looking at future information.
+
+3. Causal-mask rule
+
+Your table gives:
+
+j&gt;C+i→−∞j &gt; C+i \rightarrow -\infty
+
+For the initial 512-token prefill:
+
+C=0C=0
+
+so this simplifies to:
+
+j&gt;i→−∞\boxed{j&gt;i\rightarrow-\infty}
+
+where:
+
+ii = query row
+jj = key column
+
+In simple language:
+
+If the key is to the right of the current query position, mask it.
+
+4. Small 4-token example
+
+Suppose Stage 08 produced these arbitrary raw attention scores:
+
+S=[2431132531422514]S= \begin{bmatrix} 2&amp;4&amp;3&amp;1\\ 1&amp;3&amp;2&amp;5\\ 3&amp;1&amp;4&amp;2\\ 2&amp;5&amp;1&amp;4 \end{bmatrix}
+
+Before masking:
+
+             Keys
+           0  1  2  3
+
+Query 0    2  4  3  1
+Query 1    1  3  2  5
+Query 2    3  1  4  2
+Query 3    2  5  1  4
+
+
+Now apply causal masking.
+
+Query token 0
+
+It may only attend to token 0.
+
+So:
+
+[2,4,3,1][2,4,3,1]
+
+becomes:
+
+[2,−∞,−∞,−∞][2,-\infty,-\infty,-\infty]
+Query token 1
+
+It may attend to:
+
+token 0
+token 1
+
+
+but not 2 or 3.
+
+[1,3,2,5][1,3,2,5]
+
+becomes:
+
+[1,3,−∞,−∞][1,3,-\infty,-\infty]
+Query token 2
+
+Allowed:
+
+0,1,2
+
+
+Not allowed:
+
+3
+
+
+So:
+
+[3,1,4,2][3,1,4,2]
+
+becomes:
+
+[3,1,4,−∞][3,1,4,-\infty]
+Query token 3
+
+All positions are past/current:
+
+[2,5,1,4][2,5,1,4]
+
+stays unchanged.
+
+The complete masked matrix is therefore:
+
+[2−∞−∞−∞13−∞−∞314−∞2514]\boxed{ \begin{bmatrix} 2&amp;-\infty&amp;-\infty&amp;-\infty\\ 1&amp;3&amp;-\infty&amp;-\infty\\ 3&amp;1&amp;4&amp;-\infty\\ 2&amp;5&amp;1&amp;4 \end{bmatrix}}
+
+This triangular pattern is the causal attention mask.
+
+5. Why specifically use −∞-\infty?
+
+Because the next operation is softmax.
+
+Softmax contains:
+
+exe^{x}
+
+and:
+
+e−∞=0e^{-\infty}=0
+
+So a masked position automatically receives:
+
+0\boxed{0}
+
+attention probability.
+
+That&#x27;s the clever part.
+
+Instead of separately telling softmax:
+
+ignore positions 3, 4, 5...
+
+we set their scores to −∞-\infty, and softmax naturally makes their probability zero.
+
+6. Now softmax
+
+After masking, each row contains allowed attention scores.
+
+Softmax turns those scores into weights:
+
+Pj=eSj∑keSkP_j=\frac{e^{S_j}}{\sum_k e^{S_k}}
+
+Therefore:
+
+∑jPj=1\boxed{\sum_jP_j=1}
+
+for each valid row.
+
+7. Let&#x27;s calculate one complete row
+
+Take Query Token 1:
+
+[1,3,−∞,−∞][1,3,-\infty,-\infty]
+
+Naively:
+
+e1=2.718e^1=2.718 e3=20.086e^3=20.086
+
+and:
+
+e−∞=0e^{-\infty}=0
+
+Sum:
+
+2.718+20.086=22.8042.718+20.086=22.804
+
+Therefore:
+
+P0=2.71822.804≈0.119P_0=\frac{2.718}{22.804}\approx0.119 P1=20.08622.804≈0.881P_1=\frac{20.086}{22.804}\approx0.881
+
+Masked positions:
+
+P2=0P_2=0 P3=0P_3=0
+
+So:
+
+[1,3,−∞,−∞]→[0.119,0.881,0,0]\boxed{ [1,3,-\infty,-\infty] \rightarrow [0.119,0.881,0,0] }
+
+Interpretation:
+
+Query token 1 retrieves about 11.9% from Value 0 and 88.1% from Value 1.
+
+That interpretation becomes concrete in Stage 10.
+
+8. But your table says exp(S - row_max)
+
+Yes, and this is important.
+
+Real implementations normally do not directly calculate:
+
+eSe^{S}
+
+because large scores can cause numeric overflow.
+
+Instead, for each row they find:
+
+m=max⁡(S)m=\max(S)
+
+and subtract it:
+
+S′=S−mS&#x27;=S-m
+
+Then:
+
+Pj=eSj−m∑keSk−mP_j= \frac{e^{S_j-m}} {\sum_k e^{S_k-m}}
+
+This produces mathematically the same softmax probabilities, but is much more numerically stable.
+
+9. Example of stable softmax
+
+Again take:
+
+[1,3,−∞,−∞][1,3,-\infty,-\infty]
+
+Maximum:
+
+row_max=3row\_max=3
+
+Subtract 3:
+
+[1−3,3−3,−∞,−∞][1-3,3-3,-\infty,-\infty]
+
+giving:
+
+[−2,0,−∞,−∞][-2,0,-\infty,-\infty]
+
+Exponentiate:
+
+[e−2,e0,0,0][e^{-2},e^0,0,0]
+
+Approximately:
+
+[0.1353,1,0,0][0.1353,1,0,0]
+
+Row sum:
+
+1.13531.1353
+
+Normalize:
+
+[0.13531.1353,11.1353,0,0]\left[ \frac{0.1353}{1.1353}, \frac1{1.1353}, 0, 0 \right]
+
+giving:
+
+[0.119, 0.881, 0, 0]\boxed{[0.119,\ 0.881,\ 0,\ 0]}
+
+Same result.
+
+10. What does the 512 × 512 matrix look like after masking?
+
+For one head:
+
+                    KEY POSITION
+
+             0    1    2    3   ...  510 511
+
+Query 0     valid  X    X    X   ...   X   X
+
+Query 1     valid valid  X    X   ...   X   X
+
+Query 2     valid valid valid X   ...   X   X
+
+Query 3     valid valid valid valid ... X   X
+
+...
+
+Query 510   valid valid valid ... valid  X
+
+Query 511   valid valid valid ... valid valid
+
+
+where X means masked.
+
+After softmax:
+
+                    KEY POSITION
+
+             0     1     2     3    ... 511
+
+Query 0     1.0    0     0     0    ... 0
+
+Query 1     p0     p1    0     0    ... 0
+
+Query 2     p0     p1    p2    0    ... 0
+
+...
+
+Query 511   p0     p1    p2    p3   ... p511
+
+
+Every row sums to:
+
+1\boxed{1}
+11. Why does token 0 have probability 1 for itself?
+
+During standard causal self-attention, token 0 has no earlier tokens.
+
+Its only legal key is itself.
+
+Therefore:
+
+[S00,−∞,…][S_{00},-\infty,\ldots]
+
+after softmax becomes:
+
+[1,0,0,…]\boxed{[1,0,0,\ldots]}
+
+This does not mean all attention heads learn that token 0 is extraordinarily important. It&#x27;s just the only legal position for that query.
+
+12. What happens for Token 511?
+
+This is especially relevant to your prefill.
+
+For query position 511:
+
+i=511i=511
+
+Every key from:
+
+j=0,…,511j=0,\ldots,511
+
+is allowed.
+
+Therefore there is no causal masking needed within those 512 positions for the last query row.
+
+Its attention distribution might conceptually look like:
+
+Token 0       0.002
+Token 1       0.001
+...
+Token 72      0.150
+...
+Token 400     0.080
+...
+Token 510     0.220
+Token 511     0.100
+              ─────
+Total         1.000
+
+
+The actual numbers are learned dynamically from Q/K similarity.
+
+This final row is especially important because eventually the last token&#x27;s representation is used to predict the next token.
+
+13. Now connect softmax to V
+
+Stage 09 finishes with:
+
+P=[1,32,512,512]P=[1,32,512,512]
+
+These are attention probabilities/weights.
+
+Stage 10 then uses:
+
+P×VP\times V
+
+For one head:
+
+P=[512,512]P=[512,512] V=[512,128]V=[512,128]
+
+therefore:
+
+[512,512]×[512,128]→[512,128][512,512]\times[512,128] \rightarrow [512,128]
+
+Let&#x27;s use our earlier Query Token 1:
+
+P=[0.119,0.881,0,0]P=[0.119,0.881,0,0]
+
+Then Stage 10 calculates:
+
+Output1=0.119V0+0.881V1+0V2+0V3Output_1= 0.119V_0+ 0.881V_1+ 0V_2+ 0V_3
+
+Therefore future values V2,V3V_2,V_3 contribute nothing.
+
+Now you can see why the mask is critical.
+
+14. Connecting Stages 06 → 10
+
+This is the mental model I&#x27;d retain:
+
+Stage 06: position encoding
+Q,K→Q′,K′Q,K\rightarrow Q&#x27;,K&#x27;
+
+&quot;Where are these tokens relative to each other?&quot;
+
+Stage 08: calculate compatibility
+S=Q′K′T128S=\frac{Q&#x27;K&#x27;^T}{\sqrt{128}}
+
+&quot;How relevant is every key to every query?&quot;
+
+Stage 09A: causal mask
+future scores→−∞future\ scores\rightarrow-\infty
+
+&quot;You are forbidden from looking into the future.&quot;
+
+Stage 09B: softmax
+scores→probabilitiesscores\rightarrow probabilities
+
+&quot;Of the tokens you&#x27;re allowed to see, how much attention should each receive?&quot;
+
+Stage 10
+P×VP\times V
+
+&quot;Retrieve and mix their actual information according to those weights.&quot;
+
+So the simplest interpretation of Stage 09 is:
+
+raw relevance scores→remove illegal future positions→convert legal scores into normalized mixing weights\boxed{ \text{raw relevance scores} \rightarrow \text{remove illegal future positions} \rightarrow \text{convert legal scores into normalized mixing weights} }
+
+One subtle point for our next discussion: the [1,32,512,512] tensor is conceptually useful for understanding attention, but an optimized implementation such as FlashAttention does not necessarily materialize that entire matrix in memory. It can perform masking, softmax, and the V accumulation in tiled/fused operations.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-softmax">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-softmax">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
 </main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

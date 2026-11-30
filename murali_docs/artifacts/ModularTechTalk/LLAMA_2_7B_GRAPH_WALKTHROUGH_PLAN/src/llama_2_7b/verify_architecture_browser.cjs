@@ -333,10 +333,35 @@ async function originalQnA(){
   const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
   const original=fs.readFileSync(path.join(__dirname,'qna_conversation.md'));
   assert.equal(hash(original),manifest.sha256);
+  assert.equal(manifest.source_name,'Download the new conversation transcript.md');
+  assert.equal(original.length,83028);assert.equal(manifest.recorded_questions,10);
+  assert.deepEqual(manifest.missing_question_ids,[11]);
+  const source=original.toString('utf8');
   for(const slug of new Set(manifest.questions.map(q=>q.href.split('.html')[0]))){
     await open(slug);await fit();
     for(const q of manifest.questions.filter(q=>q.href.startsWith(slug+'.html'))){
-      assert.equal(hash(await page.locator('#qa-'+String(q.id).padStart(2,'0')+' [data-qa-markdown]').textContent()),q.answer_sha256);
+      const pair=page.locator('#qa-'+String(q.id).padStart(2,'0'));
+      const answer=source.slice(...q.answer_span);
+      assert.equal(await pair.locator('[data-qa-original]').textContent(),answer);
+      assert.equal(hash(await pair.locator('[data-qa-original]').textContent()),q.answer_sha256);
+      assert.equal(hash(await pair.locator('[data-qa-markdown]').textContent()),q.answer_sha256);
+      if(q.question_span){
+        assert.equal(await pair.locator('[data-qa-question-original]').textContent(),source.slice(...q.question_span));
+        assert.equal(hash(await pair.locator('[data-qa-question-original]').textContent()),q.question_sha256);
+      }else{
+        assert.equal(await pair.locator('[data-qa-question-original]').count(),0);
+        assert.equal(await pair.locator('.qa-missing-question').isVisible(),true);
+      }
+      for(const section of q.sections)assert.equal(await pair.locator('[id="'+section.anchor+'"]').textContent(),section.title);
+      for(const diagram of await pair.locator('.qa-answer .qa-diagram').all()){
+        assert.ok(answer.includes(await diagram.textContent()));
+        assert.equal(await diagram.evaluate(e=>getComputedStyle(e).whiteSpace),'pre');
+      }
+      if(q.id===11){
+        const flow=pair.locator('.qa-diagram').filter({hasText:'Old tokens →'});
+        assert.equal(await flow.count(),1);
+        assert.ok((await flow.textContent()).includes('weighted combination of'));
+      }
     }
     assert.equal(await page.locator('a[download]').count(),2);
   }
@@ -344,6 +369,21 @@ async function originalQnA(){
   assert.equal(await page.locator('.qa-stage-table tbody tr').count(),23);
   const downloading=page.waitForEvent('download');await page.locator('a[download]').first().click();
   const download=await downloading;assert.equal(hash(fs.readFileSync(await download.path())),manifest.sha256);
+  assert.equal(download.suggestedFilename(),manifest.source_name);
+
+  // Old RoPE answer fragments continue to resolve after page splitting and
+  // retain the animation's query state. Section links land on original text.
+  for(const id of [7,8,9]){
+    const q=manifest.questions.find(q=>q.id===id);
+    await page.goto(url('qna_rope')+'?stage=rope&pass=next&layer=31#qa-'+String(id).padStart(2,'0'));
+    await page.waitForURL('**/'+q.href.split('#')[0]+'*');
+    assert.ok(page.url().endsWith(q.href.split('.html')[1]));
+    assert.ok(page.url().includes('layer=31'));
+    const pair=page.locator('#qa-'+String(id).padStart(2,'0'));
+    await pair.locator('.qa-contents summary').click();
+    await pair.locator('.qa-contents a').last().click();
+    assert.ok(page.url().endsWith('#'+q.sections.at(-1).anchor));
+  }
 
   await open('architecture');assert.equal(await page.locator('.actor-header .stage-qna').count(),6);
   assert.equal(await page.locator('.architecture-ledger .stage-qna').count(),23);
@@ -376,20 +416,30 @@ async function originalQnA(){
   await open('qna_rope',p);await p.screenshot({path:'/tmp/llama_qna_rope_mobile.png',fullPage:true});await mobile.close();
   const nojs=await context({javaScriptEnabled:false}),n=await nojs.newPage();
   await open('qna_rope',n);await fit(n);
-  assert.equal(await n.locator('.qa-pair').count(),4);assert.ok((await n.locator('.qa-answer').last().textContent()).includes('The cache stores rotated'));
+  assert.equal(await n.locator('.qa-pair').count(),1);
+  const rope=manifest.questions.find(q=>q.id===6);
+  assert.equal(hash(await n.locator('[data-qa-original]').textContent()),rope.answer_sha256);
+  await n.locator('.qa-question-nav a').nth(2).click();
+  assert.equal(hash(await n.locator('[data-qa-original]').textContent()),manifest.questions.find(q=>q.id===8).answer_sha256);
   await nojs.close();await open('qna_lm_head');
   await page.pdf({path:'/tmp/llama_qna_print.pdf',format:'A4',printBackground:true});
-  assert.equal(await page.locator('details.qa-question').getAttribute('open'),null);
-  Object.assign(report,{qnaAnswers:11,qnaPages:8,qnaBlockLinks:26,qnaConversationSHA256:manifest.sha256});
-  report.checks.push('All 11 original answer hashes; complete 23-stage table; exact Markdown download; 26 block Q&A links; architecture actors and per-stage ledgers; prefill/decode/next return to layer 31; stage-only entries; all eight mobile Q&A pages; no-JavaScript answers and print');
+  assert.equal(await page.locator('.qa-contents').getAttribute('open'),null);
+  Object.assign(report,{qnaAnswers:manifest.questions.length,qnaRecordedQuestions:manifest.recorded_questions,
+    qnaPages:1+new Set(manifest.questions.map(q=>q.href.split('.html')[0])).size,
+    qnaBlockLinks:26,qnaTranscriptBytes:original.length,qnaConversationSHA256:manifest.sha256});
+  report.checks.push('All complete answer text and hashes, 10 exact question texts, unfenced diagram spacing and section links; retained 23-stage table; exact full-transcript Markdown download; old RoPE fragment routing; 26 block Q&A links; actors and ledgers; prefill/decode/next return to layer 31; all mobile Q&A pages; no-JavaScript answers and print');
 }
 (async()=>{
   browser=await chromium.launch({headless:true,args:['--no-sandbox']});page=await (await context()).newPage();
-  await calculations();console.log('Calculators and navigation passed');
-  await modelOverview();console.log('Full model block diagram passed');
-  await timelines();console.log(report.numericalFrames+' actual-dimension frames passed');
-  await playbackAndWindows();await layouts();await originalQnA();
+  const qnaOnly=process.argv.includes('--qna-only');
+  if(!qnaOnly){
+    await calculations();console.log('Calculators and navigation passed');
+    await modelOverview();console.log('Full model block diagram passed');
+    await timelines();console.log(report.numericalFrames+' actual-dimension frames passed');
+    await playbackAndWindows();await layouts();
+  }
+  await originalQnA();
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
   Object.assign(report,{chromium:browser.version(),node:process.version,playwright:require('playwright/package.json').version,offline:true,pageErrors:errors,networkRequests:network,result:'PASS'});
-  fs.writeFileSync('/tmp/llama_architecture_browser_report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));await browser.close();
+  fs.writeFileSync(qnaOnly?'/tmp/llama_qna_browser_report.json':'/tmp/llama_architecture_browser_report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));await browser.close();
 })().catch(async e=>{console.error(e);console.error({errors,network});if(browser)await browser.close();process.exit(1);});

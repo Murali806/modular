@@ -1,6 +1,12 @@
 /* Offline return links retain the selected mathematical block and pass. */
 (function(){
   'use strict';
+  // Preserve old RoPE fragments after splitting the four complete answers.
+  const legacy=document.getElementById(location.hash.slice(1))?.querySelector('[data-qa-forward]');
+  if(legacy){
+    const destination=new URL(legacy.getAttribute('href'),location.href);
+    destination.search=location.search;location.replace(destination.href);return;
+  }
   const params=new URLSearchParams(location.search),stage=params.get('stage'),pass=params.get('pass');
   if(window.LlamaQnA.data.targets[stage]){
     const query=new URLSearchParams({stage,pass:['prefill','decode','next'].includes(pass)?pass:'prefill'});
@@ -13,7 +19,7 @@
   for(const link of document.querySelectorAll('a[download]'))link.onclick=e=>{
     e.preventDefault();
     const url=URL.createObjectURL(new Blob([window.LlamaQnAMarkdown],{type:'text/markdown;charset=utf-8'}));
-    const a=document.createElement('a');a.href=url;a.download='qna_conversation.md';
+    const a=document.createElement('a');a.href=url;a.download=window.LlamaQnA.data.source_name;
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   let disclosures;

@@ -1,0 +1,813 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>06 · RoPE mental model · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>06 · RoPE mental model</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>512 tokens × 32 heads × 128 channels/head
+one head → 64 channel pairs → position-dependent rotations
+Q′ and K′ keep their shapes → compare in attention</pre></section><aside class="qa-source-note"><b>SOURCE · pair ordering in this animation</b>
+<p>The original answer below uses adjacent pairs <code>(0,1), (2,3), …</code>.
+This animation uses the safetensors split-half layout:
+<code>(0,64), (1,65), …, (63,127)</code>. Both describe 64 rotations per
+128-channel head; pair ordering follows the tensor representation. The original
+answers are preserved below.</p>
+<a href="sources.html?file=rope&amp;line=177">Inspect the interleaved and split-half source branches ↗</a></aside><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_rope.html#qa-06">What happens in Stage 06, heads and RoPE?</a><a href="qna_rope_mental_model.html#qa-07">What is a mental model for RoPE and causal masking?</a><a href="qna_rope_rotations.html#qa-08">Where are the 64 rotations used?</a><a href="qna_rope_qkv.html#qa-09">Why rotate Q and K, but leave V unchanged?</a></nav><section class="qa-pair" id="qa-07" data-qa-id="7"><h2>What is a mental model for RoPE and causal masking?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">Q. provide a mental model for RoPE and causal mask?</div></div></div><p class="qa-provenance">Full transcript · answer lines 2373–2769</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-07-section-1">1. First visualize [512,32,128]</a><a href="#qa-07-section-2">2. Now focus on ONE token and ONE head</a><a href="#qa-07-section-3">3. Mental model: RoPE is putting a &quot;position-dependent orientation&quot; on Q and K</a><a href="#qa-07-section-4">4. How can you rotate a 128-D vector?</a><a href="#qa-07-section-5">5. Position determines how much each pair rotates</a><a href="#qa-07-section-6">6. Why different frequencies?</a><a href="#qa-07-section-7">7. Apply this across [512,32,128]</a><a href="#qa-07-section-8">8. What happens to the shape?</a><a href="#qa-07-section-9">9. What is the point of creating Q&#x27; and K&#x27;?</a><a href="#qa-07-section-10">10. The simplest mental model</a><a href="#qa-07-section-11">11. Another analogy: Q and K as radio tuning</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Yes. The best mental model is to think of [512,32,128] as 512 tokens, each carrying 32 separate 128-dimensional search vectors.</div>
+
+<h3 id="qa-07-section-1">1. First visualize [512,32,128]</h3>
+
+<div class="qa-prose">Take Q:</div>
+
+<div class="qa-prose">Q=[512,32,128]Q=[512,32,128]</div>
+
+<div class="qa-prose">Read the dimensions as:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">512   = tokens / positions
+32    = attention heads per token
+128   = numbers inside each head</pre>
+
+
+<div class="qa-prose">So imagine:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 0
+   Head 0 → [128 numbers]
+   Head 1 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]
+
+Token 1
+   Head 0 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]</pre>
+
+<div class="qa-prose">...</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token 511
+   Head 0 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]</pre>
+
+
+<div class="qa-prose">Q and K have exactly this organization.</div>
+
+<h3 id="qa-07-section-2">2. Now focus on ONE token and ONE head</h3>
+
+<div class="qa-prose">Forget the huge tensor temporarily.</div>
+
+<div class="qa-prose">Take:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Token = 10
+Head  = 5</pre>
+
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-prose">Q[10,5,:]Q[10,5,:]</div>
+
+<div class="qa-prose">is simply a vector containing 128 numbers:</div>
+
+<div class="qa-formula">[q0,q1,q2,…,q127][q_0,q_1,q_2,\ldots,q_{127}]</div>
+
+<div class="qa-prose">Similarly:</div>
+
+<div class="qa-formula">K[10,5,:]=[k0,k1,…,k127]K[10,5,:] = [k_0,k_1,\ldots,k_{127}]</div>
+
+<div class="qa-prose">Before RoPE, these vectors contain information derived from the token/context, but we want attention to also understand:</div>
+
+<div class="qa-prose">This token is at position 10.</div>
+
+<div class="qa-prose">That is where RoPE enters.</div>
+
+<h3 id="qa-07-section-3">3. Mental model: RoPE is putting a &quot;position-dependent orientation&quot; on Q and K</h3>
+
+<div class="qa-prose">Imagine each Q/K vector as an arrow.</div>
+
+<div class="qa-prose">Before RoPE:</div>
+
+<div class="qa-prose">Token 10, Head 5</div>
+
+<div class="qa-prose">Q ─────────→</div>
+
+<div class="qa-prose">K ─────────→</div>
+
+
+<div class="qa-prose">RoPE says:</div>
+
+<div class="qa-prose">This vector belongs to position 10, so rotate its internal 2-D component pairs according to position 10.</div>
+
+<div class="qa-prose">After RoPE:</div>
+
+<div class="qa-prose">              ↗ Q&#x27;</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">              ↗ K&#x27;
+       position = 10</pre>
+
+
+<div class="qa-prose">For a different token, say position 100:</div>
+
+<div class="qa-prose">       position = 100</div>
+
+<div class="qa-prose">         ↑ Q&#x27;</div>
+
+<div class="qa-prose">         ↑ K&#x27;</div>
+
+
+<div class="qa-prose">I&#x27;m simplifying the picture because the actual vector is 128-dimensional, but &quot;position changes orientation&quot; is a very useful mental model.</div>
+
+<h3 id="qa-07-section-4">4. How can you rotate a 128-D vector?</h3>
+
+<div class="qa-prose">RoPE groups the 128 numbers into pairs.</div>
+
+<div class="qa-prose">128 values</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">(q0,   q1)     ← pair 0
+(q2,   q3)     ← pair 1
+(q4,   q5)     ← pair 2
+...
+(q126, q127)   ← pair 63</pre>
+
+
+<div class="qa-prose">So there are:</div>
+
+<div class="qa-prose">128/2=64128/2=64</div>
+
+<div class="qa-prose">little 2-D vectors.</div>
+
+<div class="qa-prose">Think:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">One head = 128 values
+             ↓
+          64 pairs
+             ↓
+    64 tiny 2-D arrows</pre>
+
+
+<div class="qa-prose">RoPE rotates each of those 64 arrows.</div>
+
+<h3 id="qa-07-section-5">5. Position determines how much each pair rotates</h3>
+
+<div class="qa-prose">Suppose we have:</div>
+
+<div class="qa-prose">Token position = 10</div>
+
+
+<div class="qa-prose">For pair 0:</div>
+
+<div class="qa-formula">θ10,0=10ω0\theta_{10,0}=10\omega_0</div>
+
+<div class="qa-prose">For pair 1:</div>
+
+<div class="qa-formula">θ10,1=10ω1\theta_{10,1}=10\omega_1</div>
+
+<div class="qa-prose">...</div>
+
+<div class="qa-prose">For pair 63:</div>
+
+<div class="qa-formula">θ10,63=10ω63\theta_{10,63}=10\omega_{63}</div>
+
+<div class="qa-formula">where each ωi\omega_i is a different frequency.</div>
+
+<div class="qa-prose">So conceptually:</div>
+
+<div class="qa-prose">Token position 10</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">128-dimensional Q
+       ↓
+64 pairs
+       ↓
+Pair 0  rotate by θ(10,0)
+Pair 1  rotate by θ(10,1)
+Pair 2  rotate by θ(10,2)
+...
+Pair 63 rotate by θ(10,63)
+       ↓
+Q&#x27;</pre>
+
+
+<div class="qa-prose">Exactly the same positional transformation is applied to K:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">K
+↓
+position-aware rotations
+↓
+K&#x27;</pre>
+
+<h3 id="qa-07-section-6">6. Why different frequencies?</h3>
+
+<div class="qa-prose">Here&#x27;s another useful mental model.</div>
+
+<div class="qa-prose">Think about clock hands.</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">A second hand rotates quickly.
+ A minute hand rotates slower.
+ An hour hand rotates even slower.</pre>
+
+<div class="qa-prose">Multiple hands together give a distinctive representation of time.</div>
+
+<div class="qa-prose">RoPE is somewhat analogous:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0   → relatively fast rotation
+Pair 1   → slightly slower
+Pair 2   → slower
+...
+Pair 63  → very slow rotation</pre>
+
+
+<div class="qa-prose">Therefore position 10 produces one combination of rotations:</div>
+
+<div class="qa-prose">Position 10:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0    ↗
+Pair 1    →
+Pair 2    ↘
+...
+Pair 63   →</pre>
+
+
+<div class="qa-prose">while position 100 produces another combination:</div>
+
+<div class="qa-prose">Position 100:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Pair 0    ↓
+Pair 1    ↖
+Pair 2    ↑
+...
+Pair 63   ↗</pre>
+
+
+<div class="qa-prose">The entire 128-D vector now carries positional information.</div>
+
+<h3 id="qa-07-section-7">7. Apply this across [512,32,128]</h3>
+
+<div class="qa-prose">Now let&#x27;s zoom back out.</div>
+
+<div class="qa-prose">Starting with:</div>
+
+<div class="qa-prose">Q=[512,32,128]Q=[512,32,128]</div>
+
+<div class="qa-prose">For every token:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">position 0
+   32 heads
+      each head has 64 pairs
+      rotate every pair using position 0
+
+position 1
+   32 heads
+      each head has 64 pairs
+      rotate using position 1</pre>
+
+<div class="qa-prose">...</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">position 511
+   32 heads
+      each head has 64 pairs
+      rotate using position 511</pre>
+
+
+<div class="qa-prose">So conceptually:</div>
+
+<div class="qa-prose">[512,32,128][512,32,128]</div>
+
+<div class="qa-prose">means:</div>
+
+<div class="qa-formula">512×32×64512\times32\times64</div>
+
+<div class="qa-prose">2-D rotations for Q.</div>
+
+<div class="qa-prose">That&#x27;s:</div>
+
+<div class="qa-prose">1,048,5761,048,576</div>
+
+<div class="qa-prose">pair positions being transformed during this prefill, and similarly for K.</div>
+
+<h3 id="qa-07-section-8">8. What happens to the shape?</h3>
+
+<div class="qa-prose">Nothing.</div>
+
+<div class="qa-prose">This is crucial.</div>
+
+<div class="qa-prose">Before RoPE:</div>
+
+<div class="qa-prose">Q=[512,32,128]Q=[512,32,128]</div>
+
+<div class="qa-prose">After RoPE:</div>
+
+<div class="qa-prose">Q′=[512,32,128]Q&#x27;=[512,32,128]</div>
+
+<div class="qa-prose">Likewise:</div>
+
+<div class="qa-formula">K=[512,32,128]→K′=[512,32,128]K=[512,32,128] \rightarrow K&#x27;=[512,32,128]</div>
+
+<div class="qa-prose">RoPE changes the values, not the tensor shape.</div>
+
+<h3 id="qa-07-section-9">9. What is the point of creating Q&#x27; and K&#x27;?</h3>
+
+<div class="qa-prose">This becomes clear in the next attention stage.</div>
+
+<div class="qa-prose">Suppose the current token is position 100.</div>
+
+<div class="qa-prose">Its query is:</div>
+
+<div class="qa-prose">Q100′Q&#x27;_{100}</div>
+
+<div class="qa-prose">It compares against keys belonging to earlier positions:</div>
+
+<div class="qa-formula">K0′,K1′,…,K100′K&#x27;_0,K&#x27;_1,\ldots,K&#x27;_{100}</div>
+
+<div class="qa-prose">using dot products:</div>
+
+<div class="qa-formula">Q100′⋅K0′Q&#x27;_{100}\cdot K&#x27;_0 Q100′⋅K1′Q&#x27;_{100}\cdot K&#x27;_1</div>
+
+<div class="qa-prose">...</div>
+
+<div class="qa-formula">Q100′⋅K100′Q&#x27;_{100}\cdot K&#x27;_{100}</div>
+
+<div class="qa-prose">Because both Q and K were rotated according to their respective positions, these dot products contain information about their relative positional relationship.</div>
+
+<div class="qa-prose">That&#x27;s the important part.</div>
+
+<div class="qa-prose">The model can effectively distinguish relationships such as:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">current token
+     │
+     ├── previous token
+     │
+     ├── 5 tokens back
+     │
+     ├── 20 tokens back
+     │
+     └── 100 tokens back</pre>
+
+<h3 id="qa-07-section-10">10. The simplest mental model</h3>
+
+<div class="qa-prose">I&#x27;d remember Stage 06 as this:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                         4096 features/token
+                                │
+                                │ split
+                                ▼
+                         32 attention heads
+                                │
+                           128 dims/head
+                                │
+                         [512,32,128]
+                                │
+                  &quot;Stamp position onto Q &amp; K&quot;
+                                │
+                       using rotations
+                           ↙         ↘
+                         Q&#x27;           K&#x27;
+                           \         /
+                            \       /
+                             \     /
+                    compare in attention
+                         Q&#x27; × K&#x27;ᵀ</pre>
+
+
+<div class="qa-prose">More precisely, RoPE isn&#x27;t literally attaching a position number. It is encoding position by rotating pairs of Q/K components.</div>
+
+<h3 id="qa-07-section-11">11. Another analogy: Q and K as radio tuning</h3>
+
+<div class="qa-prose">This analogy can help with the next attention stage.</div>
+
+<div class="qa-prose">Think of:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q = &quot;What am I searching for?&quot;
+K = &quot;What kind of information do I represent?&quot;
+RoPE = &quot;Where am I relative to you?&quot;</pre>
+
+<div class="qa-prose">Without RoPE:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q: What am I looking for?
+K: What do I contain?</pre>
+
+
+<div class="qa-prose">With RoPE:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Q&#x27;: What am I looking for + where am I?
+K&#x27;: What do I contain + where am I?</pre>
+
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-prose">Q′K′TQ&#x27;K&#x27;^T</div>
+
+<div class="qa-prose">measures:</div>
+
+<div class="qa-prose">How well does this key match my query, while also accounting for positional relationship?</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">The one-line mental model I&#x27;d use
+[512,32,128]=512 tokens×32 independent attention heads×128 features/head\boxed{ [512,32,128] = 512\ tokens \times 32\ independent\ attention\ heads \times 128\ features/head }</pre>
+
+<div class="qa-prose">Then:</div>
+
+<div class="qa-formula">RoPE: Q,K→same Q,K information, but their orientation now encodes position→Q′,K′\boxed{ RoPE:\ Q,K \rightarrow \text{same Q,K information, but their orientation now encodes position} \rightarrow Q&#x27;,K&#x27; }</div>
+
+<div class="qa-prose">And the reason for doing it becomes visible immediately in Stage 08:</div>
+
+<div class="qa-formula">Q′K′T\boxed{Q&#x27;K&#x27;^T}</div>
+
+<div class="qa-prose">where content similarity and relative position jointly influence the attention score.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Yes. The best mental model is to think of [512,32,128] as 512 tokens, each carrying 32 separate 128-dimensional search vectors.
+
+1. First visualize [512,32,128]
+
+Take Q:
+
+Q=[512,32,128]Q=[512,32,128]
+
+Read the dimensions as:
+
+512   = tokens / positions
+32    = attention heads per token
+128   = numbers inside each head
+
+
+So imagine:
+
+Token 0
+   Head 0 → [128 numbers]
+   Head 1 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]
+
+Token 1
+   Head 0 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]
+
+...
+
+Token 511
+   Head 0 → [128 numbers]
+   ...
+   Head 31 → [128 numbers]
+
+
+Q and K have exactly this organization.
+
+2. Now focus on ONE token and ONE head
+
+Forget the huge tensor temporarily.
+
+Take:
+
+Token = 10
+Head  = 5
+
+
+Then:
+
+Q[10,5,:]Q[10,5,:]
+
+is simply a vector containing 128 numbers:
+
+[q0,q1,q2,…,q127][q_0,q_1,q_2,\ldots,q_{127}]
+
+Similarly:
+
+K[10,5,:]=[k0,k1,…,k127]K[10,5,:] = [k_0,k_1,\ldots,k_{127}]
+
+Before RoPE, these vectors contain information derived from the token/context, but we want attention to also understand:
+
+This token is at position 10.
+
+That is where RoPE enters.
+
+3. Mental model: RoPE is putting a &quot;position-dependent orientation&quot; on Q and K
+
+Imagine each Q/K vector as an arrow.
+
+Before RoPE:
+
+Token 10, Head 5
+
+Q ─────────→
+
+K ─────────→
+
+
+RoPE says:
+
+This vector belongs to position 10, so rotate its internal 2-D component pairs according to position 10.
+
+After RoPE:
+
+              ↗ Q&#x27;
+
+              ↗ K&#x27;
+       position = 10
+
+
+For a different token, say position 100:
+
+       position = 100
+
+         ↑ Q&#x27;
+
+         ↑ K&#x27;
+
+
+I&#x27;m simplifying the picture because the actual vector is 128-dimensional, but &quot;position changes orientation&quot; is a very useful mental model.
+
+4. How can you rotate a 128-D vector?
+
+RoPE groups the 128 numbers into pairs.
+
+128 values
+
+(q0,   q1)     ← pair 0
+(q2,   q3)     ← pair 1
+(q4,   q5)     ← pair 2
+...
+(q126, q127)   ← pair 63
+
+
+So there are:
+
+128/2=64128/2=64
+
+little 2-D vectors.
+
+Think:
+
+One head = 128 values
+             ↓
+          64 pairs
+             ↓
+    64 tiny 2-D arrows
+
+
+RoPE rotates each of those 64 arrows.
+
+5. Position determines how much each pair rotates
+
+Suppose we have:
+
+Token position = 10
+
+
+For pair 0:
+
+θ10,0=10ω0\theta_{10,0}=10\omega_0
+
+For pair 1:
+
+θ10,1=10ω1\theta_{10,1}=10\omega_1
+
+...
+
+For pair 63:
+
+θ10,63=10ω63\theta_{10,63}=10\omega_{63}
+
+where each ωi\omega_i is a different frequency.
+
+So conceptually:
+
+Token position 10
+
+128-dimensional Q
+       ↓
+64 pairs
+       ↓
+Pair 0  rotate by θ(10,0)
+Pair 1  rotate by θ(10,1)
+Pair 2  rotate by θ(10,2)
+...
+Pair 63 rotate by θ(10,63)
+       ↓
+Q&#x27;
+
+
+Exactly the same positional transformation is applied to K:
+
+K
+↓
+position-aware rotations
+↓
+K&#x27;
+
+6. Why different frequencies?
+
+Here&#x27;s another useful mental model.
+
+Think about clock hands.
+
+A second hand rotates quickly.
+ A minute hand rotates slower.
+ An hour hand rotates even slower.
+
+Multiple hands together give a distinctive representation of time.
+
+RoPE is somewhat analogous:
+
+Pair 0   → relatively fast rotation
+Pair 1   → slightly slower
+Pair 2   → slower
+...
+Pair 63  → very slow rotation
+
+
+Therefore position 10 produces one combination of rotations:
+
+Position 10:
+
+Pair 0    ↗
+Pair 1    →
+Pair 2    ↘
+...
+Pair 63   →
+
+
+while position 100 produces another combination:
+
+Position 100:
+
+Pair 0    ↓
+Pair 1    ↖
+Pair 2    ↑
+...
+Pair 63   ↗
+
+
+The entire 128-D vector now carries positional information.
+
+7. Apply this across [512,32,128]
+
+Now let&#x27;s zoom back out.
+
+Starting with:
+
+Q=[512,32,128]Q=[512,32,128]
+
+For every token:
+
+position 0
+   32 heads
+      each head has 64 pairs
+      rotate every pair using position 0
+
+position 1
+   32 heads
+      each head has 64 pairs
+      rotate using position 1
+
+...
+
+position 511
+   32 heads
+      each head has 64 pairs
+      rotate using position 511
+
+
+So conceptually:
+
+[512,32,128][512,32,128]
+
+means:
+
+512×32×64512\times32\times64
+
+2-D rotations for Q.
+
+That&#x27;s:
+
+1,048,5761,048,576
+
+pair positions being transformed during this prefill, and similarly for K.
+
+8. What happens to the shape?
+
+Nothing.
+
+This is crucial.
+
+Before RoPE:
+
+Q=[512,32,128]Q=[512,32,128]
+
+After RoPE:
+
+Q′=[512,32,128]Q&#x27;=[512,32,128]
+
+Likewise:
+
+K=[512,32,128]→K′=[512,32,128]K=[512,32,128] \rightarrow K&#x27;=[512,32,128]
+
+RoPE changes the values, not the tensor shape.
+
+9. What is the point of creating Q&#x27; and K&#x27;?
+
+This becomes clear in the next attention stage.
+
+Suppose the current token is position 100.
+
+Its query is:
+
+Q100′Q&#x27;_{100}
+
+It compares against keys belonging to earlier positions:
+
+K0′,K1′,…,K100′K&#x27;_0,K&#x27;_1,\ldots,K&#x27;_{100}
+
+using dot products:
+
+Q100′⋅K0′Q&#x27;_{100}\cdot K&#x27;_0 Q100′⋅K1′Q&#x27;_{100}\cdot K&#x27;_1
+
+...
+
+Q100′⋅K100′Q&#x27;_{100}\cdot K&#x27;_{100}
+
+Because both Q and K were rotated according to their respective positions, these dot products contain information about their relative positional relationship.
+
+That&#x27;s the important part.
+
+The model can effectively distinguish relationships such as:
+
+current token
+     │
+     ├── previous token
+     │
+     ├── 5 tokens back
+     │
+     ├── 20 tokens back
+     │
+     └── 100 tokens back
+
+10. The simplest mental model
+
+I&#x27;d remember Stage 06 as this:
+
+                         4096 features/token
+                                │
+                                │ split
+                                ▼
+                         32 attention heads
+                                │
+                           128 dims/head
+                                │
+                         [512,32,128]
+                                │
+                  &quot;Stamp position onto Q &amp; K&quot;
+                                │
+                       using rotations
+                           ↙         ↘
+                         Q&#x27;           K&#x27;
+                           \         /
+                            \       /
+                             \     /
+                    compare in attention
+                         Q&#x27; × K&#x27;ᵀ
+
+
+More precisely, RoPE isn&#x27;t literally attaching a position number. It is encoding position by rotating pairs of Q/K components.
+
+11. Another analogy: Q and K as radio tuning
+
+This analogy can help with the next attention stage.
+
+Think of:
+
+Q = &quot;What am I searching for?&quot;
+K = &quot;What kind of information do I represent?&quot;
+RoPE = &quot;Where am I relative to you?&quot;
+
+Without RoPE:
+
+Q: What am I looking for?
+K: What do I contain?
+
+
+With RoPE:
+
+Q&#x27;: What am I looking for + where am I?
+K&#x27;: What do I contain + where am I?
+
+
+Then:
+
+Q′K′TQ&#x27;K&#x27;^T
+
+measures:
+
+How well does this key match my query, while also accounting for positional relationship?
+
+The one-line mental model I&#x27;d use
+[512,32,128]=512 tokens×32 independent attention heads×128 features/head\boxed{ [512,32,128] = 512\ tokens \times 32\ independent\ attention\ heads \times 128\ features/head }
+
+Then:
+
+RoPE: Q,K→same Q,K information, but their orientation now encodes position→Q′,K′\boxed{ RoPE:\ Q,K \rightarrow \text{same Q,K information, but their orientation now encodes position} \rightarrow Q&#x27;,K&#x27; }
+
+And the reason for doing it becomes visible immediately in Stage 08:
+
+Q′K′T\boxed{Q&#x27;K&#x27;^T}
+
+where content similarity and relative position jointly influence the attention score.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=rope&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-rope">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-rope">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

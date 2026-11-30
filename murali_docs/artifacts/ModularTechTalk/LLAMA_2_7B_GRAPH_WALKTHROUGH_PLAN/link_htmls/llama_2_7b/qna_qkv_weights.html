@@ -4,35 +4,593 @@
 <a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=q&amp;pass=prefill#math-event">Return to animation block</a>
 <a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
 <a href="architecture_02_decode.html">Decode + costs</a>
-<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>layer l: normalized X [512,4096]
+<a href="qna_conversation.md" download>Download full transcript (.md)</a></nav>
+<details class="qa-export-note"><summary>Full transcript · source and reading format</summary>
+<p>Source: <b>Download the new conversation transcript.md</b> · 83,028 bytes · 11 complete answers.
+The export stores diagrams and equations as plain text. Original spacing, tabs and repeated equation text are retained.
+Topic headings, stage locations and source notes are added navigation context.</p></details><section class="qa-location"><h2>Stage location · added navigation context</h2><pre>layer l: normalized X [512,4096]
           ├─ W_Q[l]ᵀ [4096,4096] → Q [512,4096]
           ├─ W_K[l]ᵀ [4096,4096] → K [512,4096] → retained K′
           └─ W_V[l]ᵀ [4096,4096] → V [512,4096] → retained V
-repeat for l = 0…31: distinct learned weights in every layer</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-03">Are Q/K/V weights shared across layers? Is the KV formula correct?</a><a href="#qa-04">How many bytes are 32 × 4096 × 4096 × 2?</a></nav><section class="qa-pair" id="qa-03" data-qa-id="3"><h2>Are Q/K/V weights shared across layers? Is the KV formula correct?</h2><div class="qa-question"><b>Question · original</b><p>Are <code>W_K</code>, <code>W_Q</code>, <code>W_V</code> tensors of size <code>[4096,4096]</code> per layer? Is the total <code>4096*4096*32</code>, or is <code>[4096,4096]</code> shared by all 32 layers?</p>
-<p>For K cache: <code>[512,4096]*[4096,4096]=[512,4096]</code>; each element is 2 bytes. V is the same. Is <code>K+V = 512*4096*2 bytes*2</code> correct?</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Each decoder layer has its own independent <code>W_Q</code>, <code>W_K</code>, and <code>W_V</code>, each shaped <code>[4096,4096]</code>. Across 32 layers, each collection contains <code>32*4096*4096</code> learned parameters.</p>
-<p>Your KV formula is correct <strong>for one layer</strong>:</p>
-<p><code>512*4096*2 bytes*2 tensors = 8 MiB</code></p>
-<p>Across all 32 layers:</p>
-<p><code>512*4096*2 bytes*2*32 = 256 MiB</code></p>
-<p><code>[512,4096]</code> and <code>[512,32,128]</code> have identical element counts because <code>32*128=4096</code>. The projection matrices are fixed model weights; K and V outputs are runtime cache data.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Each decoder layer has its own independent `W_Q`, `W_K`, and `W_V`, each shaped `[4096,4096]`. Across 32 layers, each collection contains `32*4096*4096` learned parameters.
+repeat for l = 0…31: distinct learned weights in every layer</pre></section><nav class="qa-question-nav" aria-label="Related full answers"><a href="qna_qkv_weights.html#qa-03">Are Q/K/V weights shared across layers? Is the KV formula correct?</a><a href="qna_qkv_weights.html#qa-04">How many bytes are 32 × 4096 × 4096 × 2?</a></nav><section class="qa-pair" id="qa-03" data-qa-id="3"><h2>Are Q/K/V weights shared across layers? Is the KV formula correct?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">WK , WQ, WV are tensors of size [4096,4096]  per layer? and is it&#x27;s total 4096*4096*32?  no i guess - it is incorrect ?</div>
 
-Your KV formula is correct **for one layer**:
 
-`512*4096*2 bytes*2 tensors = 8 MiB`
+<div class="qa-prose">for all 32 layers it is [4096,4096] i guess.</div>
 
-Across all 32 layers:
 
-`512*4096*2 bytes*2*32 = 256 MiB`
+<div class="qa-prose">so   for K cache  =&gt;    [512,4096]*[4096,4096]=[512,4096] elements, each are 2 bytes. so 512 * 4096 * 2 bytes. </div>
 
-`[512,4096]` and `[512,32,128]` have identical element counts because `32*128=4096`. The projection matrices are fixed model weights; K and V outputs are runtime cache data.</pre></details></section><section class="qa-pair" id="qa-04" data-qa-id="4"><h2>How many bytes are 32 × 4096 × 4096 × 2?</h2><div class="qa-question"><b>Question · original</b><p><code>32 * 4096 * 4096 * 2 bytes = ?</code></p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p><code>4096*4096 = 16,777,216</code></p>
-<p><code>16,777,216*32 = 536,870,912</code></p>
-<p><code>536,870,912*2 = 1,073,741,824 bytes = 1 GiB</code></p>
-<p>Therefore all 32 layers' Q weights consume 1 GiB, K weights consume 1 GiB, and V weights consume 1 GiB. Q+K+V is 3 GiB at 2 bytes/weight.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>`4096*4096 = 16,777,216`
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">V also same.
+K+V = 512 * 4096 * 2 bytes * 2.   =&gt; is this correct?</pre></div></div><p class="qa-provenance">Full transcript · answer lines 882–1145</p><details class="qa-contents"><summary>Jump to an original answer section</summary><nav aria-label="Answer sections"><a href="#qa-03-section-1">1. Are WQ,WK,WVW_Q, W_K, W_V per layer?</a><a href="#qa-03-section-2">2. Now your K-cache calculation</a><a href="#qa-03-section-3">3. V is identical</a><a href="#qa-03-section-4">4. But now comes the important ×32</a><a href="#qa-03-section-5">5. Why was the table showing [512,32,128]?</a><a href="#qa-03-section-6">6. One subtle point: don&#x27;t count the K projection matrix as KV cache</a><a href="#qa-03-section-7">7. The clean formula for your exact architecture</a></nav></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-prose">Your calculation is correct for one decoder layer, but the key correction is that each of the 32 layers has its own independent WQ,WK,WVW_Q, W_K, W_V and its own KV cache.</div>
 
-`16,777,216*32 = 536,870,912`
+<h3 id="qa-03-section-1">1. Are WQ,WK,WVW_Q, W_K, W_V per layer?</h3>
 
-`536,870,912*2 = 1,073,741,824 bytes = 1 GiB`
+<div class="qa-prose">Yes.</div>
 
-Therefore all 32 layers&#x27; Q weights consume 1 GiB, K weights consume 1 GiB, and V weights consume 1 GiB. Q+K+V is 3 GiB at 2 bytes/weight.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=q&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-q">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-q">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
-Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+<div class="qa-prose">For each layer:</div>
+
+<div class="qa-prose">WQ=[4096,4096]W_Q=[4096,4096] WK=[4096,4096]W_K=[4096,4096] WV=[4096,4096]W_V=[4096,4096]</div>
+
+<div class="qa-prose">So conceptually, across 32 layers:</div>
+
+<div class="qa-formula">WK collection=[32,4096,4096]W_K\text{ collection}=[32,4096,4096]</div>
+
+<div class="qa-prose">and equivalently for Q and V.</div>
+
+<div class="qa-prose">It is not one [4096,4096] matrix shared by all 32 layers.</div>
+
+<div class="qa-prose">For example:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Layer 0:
+    WQ_0 [4096,4096]
+    WK_0 [4096,4096]
+    WV_0 [4096,4096]
+
+Layer 1:
+    WQ_1 [4096,4096]
+    WK_1 [4096,4096]
+    WV_1 [4096,4096]</pre>
+
+<div class="qa-prose">...</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Layer 31:
+    WQ_31 [4096,4096]
+    WK_31 [4096,4096]
+    WV_31 [4096,4096]</pre>
+
+
+<div class="qa-prose">All of these contain different learned parameters.</div>
+
+<div class="qa-prose">So, yes:</div>
+
+<div class="qa-formula">Total WK parameters=4096×4096×32\boxed{\text{Total } W_K\text{ parameters}=4096\times4096\times32}</div>
+
+<div class="qa-prose">Same for WQW_Q and WVW_V.</div>
+
+<h3 id="qa-03-section-2">2. Now your K-cache calculation</h3>
+
+<div class="qa-prose">Take one layer.</div>
+
+<div class="qa-prose">Input activations:</div>
+
+<div class="qa-prose">X=[512,4096]X=[512,4096]</div>
+
+<div class="qa-prose">K projection:</div>
+
+<div class="qa-prose">K=XWKTK=XW_K^T</div>
+
+<div class="qa-prose">Shapes:</div>
+
+<div class="qa-formula">[512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]</div>
+
+<div class="qa-prose">Correct.</div>
+
+<div class="qa-prose">Therefore the K generated by this layer contains:</div>
+
+<div class="qa-formula">512×4096512\times4096</div>
+
+<div class="qa-prose">elements.</div>
+
+<div class="qa-prose">Assuming FP16/BF16:</div>
+
+<div class="qa-formula">512×4096×2=4,194,304 bytes512\times4096\times2 =4,194,304\text{ bytes}</div>
+
+<div class="qa-prose">= 4 MiB</div>
+
+<div class="qa-prose">So:</div>
+
+<div class="qa-prose">K cache = 4 MiB    ← one layer</div>
+
+<h3 id="qa-03-section-3">3. V is identical</h3>
+<div class="qa-formula">V=XWVTV=XW_V^T [512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">512×4096×2=4 MiB512\times4096\times2 =4\text{ MiB}</div>
+
+<div class="qa-prose">So:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">K = 4 MiB
+V = 4 MiB</pre>
+
+<div class="qa-prose">K + V = 8 MiB</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Your formula
+512×4096×2 bytes×2512\times4096\times2\text{ bytes}\times2</pre>
+
+<div class="qa-prose">is therefore exactly correct for one layer.</div>
+
+<div class="qa-prose">The final ×2 represents:</div>
+
+<div class="qa-prose">× 2 bytes     → FP16/BF16</div>
+
+<div class="qa-prose">× 2 tensors   → K + V</div>
+
+<h3 id="qa-03-section-4">4. But now comes the important ×32</h3>
+
+<div class="qa-prose">Layer 0 calculates:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">X0
+ ↓
+WK_0
+ ↓
+K0 [512,4096]
+
+X0
+ ↓
+WV_0
+ ↓
+V0 [512,4096]</pre>
+
+
+<div class="qa-prose">Layer 1 receives a different hidden representation, X1X_1, and uses different weights:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">X1
+ ↓
+WK_1
+ ↓
+K1 [512,4096]
+
+X1
+ ↓
+WV_1
+ ↓
+V1 [512,4096]</pre>
+
+
+<div class="qa-prose">and so on.</div>
+
+<div class="qa-prose">Therefore you need:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">Layer 0 → K0 + V0 → 8 MiB
+Layer 1 → K1 + V1 → 8 MiB
+Layer 2 → K2 + V2 → 8 MiB
+...
+Layer 31 → K31 + V31 → 8 MiB</pre>
+
+
+<div class="qa-prose">Thus total KV-cache data is:</div>
+
+<div class="qa-formula">512×4096×2 bytes×2×32512\times4096\times2\text{ bytes}\times2\times32</div>
+
+<div class="qa-prose">which is:</div>
+
+<div class="qa-formula">268,435,456 bytes268,435,456\text{ bytes}</div>
+
+<div class="qa-prose">= 256 MiB</div>
+
+<h3 id="qa-03-section-5">5. Why was the table showing [512,32,128]?</h3>
+
+<div class="qa-prose">This may be the source of confusion.</div>
+
+<div class="qa-prose">These are actually the same number of elements:</div>
+
+<div class="qa-prose">[512,4096][512,4096]</div>
+
+<div class="qa-prose">and</div>
+
+<div class="qa-prose">[512,32,128][512,32,128]</div>
+
+<div class="qa-prose">because:</div>
+
+<div class="qa-formula">32×128=409632\times128=4096</div>
+
+<div class="qa-prose">Stage 04 initially produces:</div>
+
+<div class="qa-prose">K [512,4096]</div>
+
+
+<div class="qa-prose">Then Stage 06 conceptually reshapes it into heads:</div>
+
+<div class="qa-prose">K [512,4096]</div>
+
+<div class="qa-prose">        reshape</div>
+
+<div class="qa-prose">        ↓</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">K [512,32,128]
+           ↑   ↑
+        heads head_dim</pre>
+
+
+<div class="qa-prose">No additional elements have appeared.</div>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">512×4096=512×32×128512\times4096 = 512\times32\times128</div>
+
+<div class="qa-prose">Same memory requirement.</div>
+
+<h3 id="qa-03-section-6">6. One subtle point: don&#x27;t count the K projection matrix as KV cache</h3>
+
+<div class="qa-prose">We should clearly distinguish weights from KV cache.</div>
+
+<div class="qa-prose">K projection weight</div>
+
+<div class="qa-prose">Per layer:</div>
+
+<div class="qa-prose">WK=[4096,4096]W_K=[4096,4096]</div>
+
+<div class="qa-prose">At FP16:</div>
+
+<div class="qa-formula">4096×4096×2=32 MiB4096\times4096\times2 =32\text{ MiB}</div>
+
+<div class="qa-prose">This is a model weight.</div>
+
+<div class="qa-prose">It is fixed after loading the model.</div>
+
+<div class="qa-prose">K cache</div>
+
+<div class="qa-prose">For 512 tokens:</div>
+
+<div class="qa-prose">K=[512,4096]K=[512,4096]</div>
+
+<div class="qa-prose">At FP16:</div>
+
+<div class="qa-formula">512×4096×2=4 MiB512\times4096\times2 =4\text{ MiB}</div>
+
+<div class="qa-prose">This is the runtime KV cache.</div>
+
+<div class="qa-prose">It changes depending on the input sequence.</div>
+
+<div class="qa-prose">So:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">                     WEIGHT
+                       ↓
+X [512,4096] × WKᵀ [4096,4096]
+                       ↓
+                 K [512,4096]
+                       ↑
+                    KV CACHE</pre>
+
+
+<div class="qa-prose">The [4096,4096] weight matrix itself does not go into the KV cache.</div>
+
+<h3 id="qa-03-section-7">7. The clean formula for your exact architecture</h3>
+
+<div class="qa-prose">For one layer:</div>
+
+<div class="qa-formula">KVlayer=512×4096×2 bytes×2\boxed{ KV_{layer} = 512\times4096\times2\text{ bytes}\times2 } =8 MiB=8\text{ MiB}</div>
+
+<div class="qa-prose">For 32 layers:</div>
+
+<div class="qa-formula">KVtotal=512×4096×2 bytes×2×32\boxed{ KV_{total} = 512\times4096\times2\text{ bytes}\times2\times32 } =256 MiB=\boxed{256\text{ MiB}}</div>
+
+<div class="qa-prose">So your reasoning was nearly right. The only piece you were missing was:</div>
+
+<div class="qa-prose">The [512,4096] K and [512,4096] V are produced separately in every decoder layer, because every layer has its own WK/WVW_K/W_V and different input hidden states.</div>
+
+<div class="qa-prose">One more useful consequence: the projection weights themselves are much larger. Just Q + K + V weights across 32 layers occupy:</div>
+
+<div class="qa-formula">3×4096×4096×32×2=3 GiB3\times4096\times4096\times32\times2 =\boxed{3\text{ GiB}}</div>
+
+<div class="qa-prose">at FP16/BF16. That is model-weight memory, completely separate from the 256 MiB KV-cache memory for the 512-token context.</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Your calculation is correct for one decoder layer, but the key correction is that each of the 32 layers has its own independent WQ,WK,WVW_Q, W_K, W_V and its own KV cache.
+
+1. Are WQ,WK,WVW_Q, W_K, W_V per layer?
+
+Yes.
+
+For each layer:
+
+WQ=[4096,4096]W_Q=[4096,4096] WK=[4096,4096]W_K=[4096,4096] WV=[4096,4096]W_V=[4096,4096]
+
+So conceptually, across 32 layers:
+
+WK collection=[32,4096,4096]W_K\text{ collection}=[32,4096,4096]
+
+and equivalently for Q and V.
+
+It is not one [4096,4096] matrix shared by all 32 layers.
+
+For example:
+
+Layer 0:
+    WQ_0 [4096,4096]
+    WK_0 [4096,4096]
+    WV_0 [4096,4096]
+
+Layer 1:
+    WQ_1 [4096,4096]
+    WK_1 [4096,4096]
+    WV_1 [4096,4096]
+
+...
+
+Layer 31:
+    WQ_31 [4096,4096]
+    WK_31 [4096,4096]
+    WV_31 [4096,4096]
+
+
+All of these contain different learned parameters.
+
+So, yes:
+
+Total WK parameters=4096×4096×32\boxed{\text{Total } W_K\text{ parameters}=4096\times4096\times32}
+
+Same for WQW_Q and WVW_V.
+
+2. Now your K-cache calculation
+
+Take one layer.
+
+Input activations:
+
+X=[512,4096]X=[512,4096]
+
+K projection:
+
+K=XWKTK=XW_K^T
+
+Shapes:
+
+[512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]
+
+Correct.
+
+Therefore the K generated by this layer contains:
+
+512×4096512\times4096
+
+elements.
+
+Assuming FP16/BF16:
+
+512×4096×2=4,194,304 bytes512\times4096\times2 =4,194,304\text{ bytes}
+
+= 4 MiB
+
+So:
+
+K cache = 4 MiB    ← one layer
+
+3. V is identical
+V=XWVTV=XW_V^T [512,4096]×[4096,4096]→[512,4096][512,4096]\times[4096,4096] \rightarrow[512,4096]
+
+Therefore:
+
+512×4096×2=4 MiB512\times4096\times2 =4\text{ MiB}
+
+So:
+
+K = 4 MiB
+V = 4 MiB
+
+K + V = 8 MiB
+
+Your formula
+512×4096×2 bytes×2512\times4096\times2\text{ bytes}\times2
+
+is therefore exactly correct for one layer.
+
+The final ×2 represents:
+
+× 2 bytes     → FP16/BF16
+
+× 2 tensors   → K + V
+
+4. But now comes the important ×32
+
+Layer 0 calculates:
+
+X0
+ ↓
+WK_0
+ ↓
+K0 [512,4096]
+
+X0
+ ↓
+WV_0
+ ↓
+V0 [512,4096]
+
+
+Layer 1 receives a different hidden representation, X1X_1, and uses different weights:
+
+X1
+ ↓
+WK_1
+ ↓
+K1 [512,4096]
+
+X1
+ ↓
+WV_1
+ ↓
+V1 [512,4096]
+
+
+and so on.
+
+Therefore you need:
+
+Layer 0 → K0 + V0 → 8 MiB
+Layer 1 → K1 + V1 → 8 MiB
+Layer 2 → K2 + V2 → 8 MiB
+...
+Layer 31 → K31 + V31 → 8 MiB
+
+
+Thus total KV-cache data is:
+
+512×4096×2 bytes×2×32512\times4096\times2\text{ bytes}\times2\times32
+
+which is:
+
+268,435,456 bytes268,435,456\text{ bytes}
+
+= 256 MiB
+
+5. Why was the table showing [512,32,128]?
+
+This may be the source of confusion.
+
+These are actually the same number of elements:
+
+[512,4096][512,4096]
+
+and
+
+[512,32,128][512,32,128]
+
+because:
+
+32×128=409632\times128=4096
+
+Stage 04 initially produces:
+
+K [512,4096]
+
+
+Then Stage 06 conceptually reshapes it into heads:
+
+K [512,4096]
+
+        reshape
+
+        ↓
+
+K [512,32,128]
+           ↑   ↑
+        heads head_dim
+
+
+No additional elements have appeared.
+
+Therefore:
+
+512×4096=512×32×128512\times4096 = 512\times32\times128
+
+Same memory requirement.
+
+6. One subtle point: don&#x27;t count the K projection matrix as KV cache
+
+We should clearly distinguish weights from KV cache.
+
+K projection weight
+
+Per layer:
+
+WK=[4096,4096]W_K=[4096,4096]
+
+At FP16:
+
+4096×4096×2=32 MiB4096\times4096\times2 =32\text{ MiB}
+
+This is a model weight.
+
+It is fixed after loading the model.
+
+K cache
+
+For 512 tokens:
+
+K=[512,4096]K=[512,4096]
+
+At FP16:
+
+512×4096×2=4 MiB512\times4096\times2 =4\text{ MiB}
+
+This is the runtime KV cache.
+
+It changes depending on the input sequence.
+
+So:
+
+                     WEIGHT
+                       ↓
+X [512,4096] × WKᵀ [4096,4096]
+                       ↓
+                 K [512,4096]
+                       ↑
+                    KV CACHE
+
+
+The [4096,4096] weight matrix itself does not go into the KV cache.
+
+7. The clean formula for your exact architecture
+
+For one layer:
+
+KVlayer=512×4096×2 bytes×2\boxed{ KV_{layer} = 512\times4096\times2\text{ bytes}\times2 } =8 MiB=8\text{ MiB}
+
+For 32 layers:
+
+KVtotal=512×4096×2 bytes×2×32\boxed{ KV_{total} = 512\times4096\times2\text{ bytes}\times2\times32 } =256 MiB=\boxed{256\text{ MiB}}
+
+So your reasoning was nearly right. The only piece you were missing was:
+
+The [512,4096] K and [512,4096] V are produced separately in every decoder layer, because every layer has its own WK/WVW_K/W_V and different input hidden states.
+
+One more useful consequence: the projection weights themselves are much larger. Just Q + K + V weights across 32 layers occupy:
+
+3×4096×4096×32×2=3 GiB3\times4096\times4096\times32\times2 =\boxed{3\text{ GiB}}
+
+at FP16/BF16. That is model-weight memory, completely separate from the 256 MiB KV-cache memory for the 512-token context.</pre></details></section><section class="qa-pair" id="qa-04" data-qa-id="4"><h2>How many bytes are 32 × 4096 × 4096 × 2?</h2><div class="qa-question"><b>Question · original</b><div data-qa-question-original><div class="qa-prose">32×4096×4096×2 bytes32  ? </div></div></div><p class="qa-provenance">Full transcript · answer lines 1151–1173</p><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><div class="qa-original" data-qa-original><div class="qa-formula">32×4096×4096×2 bytes32 \times 4096 \times 4096 \times 2\text{ bytes}</div>
+
+<div class="qa-prose">Step by step:</div>
+
+<div class="qa-formula">4096×4096=16,777,2164096 \times 4096 = 16,777,216 16,777,216×32=536,870,91216,777,216 \times 32 = 536,870,912 536,870,912×2=1,073,741,824 bytes536,870,912 \times 2 = 1,073,741,824\text{ bytes}</div>
+
+<div class="qa-prose">Since:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">1 GiB=1,073,741,824 bytes1\text{ GiB}=1,073,741,824\text{ bytes}
+Answer
+32×4096×4096×2 bytes=1 GiB\boxed{32 \times 4096 \times 4096 \times 2\text{ bytes} = 1\text{ GiB}}</pre>
+
+<div class="qa-prose">So, for your model:</div>
+
+<pre class="qa-diagram" tabindex="0" aria-label="Original text block">All 32 layers&#x27; WQW_Q = 1 GiB
+All 32 layers&#x27; WKW_K = 1 GiB
+All 32 layers&#x27; WVW_V = 1 GiB</pre>
+
+<div class="qa-prose">Therefore:</div>
+
+<div class="qa-formula">WQ+WK+WV=3 GiB\boxed{W_Q+W_K+W_V=3\text{ GiB}}</div>
+
+<div class="qa-prose">assuming 2 bytes per weight (FP16/BF16).</div></div></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>32×4096×4096×2 bytes32 \times 4096 \times 4096 \times 2\text{ bytes}
+
+Step by step:
+
+4096×4096=16,777,2164096 \times 4096 = 16,777,216 16,777,216×32=536,870,91216,777,216 \times 32 = 536,870,912 536,870,912×2=1,073,741,824 bytes536,870,912 \times 2 = 1,073,741,824\text{ bytes}
+
+Since:
+
+1 GiB=1,073,741,824 bytes1\text{ GiB}=1,073,741,824\text{ bytes}
+Answer
+32×4096×4096×2 bytes=1 GiB\boxed{32 \times 4096 \times 4096 \times 2\text{ bytes} = 1\text{ GiB}}
+
+So, for your model:
+
+All 32 layers&#x27; WQW_Q = 1 GiB
+All 32 layers&#x27; WKW_K = 1 GiB
+All 32 layers&#x27; WVW_V = 1 GiB
+
+Therefore:
+
+WQ+WK+WV=3 GiB\boxed{W_Q+W_K+W_V=3\text{ GiB}}
+
+assuming 2 bytes per weight (FP16/BF16).</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=q&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-q">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-q">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Full transcript</a>.</footer>
 </main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>
