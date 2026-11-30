@@ -1,0 +1,465 @@
+[
+  {
+    "file": "reg_linalg",
+    "line": 125,
+    "kind": "register",
+    "op": "mo.composite.matmul_fused_partial_rms_norm",
+    "symbol": "MatmulFusedPartialRMSNorm",
+    "device": {},
+    "description": "Fuses GEMV (M=1 matmul) with partial RMS normalization.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-125"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 225,
+    "kind": "register",
+    "op": "mo.matmul",
+    "symbol": "MatmulCPU",
+    "device": {
+      "type": "cpu"
+    },
+    "description": "Multiply activation and weight matrices using the named precision/layout variant.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-225"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 351,
+    "kind": "register",
+    "op": "mo.matmul",
+    "symbol": "MatmulGPU",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Multiply activation and weight matrices using the named precision/layout variant.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-351"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 439,
+    "kind": "register",
+    "op": "mo.batch_matmul",
+    "symbol": "BatchMatmulCPU",
+    "device": {
+      "type": "cpu"
+    },
+    "description": "Multiply corresponding matrix pairs across a batch.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-439"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 494,
+    "kind": "register",
+    "op": "mo.batch_matmul",
+    "symbol": "BatchMatmulGPU",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Multiply corresponding matrix pairs across a batch.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-494"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 571,
+    "kind": "register",
+    "op": "mo.composite.matmul_add",
+    "symbol": "FusedMatmulAdd",
+    "device": {},
+    "description": "Multiply matrices and add the epilogue tensor.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-571"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 617,
+    "kind": "register",
+    "op": "mo.linalg.band_part",
+    "symbol": "LinalgBandPart",
+    "device": {},
+    "description": "Implements linalg / band part; delegates computation to band_part.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-617"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 655,
+    "kind": "register",
+    "op": "mo.grouped.matmul.ragged",
+    "symbol": "Struct_grouped_matmul_ragged",
+    "device": {},
+    "description": "Multiply independent ragged/grouped matrix operands. Variant: ragged.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-655"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 730,
+    "kind": "register",
+    "op": "mo.composite.grouped_matmul_block_scaled",
+    "symbol": "Struct_grouped_matmul_block_scaled",
+    "device": {},
+    "description": "MOGG wrapper for grouped block-scaled matrix multiplication.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-730"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 860,
+    "kind": "register",
+    "op": "mo.composite.grouped_matmul_swiglu_nvfp4",
+    "symbol": "Struct_grouped_matmul_swiglu_nvfp4",
+    "device": {},
+    "description": "MOGG wrapper for fused grouped NVFP4 matmul + SwiGLU + NVFP4 quant.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-860"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1008,
+    "kind": "register",
+    "op": "mo.grouped.matmul.dynamic.scaled.fp8",
+    "symbol": "Struct_grouped_matmul_dynamic_scaled_fp8",
+    "device": {},
+    "description": "Multiply independent ragged/grouped matrix operands. Variant: dynamic / scaled / fp8.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1008"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1070,
+    "kind": "register",
+    "op": "mo.grouped.matmul.rowwise.dynamic.scaled.fp8",
+    "symbol": "Struct_grouped_matmul_rowwise_dynamic_scaled_fp8",
+    "device": {},
+    "description": "MOGG wrapper for grouped (ragged MoE) rowwise/per-token scaled FP8 matmul.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1070"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1124,
+    "kind": "register",
+    "op": "mo.grouped.matmul.block.scaled.mxfp6",
+    "symbol": "Struct_grouped_matmul_block_scaled_mxfp6",
+    "device": {},
+    "description": "MOGG wrapper for the grouped MXFP6 block-scaled matmul.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1124"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1221,
+    "kind": "register",
+    "op": "mo.grouped.matmul.block.scaled.amd",
+    "symbol": "Struct_grouped_matmul_block_scaled_amd",
+    "device": {},
+    "description": "MOGG wrapper for grouped block-scaled matrix multiplication.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1221"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1369,
+    "kind": "register",
+    "op": "mo.grouped.matmul.block.scaled.amd.swiglu.quant",
+    "symbol": "Struct_grouped_matmul_block_scaled_amd_swiglu_quant",
+    "device": {},
+    "description": "MOGG wrapper for grouped MXFP8 matmul with a fused SwiGLU epilogue.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1369"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1483,
+    "kind": "register",
+    "op": "mo.batched.matmul.dynamic.scaled.fp8",
+    "symbol": "Struct_batched_matmul_dynamic_scaled_fp8",
+    "device": {},
+    "description": "Multiply batched matrices with dynamic scaling. Variant: dynamic / scaled / fp8.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1483"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1536,
+    "kind": "register",
+    "op": "mo.matmul.dynamic.block.scaled",
+    "symbol": "Struct_matmul_dynamic_block_scaled",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: dynamic / block / scaled.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1536"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1618,
+    "kind": "register",
+    "op": "mo.matmul.dynamic.block.scaled.block.diagonal",
+    "symbol": "Struct_matmul_dynamic_block_scaled_block_diagonal",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: dynamic / block / scaled / block / diagonal.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1618"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1661,
+    "kind": "register",
+    "op": "mo.matmul.dynamic.block.scaled.amd",
+    "symbol": "Struct_matmul_dynamic_block_scaled_amd",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: dynamic / block / scaled / amd.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1661"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1708,
+    "kind": "register",
+    "op": "mo.matmul.dynamic.block.scaled.mxfp6",
+    "symbol": "Struct_matmul_dynamic_block_scaled_mxfp6",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: dynamic / block / scaled / mxfp6.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1708"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1771,
+    "kind": "register",
+    "op": "mo.matmul.mxfp4.dequant.fp8",
+    "symbol": "Struct_matmul_mxfp4_dequant_fp8",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: mxfp4 / dequant / fp8.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1771"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1820,
+    "kind": "register",
+    "op": "mo.matmul.weight.only.block.scaled.apple",
+    "symbol": "Struct_matmul_weight_only_block_scaled_apple",
+    "device": {},
+    "description": "Apple M5 weight-only NVFP4 (W4A16) matmul: `out = a @ dequant(b)^T`.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1820"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1863,
+    "kind": "register",
+    "op": "mo.matmul.weight.only.scaled.float8.apple",
+    "symbol": "Struct_matmul_weight_only_scaled_float8_apple",
+    "device": {},
+    "description": "Apple M5 weight-only FP8 (W8A16) matmul: `out = a @ dequant(b)^T`.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1863"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 1965,
+    "kind": "register",
+    "op": "mo.matmul.int8.w8a8.apple",
+    "symbol": "Struct_matmul_int8_w8a8_apple",
+    "device": {},
+    "description": "Apple M5 int8 W8A8 matmul (no bias): `out = dequant(quant(a) @ b^T)`.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-1965"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2007,
+    "kind": "register",
+    "op": "mo.matmul.int8.w8a8.apple.bias",
+    "symbol": "Struct_matmul_int8_w8a8_apple_bias",
+    "device": {},
+    "description": "Apple M5 int8 W8A8 matmul WITH per-output-channel bias.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2007"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2041,
+    "kind": "register",
+    "op": "layout_transform_KN_to_KNkni",
+    "symbol": "LayoutTransformMatmulKN2KNkni",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: KN to KNkni.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2041"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2075,
+    "kind": "register",
+    "op": "layout_transform_NK_to_KNkni",
+    "symbol": "LayoutTransformMatmulNK2KNkni",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: NK to KNkni.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2075"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2109,
+    "kind": "register",
+    "op": "pack_matmul_b_shape_func",
+    "symbol": "PackMatmulBShapeFunc",
+    "device": {},
+    "description": "Compute shape/packing metadata for the named kernel operand. Variant: matmul b shape func.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2109"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2162,
+    "kind": "register",
+    "op": "mo.matmul_dynamic_scaled_fp8",
+    "symbol": "MatmulDynamicScaledFloat8",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: dynamic scaled fp8.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2162"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2208,
+    "kind": "register",
+    "op": "mo.matmul_static_scaled_float8",
+    "symbol": "MatmulStaticScaledFloat8",
+    "device": {},
+    "description": "Multiply activation and weight matrices using the named precision/layout variant. Variant: static scaled float8.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2208"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2314,
+    "kind": "register",
+    "op": "mo.merge_ragged_tensors",
+    "symbol": "MergeRaggedTensors",
+    "device": {},
+    "description": "Merge variable-length tensor segments using row-offset metadata.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2314"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2346,
+    "kind": "register",
+    "op": "mo.lora_sgmv.ragged",
+    "symbol": "Struct_lora_sgmv_ragged",
+    "device": {},
+    "description": "Apply segmented low-rank adapter matrix/vector products. Variant: ragged.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2346"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2384,
+    "kind": "register",
+    "op": "mo.lora_sgmv.qkv_shrink.ragged",
+    "symbol": "Struct_lora_sgmv_qkv_shrink_ragged",
+    "device": {},
+    "description": "Project ragged Q/K/V activations into low-rank LoRA features. Variant: ragged.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2384"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2423,
+    "kind": "register",
+    "op": "mo.matmul_swiglu",
+    "symbol": "MatmulSwiGLU",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Fused GEMM+SwiGLU on SM100 for BF16 inputs.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2423"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2454,
+    "kind": "register",
+    "op": "mo.matmul_swiglu_bias",
+    "symbol": "MatmulSwiGLUBias",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Fused GEMM+SwiGLU+bias on SM100 for BF16 inputs.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2454"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2488,
+    "kind": "register",
+    "op": "mo.lora_sgmv.qkv_expand.ragged",
+    "symbol": "Struct_lora_sgmv_qkv_expand_ragged",
+    "device": {},
+    "description": "Expand low-rank LoRA updates into ragged Q/K/V outputs. Variant: ragged.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2488"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2527,
+    "kind": "register",
+    "op": "mo.router.gate.mixed.gemv",
+    "symbol": "Struct_router_gate_mixed_gemv",
+    "device": {},
+    "description": "MOGG wrapper for the mixed-input router-gate GEMV.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2527"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2643,
+    "kind": "register",
+    "op": "mo.smallm.streaming.matmul",
+    "symbol": "Struct_smallm_streaming_matmul",
+    "device": {},
+    "description": "MOGG wrapper for the MI355X small-M streaming matmul.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2643"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 192,
+    "kind": "register_shape_function",
+    "op": "mo.composite.matmul_fused_partial_rms_norm",
+    "symbol": "composite_matmul_fused_partial_rms_norm_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.composite.matmul_fused_partial_rms_norm` graph op.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-192"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 549,
+    "kind": "register_shape_function",
+    "op": "mo.batch_matmul",
+    "symbol": "batch_matmul_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.batch_matmul` graph op.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-549"
+  },
+  {
+    "file": "reg_linalg",
+    "line": 2120,
+    "kind": "register_shape_function",
+    "op": "pack_matmul_b_shape_func",
+    "symbol": "pack_matmul_b_shape_func_shape",
+    "device": {},
+    "description": "Computes the output shape for the `pack_matmul_b_shape_func` graph op.",
+    "page": "startup_kernels_linalg.html",
+    "fragment": "entry-2120"
+  }
+]

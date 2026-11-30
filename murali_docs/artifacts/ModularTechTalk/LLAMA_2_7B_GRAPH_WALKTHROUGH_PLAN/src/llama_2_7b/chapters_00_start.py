@@ -220,4 +220,8 @@ max serve --model meta-llama/Llama-2-7b-hf
 ''',[R('build','name = "pipelines"'),R('pipeline_config','arch.supported_encodings'),R('pipeline','session = InferenceSession(')],scenarios=[dict(id='fp16',title='Saved FP16 checkpoint: validation stops',steps=[
  E('Saved files resolve to FP16','The saved metadata advertises F16 weights. This is the route that must be checked for the literal original checkpoint.',{'META':B('FP16 checkpoint','torch_dtype=float16','safetensors F16')},[R('hf','float16')]),
  E('FP16 is absent from the architecture support set','The architecture lists supported encodings. FP16 is not in that set in this source revision.',{'GATE':B('unsupported encoding','float16 ∉ SUPPORTED_ENCODINGS')},[R('config','SUPPORTED_ENCODINGS')],edges=[('META','GATE')]),
- E('Stop before asserting successful serving','The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.',{'GATE':B('configuration rejected','error: unsupported encoding'),'WORK':B('not established'),'S1':B('not reached by this failed route')},[R('pipeline_config','arch.supported_encodings')])])])
+ E('Stop before asserting successful serving','The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.',{'GATE':B('configuration rejected','error: unsupported encoding'),'WORK':B('not established'),'S1':B('not reached by this failed route')},[R('model_config','if encoding not in supported_encodings:')])])])
+
+from content import CHAPTERS
+from startup_details import expand
+expand(CHAPTERS[-1])

@@ -1,0 +1,123 @@
+[
+  {
+    "file": "reg_distributed",
+    "line": 138,
+    "kind": "register",
+    "op": "mo.distributed.allreduce.sum",
+    "symbol": "DistributedAllReduceSum",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allreduce / sum.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-138"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 337,
+    "kind": "register",
+    "op": "mo.distributed.reducescatter.sum",
+    "symbol": "DistributedReduceScatterSum",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: reducescatter / sum.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-337"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 479,
+    "kind": "register",
+    "op": "mo.distributed.allgather",
+    "symbol": "DistributedAllGather",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allgather.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-479"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 604,
+    "kind": "register",
+    "op": "mo.distributed.broadcast",
+    "symbol": "DistributedBroadcast",
+    "device": {},
+    "description": "Distributed broadcast: copy tensor from root GPU to all GPUs.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-604"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 709,
+    "kind": "register",
+    "op": "mo.distributed.scatter",
+    "symbol": "DistributedScatter",
+    "device": {},
+    "description": "Distributed scatter: send different chunks to different device groups.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-709"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 797,
+    "kind": "register",
+    "op": "mo.composite.distributed.allreduce_add_rms_norm_quant_fp8",
+    "symbol": "DistributedAllReduceAddRMSNormQuantFP8",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allreduce add rms norm quant fp8.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-797"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 942,
+    "kind": "register",
+    "op": "mo.composite.distributed.reduce_scatter_rms_norm",
+    "symbol": "DistributedReduceScatterRMSNorm",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: reduce scatter rms norm.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-942"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 1227,
+    "kind": "register",
+    "op": "mo.composite.distributed.allgather_rms_norm",
+    "symbol": "DistributedAllGatherRMSNorm",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allgather rms norm.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-1227"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 1458,
+    "kind": "register",
+    "op": "mo.composite.distributed.allgather_rms_norm_quant_mxfp8",
+    "symbol": "DistributedAllGatherRMSNormQuantMXFP8",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allgather rms norm quant mxfp8.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-1458"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 1770,
+    "kind": "register",
+    "op": "mo.composite.distributed.allgather_rms_norm_quant_mxfp6",
+    "symbol": "DistributedAllGatherRMSNormQuantMXFP6",
+    "device": {},
+    "description": "Execute the named cross-device collective/expert-parallel operation. Variant: allgather rms norm quant mxfp6.",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-1770"
+  },
+  {
+    "file": "reg_distributed",
+    "line": 2097,
+    "kind": "register",
+    "op": "lamport_allreduce_rmsnorm",
+    "symbol": "LamportAllreduceRMSNorm",
+    "device": {},
+    "description": "Per-rank fused Lamport allreduce + RMSNorm (high-perf protocol).",
+    "page": "startup_kernels_distributed.html",
+    "fragment": "entry-2097"
+  }
+]

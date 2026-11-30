@@ -1,0 +1,24 @@
+[
+  {
+    "file": "reg_logprobs",
+    "line": 191,
+    "kind": "register",
+    "op": "compute_log_probabilities_ragged",
+    "symbol": "LogProbabilitiesRagged",
+    "device": {},
+    "description": "Compute token log probabilities for ragged request rows.",
+    "page": "startup_kernels_logprobs.html",
+    "fragment": "entry-191"
+  },
+  {
+    "file": "reg_logprobs",
+    "line": 309,
+    "kind": "register_shape_function",
+    "op": "compute_log_probabilities_ragged",
+    "symbol": "compute_log_probabilities_ragged_shape",
+    "device": {},
+    "description": "Computes the output shapes for the ragged log-probabilities op.",
+    "page": "startup_kernels_logprobs.html",
+    "fragment": "entry-309"
+  }
+]

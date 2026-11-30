@@ -1,0 +1,101 @@
+[
+  {
+    "file": "reg_monoids",
+    "line": 40,
+    "kind": "register",
+    "op": "mo.reduce.logsumexp.tmp",
+    "symbol": "OnlineLogSumExp",
+    "device": {},
+    "description": "Online (flash-style) log-sum-exp monoid (Milakov & Gimelshein, 2018) \u2014 the reduction half of softmax.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-40"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 239,
+    "kind": "register",
+    "op": "mo.reduce.mean_var.tmp",
+    "symbol": "Welford",
+    "device": {},
+    "description": "Welford's online mean/variance monoid (Welford 1962, Chan et al. 1979 for the combine) \u2014 the reduction half of layer_norm / group_norm.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-239"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 423,
+    "kind": "register",
+    "op": "mo.reduce.add",
+    "symbol": "ReduceSum",
+    "device": {},
+    "description": "Sum reduction monoid: `(self, x) -> self + x`.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-423"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 562,
+    "kind": "register",
+    "op": "mo.reduce.max",
+    "symbol": "ReduceMax",
+    "device": {},
+    "description": "Max reduction monoid: `(self, x) -> max(self, x)`.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-562"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 691,
+    "kind": "register",
+    "op": "mo.reduce.min",
+    "symbol": "ReduceMin",
+    "device": {},
+    "description": "Min reduction monoid: `(self, x) -> min(self, x)`.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-691"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 819,
+    "kind": "register",
+    "op": "mo.reduce.mul.tmp",
+    "symbol": "ReduceProduct",
+    "device": {},
+    "description": "Product reduction monoid: `(self, x) -> self * x`.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-819"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 942,
+    "kind": "register",
+    "op": "mo.reduce.reduce_min_and_max.tmp",
+    "symbol": "MinMax",
+    "device": {},
+    "description": "Fused min+max reduction monoid: tracks both `min(self, x)` and `max(self, x)` in one state.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-942"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 1115,
+    "kind": "register",
+    "op": "mo.reduce.arg_max.tmp",
+    "symbol": "ArgMax",
+    "device": {},
+    "description": "Argmax reduction monoid: tracks the (value, axis-index) pair with the largest value.",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-1115"
+  },
+  {
+    "file": "reg_monoids",
+    "line": 1316,
+    "kind": "register",
+    "op": "mo.reduce.arg_min.tmp",
+    "symbol": "ArgMin",
+    "device": {},
+    "description": "Argmin reduction monoid: mirrors `ArgMax` with `<`/`ge` comparison (see `ArgMax` for the algorithm + design notes).",
+    "page": "startup_kernels_monoids.html",
+    "fragment": "entry-1316"
+  }
+]

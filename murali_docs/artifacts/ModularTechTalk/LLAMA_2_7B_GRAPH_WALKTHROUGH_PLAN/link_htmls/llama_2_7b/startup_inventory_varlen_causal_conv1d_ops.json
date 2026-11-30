@@ -1,0 +1,46 @@
+[
+  {
+    "file": "reg_varlen_causal_conv1d_ops",
+    "line": 57,
+    "kind": "register",
+    "op": "causal_conv1d_varlen_update",
+    "symbol": "CausalConv1DVarlenUpdate",
+    "device": {},
+    "description": "Varlen causal conv1d update for autoregressive decoding.",
+    "page": "startup_kernels_varlen_causal_conv1d_ops.html",
+    "fragment": "entry-57"
+  },
+  {
+    "file": "reg_varlen_causal_conv1d_ops",
+    "line": 410,
+    "kind": "register",
+    "op": "causal_conv1d_varlen_states",
+    "symbol": "CausalConv1DVarlenStates",
+    "device": {},
+    "description": "Extract conv states from variable-length sequences.",
+    "page": "startup_kernels_varlen_causal_conv1d_ops.html",
+    "fragment": "entry-410"
+  },
+  {
+    "file": "reg_varlen_causal_conv1d_ops",
+    "line": 357,
+    "kind": "register_shape_function",
+    "op": "causal_conv1d_varlen_update",
+    "symbol": "causal_conv1d_varlen_update_shape",
+    "device": {},
+    "description": "Returns the output shape for the `causal_conv1d_varlen_update` op.",
+    "page": "startup_kernels_varlen_causal_conv1d_ops.html",
+    "fragment": "entry-357"
+  },
+  {
+    "file": "reg_varlen_causal_conv1d_ops",
+    "line": 490,
+    "kind": "register_shape_function",
+    "op": "causal_conv1d_varlen_states",
+    "symbol": "causal_conv1d_varlen_states_shape",
+    "device": {},
+    "description": "Returns the output shape for the `causal_conv1d_varlen_states` op.",
+    "page": "startup_kernels_varlen_causal_conv1d_ops.html",
+    "fragment": "entry-490"
+  }
+]

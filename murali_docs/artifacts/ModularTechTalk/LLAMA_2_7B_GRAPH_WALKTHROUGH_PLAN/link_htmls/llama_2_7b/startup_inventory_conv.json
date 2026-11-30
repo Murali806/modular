@@ -1,0 +1,318 @@
+[
+  {
+    "file": "reg_conv",
+    "line": 77,
+    "kind": "register",
+    "op": "mo.convert_e4m3fn_to_e4m3fnuz",
+    "symbol": "ConvertE4M3FNToE4M3FNUZ",
+    "device": {},
+    "description": "Convolve input features with the supplied filter. Variant: ert e4m3fn to e4m3fnuz.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-77"
+  },
+  {
+    "file": "reg_conv",
+    "line": 113,
+    "kind": "register",
+    "op": "mo.avg_pool",
+    "symbol": "AvgPool",
+    "device": {},
+    "description": "Average values within spatial pooling windows.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-113"
+  },
+  {
+    "file": "reg_conv",
+    "line": 186,
+    "kind": "register",
+    "op": "mo.avg_pool_ceil_mode_true",
+    "symbol": "AvgPoolCeilModeTrue",
+    "device": {},
+    "description": "Average values within spatial pooling windows. Variant: ceil mode true.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-186"
+  },
+  {
+    "file": "reg_conv",
+    "line": 261,
+    "kind": "register",
+    "op": "mo.pad.constant",
+    "symbol": "PadConstant",
+    "device": {},
+    "description": "Extend tensor boundaries using the named padding rule. Variant: constant.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-261"
+  },
+  {
+    "file": "reg_conv",
+    "line": 343,
+    "kind": "register",
+    "op": "mo.pad.repeat",
+    "symbol": "PadRepeat",
+    "device": {},
+    "description": "Extend tensor boundaries using the named padding rule. Variant: repeat.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-343"
+  },
+  {
+    "file": "reg_conv",
+    "line": 402,
+    "kind": "register",
+    "op": "mo.pad.reflect",
+    "symbol": "PadReflect",
+    "device": {},
+    "description": "Extend tensor boundaries using the named padding rule. Variant: reflect.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-402"
+  },
+  {
+    "file": "reg_conv",
+    "line": 486,
+    "kind": "register",
+    "op": "mo.conv",
+    "symbol": "ConvCPU",
+    "device": {
+      "type": "cpu"
+    },
+    "description": "Convolve input features with the supplied filter.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-486"
+  },
+  {
+    "file": "reg_conv",
+    "line": 578,
+    "kind": "register",
+    "op": "mo.conv",
+    "symbol": "ConvGPU",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Convolve input features with the supplied filter.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-578"
+  },
+  {
+    "file": "reg_conv",
+    "line": 665,
+    "kind": "register",
+    "op": "conv2d_residual_add",
+    "symbol": "Conv2dResidualAdd",
+    "device": {},
+    "description": "Fused conv2d + TMA residual add + bias for SM100 (Blackwell).",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-665"
+  },
+  {
+    "file": "reg_conv",
+    "line": 869,
+    "kind": "register",
+    "op": "mo.conv_transpose",
+    "symbol": "ConvTransposeCPU",
+    "device": {
+      "type": "cpu"
+    },
+    "description": "Apply transposed convolution with the target-specific implementation.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-869"
+  },
+  {
+    "file": "reg_conv",
+    "line": 996,
+    "kind": "register",
+    "op": "mo.conv_transpose",
+    "symbol": "ConvTransposeGPU",
+    "device": {
+      "type": "gpu"
+    },
+    "description": "Apply transposed convolution with the target-specific implementation.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-996"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1148,
+    "kind": "register",
+    "op": "layout_transform_RSFC_to_FRSCf",
+    "symbol": "LayoutTransformRSFC2FRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: RSFC to FRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1148"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1164,
+    "kind": "register",
+    "op": "layout_transform_QRSFC_to_FQRSCf",
+    "symbol": "LayoutTransformQRSFC2FQRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: QRSFC to FQRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1164"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1180,
+    "kind": "register",
+    "op": "pack_conv_filter_shape",
+    "symbol": "PackConvFilterShape",
+    "device": {},
+    "description": "Compute shape/packing metadata for the named kernel operand. Variant: conv filter shape.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1180"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1234,
+    "kind": "register",
+    "op": "layout_transform_QRSCF_to_FQRSCf",
+    "symbol": "LayoutTransformQRSCF2FQRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: QRSCF to FQRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1234"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1252,
+    "kind": "register",
+    "op": "layout_transform_RSCF_to_FRSCf",
+    "symbol": "LayoutTransformRSCF2FRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: RSCF to FRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1252"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1270,
+    "kind": "register",
+    "op": "layout_transform_FCRS_to_FRSCf",
+    "symbol": "LayoutTransformFCRS2FRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: FCRS to FRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1270"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1288,
+    "kind": "register",
+    "op": "layout_transform_FCQRS_to_FQRSCf",
+    "symbol": "LayoutTransformFCQRS2FQRSCf",
+    "device": {},
+    "description": "Repack tensor/filter data into the layout named by the operation. Variant: FCQRS to FQRSCf.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1288"
+  },
+  {
+    "file": "reg_conv",
+    "line": 98,
+    "kind": "register_shape_function",
+    "op": "mo.convert_e4m3fn_to_e4m3fnuz",
+    "symbol": "convert_e4m3fn_to_e4m3fnuz_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.convert_e4m3fn_to_e4m3fnuz` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-98"
+  },
+  {
+    "file": "reg_conv",
+    "line": 152,
+    "kind": "register_shape_function",
+    "op": "mo.avg_pool",
+    "symbol": "avg_pool_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.avg_pool` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-152"
+  },
+  {
+    "file": "reg_conv",
+    "line": 226,
+    "kind": "register_shape_function",
+    "op": "mo.avg_pool_ceil_mode_true",
+    "symbol": "avg_pool_ceil_mode_true_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.avg_pool_ceil_mode_true` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-226"
+  },
+  {
+    "file": "reg_conv",
+    "line": 319,
+    "kind": "register_shape_function",
+    "op": "mo.pad.constant",
+    "symbol": "pad_constant_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.pad.constant` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-319"
+  },
+  {
+    "file": "reg_conv",
+    "line": 388,
+    "kind": "register_shape_function",
+    "op": "mo.pad.repeat",
+    "symbol": "pad_repeat_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.pad.repeat` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-388"
+  },
+  {
+    "file": "reg_conv",
+    "line": 447,
+    "kind": "register_shape_function",
+    "op": "mo.pad.reflect",
+    "symbol": "pad_reflect_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.pad.reflect` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-447"
+  },
+  {
+    "file": "reg_conv",
+    "line": 640,
+    "kind": "register_shape_function",
+    "op": "mo.conv",
+    "symbol": "mo_conv_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.conv` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-640"
+  },
+  {
+    "file": "reg_conv",
+    "line": 748,
+    "kind": "register_shape_function",
+    "op": "conv2d_residual_add",
+    "symbol": "conv2d_residual_add_shape",
+    "device": {},
+    "description": "Computes the output shape for the `conv2d_residual_add` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-748"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1117,
+    "kind": "register_shape_function",
+    "op": "mo.conv_transpose",
+    "symbol": "mo_conv_transpose_shape",
+    "device": {},
+    "description": "Computes the output shape for the `mo.conv_transpose` graph op.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1117"
+  },
+  {
+    "file": "reg_conv",
+    "line": 1191,
+    "kind": "register_shape_function",
+    "op": "pack_conv_filter_shape",
+    "symbol": "pack_conv_filter_shape_fn",
+    "device": {},
+    "description": "Compute the output shape of convolution filter packing.",
+    "page": "startup_kernels_conv.html",
+    "fragment": "entry-1191"
+  }
+]

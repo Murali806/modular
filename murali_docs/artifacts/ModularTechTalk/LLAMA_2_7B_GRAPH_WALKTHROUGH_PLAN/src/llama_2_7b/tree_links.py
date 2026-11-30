@@ -31,10 +31,16 @@ TREE_LINKS = {
     'build_startup': [
         ('//max/python/max/_entrypoints:pipelines', R('build', 'name = "pipelines"')),
         ('PROD_MOJOPKGS', R('build', 'PROD_MOJOPKGS')),
-        ('supported encoding?', R('pipeline_config', 'arch.supported_encodings')),
-        ('TextGenerationPipeline.__init__', R('pipeline', 'class TextGenerationPipeline')),
+        ('architecture catalog + Python serve dependencies', R('build', 'deps = ALL_ARCHITECTURES')),
+        ('native engine / driver bindings', R('engine_build', 'name = "engine"')),
+        ('metadata / task / encoding resolution', R('model_config', 'def _resolve_weights_and_encoding(')),
+        ('supported encoding?', R('model_config', 'if encoding not in supported_encodings:')),
+        ('planning and worker setup', R('registry', 'memory_plan = MemoryEstimator.plan(')),
+        ('TextGenerationPipeline.__init__', R('pipeline', 'class TextGenerationPipeline(')),
         ('InferenceSession', R('pipeline', 'session = InferenceSession(')),
         ('GraphSpec', R('model', 'def _single_device_spec(')),
+        ('pipeline model', R('pipeline', 'self._pipeline_model = pipeline_model(')),
+        ('KV manager + sampler', R('pipeline', 'self._kv_manager = load_kv_manager(')),
     ],
     'session': [
         ('TextGenerationPipeline.__init__', R('pipeline', 'session = InferenceSession(')),
@@ -240,4 +246,22 @@ TREE_LINKS = {
         ('module unload', R('cuda', 'cuModuleUnload')),
         ('runtime drain', R('cpu', 'CPUDevice::~CPUDevice')),
     ],
+}
+
+# Keep every original q1–q4 fragment; the expanded branches begin at q5.
+TREE_DETAILS = {
+    'build_startup': {
+        '//max/python/max/_entrypoints:pipelines': 'q5',
+        'architecture catalog + Python serve dependencies': 'q5',
+        'native engine / driver bindings': 'q6',
+        'PROD_MOJOPKGS': 'q7',
+        'metadata / task / encoding resolution': 'q8',
+        'supported encoding?': 'q9',
+        'planning and worker setup': 'q10',
+        'TextGenerationPipeline.__init__': 'q11',
+        'InferenceSession': 'q12',
+        'pipeline model': 'q13',
+        'GraphSpec': 'q13',
+        'KV manager + sampler': 'q14',
+    },
 }

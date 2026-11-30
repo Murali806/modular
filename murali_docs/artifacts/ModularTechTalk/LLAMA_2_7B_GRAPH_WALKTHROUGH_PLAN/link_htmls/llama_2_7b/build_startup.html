@@ -1,18 +1,18 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Build, packages and the serving acceptance gate · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Build, packages and the serving acceptance gate · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="startup.css"></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" selected>02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
-<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Build, packages and the serving acceptance gate</h1><p class="subtitle">How the Python launcher, installed Mojo implementations, model metadata and spawned worker meet.</p><nav class="in-page"><a href="#call-tree">Call order</a><a href="#animation">Animation</a><a href="#deep-dive">Detailed explanation</a><a href="#event-transcript">All events / print</a></nav><details class="call-tree" id="call-tree" open><summary>Source-ordered call tree · select a linked symbol to inspect its source</summary><pre><a class="tree-symbol" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97" title="max/python/max/_entrypoints/BUILD.bazel:97">//max/python/max/_entrypoints:pipelines</a>
-├─ architecture catalog + Python serve dependencies
-├─ native engine / driver bindings
-└─ <a class="tree-symbol" href="sources.html?file=build&amp;line=1" data-source="build" data-line="1" title="max/python/max/_entrypoints/BUILD.bazel:1">PROD_MOJOPKGS</a> → installed P1
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Build, packages and the serving acceptance gate</h1><p class="subtitle">How the Python launcher, installed Mojo implementations, model metadata and spawned worker meet.</p><nav class="in-page"><a href="#call-tree">Call order</a><a href="#animation">Animation</a><a href="#deep-dive">Detailed explanation</a><a href="#event-transcript">All events / print</a></nav><details class="call-tree" id="call-tree" open><summary>Source-ordered call tree · select a branch for its explanation; [source] opens code</summary><pre><a class="tree-symbol tree-explanation" href="#q5" title="Explain this branch">//max/python/max/_entrypoints:pipelines</a> <a class="source-link tree-source" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97" title="max/python/max/_entrypoints/BUILD.bazel:97">[source]</a>
+├─ <a class="tree-symbol tree-explanation" href="#q5" title="Explain this branch">architecture catalog + Python serve dependencies</a> <a class="source-link tree-source" href="sources.html?file=build&amp;line=114" data-source="build" data-line="114" title="max/python/max/_entrypoints/BUILD.bazel:114">[source]</a>
+├─ <a class="tree-symbol tree-explanation" href="#q6" title="Explain this branch">native engine / driver bindings</a> <a class="source-link tree-source" href="sources.html?file=engine_build&amp;line=6" data-source="engine_build" data-line="6" title="max/python/max/engine/BUILD.bazel:6">[source]</a>
+└─ <a class="tree-symbol tree-explanation" href="#q7" title="Explain this branch">PROD_MOJOPKGS</a> <a class="source-link tree-source" href="sources.html?file=build&amp;line=1" data-source="build" data-line="1" title="max/python/max/_entrypoints/BUILD.bazel:1">[source]</a> → installed P1
 
 max serve --model meta-llama/Llama-2-7b-hf
-├─ metadata / task / encoding resolution
-├─ <a class="tree-symbol" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373" title="max/python/max/pipelines/lib/config/config.py:1373">supported encoding?</a> → error OR continue
-├─ planning and worker setup (see parent startup reader)
-└─ <a class="tree-symbol" href="sources.html?file=pipeline&amp;line=161" data-source="pipeline" data-line="161" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:161">TextGenerationPipeline.__init__</a>
-   ├─ <a class="tree-symbol" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:275">InferenceSession</a> → S1
-   ├─ pipeline model → weights / config / <a class="tree-symbol" href="sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">GraphSpec</a>
-   └─ KV manager + sampler</pre><div class="source-refs"><a class="source-link" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97">name = &quot;pipelines&quot; <small>L97</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a></div></details><section class="workbench" id="animation" aria-label="Interactive object and buffer walkthrough">
+├─ <a class="tree-symbol tree-explanation" href="#q8" title="Explain this branch">metadata / task / encoding resolution</a> <a class="source-link tree-source" href="sources.html?file=model_config&amp;line=648" data-source="model_config" data-line="648" title="max/python/max/pipelines/lib/config/model_config.py:648">[source]</a>
+├─ <a class="tree-symbol tree-explanation" href="#q9" title="Explain this branch">supported encoding?</a> <a class="source-link tree-source" href="sources.html?file=model_config&amp;line=678" data-source="model_config" data-line="678" title="max/python/max/pipelines/lib/config/model_config.py:678">[source]</a> → error OR continue
+├─ <a class="tree-symbol tree-explanation" href="#q10" title="Explain this branch">planning and worker setup</a> <a class="source-link tree-source" href="sources.html?file=registry&amp;line=795" data-source="registry" data-line="795" title="max/python/max/pipelines/lib/registry.py:795">[source]</a> (see parent startup reader)
+└─ <a class="tree-symbol tree-explanation" href="#q11" title="Explain this branch">TextGenerationPipeline.__init__</a> <a class="source-link tree-source" href="sources.html?file=pipeline&amp;line=202" data-source="pipeline" data-line="202" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:202">[source]</a>
+   ├─ <a class="tree-symbol tree-explanation" href="#q12" title="Explain this branch">InferenceSession</a> <a class="source-link tree-source" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:275">[source]</a> → S1
+   ├─ <a class="tree-symbol tree-explanation" href="#q13" title="Explain this branch">pipeline model</a> <a class="source-link tree-source" href="sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">[source]</a> → weights / config / <a class="tree-symbol tree-explanation" href="#q13" title="Explain this branch">GraphSpec</a> <a class="source-link tree-source" href="sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">[source]</a>
+   └─ <a class="tree-symbol tree-explanation" href="#q14" title="Explain this branch">KV manager + sampler</a> <a class="source-link tree-source" href="sources.html?file=pipeline&amp;line=321" data-source="pipeline" data-line="321" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:321">[source]</a></pre><div class="source-refs"><a class="source-link" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97">name = &quot;pipelines&quot; <small>L97</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a></div></details><section class="workbench" id="animation" aria-label="Interactive object and buffer walkthrough">
 <div class="scene-top"><button id="lesson-badge" class="lesson-badge" aria-label="Lesson explanation">02</button><strong>Model and construction · objects, buffers and handoffs</strong><span class="scene-top-right"><button id="fullscreen">Full screen</button><button id="legend" class="legend" aria-label="Component legend">L</button></span></div>
 <div class="controls"><button id="reset" title="Reset to the first event">Reset</button><button id="back" title="Previous event">← Back</button><button id="play" aria-pressed="false">Play</button><button id="step">Step →</button><label>Route <select id="scenario"><option value="main">Main route</option><option value="fp16">Saved FP16 checkpoint: validation stops</option></select></label><label class="seek-label">Event <input id="seek" type="range" min="0" max="5" value="0" aria-label="Seek event"></label><output id="progress"></output></div>
 <div id="event" class="event" aria-live="polite"><strong></strong><p></p></div><div id="scene" class="scene"><svg class="connections" aria-hidden="true"></svg></div>
@@ -72,7 +72,752 @@ max serve --model meta-llama/Llama-2-7b-hf
 <p>The pages after this gate explain the source-derived unquantized execution path with compatible resolved weights. They do not claim a conversion, successful load, compile or model run. Establishing such a run is a separate concrete validation step.</p><div class="source-refs"><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a> <a class="source-link" href="sources.html?file=model_config&amp;line=229" data-source="model_config" data-line="229">def _infer_quantization_encoding( <small>L229</small></a></div></div></details><details class="lesson-section" id="q3" ><summary><span>2.3</span> Configuration, planning and worker ownership</summary><div class="section-body"><p>The parent serving setup resolves model configuration and plans memory; the model worker receives serialized configuration and a bound plan. Parent Python object identity is not shared with the spawned worker. The worker owns the actual serving pipeline, session, initialized models and cache manager used by requests.</p>
 <p>Keep startup milestones separate: IPC connection, worker creation, weights loaded, decoder compiled, sampler ready, warm-up and externally visible serving readiness. The startup call-stack reader supplies the larger API/supervisor sequence. This supplement expands the session and model portion of that sequence.</p>
 <p>Model metadata includes dimensions and tokenizer/generation policies. It does not report live free GPU memory, allocator reserve, workspace peaks or current cache occupancy. Those belong to device statistics, planning, allocation and runtime accounting.</p><div class="source-refs"><a class="source-link" href="sources.html?file=planner&amp;line=182" data-source="planner" data-line="182">class PagedMemoryPlanner <small>L182</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=161" data-source="pipeline" data-line="161">class TextGenerationPipeline <small>L161</small></a></div></div></details><details class="lesson-section" id="q4" ><summary><span>2.4</span> Scope branches and build verification</summary><div class="section-body"><p>The primary route is single-device Llama2-style attention without quantization, distributed signal buffers, speculative decoding, sliding-window attention or MLA. These features have explicit branches elsewhere in the shared architecture. Their existence does not make them active for this configuration.</p>
-<p>The build wrapper for repository build/test work is <code>./bazelw</code>; the documentation builder is a separate Python command documented in the local README. This course does not build MAX or start a server. Its verification checks source anchors, offline assets, state transitions and numerical teaching arithmetic.</p><div class="source-refs"><a class="source-link" href="sources.html?file=model&amp;line=316" data-source="model" data-line="316">def _single_device_spec( <small>L316</small></a> <a class="source-link" href="sources.html?file=llama&amp;line=170" data-source="llama" data-line="170">stacked_qkv=config.stacked_qkv <small>L170</small></a></div></div></details></section><details id="event-transcript" class="transcript"><summary>Complete event transcript · portable / no JavaScript</summary><h3>Main route</h3><ol><li><b>Build the launcher and dependencies</b><p>The pipelines Bazel binary depends on the architecture catalog, native runtime and PROD_MOJOPKGS. Packaging makes these available before requests.</p><dl><dt>BUILD · build products</dt><dd>pipelines Python launcher · native bindings + runtime</dd><dt>P1 · installed</dt><dd>PROD_MOJOPKGS</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97">name = &quot;pipelines&quot; <small>L97</small></a> <a class="source-link" href="sources.html?file=build&amp;line=118" data-source="build" data-line="118">mojo_deps = PROD_MOJOPKGS <small>L118</small></a></div></li><li><b>Resolve the model configuration</b><p>The model ID selects metadata and weight files; LlamaForCausalLM dispatches to Llama3Model. Registration is a catalog operation, not a weight load.</p><dl><dt>META · resolved metadata</dt><dd>LlamaForCausalLM · dimensions + file encodings</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=arch&amp;line=29" data-source="arch" data-line="29">LlamaForCausalLM <small>L29</small></a> <a class="source-link" href="sources.html?file=hf&amp;line=851" data-source="hf" data-line="851">float16 <small>L851</small></a></div></li><li><b>Check the encoding contract</b><p>Llama3Config lists float32 and bfloat16 among supported formats but omits float16. Infer an encoding, then validate it against the architecture.</p><dl><dt>GATE · explicit acceptance check</dt><dd>resolved encoding ∈ supported encodings?</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a></div></li><li><b>Continue only for a compatible resolved configuration</b><p>This main teaching route assumes compatible unquantized input. No implicit FP16-to-BF16 conversion is asserted. The FP16 rejection branch is selectable above.</p><dl><dt>GATE · compatible route assumption</dt><dd>float32 or bfloat16 route</dd><dt>WORK · configured worker</dt><dd>serialized config + MemoryPlan</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=model_config&amp;line=229" data-source="model_config" data-line="229">def _infer_quantization_encoding( <small>L229</small></a> <a class="source-link" href="sources.html?file=planner&amp;line=182" data-source="planner" data-line="182">class PagedMemoryPlanner <small>L182</small></a></div></li><li><b>Create the session in the pipeline</b><p>The worker constructs TextGenerationPipeline. It creates InferenceSession before loading the decoder graph; built-in P1 is available to graph/kernel-library construction.</p><dl><dt>S1 · created</dt><dd>InferenceSession(devices=…)</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a></div></li><li><b>Load model state and auxiliary graphs</b><p>The pipeline model loads/finalizes its config and graph specs; KV manager and sampler setup are separate pipeline work. A successful build alone does not establish readiness.</p><dl><dt>WORK · model construction</dt><dd>Llama3Model + graph specs · KV manager + sampler graphs</dd><dt>S1 · retained</dt><dd>decoder + auxiliary compilation policy</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=model&amp;line=255" data-source="model" data-line="255">def load_graphs( <small>L255</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=104" data-source="pipeline" data-line="104">load_sampler_graphs( <small>L104</small></a></div></li></ol><h3>Saved FP16 checkpoint: validation stops</h3><ol><li><b>Saved files resolve to FP16</b><p>The saved metadata advertises F16 weights. This is the route that must be checked for the literal original checkpoint.</p><dl><dt>META · FP16 checkpoint</dt><dd>torch_dtype=float16 · safetensors F16</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=hf&amp;line=851" data-source="hf" data-line="851">float16 <small>L851</small></a></div></li><li><b>FP16 is absent from the architecture support set</b><p>The architecture lists supported encodings. FP16 is not in that set in this source revision.</p><dl><dt>GATE · unsupported encoding</dt><dd>float16 ∉ SUPPORTED_ENCODINGS</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a></div></li><li><b>Stop before asserting successful serving</b><p>The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.</p><dl><dt>GATE · configuration rejected</dt><dd>error: unsupported encoding</dd><dt>WORK · not established</dt><dd></dd><dt>S1 · not reached by this failed route</dt><dd></dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a></div></li></ol></details><script type="application/json" id="lesson-data">{"slug":"build_startup","title":"Build, packages and the serving acceptance gate","subtitle":"How the Python launcher, installed Mojo implementations, model metadata and spawned worker meet.","group":"Model and construction","actors":[{"id":"BUILD","title":"Bazel / installation","kind":"build process","owner":"developer or package build","purpose":"Produces Python entry points, native bindings and implementation packages."},{"id":"META","title":"Checkpoint metadata","kind":"configuration","owner":"repository resolver","purpose":"Identifies architecture, tensor encodings and files; download and memory planning are separate."},{"id":"GATE","title":"Validation","kind":"control flow","owner":"PipelineConfig","purpose":"Rejects unsupported architecture/encoding combinations before the downstream model story is assumed."},{"id":"P1","title":"P1 · built-ins","kind":"package set","owner":"installed MAX runtime","purpose":"Contains parametric implementations selected later during compilation."},{"id":"WORK","title":"Model worker","kind":"process","owner":"serving supervisor","purpose":"Constructs the pipeline/session with serialized configuration and memory plan."},{"id":"S1","title":"S1 · pipeline session","kind":"Python/native object","owner":"TextGenerationPipeline","purpose":"Owns decoder and auxiliary graph compilation/initialization policy."}],"steps":[{"title":"Build the launcher and dependencies","detail":"The pipelines Bazel binary depends on the architecture catalog, native runtime and PROD_MOJOPKGS. Packaging makes these available before requests.","changes":{"BUILD":{"state":"build products","slots":[{"id":"pipelines Python launcher","label":"pipelines Python launcher"},{"id":"native bindings + runtime","label":"native bindings + runtime"}],"facts":[]},"P1":{"state":"installed","slots":[{"id":"p1","label":"PROD_MOJOPKGS"}],"facts":[]}},"refs":[{"file":"build","line":97,"label":"name = \"pipelines\""},{"file":"build","line":118,"label":"mojo_deps = PROD_MOJOPKGS"}],"transfer":null,"edges":[["BUILD","P1"]]},{"title":"Resolve the model configuration","detail":"The model ID selects metadata and weight files; LlamaForCausalLM dispatches to Llama3Model. Registration is a catalog operation, not a weight load.","changes":{"META":{"state":"resolved metadata","slots":[{"id":"LlamaForCausalLM","label":"LlamaForCausalLM"},{"id":"dimensions + file encodings","label":"dimensions + file encodings"}],"facts":[]}},"refs":[{"file":"arch","line":29,"label":"LlamaForCausalLM"},{"file":"hf","line":851,"label":"float16"}],"transfer":null,"edges":[]},{"title":"Check the encoding contract","detail":"Llama3Config lists float32 and bfloat16 among supported formats but omits float16. Infer an encoding, then validate it against the architecture.","changes":{"GATE":{"state":"explicit acceptance check","slots":[{"id":"resolved encoding ∈ supported encodings?","label":"resolved encoding ∈ supported encodings?"}],"facts":[]}},"refs":[{"file":"config","line":112,"label":"SUPPORTED_ENCODINGS"},{"file":"pipeline_config","line":1373,"label":"arch.supported_encodings"}],"transfer":null,"edges":[["META","GATE"]]},{"title":"Continue only for a compatible resolved configuration","detail":"This main teaching route assumes compatible unquantized input. No implicit FP16-to-BF16 conversion is asserted. The FP16 rejection branch is selectable above.","changes":{"GATE":{"state":"compatible route assumption","slots":[{"id":"float32 or bfloat16 route","label":"float32 or bfloat16 route"}],"facts":[]},"WORK":{"state":"configured worker","slots":[{"id":"serialized config + MemoryPlan","label":"serialized config + MemoryPlan"}],"facts":[]}},"refs":[{"file":"model_config","line":229,"label":"def _infer_quantization_encoding("},{"file":"planner","line":182,"label":"class PagedMemoryPlanner"}],"transfer":null,"edges":[["GATE","WORK"]]},{"title":"Create the session in the pipeline","detail":"The worker constructs TextGenerationPipeline. It creates InferenceSession before loading the decoder graph; built-in P1 is available to graph/kernel-library construction.","changes":{"S1":{"state":"created","slots":[{"id":"s1","label":"InferenceSession(devices=…)"}],"facts":[]}},"refs":[{"file":"pipeline","line":275,"label":"session = InferenceSession("}],"transfer":null,"edges":[["WORK","S1"],["P1","S1"]]},{"title":"Load model state and auxiliary graphs","detail":"The pipeline model loads/finalizes its config and graph specs; KV manager and sampler setup are separate pipeline work. A successful build alone does not establish readiness.","changes":{"WORK":{"state":"model construction","slots":[{"id":"Llama3Model + graph specs","label":"Llama3Model + graph specs"},{"id":"KV manager + sampler graphs","label":"KV manager + sampler graphs"}],"facts":[]},"S1":{"state":"retained","slots":[{"id":"s1","label":"decoder + auxiliary compilation policy"}],"facts":[]}},"refs":[{"file":"model","line":255,"label":"def load_graphs("},{"file":"pipeline","line":104,"label":"load_sampler_graphs("}],"transfer":null,"edges":[]}],"refs":[{"file":"build","line":97,"label":"name = \"pipelines\""},{"file":"pipeline_config","line":1373,"label":"arch.supported_encodings"},{"file":"pipeline","line":275,"label":"session = InferenceSession("}],"lab":null,"scenarios":[{"id":"fp16","title":"Saved FP16 checkpoint: validation stops","steps":[{"title":"Saved files resolve to FP16","detail":"The saved metadata advertises F16 weights. This is the route that must be checked for the literal original checkpoint.","changes":{"META":{"state":"FP16 checkpoint","slots":[{"id":"torch_dtype=float16","label":"torch_dtype=float16"},{"id":"safetensors F16","label":"safetensors F16"}],"facts":[]}},"refs":[{"file":"hf","line":851,"label":"float16"}],"transfer":null,"edges":[]},{"title":"FP16 is absent from the architecture support set","detail":"The architecture lists supported encodings. FP16 is not in that set in this source revision.","changes":{"GATE":{"state":"unsupported encoding","slots":[{"id":"float16 ∉ SUPPORTED_ENCODINGS","label":"float16 ∉ SUPPORTED_ENCODINGS"}],"facts":[]}},"refs":[{"file":"config","line":112,"label":"SUPPORTED_ENCODINGS"}],"transfer":null,"edges":[["META","GATE"]]},{"title":"Stop before asserting successful serving","detail":"The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.","changes":{"GATE":{"state":"configuration rejected","slots":[{"id":"error: unsupported encoding","label":"error: unsupported encoding"}],"facts":[]},"WORK":{"state":"not established","slots":[],"facts":[]},"S1":{"state":"not reached by this failed route","slots":[],"facts":[]}},"refs":[{"file":"pipeline_config","line":1373,"label":"arch.supported_encodings"}],"transfer":null,"edges":[]}]}],"number":2}</script><nav class="page-turn"><a href="architecture.html">← The exact Llama 2 7B being explained</a><a href="session.html">S1: session, devices and runtime context →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="README.md">Build, scope and verification</a>.</footer></main>
+<p>The build wrapper for repository build/test work is <code>./bazelw</code>; the documentation builder is a separate Python command documented in the local README. This course does not build MAX or start a server. Its verification checks source anchors, offline assets, state transitions and numerical teaching arithmetic.</p><div class="source-refs"><a class="source-link" href="sources.html?file=model&amp;line=316" data-source="model" data-line="316">def _single_device_spec( <small>L316</small></a> <a class="source-link" href="sources.html?file=llama&amp;line=170" data-source="llama" data-line="170">stacked_qkv=config.stacked_qkv <small>L170</small></a></div></div></details><details class="lesson-section" id="q5" open><summary><span>2.5</span> Architecture catalog + Python serve dependencies: two different catalogs</summary><div class="section-body"><pre><code class="language-text">BUILD.bazel
+  load all_arches.bzl → ALL_ARCHITECTURES (Python build labels)
+  deps = ALL_ARCHITECTURES + entrypoint / pipeline / engine / serve libraries
+       │ imports are available in the launcher environment
+       ▼
+architectures/__init__.py → register_all_models() → lazy registry entries
+       │ checkpoint architectures + requested task select a runtime entry
+       ▼
+llama3/arch.py → llama_arch (SupportedArchitecture)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Content</th>
+<th>Comes from</th>
+<th>What it supplies</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build architecture catalog</td>
+<td><a href="sources.html?file=all_arches&amp;line=3">all_arches.bzl · full list</a></td>
+<td>Python target labels for Llama, BERT, DeepSeek, Gemma, Qwen, image/audio models and other built-ins; dependencies available to the binary</td>
+</tr>
+<tr>
+<td>Runtime architecture catalog</td>
+<td><a href="sources.html?file=architecture_catalog&amp;line=58">architectures/<strong>init</strong>.py</a></td>
+<td>Lazy architecture imports and registration in <code>PIPELINE_REGISTRY</code>; build availability alone does not select a model</td>
+</tr>
+<tr>
+<td>Selected Llama contract</td>
+<td><a href="sources.html?file=arch&amp;line=28">llama3/arch.py</a></td>
+<td><code>LlamaForCausalLM</code> → <code>Llama3Model</code>, <code>Llama3Config</code>, <code>TextTokenizer</code>, <code>TextContext</code>, text-generation task, <code>Llama3BatchProcessor</code>, <code>PagedMemoryPlanner</code>, supported encodings and safetensors/GGUF adapters</td>
+</tr>
+<tr>
+<td>CLI / orchestration</td>
+<td><a href="sources.html?file=build&amp;line=8">_entrypoints library</a></td>
+<td>Entry-point modules and dependencies such as Click, Pydantic, Hugging Face Hub, transformers, requests, sentencepiece, uvicorn and uvloop; see the complete dependency list</td>
+</tr>
+<tr>
+<td>Launcher-specific libraries</td>
+<td><a href="sources.html?file=build&amp;line=97">pipelines binary</a></td>
+<td><code>_entrypoints</code>, allocator, native <code>_core</code>, engine, pipelines/context/lib, profiling, serve configuration/telemetry, artifacts, interpreter operations and CLI helpers</td>
+</tr>
+<tr>
+<td>Conditional dependencies</td>
+<td>Same <code>BUILD.bazel</code></td>
+<td>Bazel <code>select(...)</code> controls platform/backend additions; every listed optional path is not active in this single-device Llama route</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>llama3</code> directory name identifies MAX's shared implementation. The checkpoint's <code>architectures = ["LlamaForCausalLM"]</code> selects that registered contract; the model name does not force Llama 3 dimensions onto Llama 2.</p>
+<table>
+<thead>
+<tr>
+<th>Binary attribute</th>
+<th>Meaning at build / launch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>srcs = ["pipelines.py"]</code></td>
+<td>Python program source</td>
+</tr>
+<tr>
+<td><code>deps = ALL_ARCHITECTURES + [...]</code></td>
+<td>Python import graph, including dependencies reaching native bindings</td>
+</tr>
+<tr>
+<td><code>data = [...]</code></td>
+<td>Runtime files such as NVSHMEM host library; Linux branches stage jemalloc preload</td>
+</tr>
+<tr>
+<td><code>env = ...</code></td>
+<td>Launcher environment, including relevant platform preload behavior</td>
+</tr>
+<tr>
+<td><code>mojo_deps = PROD_MOJOPKGS</code></td>
+<td>Production precompiled Mojo packages and their transitive runtime dependencies</td>
+</tr>
+</tbody>
+</table><div class="source-refs"><a class="source-link" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97">name = &quot;pipelines&quot; <small>L97</small></a> <a class="source-link" href="sources.html?file=all_arches&amp;line=3" data-source="all_arches" data-line="3">ALL_ARCHITECTURES = <small>L3</small></a> <a class="source-link" href="sources.html?file=architecture_catalog&amp;line=58" data-source="architecture_catalog" data-line="58">def register_all_models <small>L58</small></a> <a class="source-link" href="sources.html?file=arch&amp;line=28" data-source="arch" data-line="28">llama_arch = <small>L28</small></a></div></div></details><details class="lesson-section" id="q6" ><summary><span>2.6</span> Native engine / driver bindings: Python wrappers and the C++ boundary</summary><div class="section-body"><pre><code class="language-text">pipelines binary → max.engine + max.driver → max._core native extension
+                        │                  │
+                        │                  ├─ Device / Buffer bindings
+                        │                  └─ native device-context references
+                        └─ InferenceSession wrapper
+                             → native _InferenceSession
+                             → Engine::Context
+                             → shared CPUDevice / AsyncRT + device contexts
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Source</th>
+<th>Contents / result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Python engine dependency</td>
+<td><a href="sources.html?file=engine_build&amp;line=6">engine/BUILD.bazel</a></td>
+<td>Engine API depends on <code>_core</code>, driver, graph, profiler, validation hooks, Mojo/Python interop and NumPy</td>
+</tr>
+<tr>
+<td>Python driver dependency</td>
+<td><a href="sources.html?file=driver_build&amp;line=6">driver/BUILD.bazel</a></td>
+<td>Driver wrappers depend on <code>_core</code>, core types, dtype and NumPy</td>
+</tr>
+<tr>
+<td>Native extension target</td>
+<td><a href="sources.html?file=core_build&amp;line=90">max/BUILD.bazel · _core.bindings</a></td>
+<td>Nanobind extension <code>module_name = "_core"</code>, source <code>_core.cpp</code>, linked module libraries and AsyncRT Python bindings; generated <code>_core</code> stubs describe the same APIs</td>
+</tr>
+<tr>
+<td>Native module registration</td>
+<td><a href="sources.html?file=core_module&amp;line=209">_core.cpp · NB_MODULE</a></td>
+<td>Registers <code>mlrt</code>, <code>driver</code>, <code>engine</code>, <code>graph</code>, dtype, profiler, safetensors and other submodules; performs package/config discovery at import</td>
+</tr>
+<tr>
+<td>Native module implementations</td>
+<td><a href="sources.html?file=core_modules_build&amp;line=6">modules/BUILD.bazel</a></td>
+<td><code>driver.cpp</code>, <code>engine.cpp</code>, <code>graph.cpp</code> and supporting modules link <code>DriverPython</code>, <code>EnginePython</code>, <code>GraphPython</code>, AsyncRT and MAX native library targets</td>
+</tr>
+<tr>
+<td>Session wrapper</td>
+<td><a href="sources.html?file=engine&amp;line=707">engine/api.py</a></td>
+<td>Normalizes devices/options; creates native session implementation and retains it</td>
+</tr>
+<tr>
+<td>Session binding</td>
+<td><a href="sources.html?file=session_native&amp;line=541">InferenceSession.cpp</a></td>
+<td>Converts device specs/context references into driver configs and creates the native engine context</td>
+</tr>
+<tr>
+<td>Driver device binding</td>
+<td><a href="sources.html?file=device_native&amp;line=18">Device.cpp</a></td>
+<td>Python device handles connect to native device contexts</td>
+</tr>
+<tr>
+<td>Driver buffer binding</td>
+<td><a href="sources.html?file=buffer_native&amp;line=14">Buffer.cpp</a></td>
+<td>Buffer shape, dtype, device allocation, copies and lifetime enter native APIs</td>
+</tr>
+<tr>
+<td>Engine/runtime context</td>
+<td><a href="sources.html?file=engine_context&amp;line=170">EngineContext.cpp</a></td>
+<td>Connects compiler/runtime configuration, CPU runtime and device resources</td>
+</tr>
+</tbody>
+</table>
+<p>Native bindings are callable infrastructure. P1 supplies parametric operation implementations. A <code>.mojoc</code> package is not the <code>_core</code> shared library, and creating a session is not executing the decoder. The <a href="session.html">session reader</a>, <a href="asyncrt_values.html">AsyncRT values</a> and <a href="driver.html">driver reader</a> expand those boundaries.</p><div class="source-refs"><a class="source-link" href="sources.html?file=engine_build&amp;line=6" data-source="engine_build" data-line="6">name = &quot;engine&quot; <small>L6</small></a> <a class="source-link" href="sources.html?file=driver_build&amp;line=6" data-source="driver_build" data-line="6">name = &quot;driver&quot; <small>L6</small></a> <a class="source-link" href="sources.html?file=core_build&amp;line=90" data-source="core_build" data-line="90">name = &quot;_core.bindings&quot; <small>L90</small></a> <a class="source-link" href="sources.html?file=core_module&amp;line=209" data-source="core_module" data-line="209">NB_MODULE(_core, m) <small>L209</small></a> <a class="source-link" href="sources.html?file=session_native&amp;line=541" data-source="session_native" data-line="541">InferenceSession::InferenceSession( <small>L541</small></a> <a class="source-link" href="sources.html?file=engine_context&amp;line=170" data-source="engine_context" data-line="170">Engine::Context::create <small>L170</small></a></div></div></details><details class="lesson-section" id="q7" open><summary><span>2.7</span> PROD_MOJOPKGS → P1: origin, complete package list, source and packaging</summary><div class="section-body"><pre><code class="language-text">MODULE.bazel: mojo_aliases(name=&quot;mojo&quot;)
+    │ repository rule in bazel/mojo_aliases.bzl writes @mojo//:mojo.bzl
+    ▼
+PROD_MOJOPKGS
+    ├─ @mojo//:std                   → Mojo/stdlib/std
+    ├─ 23 //max:&lt;package&gt; aliases    → real kernels/src or mojo/max targets
+    ├─ //max/driver/.../_hal         → hardware interfaces
+    └─ //max/driver/.../machine      → machine/device support
+          │ each real BUILD: mojo_library(srcs, deps, ...)
+          ▼
+mojo precompile → &lt;target&gt;.mojoc + MojoInfo(import paths, mojodeps, ccdeps)
+          │ Python rule collects direct AND transitive MojoInfo
+          ▼
+runfiles + import directories + compiler/linker + needed shared libraries
+          │ environment makes these discoverable by the launched process
+          ▼
+P1 = reusable installed/launch-accessible implementation package set
+</code></pre>
+<p><strong>26 default direct labels</strong>, derived from the source. <a href="startup_packages.html">Open the complete package table and kernel inventory</a>: every package has a one-line role, exact source root, complete <code>BUILD.bazel</code> and <code>__init__.mojo</code> links.</p>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Exact mechanism / source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Where is the constant?</td>
+<td><a href="sources.html?file=package_aliases&amp;line=92">mojo_aliases.bzl · generated template</a> writes <code>@mojo//:mojo.bzl</code>; it is generated Starlark, not a hand-maintained file under <code>max/</code></td>
+</tr>
+<tr>
+<td>Which packages are excluded?</td>
+<td><code>python</code>, <code>test_utils</code>, and test-only MAX <code>testdata</code> are excluded from the direct production set; a Python dependency may separately reach Mojo/Python interop transitively</td>
+</tr>
+<tr>
+<td>Are there internal additions?</td>
+<td><code>INTERNAL_KERNEL_MOJOPKGS</code> is appended; the repository-rule attribute defaults to <code>[]</code> in this open-source invocation. <code>_hal</code> and <code>machine</code> are included source-built packages despite the variable name <code>INTERNAL_PACKAGES</code></td>
+</tr>
+<tr>
+<td>What do aliases resolve to?</td>
+<td><code>max_aliases()</code> maps <code>//max:&lt;name&gt;</code> to the corresponding real package directory; optional overrides change that mapping</td>
+</tr>
+<tr>
+<td>What is the artifact?</td>
+<td><a href="sources.html?file=mojo_library_rule&amp;line=57">mojo_library wrapper</a> and <a href="sources.html?file=mojo_rule_patch&amp;line=29">pinned rules_mojo patch</a> establish <code>.mojoc</code>, built with <code>mojo precompile</code>; <code>P1</code> is a teaching identity for the set</td>
+</tr>
+<tr>
+<td>What is in a package?</td>
+<td>Reusable Mojo code/type/registration information and imported dependencies. Optional <code>bitcode_libs</code> embeds LLVM bitcode for later links. C++ link dependencies propagate separately</td>
+</tr>
+<tr>
+<td>How does Python receive it?</td>
+<td><a href="sources.html?file=py_binary_rule&amp;line=73">modular_py_binary</a> scans Python <code>deps</code>; <code>mojo_test_environment(data=mojo_deps + [transitive_mojo_deps])</code> stages the closure</td>
+</tr>
+<tr>
+<td>How is runtime discovery configured?</td>
+<td><code>MODULAR_MOJO_MAX_IMPORT_PATH</code>, driver, compiler-runtime, linker/LLD, shared-library and system-library variables come from the computed toolchain/runfile environment</td>
+</tr>
+<tr>
+<td>How does an installed package discover P1?</td>
+<td><a href="sources.html?file=core_module&amp;line=64">_core package-root discovery</a> checks wheel/Conda roots using <code>bin/mojo</code>, then config override setup supplies <code>&lt;root&gt;/lib/mojo</code> as the default Mojo import path; existing environment/config choices have defined precedence</td>
+</tr>
+<tr>
+<td>Which native libraries travel with it?</td>
+<td><a href="sources.html?file=mojo_env_rule&amp;line=132">mojo_test_environment</a> collects toolchain tools and C++ shared-library deps: CompilerRT through <code>std</code>, AsyncRT bindings through MAX</td>
+</tr>
+<tr>
+<td>When is this built?</td>
+<td>Package build/installation or Bazel runfile preparation precedes serving. A request reuses initialized code and state; it does not rebuild the launcher or every package</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Packaging boundary:</strong> this source proves the Bazel launcher/runfiles route. An installed distribution must provide the corresponding packages and libraries; the exact wheel layout requires that distribution's build manifest. No wheel or package binary is generated by this documentation task.</p>
+<p><strong>Kernel connection:</strong> P1 includes <code>builtin_kernels</code>, which registers graph-operation wrappers. Those wrappers import <code>nn</code>, <code>linalg</code>, <code>algorithm</code>, <code>kv_cache</code>, layouts and optional vendor/quantization modules through BUILD dependencies. <code>builtin_primitives</code> registers allocation/copy/readiness operations separately. <a href="startup_packages.html#registrations">Browse all registered entries by module</a>, then <a href="#q15">follow Llama-specific operations</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=module_build&amp;line=12" data-source="module_build" data-line="12">mojo_aliases( <small>L12</small></a> <a class="source-link" href="sources.html?file=package_aliases&amp;line=92" data-source="package_aliases" data-line="92">PROD_MOJOPKGS = <small>L92</small></a> <a class="source-link" href="sources.html?file=py_binary_rule&amp;line=73" data-source="py_binary_rule" data-line="73">collect_transitive_mojoinfo( <small>L73</small></a> <a class="source-link" href="sources.html?file=mojo_env_rule&amp;line=132" data-source="mojo_env_rule" data-line="132">CompilerRT comes in via <small>L132</small></a> <a class="source-link" href="sources.html?file=mojo_library_rule&amp;line=57" data-source="mojo_library_rule" data-line="57">Precompiles sources into a mojoc file. <small>L57</small></a></div></div></details><details class="lesson-section" id="q8" open><summary><span>2.8</span> Metadata / task / encoding resolution: inputs, origins and outputs</summary><div class="section-body"><pre><code class="language-text">CLI flags + config defaults
+    │ PipelineArgs.from_flat_kwargs → PipelineConfig.from_args
+    ├─ model repo / local directory → config.json → Hugging Face config
+    ├─ architectures + task flag    → PIPELINE_REGISTRY → llama_arch
+    ├─ files / tensor metadata     → inferred or explicitly requested encoding
+    └─ generation/tokenizer files  → tokenizer and sampling defaults
+          ▼
+resolved architecture, task, weight paths, cast policy and device specs
+          ▼
+memory plan + bound pipeline factory (constructor runs in model worker)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Where it comes from</th>
+<th>What is carried forward</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Model ID and user policy</td>
+<td><a href="sources.html?file=entrypoint&amp;line=433">pipelines.py · cli_serve</a></td>
+<td><code>--model</code>, task/devices/encoding flags, runtime/sampling/KV options; <code>PipelineArgs.from_flat_kwargs</code> creates structured input</td>
+</tr>
+<tr>
+<td>Model metadata</td>
+<td><a href="sources.html?file=hf_config_loader&amp;line=90">_hf_config.py</a></td>
+<td><code>AutoConfig.from_pretrained</code> from the model repo or local directory; a process-wide metadata cache avoids repeated loads</td>
+</tr>
+<tr>
+<td>Llama dimensions</td>
+<td>Checkpoint <code>config.json</code> read by the loader</td>
+<td>Architecture, hidden/intermediate size, layers, attention/KV heads, vocab, RoPE and norm parameters; later model config uses these values</td>
+</tr>
+<tr>
+<td>Architecture selection</td>
+<td><a href="sources.html?file=registry&amp;line=496">PipelineRegistry</a> and <a href="sources.html?file=arch&amp;line=28">llama_arch</a></td>
+<td><code>LlamaForCausalLM</code> + text-generation task selects the shared Llama implementation and its adapters/planner</td>
+</tr>
+<tr>
+<td>Task inference</td>
+<td><a href="sources.html?file=serve_entry&amp;line=86">serve entry</a></td>
+<td>When task is undefined, infer from architecture registration. Ambiguous/unknown names follow registry errors; explicit task selects the matching contract</td>
+</tr>
+<tr>
+<td>Generation policy</td>
+<td><a href="sources.html?file=model_config&amp;line=1377">MAXModelConfig generation loader</a></td>
+<td><code>generation_config.json</code> through <code>GenerationConfig.from_pretrained</code>, with defined fallback behavior; feeds sampling defaults</td>
+</tr>
+<tr>
+<td>Tokenization</td>
+<td><a href="sources.html?file=registry&amp;line=687">registry text-tokenizer arguments</a></td>
+<td>Selected tokenizer receives model path, revision, trust-remote-code policy, max length and chat template; its assets come from the model repo</td>
+</tr>
+<tr>
+<td>Weight repo/files</td>
+<td><a href="sources.html?file=hf&amp;line=631">HuggingFaceRepo</a> + resolved model config</td>
+<td>Model and weight repositories can differ; explicit paths or discovery select compatible files; actual weight loading occurs later</td>
+</tr>
+<tr>
+<td>Encoding inference</td>
+<td><a href="sources.html?file=model_config&amp;line=229">_infer_quantization_encoding</a></td>
+<td>Reads user choice, filename/weight metadata and repo/config information; returns encoding and any allowed dtype-cast bookkeeping</td>
+</tr>
+<tr>
+<td>Final resolver output</td>
+<td><a href="sources.html?file=model_config&amp;line=648">_resolve_weights_and_encoding</a></td>
+<td><code>(encoding, (cast_from, cast_to), weight_paths, device_specs)</code> after support/file/device checks</td>
+</tr>
+</tbody>
+</table>
+<p>Metadata and installed architecture code have separate origins: metadata describes the checkpoint; registry code describes MAX's supported behavior. Live device capacity and cache occupancy are supplied by planning/runtime accounting.</p><div class="source-refs"><a class="source-link" href="sources.html?file=entrypoint&amp;line=433" data-source="entrypoint" data-line="433">def cli_serve( <small>L433</small></a> <a class="source-link" href="sources.html?file=hf_config_loader&amp;line=90" data-source="hf_config_loader" data-line="90">def load_huggingface_config( <small>L90</small></a> <a class="source-link" href="sources.html?file=serve_entry&amp;line=86" data-source="serve_entry" data-line="86">PIPELINE_REGISTRY.retrieve_pipeline_task <small>L86</small></a> <a class="source-link" href="sources.html?file=model_config&amp;line=648" data-source="model_config" data-line="648">def _resolve_weights_and_encoding( <small>L648</small></a></div></div></details><details class="lesson-section" id="q9" open><summary><span>2.9</span> Supported encoding? → error OR continue: the actual checks</summary><div class="section-body"><pre><code class="language-text">_select_encoding_and_dtype_cast(config, default_encoding)
+   │ encoding + optional allowed cast
+   ▼
+encoding ∈ llama_arch.supported_encodings?
+   ├─ NO → ValueError(&quot;quantization_encoding of ... not supported ...&quot;)
+   └─ YES
+       ├─ discover compatible files when paths are absent
+       ├─ validate final architecture / model / weight paths
+       ├─ derive effective device specs (CPU-only encoding can route to CPU)
+       └─ encoding supported on each selected device?
+            ├─ NO → device/encoding ValueError
+            └─ YES → resolved tuple → planned factory → worker construction
+</code></pre>
+<p>The exact support guard is in <a href="sources.html?file=model_config&amp;line=678">model_config.py · support guard</a>; <code>PipelineConfig._model_with_resolved_weights</code> supplies the architecture's supported/default encodings and weight format.</p>
+<table>
+<thead>
+<tr>
+<th>Source contract</th>
+<th>Value in this pinned revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Supported Llama encodings</td>
+<td><code>gptq</code>, <code>q4_k</code>, <code>q4_0</code>, <code>q6_k</code>, <code>float32</code>, <code>bfloat16</code>, <code>float8_e4m3fn</code>, <code>float4_e2m1fnx2</code></td>
+</tr>
+<tr>
+<td>Architecture default</td>
+<td><code>q4_k</code>; used in resolution, not an instruction to quantize arbitrary files</td>
+</tr>
+<tr>
+<td>Explicit dtype-cast directions</td>
+<td><code>float32 ↔ bfloat16</code>, additionally checked against device support</td>
+</tr>
+<tr>
+<td>Original saved checkpoint metadata</td>
+<td>FP16; <code>float16</code> is absent from the supported set, so the downstream successful route is conditional</td>
+</tr>
+<tr>
+<td>Passing the first guard</td>
+<td>Further checks still require compatible files, valid model paths and device support</td>
+</tr>
+</tbody>
+</table>
+<p><a href="sources.html?file=config&amp;line=112">Complete supported-encoding declaration</a> · <a href="sources.html?file=model_config&amp;line=195">Complete cast validator</a> · <a href="#q2">Original checkpoint gate</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=model_config&amp;line=678" data-source="model_config" data-line="678">if encoding not in supported_encodings: <small>L678</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1361" data-source="pipeline_config" data-line="1361">def _model_with_resolved_weights( <small>L1361</small></a> <a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a> <a class="source-link" href="sources.html?file=model_config&amp;line=195" data-source="model_config" data-line="195">def _resolve_dtype_cast( <small>L195</small></a></div></div></details><details class="lesson-section" id="q10" ><summary><span>2.10</span> Planning and worker setup: what crosses the process boundary</summary><div class="section-body"><pre><code class="language-text">parent / supervisor
+  PipelineConfig + selected architecture
+    → MemoryEstimator.plan(...)
+    → MemoryPlan + tokenizer + bound factory
+    → ServingTokenGeneratorSettings
+    → multiprocessing &quot;spawn&quot;
+        │ serialized config / factory arguments / bound plan
+        ▼
+model worker (fresh process)
+  model_factory()
+    → TextGenerationPipeline.__init__
+    → S1 + initialized decoder + cache manager + sampler
+    → worker warm-up / capture / scheduler / readiness sequence
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Object / work</th>
+<th>Source and owner</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Memory plan</td>
+<td><a href="sources.html?file=registry&amp;line=795">registry planning</a> uses the selected architecture and <a href="sources.html?file=planner&amp;line=182">PagedMemoryPlanner</a>; plan holds effective device specs, planned batch/length limits, cache budget and reservations</td>
+</tr>
+<tr>
+<td>Bound factory</td>
+<td><a href="sources.html?file=registry&amp;line=871">registry factory binding</a> binds pipeline config, model class, format adapters, tokenizer and memory plan; obtaining the factory is distinct from invoking it</td>
+</tr>
+<tr>
+<td>API settings</td>
+<td><a href="sources.html?file=serve_entry&amp;line=116">serve setup</a> carries the model factory/config/tokenizer/plan into serving startup</td>
+</tr>
+<tr>
+<td>Worker construction</td>
+<td><a href="sources.html?file=model_worker&amp;line=797">spawn boundary</a> creates a fresh process; parent object addresses and metadata-cache identity are not shared</td>
+</tr>
+<tr>
+<td>Actual pipeline instance</td>
+<td><a href="sources.html?file=model_worker&amp;line=444">worker factory invocation</a> constructs the worker-owned pipeline and native runtime state</td>
+</tr>
+</tbody>
+</table>
+<p>For the API/supervisor/IPC sequence, open the <a href="../../max_serve_llama2_7b_startup_call_stack.html">parent startup reader</a>. For memory origins and page ownership, follow <a href="kv_cache.html">KV cache</a> and <a href="lifetime.html">lifetime</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=registry&amp;line=795" data-source="registry" data-line="795">memory_plan = MemoryEstimator.plan( <small>L795</small></a> <a class="source-link" href="sources.html?file=serve_entry&amp;line=116" data-source="serve_entry" data-line="116">pipeline_settings = ServingTokenGeneratorSettings( <small>L116</small></a> <a class="source-link" href="sources.html?file=model_worker&amp;line=444" data-source="model_worker" data-line="444">pipeline = model_factory() <small>L444</small></a> <a class="source-link" href="sources.html?file=model_worker&amp;line=797" data-source="model_worker" data-line="797">multiprocessing.get_context(&quot;spawn&quot;) <small>L797</small></a></div></div></details><details class="lesson-section" id="q11" open><summary><span>2.11</span> TextGenerationPipeline.__init__: complete construction order</summary><div class="section-body"><p>Inputs come from the registry's bound factory: <code>pipeline_config</code>, selected <code>pipeline_model</code>, <code>weight_adapters</code>, <code>tokenizer</code>, and <code>memory_plan</code>. The constructor retains the request-serving objects listed below.</p>
+<table>
+<thead>
+<tr>
+<th>Order</th>
+<th>Source action / contents</th>
+<th>Result / ownership</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01</td>
+<td>Retain config; read <code>planned_max_batch_size</code>; require Hugging Face config</td>
+<td>Worker pipeline has effective batch/config limits; missing model config raises an error</td>
+</tr>
+<tr>
+<td>02</td>
+<td><code>load_devices(memory_plan.require_device_specs())</code>; retain tokenizer</td>
+<td>Concrete device handles and tokenizer reference</td>
+</tr>
+<tr>
+<td>03</td>
+<td>Construct structured-output helper and obtain vocab size</td>
+<td>Tokenizer-derived constraints/vocabulary used by auxiliary graphs</td>
+</tr>
+<tr>
+<td>04</td>
+<td>Create <code>InferenceSession</code> with devices and precompiled/export MEF policy</td>
+<td><code>self.session = S1</code>; details in <a href="#q12">session creation</a></td>
+</tr>
+<tr>
+<td>05</td>
+<td>Create <code>BatchLabelScorer</code>, then <code>configure_session(session)</code></td>
+<td>Auxiliary scoring helper and compiler/runtime settings</td>
+</tr>
+<tr>
+<td>06</td>
+<td>Resolve weight paths; require <code>PipelineModelWithKVCache</code>; enter initialization validator</td>
+<td>Weight-file selection and KV-capable model contract</td>
+</tr>
+<tr>
+<td>07</td>
+<td>Construct model with S1, devices, KV config, <code>load_weights</code>, adapter, logits policy and plan</td>
+<td>Decoder weights/config/spec/compile/init; details in <a href="#q13">model construction</a></td>
+</tr>
+<tr>
+<td>08</td>
+<td>Read finalized <code>kv_params</code>; call <code>load_kv_manager</code> with cache budget and limits</td>
+<td><code>self._kv_manager</code>; details in <a href="#q14">KV and sampler</a></td>
+</tr>
+<tr>
+<td>09</td>
+<td>Optional vision cache when model supports vision encoding</td>
+<td>Branch exists in shared text-generation code; plain Llama 2 has no vision encoder</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Choose CPU sampler if <code>sample_on_host</code>, otherwise first model device</td>
+<td>Explicit sampler device handle</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Compile ordinary sampler and optional constraint-bitmask sampler</td>
+<td>Retained initialized auxiliary engine models</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Merge decoder and sampler <code>compiled_modules</code></td>
+<td>Graph-role → compiled callable registry</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Optional pinned generated-token buffer and identity logit offsets</td>
+<td>Reusable per-worker sampling/copy resources</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text">TextGenerationPipeline (model worker owns it)
+├─ pipeline_config / memory-plan-derived limits / tokenizer / devices
+├─ session S1 ───────── compile / initialize policy and native contexts
+├─ _pipeline_model ─── finalized config + compiled decoder / M1
+├─ _kv_manager ─────── retained cache pool + request/page accounting
+├─ _sampler_* ──────── initialized sampler model(s)
+└─ structured-output / label-scoring / optional reusable staging buffers
+</code></pre>
+<p><a href="sources.html?file=pipeline&amp;line=202">Complete class and constructor source</a> is the exact class declaration; <code>TextGenerationPipelineInterface</code> is a separate interface. <a href="#animation">Follow constructor events</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=202" data-source="pipeline" data-line="202">class TextGenerationPipeline( <small>L202</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305">self._pipeline_model = pipeline_model( <small>L305</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=321" data-source="pipeline" data-line="321">self._kv_manager = load_kv_manager( <small>L321</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=360" data-source="pipeline" data-line="360">self.compiled_modules = { <small>L360</small></a></div></div></details><details class="lesson-section" id="q12" ><summary><span>2.12</span> InferenceSession → S1: inputs, normalization and native context</summary><div class="section-body"><pre><code class="language-text">pipeline: concrete devices + runtime MEF options
+    ▼
+InferenceSession.__init__
+    ├─ validate mutually constrained artifact options / configure MefStore
+    ├─ normalize device list; preserve first occurrence; ensure host CPU
+    ├─ create native _InferenceSession from device/context references
+    └─ retain Python wrapper + native implementation
+          ▼
+native session → engine driver configs → Engine::Context
+          ├─ compiler / Mojo kernel-library configuration
+          ├─ shared CPU runtime / AsyncRT access
+          └─ retained device-context references
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Comes from / contains</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Devices</td>
+<td><code>MemoryPlan</code> effective specs → loaded driver devices, then passed by the pipeline</td>
+<td><a href="sources.html?file=pipeline&amp;line=276">constructor arguments</a></td>
+</tr>
+<tr>
+<td>Artifact policy</td>
+<td>Runtime <code>precompiled_mefs</code> / <code>export_mefs</code></td>
+<td>Same call site; Python session validates and configures MEF store policy</td>
+</tr>
+<tr>
+<td>Host CPU</td>
+<td>Session ensures a CPU device even when user devices are GPUs</td>
+<td><a href="sources.html?file=engine&amp;line=695">host CPU normalization</a></td>
+</tr>
+<tr>
+<td>Native session</td>
+<td><code>_InferenceSession</code> constructed from normalized devices and runtime/compiler options</td>
+<td><a href="sources.html?file=engine&amp;line=707">Python → native call</a></td>
+</tr>
+<tr>
+<td>Native engine context</td>
+<td>Device specs and context refs, driver configs, shared initialization context and CPUDevice</td>
+<td><a href="sources.html?file=session_native&amp;line=541">native constructor</a> and <a href="sources.html?file=engine_context&amp;line=170">engine context creation</a></td>
+</tr>
+<tr>
+<td>Pipeline retention</td>
+<td><code>self.session</code>; same S1 passed to decoder, KV setup and sampler loader</td>
+<td><a href="sources.html?file=pipeline&amp;line=280">S1 retention</a></td>
+</tr>
+<tr>
+<td>Post-creation settings</td>
+<td><code>PipelineConfig.configure_session</code>: debug/compiler/runtime options and defines</td>
+<td><a href="sources.html?file=pipeline_config&amp;line=1220">session configuration</a></td>
+</tr>
+</tbody>
+</table>
+<p>At the constructor return, session identity exists; decoder weights, compiled C1, initialized M1 and request activations are later resources. The session uses the shared CPU runtime; the diagram does not promise a private per-session thread pool. <a href="session.html">Open the full S1 walkthrough</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a> <a class="source-link" href="sources.html?file=engine&amp;line=695" data-source="engine" data-line="695">host_cpu = CPU() <small>L695</small></a> <a class="source-link" href="sources.html?file=session_native&amp;line=541" data-source="session_native" data-line="541">InferenceSession::InferenceSession( <small>L541</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1220" data-source="pipeline_config" data-line="1220">def configure_session( <small>L1220</small></a></div></div></details><details class="lesson-section" id="q13" open><summary><span>2.13</span> Pipeline model → weights / config / GraphSpec: exact origin chain</summary><div class="section-body"><pre><code class="language-text">pipeline: resolved weight_paths → load_weights(paths) → Weights
+    │ selected format adapter from llama_arch.weight_adapters
+    ▼
+Llama3Model → base setup → load_model(S1) → load_graphs(S1)
+    ├─ _load_state_dict() → named WeightData dictionary
+    ├─ _create_model_config() → initialize + finalize Llama3Config
+    ├─ graph_specs(config) → single / tensor-parallel / data-parallel branch
+    │    └─ single: Llama3(config) → _load_weights → GraphSpec(...)
+    ├─ compile_and_init_graphs(S1, specs)
+    │    └─ trace G1 → compile/reuse MEF C1 → initialize weights → M1
+    └─ wire batch processor → retained decoder and compiled_modules
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Product</th>
+<th>Contents and origin</th>
+<th>Complete source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Weights</code></td>
+<td>File-backed named tensors from <code>resolved_weight_paths()</code> and <code>load_weights</code>; format chooses safetensors or GGUF adapter</td>
+<td><a href="sources.html?file=pipeline&amp;line=310">pipeline load arguments</a></td>
+</tr>
+<tr>
+<td>State dictionary</td>
+<td>Adapter converts checkpoint names/data to MAX names; safetensors removes <code>model.</code> prefix; format-specific casts/quantized transforms follow their explicit branches</td>
+<td><a href="sources.html?file=adapter&amp;line=33">weight_adapters.py</a> and <a href="sources.html?file=model&amp;line=283">model state loader</a></td>
+</tr>
+<tr>
+<td>Base model state</td>
+<td>Config, memory plan, devices/device refs, KV policy, weight loader, adapter, return-logits policy and batch processor</td>
+<td><a href="sources.html?file=pipeline_model_base&amp;line=526">PipelineModel base</a></td>
+</tr>
+<tr>
+<td>Initialized config</td>
+<td><code>Llama3Config.initialize</code> reads pipeline policy, dtype/device/KV options and effective max length</td>
+<td><a href="sources.html?file=model&amp;line=210">_finalized_config</a></td>
+</tr>
+<tr>
+<td>Finalized config</td>
+<td><code>finalize</code> combines Hugging Face dimensions, actual state dictionary, RMSNorm/bias/logits policy; resolves weight-dependent implementation details</td>
+<td><a href="sources.html?file=config&amp;line=397">Llama3Config.finalize</a></td>
+</tr>
+<tr>
+<td>Single-device module</td>
+<td><code>Llama3(config)</code> builds embedding, 32 checkpoint-described transformer layers, final norm and head; <code>_load_weights</code> binds named tensors</td>
+<td><a href="sources.html?file=model&amp;line=316">single-device spec</a></td>
+</tr>
+<tr>
+<td><code>GraphSpec</code></td>
+<td>Module, graph name <code>llama3</code>, symbolic input tree bound to batch processor, named weights; explicit custom extensions default empty</td>
+<td><a href="sources.html?file=spec&amp;line=78">GraphSpec definition</a></td>
+</tr>
+<tr>
+<td>Traced graph G1</td>
+<td>Typed symbolic token inputs, row offsets, logits count, KV inputs, operations and weight references</td>
+<td><a href="sources.html?file=spec&amp;line=114">GraphSpec.trace</a> and <a href="graph_scaffold.html">graph scaffold</a></td>
+</tr>
+<tr>
+<td>Compilation + init</td>
+<td><code>compile_and_init_graphs</code> compiles/reuses MEFs, initializes bindings and returns role-keyed compiled callables</td>
+<td><a href="sources.html?file=spec&amp;line=183">compiler/init helper</a></td>
+</tr>
+<tr>
+<td>Retained decoder</td>
+<td><code>load_graphs</code> stores <code>compiled_modules</code>, extracts engine models, optionally releases host-weight references, wires batch processor and returns decoder M1</td>
+<td><a href="sources.html?file=model&amp;line=255">load_graphs complete flow</a></td>
+</tr>
+</tbody>
+</table>
+<p>The effective max sequence length comes from the bound memory plan. Configuration finalization reads metadata and actual tensor state; it does not replace runtime cache allocation. <code>GraphSpec</code>, G1, C1 and M1 have distinct roles and identities. Follow <a href="decoder_trace.html">decoder trace</a>, <a href="compile_cache.html">compile/cache routes</a> and <a href="initialization.html">initialization</a>.</p><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=310" data-source="pipeline" data-line="310">weights=load_weights(weight_paths), <small>L310</small></a> <a class="source-link" href="sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33">LLAMA_SAFETENSOR_MAPPING = <small>L33</small></a> <a class="source-link" href="sources.html?file=model&amp;line=210" data-source="model" data-line="210">def _finalized_config( <small>L210</small></a> <a class="source-link" href="sources.html?file=model&amp;line=316" data-source="model" data-line="316">def _single_device_spec( <small>L316</small></a> <a class="source-link" href="sources.html?file=spec&amp;line=183" data-source="spec" data-line="183">def compile_and_init_graphs( <small>L183</small></a></div></div></details><details class="lesson-section" id="q14" open><summary><span>2.14</span> KV manager + sampler: separate memory, metadata and executable graphs</summary><div class="section-body"><pre><code class="language-text">finalized decoder kv_params + MemoryPlan.available_cache_memory
+    ▼
+load_kv_manager → validate budget / batch / page size
+    ├─ compile-only virtual device → fake manager; no GPU allocation
+    ├─ default Jenga → JengaKVCacheManager.create(...)
+    └─ allowed legacy opt-out → page-count calculation → PagedKVCacheManager
+          │ owns device cache allocation and request/page bookkeeping
+          ▼
+per-request logical token positions → physical cache blocks
+          │ batch metadata addresses these buffers; model stores/reads K and V
+          ▼
+decoder logits → sampler graph(s) → generated-token buffer → response update
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>KV input</th>
+<th>Origin / purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kv_params</code></td>
+<td>Finalized model config: cache layout/dtype, layer/head dimensions, page size, devices and leaf/group structure</td>
+</tr>
+<tr>
+<td><code>max_batch_size</code>, <code>max_seq_len</code></td>
+<td>Memory-plan-derived batch and model length limits</td>
+</tr>
+<tr>
+<td><code>available_cache_memory</code></td>
+<td>Planned cache budget after model/workspace/reservations; not checkpoint metadata</td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>Same S1 supplied by the pipeline; used where cache support needs compiled/runtime work</td>
+</tr>
+<tr>
+<td>DI/model/input-token policy</td>
+<td>Runtime config and model name supplied to manager selection; explicit feature branches</td>
+</tr>
+</tbody>
+</table>
+<p><a href="sources.html?file=kv_registry&amp;line=164">Complete manager loader</a> checks nonempty planned budget, positive batch size and page size at least 128 and divisible by 128. <a href="sources.html?file=kv_registry&amp;line=49">Manager-selection policy</a> selects Jenga by default; <code>MODULAR_USE_LEGACY_KV_CACHE=1</code> requests the compatible legacy branch. This is the policy in the pinned revision, not an assertion that every historic MAX version uses Jenga.</p>
+<p><a href="sources.html?file=jenga_manager&amp;line=85">Jenga manager source</a> and <a href="sources.html?file=legacy_manager&amp;line=111">legacy manager source</a> contain allocation/page/prefix bookkeeping. Legacy sizing reserves its null block and requires one max-length request to fit. KV payload remains on its allocated device; host bookkeeping is not a copy of every cached K/V tensor. <a href="kv_cache.html">Cache buffers and addressing</a> explain the memory contract.</p>
+<table>
+<thead>
+<tr>
+<th>Sampler action</th>
+<th>Contents / source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Device choice</td>
+<td>CPU if <code>sample_on_host</code>, otherwise <code>self._devices[0]</code>; <a href="sources.html?file=pipeline&amp;line=343">sampler device selection</a></td>
+</tr>
+<tr>
+<td>Graph construction</td>
+<td><a href="sources.html?file=pipeline&amp;line=104">load_sampler_graphs</a> constructs <code>TopKSampler</code> from sampling policy, device, bitmask flag and tokenizer vocab size</td>
+</tr>
+<tr>
+<td>Graph variants</td>
+<td>Ordinary <code>GraphRole.SAMPLER</code>; add <code>SAMPLER_BITMASK</code> when constraints may fire</td>
+</tr>
+<tr>
+<td>Compile and initialize</td>
+<td>Each sampler becomes a <code>GraphSpec</code>; <code>compile_and_init_graphs</code> uses S1; sampler models are separate from decoder M1</td>
+</tr>
+<tr>
+<td>Retained output objects</td>
+<td><code>_sampler_without_bitmask</code>, optional <code>_sampler_with_bitmask</code>, merged <code>compiled_modules</code>, optional reusable pinned generated-token buffer and identity logit offsets</td>
+</tr>
+<tr>
+<td>Request use</td>
+<td>Decoder logits → configured logits processing/sampling → token IDs → staged host copy if needed → context/response and KV step</td>
+</tr>
+</tbody>
+</table>
+<p><a href="sources.html?file=sampler&amp;line=174">Complete sampling implementation</a> · <a href="sampler_serving.html">Sampling/response path</a> · <a href="prefill_decode.html">Prefill/decode reuse</a>. The KV manager preserves history; the sampler chooses the next token. Both are retained by the worker pipeline and reused across iterations.</p><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=321" data-source="pipeline" data-line="321">self._kv_manager = load_kv_manager( <small>L321</small></a> <a class="source-link" href="sources.html?file=kv_registry&amp;line=164" data-source="kv_registry" data-line="164">def load_kv_manager( <small>L164</small></a> <a class="source-link" href="sources.html?file=kv_registry&amp;line=49" data-source="kv_registry" data-line="49">def _use_jenga_kv_cache( <small>L49</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=104" data-source="pipeline" data-line="104">def load_sampler_graphs( <small>L104</small></a> <a class="source-link" href="sources.html?file=sampler&amp;line=174" data-source="sampler" data-line="174">class TopKSampler <small>L174</small></a></div></div></details><details class="lesson-section" id="q15" ><summary><span>2.15</span> Which packaged implementations connect to this Llama serving path?</summary><div class="section-body"><pre><code class="language-text">Llama Python operation
+   → graph op name + typed operands / attributes
+   → KernelLibrary / native Analysis / MojoRegistry
+   → registered wrapper + applicable device qualifier
+   → nn / linalg / algorithm implementation and specialization
+   → compiled code + MEF plan → init → AsyncRT → driver launch
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Llama computation</th>
+<th>Graph operation / wrapper family</th>
+<th>One-line purpose / connected source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Embedding and row selection</td>
+<td>Gather wrappers</td>
+<td>Select embedding/logit rows; <a href="sources.html?file=reg_gather_scatter&amp;line=2038">gather implementation</a></td>
+</tr>
+<tr>
+<td>RMSNorm</td>
+<td><code>mo.reduce.rms_norm</code></td>
+<td>Normalize each hidden row by RMS and learned scale; <a href="sources.html?file=reg_reductions&amp;line=742">normalization wrapper</a></td>
+</tr>
+<tr>
+<td>Q/K/V, O and FFN projections; LM head</td>
+<td><code>mo.matmul</code> CPU/GPU variants</td>
+<td>Multiply activation rows by projection weights; <a href="sources.html?file=reg_linalg&amp;line=352">GPU matmul wrapper</a> / <a href="sources.html?file=reg_linalg&amp;line=226">CPU variant</a></td>
+</tr>
+<tr>
+<td>Q/K/V and cache preparation</td>
+<td><code>mo.fused_qkv_matmul.ragged.paged</code></td>
+<td>Project ragged token rows with cache-aware Q/K/V handling; <a href="sources.html?file=reg_attention&amp;line=1587">registered wrapper</a></td>
+</tr>
+<tr>
+<td>RoPE + split + KV-store</td>
+<td><code>mo.rope_split_store.ragged.paged</code></td>
+<td>Rotate Q/K at token positions, split heads and write new KV; <a href="sources.html?file=reg_kernels&amp;line=1532">wrapper</a> → <a href="sources.html?file=rope_kernel&amp;line=397">lower computation</a></td>
+</tr>
+<tr>
+<td>Cached causal attention</td>
+<td><code>mo.mha.ragged.paged</code></td>
+<td>Compute attention using current query rows and paged historical K/V; <a href="sources.html?file=reg_attention&amp;line=2777">wrapper</a> → <a href="sources.html?file=reg_kernels&amp;line=1936">cache-view adapter</a> → <a href="sources.html?file=ragged_kernel&amp;line=3861">attention dispatch</a></td>
+</tr>
+<tr>
+<td>SwiGLU / residuals</td>
+<td>Elementwise/composite implementations</td>
+<td>Apply SiLU-gating, product and residual add; <a href="sources.html?file=reg_elementwise&amp;line=441">SiLU wrapper</a> and <a href="sources.html?file=reg_elementwise&amp;line=107">residual-add wrapper</a></td>
+</tr>
+<tr>
+<td>Next-token selection</td>
+<td>Sampling implementation + graph kernels</td>
+<td>Process logits and sample configured next-token IDs; <a href="sources.html?file=sampler&amp;line=174">sampler module</a></td>
+</tr>
+<tr>
+<td>Allocation, copies and readiness</td>
+<td><code>@register_internal</code> primitive functions</td>
+<td>Manage buffer/view/async dependencies around numerical kernels; <a href="sources.html?file=reg_primitives&amp;line=566">runtime primitive source</a></td>
+</tr>
+</tbody>
+</table>
+<p>These are source-connected families, not a captured exact launch list. QKV stacking, fusion, shapes, dtype and target settings determine which registered variants survive compilation. Quantization, MLA, convolution, state-space and distributed entries in P1 remain cataloged but are not thereby active in this single-device unquantized Llama walkthrough.</p>
+<p><a href="sources.html?file=graph&amp;line=233">KernelLibrary Python</a> creates native <code>Analysis</code>. <a href="sources.html?file=graph_analysis&amp;line=187">Analysis::ensureModule</a> imports built-in declarations even with no user paths; <code>MojoRegistry</code> indexes them. <a href="sources.html?file=registration_api&amp;line=46">Registration selection source</a> defines <code>type</code>, <code>api</code>, <code>arch</code>, <code>model</code> matching and precedence. <a href="mo_to_map.html">MO → MAP selection</a>, <a href="map_to_mogg.html">MAP → MOGG</a>, <a href="mojo_codegen.html">Mojo code generation</a> and <a href="asyncrt_execution.html">AsyncRT execution</a> follow the remaining transformations.</p><div class="source-refs"><a class="source-link" href="sources.html?file=graph&amp;line=233" data-source="graph" data-line="233">class KernelLibrary <small>L233</small></a> <a class="source-link" href="sources.html?file=graph_analysis&amp;line=187" data-source="graph_analysis" data-line="187">M::Graph::Python::Analysis::ensureModule() <small>L187</small></a> <a class="source-link" href="sources.html?file=registration_api&amp;line=46" data-source="registration_api" data-line="46">def register( <small>L46</small></a> <a class="source-link" href="sources.html?file=reg_linalg&amp;line=352" data-source="reg_linalg" data-line="352">struct MatmulGPU <small>L352</small></a> <a class="source-link" href="sources.html?file=reg_attention&amp;line=2777" data-source="reg_attention" data-line="2777">mo.mha.ragged.paged&quot; <small>L2777</small></a></div></div></details></section><details id="event-transcript" class="transcript"><summary>Complete event transcript · portable / no JavaScript</summary><h3>Main route</h3><ol><li><b>Build the launcher and dependencies</b><p>The pipelines Bazel binary depends on the architecture catalog, native runtime and PROD_MOJOPKGS. Packaging makes these available before requests.</p><dl><dt>BUILD · build products</dt><dd>pipelines Python launcher · native bindings + runtime</dd><dt>P1 · installed</dt><dd>PROD_MOJOPKGS</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=build&amp;line=97" data-source="build" data-line="97">name = &quot;pipelines&quot; <small>L97</small></a> <a class="source-link" href="sources.html?file=build&amp;line=118" data-source="build" data-line="118">mojo_deps = PROD_MOJOPKGS <small>L118</small></a></div></li><li><b>Resolve the model configuration</b><p>The model ID selects metadata and weight files; LlamaForCausalLM dispatches to Llama3Model. Registration is a catalog operation, not a weight load.</p><dl><dt>META · resolved metadata</dt><dd>LlamaForCausalLM · dimensions + file encodings</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=arch&amp;line=29" data-source="arch" data-line="29">LlamaForCausalLM <small>L29</small></a> <a class="source-link" href="sources.html?file=hf&amp;line=851" data-source="hf" data-line="851">float16 <small>L851</small></a></div></li><li><b>Check the encoding contract</b><p>Llama3Config lists float32 and bfloat16 among supported formats but omits float16. Infer an encoding, then validate it against the architecture.</p><dl><dt>GATE · explicit acceptance check</dt><dd>resolved encoding ∈ supported encodings?</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a> <a class="source-link" href="sources.html?file=pipeline_config&amp;line=1373" data-source="pipeline_config" data-line="1373">arch.supported_encodings <small>L1373</small></a></div></li><li><b>Continue only for a compatible resolved configuration</b><p>This main teaching route assumes compatible unquantized input. No implicit FP16-to-BF16 conversion is asserted. The FP16 rejection branch is selectable above.</p><dl><dt>GATE · compatible route assumption</dt><dd>float32 or bfloat16 route</dd><dt>WORK · configured worker</dt><dd>serialized config + MemoryPlan</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=model_config&amp;line=229" data-source="model_config" data-line="229">def _infer_quantization_encoding( <small>L229</small></a> <a class="source-link" href="sources.html?file=planner&amp;line=182" data-source="planner" data-line="182">class PagedMemoryPlanner <small>L182</small></a></div></li><li><b>Create the session in the pipeline</b><p>The worker constructs TextGenerationPipeline. It creates InferenceSession before loading the decoder graph; built-in P1 is available to graph/kernel-library construction.</p><dl><dt>S1 · created</dt><dd>InferenceSession(devices=…)</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=pipeline&amp;line=275" data-source="pipeline" data-line="275">session = InferenceSession( <small>L275</small></a></div></li><li><b>Load model state and auxiliary graphs</b><p>The pipeline model loads/finalizes its config and graph specs; KV manager and sampler setup are separate pipeline work. A successful build alone does not establish readiness.</p><dl><dt>WORK · model construction</dt><dd>Llama3Model + graph specs · KV manager + sampler graphs</dd><dt>S1 · retained</dt><dd>decoder + auxiliary compilation policy</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=model&amp;line=255" data-source="model" data-line="255">def load_graphs( <small>L255</small></a> <a class="source-link" href="sources.html?file=pipeline&amp;line=104" data-source="pipeline" data-line="104">load_sampler_graphs( <small>L104</small></a></div></li></ol><h3>Saved FP16 checkpoint: validation stops</h3><ol><li><b>Saved files resolve to FP16</b><p>The saved metadata advertises F16 weights. This is the route that must be checked for the literal original checkpoint.</p><dl><dt>META · FP16 checkpoint</dt><dd>torch_dtype=float16 · safetensors F16</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=hf&amp;line=851" data-source="hf" data-line="851">float16 <small>L851</small></a></div></li><li><b>FP16 is absent from the architecture support set</b><p>The architecture lists supported encodings. FP16 is not in that set in this source revision.</p><dl><dt>GATE · unsupported encoding</dt><dd>float16 ∉ SUPPORTED_ENCODINGS</dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">SUPPORTED_ENCODINGS <small>L112</small></a></div></li><li><b>Stop before asserting successful serving</b><p>The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.</p><dl><dt>GATE · configuration rejected</dt><dd>error: unsupported encoding</dd><dt>WORK · not established</dt><dd></dd><dt>S1 · not reached by this failed route</dt><dd></dd></dl><div class="source-refs"><a class="source-link" href="sources.html?file=model_config&amp;line=678" data-source="model_config" data-line="678">if encoding not in supported_encodings: <small>L678</small></a></div></li></ol></details><script type="application/json" id="lesson-data">{"slug":"build_startup","title":"Build, packages and the serving acceptance gate","subtitle":"How the Python launcher, installed Mojo implementations, model metadata and spawned worker meet.","group":"Model and construction","actors":[{"id":"BUILD","title":"Bazel / installation","kind":"build process","owner":"developer or package build","purpose":"Produces Python entry points, native bindings and implementation packages."},{"id":"META","title":"Checkpoint metadata","kind":"configuration","owner":"repository resolver","purpose":"Identifies architecture, tensor encodings and files; download and memory planning are separate."},{"id":"GATE","title":"Validation","kind":"control flow","owner":"PipelineConfig","purpose":"Rejects unsupported architecture/encoding combinations before the downstream model story is assumed."},{"id":"P1","title":"P1 · built-ins","kind":"package set","owner":"installed MAX runtime","purpose":"Contains parametric implementations selected later during compilation."},{"id":"WORK","title":"Model worker","kind":"process","owner":"serving supervisor","purpose":"Constructs the pipeline/session with serialized configuration and memory plan."},{"id":"S1","title":"S1 · pipeline session","kind":"Python/native object","owner":"TextGenerationPipeline","purpose":"Owns decoder and auxiliary graph compilation/initialization policy."}],"steps":[{"title":"Build the launcher and dependencies","detail":"The pipelines Bazel binary depends on the architecture catalog, native runtime and PROD_MOJOPKGS. Packaging makes these available before requests.","changes":{"BUILD":{"state":"build products","slots":[{"id":"pipelines Python launcher","label":"pipelines Python launcher"},{"id":"native bindings + runtime","label":"native bindings + runtime"}],"facts":[]},"P1":{"state":"installed","slots":[{"id":"p1","label":"PROD_MOJOPKGS"}],"facts":[]}},"refs":[{"file":"build","line":97,"label":"name = \"pipelines\""},{"file":"build","line":118,"label":"mojo_deps = PROD_MOJOPKGS"}],"transfer":null,"edges":[["BUILD","P1"]]},{"title":"Resolve the model configuration","detail":"The model ID selects metadata and weight files; LlamaForCausalLM dispatches to Llama3Model. Registration is a catalog operation, not a weight load.","changes":{"META":{"state":"resolved metadata","slots":[{"id":"LlamaForCausalLM","label":"LlamaForCausalLM"},{"id":"dimensions + file encodings","label":"dimensions + file encodings"}],"facts":[]}},"refs":[{"file":"arch","line":29,"label":"LlamaForCausalLM"},{"file":"hf","line":851,"label":"float16"}],"transfer":null,"edges":[]},{"title":"Check the encoding contract","detail":"Llama3Config lists float32 and bfloat16 among supported formats but omits float16. Infer an encoding, then validate it against the architecture.","changes":{"GATE":{"state":"explicit acceptance check","slots":[{"id":"resolved encoding ∈ supported encodings?","label":"resolved encoding ∈ supported encodings?"}],"facts":[]}},"refs":[{"file":"config","line":112,"label":"SUPPORTED_ENCODINGS"},{"file":"pipeline_config","line":1373,"label":"arch.supported_encodings"}],"transfer":null,"edges":[["META","GATE"]]},{"title":"Continue only for a compatible resolved configuration","detail":"This main teaching route assumes compatible unquantized input. No implicit FP16-to-BF16 conversion is asserted. The FP16 rejection branch is selectable above.","changes":{"GATE":{"state":"compatible route assumption","slots":[{"id":"float32 or bfloat16 route","label":"float32 or bfloat16 route"}],"facts":[]},"WORK":{"state":"configured worker","slots":[{"id":"serialized config + MemoryPlan","label":"serialized config + MemoryPlan"}],"facts":[]}},"refs":[{"file":"model_config","line":229,"label":"def _infer_quantization_encoding("},{"file":"planner","line":182,"label":"class PagedMemoryPlanner"}],"transfer":null,"edges":[["GATE","WORK"]]},{"title":"Create the session in the pipeline","detail":"The worker constructs TextGenerationPipeline. It creates InferenceSession before loading the decoder graph; built-in P1 is available to graph/kernel-library construction.","changes":{"S1":{"state":"created","slots":[{"id":"s1","label":"InferenceSession(devices=…)"}],"facts":[]}},"refs":[{"file":"pipeline","line":275,"label":"session = InferenceSession("}],"transfer":null,"edges":[["WORK","S1"],["P1","S1"]]},{"title":"Load model state and auxiliary graphs","detail":"The pipeline model loads/finalizes its config and graph specs; KV manager and sampler setup are separate pipeline work. A successful build alone does not establish readiness.","changes":{"WORK":{"state":"model construction","slots":[{"id":"Llama3Model + graph specs","label":"Llama3Model + graph specs"},{"id":"KV manager + sampler graphs","label":"KV manager + sampler graphs"}],"facts":[]},"S1":{"state":"retained","slots":[{"id":"s1","label":"decoder + auxiliary compilation policy"}],"facts":[]}},"refs":[{"file":"model","line":255,"label":"def load_graphs("},{"file":"pipeline","line":104,"label":"load_sampler_graphs("}],"transfer":null,"edges":[]}],"refs":[{"file":"build","line":97,"label":"name = \"pipelines\""},{"file":"pipeline_config","line":1373,"label":"arch.supported_encodings"},{"file":"pipeline","line":275,"label":"session = InferenceSession("}],"lab":null,"scenarios":[{"id":"fp16","title":"Saved FP16 checkpoint: validation stops","steps":[{"title":"Saved files resolve to FP16","detail":"The saved metadata advertises F16 weights. This is the route that must be checked for the literal original checkpoint.","changes":{"META":{"state":"FP16 checkpoint","slots":[{"id":"torch_dtype=float16","label":"torch_dtype=float16"},{"id":"safetensors F16","label":"safetensors F16"}],"facts":[]}},"refs":[{"file":"hf","line":851,"label":"float16"}],"transfer":null,"edges":[]},{"title":"FP16 is absent from the architecture support set","detail":"The architecture lists supported encodings. FP16 is not in that set in this source revision.","changes":{"GATE":{"state":"unsupported encoding","slots":[{"id":"float16 ∉ SUPPORTED_ENCODINGS","label":"float16 ∉ SUPPORTED_ENCODINGS"}],"facts":[]}},"refs":[{"file":"config","line":112,"label":"SUPPORTED_ENCODINGS"}],"transfer":null,"edges":[["META","GATE"]]},{"title":"Stop before asserting successful serving","detail":"The validation error means the later source walkthrough is conditional. S1 and model execution are not evidence of a completed run here.","changes":{"GATE":{"state":"configuration rejected","slots":[{"id":"error: unsupported encoding","label":"error: unsupported encoding"}],"facts":[]},"WORK":{"state":"not established","slots":[],"facts":[]},"S1":{"state":"not reached by this failed route","slots":[],"facts":[]}},"refs":[{"file":"model_config","line":678,"label":"if encoding not in supported_encodings:"}],"transfer":null,"edges":[]}]}],"number":2}</script><nav class="page-turn"><a href="architecture.html">← The exact Llama 2 7B being explained</a><a href="session.html">S1: session, devices and runtime context →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="README.md">Build, scope and verification</a>.</footer></main>
 <aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
 <aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
-<script src="windows.js"></script><script src="sources/manifest.js"></script><script src="model.js"></script><script src="reader.js"></script><script src="labs.js"></script></body></html>
+<script src="windows.js"></script><script src="sources/manifest.js"></script><script src="model.js"></script><script src="reader.js"></script><script src="labs.js"></script><script src="startup_navigation.js"></script></body></html>

@@ -1,0 +1,161 @@
+{
+  "revision": "610f7111836d9a950d45ba52ec9b3e0ed589fe3f",
+  "packages": [
+    {
+      "name": "std",
+      "label": "@mojo//:std",
+      "root": "Mojo/stdlib/std",
+      "role": "Mojo core types, memory, SIMD, math and compiler-runtime support."
+    },
+    {
+      "name": "algorithm",
+      "label": "//max:algorithm",
+      "root": "max/kernels/src/algorithm",
+      "role": "Parallel elementwise, reduction, sorting and scan algorithms."
+    },
+    {
+      "name": "kv_cache",
+      "label": "//max:kv_cache",
+      "root": "max/kernels/src/kv_cache",
+      "role": "Paged-cache layouts, views, layer/head indexing and cache metadata."
+    },
+    {
+      "name": "layout",
+      "label": "//max:layout",
+      "root": "max/kernels/src/layout",
+      "role": "Tensor layouts, tiled views, indexing and memory-space abstractions."
+    },
+    {
+      "name": "linalg",
+      "label": "//max:linalg",
+      "root": "max/kernels/src/linalg",
+      "role": "Matrix/vector multiplication, tiling and fusion infrastructure."
+    },
+    {
+      "name": "nn",
+      "label": "//max:nn",
+      "root": "max/kernels/src/nn",
+      "role": "Attention, RoPE, normalization, activations, convolution and KV computation."
+    },
+    {
+      "name": "profiling_range",
+      "label": "//max:profiling_range",
+      "root": "max/kernels/src/profiling_range",
+      "role": "Named profiling ranges around host and accelerator work."
+    },
+    {
+      "name": "shmem",
+      "label": "//max:shmem",
+      "root": "max/kernels/src/shmem",
+      "role": "Shared-memory and NVSHMEM communication support."
+    },
+    {
+      "name": "quantization",
+      "label": "//max:quantization",
+      "root": "max/kernels/src/quantization",
+      "role": "Packing, dequantization, scales and quantized tensor utilities."
+    },
+    {
+      "name": "extensibility",
+      "label": "//max:extensibility",
+      "root": "max/kernels/src/graph_compiler/extensibility",
+      "role": "Registration decorators and the graph-to-kernel ABI."
+    },
+    {
+      "name": "builtin_primitives",
+      "label": "//max:builtin_primitives",
+      "root": "max/kernels/src/graph_compiler/builtin_primitives",
+      "role": "Compiler runtime primitives: allocation, copies, views and readiness."
+    },
+    {
+      "name": "builtin_kernels",
+      "label": "//max:builtin_kernels",
+      "root": "max/kernels/src/graph_compiler/builtin_kernels",
+      "role": "Graph operation wrappers registered against numerical implementations."
+    },
+    {
+      "name": "weights_registry",
+      "label": "//max:weights_registry",
+      "root": "max/kernels/src/weights_registry",
+      "role": "Named weight registration and initialization plumbing."
+    },
+    {
+      "name": "internal_utils",
+      "label": "//max:internal_utils",
+      "root": "max/kernels/src/internal_utils",
+      "role": "Internal helper types and reusable implementation utilities."
+    },
+    {
+      "name": "comm",
+      "label": "//max:comm",
+      "root": "max/kernels/src/comm",
+      "role": "Collectives, peer communication and distributed synchronization."
+    },
+    {
+      "name": "state_space",
+      "label": "//max:state_space",
+      "root": "max/kernels/src/state_space",
+      "role": "Recurrent/state-space convolution, scan and normalization implementations."
+    },
+    {
+      "name": "pipeline",
+      "label": "//max:pipeline",
+      "root": "max/kernels/src/pipeline",
+      "role": "Compile-time GPU software-pipeline scheduling, overlap and safety verification."
+    },
+    {
+      "name": "structured_kernels",
+      "label": "//max:structured_kernels",
+      "root": "max/kernels/src/structured_kernels",
+      "role": "Structured and tiled kernel programming interfaces."
+    },
+    {
+      "name": "_cublas",
+      "label": "//max:_cublas",
+      "root": "max/kernels/src/_cublas",
+      "role": "Mojo bindings for NVIDIA cuBLAS matrix algebra."
+    },
+    {
+      "name": "_cufft",
+      "label": "//max:_cufft",
+      "root": "max/kernels/src/_cufft",
+      "role": "Mojo bindings for NVIDIA cuFFT transforms."
+    },
+    {
+      "name": "_cudnn",
+      "label": "//max:_cudnn",
+      "root": "max/kernels/src/_cudnn",
+      "role": "Mojo bindings for NVIDIA cuDNN neural-network routines."
+    },
+    {
+      "name": "_rocblas",
+      "label": "//max:_rocblas",
+      "root": "max/kernels/src/_rocblas",
+      "role": "Mojo bindings for AMD rocBLAS matrix algebra."
+    },
+    {
+      "name": "_miopen",
+      "label": "//max:_miopen",
+      "root": "max/kernels/src/_miopen",
+      "role": "Mojo bindings for AMD MIOpen neural-network routines."
+    },
+    {
+      "name": "max_mojo",
+      "label": "//max:max_mojo",
+      "root": "max/mojo/max",
+      "role": "MAX Mojo GPU/host/device/runtime APIs and AsyncRT bindings."
+    },
+    {
+      "name": "_hal",
+      "label": "//max/driver/src/max_license/_hal",
+      "root": "max/driver/src/max_license/_hal",
+      "role": "Hardware abstraction layer and device-driver interfaces."
+    },
+    {
+      "name": "machine",
+      "label": "//max/driver/src/max_license/machine",
+      "root": "max/driver/src/max_license/machine",
+      "role": "Machine/device descriptions and low-level platform support."
+    }
+  ]
+}

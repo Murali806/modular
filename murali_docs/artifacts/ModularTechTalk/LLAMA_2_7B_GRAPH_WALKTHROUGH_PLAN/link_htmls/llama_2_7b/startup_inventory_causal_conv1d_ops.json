@@ -1,0 +1,46 @@
+[
+  {
+    "file": "reg_causal_conv1d_ops",
+    "line": 45,
+    "kind": "register",
+    "op": "causal_conv1d",
+    "symbol": "CausalConv1D",
+    "device": {},
+    "description": "Causal 1D convolution operation with bias.",
+    "page": "startup_kernels_causal_conv1d_ops.html",
+    "fragment": "entry-45"
+  },
+  {
+    "file": "reg_causal_conv1d_ops",
+    "line": 323,
+    "kind": "register",
+    "op": "causal_conv1d_update",
+    "symbol": "CausalConv1DUpdate",
+    "device": {},
+    "description": "Incremental causal conv1d update for autoregressive decoding.",
+    "page": "startup_kernels_causal_conv1d_ops.html",
+    "fragment": "entry-323"
+  },
+  {
+    "file": "reg_causal_conv1d_ops",
+    "line": 286,
+    "kind": "register_shape_function",
+    "op": "causal_conv1d",
+    "symbol": "causal_conv1d_shape",
+    "device": {},
+    "description": "Returns the output shape for the `causal_conv1d` op.",
+    "page": "startup_kernels_causal_conv1d_ops.html",
+    "fragment": "entry-286"
+  },
+  {
+    "file": "reg_causal_conv1d_ops",
+    "line": 433,
+    "kind": "register_shape_function",
+    "op": "causal_conv1d_update",
+    "symbol": "causal_conv1d_update_shape",
+    "device": {},
+    "description": "Returns the output shapes for the `causal_conv1d_update` op.",
+    "page": "startup_kernels_causal_conv1d_ops.html",
+    "fragment": "entry-433"
+  }
+]

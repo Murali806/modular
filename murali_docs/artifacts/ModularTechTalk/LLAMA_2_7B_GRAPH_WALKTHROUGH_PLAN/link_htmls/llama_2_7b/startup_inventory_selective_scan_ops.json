@@ -1,0 +1,68 @@
+[
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 41,
+    "kind": "register",
+    "op": "selective_scan_fwd",
+    "symbol": "SelectiveScanFwd",
+    "device": {},
+    "description": "Selective scan forward pass operation for Mamba SSM.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-41"
+  },
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 318,
+    "kind": "register",
+    "op": "selective_scan_fwd_minimal",
+    "symbol": "SelectiveScanFwdMinimal",
+    "device": {},
+    "description": "Minimal selective scan forward pass - no optional D, z, or delta_bias.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-318"
+  },
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 539,
+    "kind": "register",
+    "op": "selective_scan_update",
+    "symbol": "SelectiveScanUpdate",
+    "device": {},
+    "description": "Selective scan update operation for autoregressive inference.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-539"
+  },
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 257,
+    "kind": "register_shape_function",
+    "op": "selective_scan_fwd",
+    "symbol": "selective_scan_fwd_shape",
+    "device": {},
+    "description": "Returns the output shape for the `selective_scan_fwd` op.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-257"
+  },
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 496,
+    "kind": "register_shape_function",
+    "op": "selective_scan_fwd_minimal",
+    "symbol": "selective_scan_fwd_minimal_shape",
+    "device": {},
+    "description": "Returns the output shape for the `selective_scan_fwd_minimal` op.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-496"
+  },
+  {
+    "file": "reg_selective_scan_ops",
+    "line": 744,
+    "kind": "register_shape_function",
+    "op": "selective_scan_update",
+    "symbol": "selective_scan_update_shape",
+    "device": {},
+    "description": "Returns the output shapes for the `selective_scan_update` op.",
+    "page": "startup_kernels_selective_scan_ops.html",
+    "fragment": "entry-744"
+  }
+]

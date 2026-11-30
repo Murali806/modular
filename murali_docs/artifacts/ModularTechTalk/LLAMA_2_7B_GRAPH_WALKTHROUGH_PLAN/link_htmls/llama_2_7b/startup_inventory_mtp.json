@@ -1,0 +1,13 @@
+[
+  {
+    "file": "reg_mtp",
+    "line": 29,
+    "kind": "register",
+    "op": "mo.mtp.eh_norm",
+    "symbol": "MTPEhNorm",
+    "device": {},
+    "description": "Normalize embedding/hidden-state inputs for the multi-token-prediction path.",
+    "page": "startup_kernels_mtp.html",
+    "fragment": "entry-29"
+  }
+]

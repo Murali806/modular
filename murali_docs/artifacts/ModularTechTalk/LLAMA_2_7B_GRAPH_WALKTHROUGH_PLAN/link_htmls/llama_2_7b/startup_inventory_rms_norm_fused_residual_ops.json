@@ -1,0 +1,24 @@
+[
+  {
+    "file": "reg_rms_norm_fused_residual_ops",
+    "line": 36,
+    "kind": "register",
+    "op": "rms_norm_fused_residual",
+    "symbol": "RMSNormFusedResidual",
+    "device": {},
+    "description": "RMS normalization with fused residual connection for Mamba blocks.",
+    "page": "startup_kernels_rms_norm_fused_residual_ops.html",
+    "fragment": "entry-36"
+  },
+  {
+    "file": "reg_rms_norm_fused_residual_ops",
+    "line": 193,
+    "kind": "register_shape_function",
+    "op": "rms_norm_fused_residual",
+    "symbol": "rms_norm_fused_residual_shape",
+    "device": {},
+    "description": "Returns the output shape for the `rms_norm_fused_residual` op.",
+    "page": "startup_kernels_rms_norm_fused_residual_ops.html",
+    "fragment": "entry-193"
+  }
+]

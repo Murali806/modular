@@ -44,7 +44,7 @@ def refs_html(refs):
 
 def call_tree(c, sources):
     """Link the actual call-tree symbols without changing connector spacing."""
-    from tree_links import TREE_LINKS
+    from tree_links import TREE_LINKS, TREE_DETAILS
 
     links = {}
     for token, spec in TREE_LINKS[c['slug']]:
@@ -56,6 +56,15 @@ def call_tree(c, sources):
         parts.append(html.escape(c['tree'][end:match.start()]))
         r = links[match[0]]
         title = f'{sources[r["file"]]["path"]}:{r["line"]}'
+        detail = TREE_DETAILS.get(c['slug'], {}).get(match[0])
+        if detail:
+            parts.append(f'<a class="tree-symbol tree-explanation" href="#{detail}" '
+                         f'title="Explain this branch">{html.escape(match[0])}</a> '
+                         f'<a class="source-link tree-source" href="sources.html?file={r["file"]}&amp;line={r["line"]}" '
+                         f'data-source="{r["file"]}" data-line="{r["line"]}" '
+                         f'title="{html.escape(title)}">[source]</a>')
+            end = match.end()
+            continue
         parts.append(f'<a class="tree-symbol" href="sources.html?file={r["file"]}&amp;line={r["line"]}" '
                      f'data-source="{r["file"]}" data-line="{r["line"]}" '
                      f'title="{html.escape(title)}">{html.escape(match[0])}</a>')
@@ -92,6 +101,8 @@ def scene_html(c):
 
 def chapter_html(c, nav, i, sources):
     text = header(c['title'], c['subtitle'], c['slug'], nav)
+    if c['slug']=='build_startup':
+        text = text.replace('</head>', '<link rel="stylesheet" href="startup.css"></head>')
     if c['slug'] == 'architecture':
         from architecture_pages import overview, reports
         text = text.replace('</head>', '<link rel="stylesheet" href="architecture.css"></head>')
@@ -99,7 +110,8 @@ def chapter_html(c, nav, i, sources):
     if c['slug'] == 'index':
         text += '<div class="route-note"><b>Serving gate:</b> the saved checkpoint uses FP16, but this revision’s Llama architecture does not list <code>float16</code> as a supported encoding. The lessons follow a compatible resolved unquantized configuration; they do not claim that the original checkpoint was served. <a href="build_startup.html#q2">Inspect the validation gate →</a></div>'
     text += '<nav class="in-page"><a href="#call-tree">Call order</a><a href="#animation">Animation</a><a href="#deep-dive">Detailed explanation</a><a href="#event-transcript">All events / print</a></nav>'
-    text += f'<details class="call-tree" id="call-tree" open><summary>Source-ordered call tree · select a linked symbol to inspect its source</summary><pre>{call_tree(c, sources)}</pre>{refs_html(c["refs"])}</details>'
+    hint = 'select a branch for its explanation; [source] opens code' if c['slug']=='build_startup' else 'select a linked symbol to inspect its source'
+    text += f'<details class="call-tree" id="call-tree" open><summary>Source-ordered call tree · {hint}</summary><pre>{call_tree(c, sources)}</pre>{refs_html(c["refs"])}</details>'
     text += scene_html(c)
     if c.get('lab'):
         text += f'<section class="lab" data-lab="{c["lab"]}"><h2>Change the illustrative inputs</h2><div id="lab-controls"></div><div id="lab-result" aria-live="polite"></div></section>'
@@ -134,6 +146,8 @@ def chapter_html(c, nav, i, sources):
     text += footer(nav[i-1] if i else None,nav[i+1] if i+1<len(nav) else None)
     if c['slug'] == 'architecture':
         text = text.replace('<script src="reader.js">','<script src="qna_links.js"></script><script src="reader.js">')
+    if c['slug']=='build_startup':
+        text = text.replace('</body>', '<script src="startup_navigation.js"></script></body>')
     return text
 
 
@@ -171,8 +185,10 @@ def build():
     build_companions(CHAPTERS, sources, header, footer, md, refs_html)
     from architecture_qna import ASSETS as QNA_ASSETS, build_pages
     build_pages(CHAPTERS, sources, header, md)
+    from startup_catalog import build_pages as build_startup_pages
+    build_startup_pages(CHAPTERS, sources, REPO, OUT, header, footer, md)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
-    for name in ('reader.css','reader.js','model.js','labs.js','README.md') + ASSETS + QNA_ASSETS:
+    for name in ('reader.css','reader.js','model.js','labs.js','README.md','startup.css','startup_navigation.js') + ASSETS + QNA_ASSETS:
         shutil.copyfile(HERE/name,OUT/name)
     for ext in ('js','css'):
         # Reuse the accepted card implementation without duplicating authoring code.

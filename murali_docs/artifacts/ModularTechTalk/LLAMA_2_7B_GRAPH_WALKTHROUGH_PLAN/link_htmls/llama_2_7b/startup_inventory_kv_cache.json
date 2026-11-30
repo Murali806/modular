@@ -1,0 +1,200 @@
+[
+  {
+    "file": "reg_kv_cache",
+    "line": 77,
+    "kind": "register",
+    "op": "mo.kv_cache.store.paged.ragged",
+    "symbol": "Struct_kv_cache_store_paged",
+    "device": {},
+    "description": "Append the supplied K/V or scale rows into paged cache. Variant: paged / ragged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-77"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 139,
+    "kind": "register",
+    "op": "mo.kv_cache.gather_rows.ragged.paged",
+    "symbol": "Struct_kv_cache_gather_rows_ragged_paged",
+    "device": {},
+    "description": "Gather selected rows from paged cache. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-139"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 192,
+    "kind": "register",
+    "op": "mo.kv_cache.store_k_scales.paged.ragged",
+    "symbol": "Struct_kv_cache_store_k_scales_paged",
+    "device": {},
+    "description": "Append the supplied K/V or scale rows into paged cache. Variant: k scales / paged / ragged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-192"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 308,
+    "kind": "register",
+    "op": "mo.kv_cache.store.paged.padded",
+    "symbol": "Struct_kv_cache_store_padded",
+    "device": {},
+    "description": "Append the supplied K/V or scale rows into paged cache. Variant: paged / padded.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-308"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 363,
+    "kind": "register",
+    "op": "mo.rms_norm_kv_cache.ragged.paged",
+    "symbol": "Struct_rms_norm_kv_cache_ragged_paged",
+    "device": {},
+    "description": "RMS-normalize cache-aware key/value outputs. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-363"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 416,
+    "kind": "register",
+    "op": "mo.fused_qk_rms_norm.ragged.paged",
+    "symbol": "Struct_fused_qk_rms_norm_ragged_paged",
+    "device": {},
+    "description": "Apply per-head Q/K RMS normalization with cache-aware output handling. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-416"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 471,
+    "kind": "register",
+    "op": "mo.fused_qk_rms_norm_rope.ragged.paged",
+    "symbol": "Struct_fused_qk_rms_norm_rope_ragged_paged",
+    "device": {},
+    "description": "Normalize and rotary-transform Q/K, then write the configured cache outputs. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-471"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 550,
+    "kind": "register",
+    "op": "mo.fused_qk_rms_norm_rope.ragged.paged.dual",
+    "symbol": "Struct_fused_qk_rms_norm_rope_ragged_paged_dual",
+    "device": {},
+    "description": "Normalize and rotary-transform Q/K, then write the configured cache outputs. Variant: ragged / paged / dual.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-550"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 830,
+    "kind": "register",
+    "op": "mo.fused_qk_rms_norm_rope.ragged.paged.dual.nvfp4",
+    "symbol": "Struct_fused_qk_rms_norm_rope_ragged_paged_dual_nvfp4",
+    "device": {},
+    "description": "Normalize and rotary-transform Q/K, then write the configured cache outputs. Variant: ragged / paged / dual / nvfp4.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-830"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 944,
+    "kind": "register",
+    "op": "mo.fused_qk_rms_norm_rope.ragged.paged.dual.nvfp4.nvfp4_index",
+    "symbol": "Struct_fused_qk_rms_norm_rope_ragged_paged_dual_nvfp4_nvfp4_index",
+    "device": {},
+    "description": "Normalize and rotary-transform Q/K, then write the configured cache outputs. Variant: ragged / paged / dual / nvfp4 / nvfp4 index.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-944"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1074,
+    "kind": "register",
+    "op": "mo.rms_norm_value_cache.ragged.paged",
+    "symbol": "Struct_rms_norm_value_cache_ragged_paged",
+    "device": {},
+    "description": "RMS-normalize value-cache output rows. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1074"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1127,
+    "kind": "register",
+    "op": "mo.print_kv_cache.paged",
+    "symbol": "Struct_print_kv_cache_paged",
+    "device": {},
+    "description": "Print paged-cache values for inspection/debugging.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1127"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1167,
+    "kind": "register",
+    "op": "mo.kv_matmul.ragged.paged",
+    "symbol": "Struct_kv_matmul_ragged_paged",
+    "device": {},
+    "description": "Project cached K/V features using supplied weights. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1167"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1209,
+    "kind": "register",
+    "op": "mo.k_matmul.ragged.paged",
+    "symbol": "Struct_k_matmul_ragged_paged",
+    "device": {},
+    "description": "Project cached key features using supplied weights. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1209"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1251,
+    "kind": "register",
+    "op": "mo.k_matmul.ragged.paged.scale",
+    "symbol": "Struct_k_matmul_ragged_paged_scale",
+    "device": {},
+    "description": "Project cached key features using supplied weights. Variant: ragged / paged / scale.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1251"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1309,
+    "kind": "register",
+    "op": "mo.kv_cache.row_offsets.ragged.paged",
+    "symbol": "Struct_kv_cache_row_offsets_ragged_paged",
+    "device": {},
+    "description": "Build row-offset metadata for paged cache access. Variant: ragged / paged.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1309"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1332,
+    "kind": "register",
+    "op": "mo.kv_cache.ragged.paged.radd",
+    "symbol": "Struct_kv_cache_ragged_paged_radd",
+    "device": {},
+    "description": "Update the named ragged cache metadata using its registered add operation. Variant: radd.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1332"
+  },
+  {
+    "file": "reg_kv_cache",
+    "line": 1375,
+    "kind": "register",
+    "op": "mo.kv_cache.ragged.paged.2m_iadd",
+    "symbol": "Struct_kv_cache_ragged_paged_2m_iadd",
+    "device": {},
+    "description": "Update the named ragged cache metadata using its registered add operation. Variant: 2m iadd.",
+    "page": "startup_kernels_kv_cache.html",
+    "fragment": "entry-1375"
+  }
+]

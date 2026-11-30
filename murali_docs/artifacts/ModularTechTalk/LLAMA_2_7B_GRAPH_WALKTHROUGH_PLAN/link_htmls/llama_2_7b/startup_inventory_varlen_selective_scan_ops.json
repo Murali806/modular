@@ -1,0 +1,46 @@
+[
+  {
+    "file": "reg_varlen_selective_scan_ops",
+    "line": 42,
+    "kind": "register",
+    "op": "varlen_selective_scan_fwd",
+    "symbol": "VarlenSelectiveScanFwd",
+    "device": {},
+    "description": "Variable-length selective scan forward pass.",
+    "page": "startup_kernels_varlen_selective_scan_ops.html",
+    "fragment": "entry-42"
+  },
+  {
+    "file": "reg_varlen_selective_scan_ops",
+    "line": 427,
+    "kind": "register",
+    "op": "varlen_selective_state_update",
+    "symbol": "VarlenSelectiveStateUpdate",
+    "device": {},
+    "description": "Varlen selective state update for autoregressive inference.",
+    "page": "startup_kernels_varlen_selective_scan_ops.html",
+    "fragment": "entry-427"
+  },
+  {
+    "file": "reg_varlen_selective_scan_ops",
+    "line": 343,
+    "kind": "register_shape_function",
+    "op": "varlen_selective_scan_fwd",
+    "symbol": "varlen_selective_scan_fwd_shape",
+    "device": {},
+    "description": "Returns the output shape for the `varlen_selective_scan_fwd` op.",
+    "page": "startup_kernels_varlen_selective_scan_ops.html",
+    "fragment": "entry-343"
+  },
+  {
+    "file": "reg_varlen_selective_scan_ops",
+    "line": 721,
+    "kind": "register_shape_function",
+    "op": "varlen_selective_state_update",
+    "symbol": "varlen_selective_state_update_shape",
+    "device": {},
+    "description": "Returns the output shapes for the `varlen_selective_state_update` op.",
+    "page": "startup_kernels_varlen_selective_scan_ops.html",
+    "fragment": "entry-721"
+  }
+]

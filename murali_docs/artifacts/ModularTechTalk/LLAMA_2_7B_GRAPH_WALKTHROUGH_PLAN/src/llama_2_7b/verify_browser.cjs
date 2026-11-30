@@ -71,7 +71,7 @@ async function lessonStates(){
       assert.equal(await page.locator('#delta').textContent(),delta,'seek/reset preserves the event predecessor');
     }
     await fit();
-    const link=page.locator('.call-tree .tree-symbol').first(),alias=await link.getAttribute('data-source'),line=await link.getAttribute('data-line');
+    const link=page.locator(slug==='build_startup'?'.call-tree .tree-source':'.call-tree .tree-symbol').first(),alias=await link.getAttribute('data-source'),line=await link.getAttribute('data-line');
     await link.click();await sourceReady();
     assert.equal(await page.locator('#source-body').getAttribute('data-file'),alias);
     assert.equal(await page.locator('#source-body .target').getAttribute('data-line'),line);

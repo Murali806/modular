@@ -10,6 +10,24 @@ KV addressing, compiler transformations through machine-code artifacts,
 initialization, AsyncRT, the driver, sampling and lifetime. `coverage.html`
 maps every one of the 35 Example 04 companions to its Llama adaptation.
 
+`build_startup.html` links every startup-tree branch to a detailed explanation;
+the adjacent **[source]** opens its call site. Original sections `q1`–`q4`
+remain intact. Sections `q5`–`q15` cover the build/runtime architecture catalogs,
+Python dependencies, native bindings, package origins, metadata/encoding gates,
+worker planning, complete pipeline construction, S1, weights/GraphSpec and
+KV/sampler ownership. **Details** links on the six animation actors open the
+matching explanation, including when arriving through a fragment URL.
+
+`startup_packages.html` derives 26 default direct production Mojo labels from
+the pinned build source. Every package links its complete BUILD and export
+files. Its 23 small module guides list all 402 graph-kernel registrations,
+49 runtime primitives and 97 output-shape registrations, including device
+variants. Each has a one-line purpose and an exact complete-source link.
+The catalog separates installed availability from this Llama route's active
+operation families. Packaging follows `.mojoc` precompilation → MojoInfo →
+transitive runfiles/import/toolchain/shared-library discovery; P1 is a teaching
+label for the package set. Every generated artifact is below 100 KiB.
+
 Source links open the exact line. The source window supports **Hold**,
 **Expand**, dragging and resizing. A held window preserves its current
 contents when another explanation opens. Focus a window header or its resize
@@ -186,6 +204,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_model.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_architecture.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_browser.cjs
+node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_startup_browser.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_architecture_browser.cjs
 git diff --check
 ```
@@ -228,6 +247,9 @@ miniature version; its forward-parity checks do not describe this explorer.
 | `chapters_*.py` | Focused lessons, explicit scene events and exact source needles |
 | `catalog.py` | Pinned source catalog, hashes and line-anchor resolution |
 | `tree_links.py` | Direct call-tree symbol links |
+| `startup_details.py` | Every requested build/startup branch, source origins and ownership contracts |
+| `startup_catalog.py` | Source-derived package roots, registered kernels/primitives/shape functions and small catalog pages |
+| `startup_navigation.js`, `startup.css` | Scoped explanation/actor links, fragment opening and catalog styling |
 | `coverage.py` | Example 04 coverage ledger; missing companions fail the build |
 | `model.js` | Pure state snapshots and numerical examples |
 | `reader.js`, `labs.js`, `reader.css` | Shared controller, source windows and calculators |

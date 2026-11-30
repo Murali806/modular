@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from catalog import HERE, OUT, REPO, REVISION, TASK, load_sources, resolve
 from content import CHAPTERS
 from coverage import MAPPING
-from tree_links import TREE_LINKS
+from tree_links import TREE_LINKS, TREE_DETAILS
 
 
 class Page(HTMLParser):
@@ -110,6 +110,28 @@ def main():
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
     pages = {p.resolve(): Page(p) for p in OUT.glob('*.html')}
+    startup_page = (OUT/'build_startup.html').read_text()
+    assert all(f'id="q{i}"' in startup_page for i in range(1,16))
+    assert startup_page.count('class="tree-symbol tree-explanation"') == len(TREE_DETAILS['build_startup'])
+    for target in TREE_DETAILS['build_startup'].values():
+        assert f'href="#{target}"' in startup_page
+    # The exact source-derived inventory must survive generation and splitting.
+    from startup_catalog import packages, registrations, describe
+    from collections import Counter
+    package_manifest = json.loads((OUT/'startup_packages.json').read_text())
+    assert package_manifest['revision'] == REVISION
+    assert [(r['name'],r['label'],r['root']) for r in package_manifest['packages']] == packages(REPO)
+    inventory = [r for p in sorted(OUT.glob('startup_inventory_*.json')) for r in json.loads(p.read_text())]
+    expected = registrations(sources)
+    signature = lambda r: (r['file'],r['line'],r['kind'],r['op'],r['symbol'],tuple(r['device'].items()))
+    assert sorted(map(signature,inventory)) == sorted(map(signature,expected)), 'registered inventory differs from source'
+    assert Counter(r['kind'] for r in inventory) == {'register':402,'register_internal':49,'register_shape_function':97}
+    for r in inventory:
+        original = next(e for e in expected if signature(e)==signature(r))
+        assert r['description'] == describe(original) and '\n' not in r['description']
+        assert r['fragment'] in pages[(OUT/r['page']).resolve()].ids
+        assert not ('documentation example' in r['description'].lower())
+    assert len({(r['op'],tuple(r['device'].items())) for r in inventory if r['op']=='mo.matmul'}) == 3
     links = inline_refs = 0
     for path, page in list(pages.items()):
         if path.stem in slugs:

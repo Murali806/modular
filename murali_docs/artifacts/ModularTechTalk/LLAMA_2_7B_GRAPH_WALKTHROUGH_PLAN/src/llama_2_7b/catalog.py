@@ -89,6 +89,9 @@ PATHS = {
     "buffer_native": "max/python/max/_core/max_license/lib/Driver/Buffer.cpp",
 }
 
+from startup_catalog import extra_paths
+PATHS.update(extra_paths(REPO))
+
 
 def embedded_sources():
     result = {}

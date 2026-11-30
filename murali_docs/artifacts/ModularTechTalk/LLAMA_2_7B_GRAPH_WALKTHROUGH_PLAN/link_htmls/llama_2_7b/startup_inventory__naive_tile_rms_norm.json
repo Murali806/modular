@@ -1,0 +1,17 @@
+[
+  {
+    "file": "reg__naive_tile_rms_norm",
+    "line": 144,
+    "kind": "register",
+    "op": "mo.reduce.rms_norm",
+    "symbol": "RMSNormTileSM100",
+    "device": {
+      "type": "gpu",
+      "api": "cuda",
+      "arch": "sm_100a"
+    },
+    "description": "Transitional SM100 CUDA tile RMSNorm for correctness checks; rank-2 float32, tile-fusion route.",
+    "page": "startup_kernels__naive_tile_rms_norm.html",
+    "fragment": "entry-144"
+  }
+]
