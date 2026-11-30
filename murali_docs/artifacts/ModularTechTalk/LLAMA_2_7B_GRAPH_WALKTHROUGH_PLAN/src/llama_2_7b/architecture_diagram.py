@@ -1,11 +1,12 @@
 """Small inline SVG: complete model, expanded decoder, and exact math-stage links."""
 from html import escape
+from architecture_qna import href as qna_href
 
 
 def model_diagram():
     parts = ['''<details class="model-overview" id="model-overview" open>
 <summary>Full model block diagram · token IDs → 32 decoder layers → next token</summary>
-<div class="model-map-toolbar"><p>Choose a block to open its calculation. <b id="model-map-context">Prefill · T=512 active, C=0 cached, L=512 total</b></p><a href="#math-event">Current calculation ↓</a></div>
+<div class="model-map-toolbar"><p>Choose a block for its calculation; <b class="model-qna-key">? opens its original stage Q&A.</b> <b id="model-map-context">Prefill · T=512 active, C=0 cached, L=512 total</b></p><a href="#math-event">Current calculation ↓</a></div>
 <input type="checkbox" id="model-map-enlarge" aria-controls="model-map"><label class="model-map-size" for="model-map-enlarge">Enlarge diagram <small>(scroll to explore)</small></label>
 <div class="model-map-scroll" tabindex="0" aria-label="Full model diagram; fits the window by default. Enable Enlarge diagram for larger labels and horizontal scrolling.">
 <svg id="model-map" viewBox="0 0 1380 890" role="group" aria-labelledby="model-map-title model-map-description">
@@ -30,7 +31,7 @@ def model_diagram():
         active = f' data-model-edge="{stage}"' if stage else ''
         parts.append(f'<path class="model-wire {kind}" d="{path}" marker-end="url(#model-arrow)"{active}/>')
 
-    def box(node, x, y, w, h, title, lines=(), stage=None, kind='math', group=None):
+    def box(node, x, y, w, h, title, lines=(), stage=None, kind='math', group=None, qna=None):
         attrs = f' data-model-stage="{stage}"' if stage else ''
         attrs += f' data-model-group="{group}"' if group else ''
         tag = 'a' if stage else 'g'
@@ -42,6 +43,11 @@ def model_diagram():
             text, key = line if isinstance(line, tuple) else (line, None)
             label(x+w/2, y+42+i*16, text, key, cls='model-node-detail')
         parts.append(f'</{tag}>')
+        qa = qna or stage
+        if qa:
+            parts.append(f'<a class="model-qna" href="{escape(qna_href(qa), quote=True)}" data-qna-stage="{qa}" aria-label="Read original Q&amp;A for {escape(title, quote=True)}">'
+                         f'<title>Original Q&amp;A: {escape(title)}</title><circle cx="{x+9}" cy="{y+3}" r="7"/>'
+                         f'<text x="{x+9}" y="{y+6.5}" text-anchor="middle">?</text></a>')
 
     # Main route. The decode feedback enters embedding directly, after tokenization.
     for left, right in [(176,210),(355,390),(550,585),(720,755),(885,920),(1090,1125)]:
@@ -49,9 +55,9 @@ def model_diagram():
     wire('M1222 142 V183 H282 V142', 'model-feedback', 'sample')
     label(755,176,'NEXT DECODE · sampled ID → embedding; append its K/V during the next forward')
     wire('M470 142 V173 M470 193 V222 H700 V233', 'model-expansion')
-    box('tokenizer',36,66,140,76,'Tokenizer',['prompt → IDs','prompt entry only'],kind='io')
+    box('tokenizer',36,66,140,76,'Tokenizer',['prompt → IDs','prompt entry only'],kind='io',qna='tokenizer')
     box('embedding',210,66,145,76,'Embedding E',[('[512,4096]','active'),'E [32000,4096]'],'embedding','weights')
-    box('stack',390,66,160,76,'32 decoder layers',['blocks 0 → 31',('[512,4096]','active')],'norm1','residual','decoder')
+    box('stack',390,66,160,76,'32 decoder layers',['blocks 0 → 31',('[512,4096]','active')],'norm1','residual','decoder',qna='layers')
     box('gather',585,66,135,76,'Last active row',['row T−1','[1,4096]'],'gather','io')
     box('finalnorm',755,66,130,76,'Final RMSNorm',['[1,4096]','γ [4096]'],'finalnorm','norm')
     box('head',920,66,170,76,'Untied LM head',['W [32000,4096]','logits [1,32000]'],'head','weights')

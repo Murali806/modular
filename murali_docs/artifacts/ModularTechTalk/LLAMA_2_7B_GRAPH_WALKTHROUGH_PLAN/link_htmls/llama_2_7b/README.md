@@ -63,6 +63,29 @@ default. **Enlarge diagram** provides larger labels with local scrolling on
 narrow screens; uncheck it to fit the complete diagram again. This control
 also works without JavaScript, and printing always fits the diagram.
 
+The **?** links on the full-model blocks open the supplied conversation's
+original Q&A. The same links appear beside the architecture stage entries,
+calculator rows and architecture animation actors. **Original Q&A for this
+block** follows the currently selected math stage. Softmax routes to the
+prefill or decode answer according to the selected pass; return links restore
+that pass, stage and layer.
+
+`qna_index.html` keeps the complete original 23-stage table and maps it to
+seven focused topic pages containing all 11 answered questions. The supplied
+conversation is preserved byte for byte in `qna_conversation.md`; rendering
+does not rewrite its answers. Each answer also exposes its exact Markdown.
+Added stage diagrams and the source-specific RoPE pair-order note are outside
+the original answers. Stages without a dedicated question link to their
+original table entry and existing math/cost views.
+
+`architecture_qna.py` parses the snapshot and generates the pages, hashes
+and shared links. `qna.css` and `qna_reader.js` provide portable reading,
+printing and context-preserving return links. No external rendering service
+or additional download is required.
+The shared `qna_conversation.js` supplies the exact original text to an
+offline download handler; the ordinary Markdown link remains usable without
+JavaScript. This avoids browser restrictions on direct `file://` downloads.
+
 The animation uses the actual D=4096, F=11008, 32 layers, 32 heads × 128
 channels and 32000-token vocabulary. Prefill is T=512; decode is T=1 after
 512 or 513 cached positions. Matrix overviews locate a bounded 3×5 viewport

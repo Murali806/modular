@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check provenance, coverage and portable navigation without running MAX."""
 import hashlib
+import html
 from html.parser import HTMLParser
 import importlib
 import json
@@ -141,6 +142,26 @@ def main():
     assert re.search(r'<a class="tree-doc-link"[^>]*href="'+re.escape(new_link)+'"', startup)
 
     files = [p for p in OUT.rglob('*') if p.is_file()]
+    from architecture_qna import CONVERSATION, GROUPS, OWNERS, STAGES, conversation
+    from build import md
+    pairs, original_rows = conversation()
+    qa_manifest = json.loads((OUT/'qna_manifest.json').read_text())
+    assert (OUT/'qna_conversation.md').read_bytes() == CONVERSATION.read_bytes(), 'conversation snapshot drift'
+    assert qa_manifest['sha256'] == sha(CONVERSATION.read_bytes())
+    original_js = (OUT/'qna_conversation.js').read_text()
+    assert json.loads(original_js.removeprefix('window.LlamaQnAMarkdown=').rstrip(';\n')) == CONVERSATION.read_text()
+    assert len(qa_manifest['questions']) == len(pairs) == 11
+    for pair in pairs:
+        text = (OUT/(OWNERS[pair['id']]+'.html')).read_text()
+        assert md(pair['question']) in text, ('question changed', pair['id'])
+        assert '<div class="qa-answer"><b class="qa-answer-label">Answer · original</b>'+md(pair['answer'])+'</div>' in text, ('answer changed', pair['id'])
+        assert '<pre data-qa-markdown>'+html.escape(pair['answer'])+'</pre>' in text, ('Markdown changed', pair['id'])
+        saved = next(q for q in qa_manifest['questions'] if q['id']==pair['id'])
+        assert saved['answer_sha256'] == sha(pair['answer'].encode())
+    index = (OUT/'qna_index.html').read_text()
+    for stage, original in zip(STAGES,original_rows):
+        assert f'id="stage-{stage}"' in index
+        assert ''.join(f'<td>{md(cell)}</td>' for cell in original) in index, ('stage-table text changed', stage)
     assert all(p.stat().st_size <= 100*1024 for p in files), 'generated file exceeds 100 KiB'
     assert not any(p.suffix in {'.png', '.pdf', '.mef', '.bin', '.safetensors'} for p in files)
     report = dict(lessons=len(CHAPTERS), routes=len(CHAPTERS)+sum(len(c['scenarios']) for c in CHAPTERS),
@@ -149,7 +170,9 @@ def main():
                   example_04_companions=len(coverage), files=len(files),
                   total_bytes=sum(p.stat().st_size for p in files),
                   largest_file_bytes=max(p.stat().st_size for p in files),
-                  largest_html_bytes=max(p.stat().st_size for p in OUT.glob('*.html')))
+                  largest_html_bytes=max(p.stat().st_size for p in OUT.glob('*.html')),
+                  original_qna_answers=len(pairs), qna_pages=len(GROUPS)+1,
+                  original_conversation_sha256=qa_manifest['sha256'])
     print(json.dumps(report, indent=2))
 
 

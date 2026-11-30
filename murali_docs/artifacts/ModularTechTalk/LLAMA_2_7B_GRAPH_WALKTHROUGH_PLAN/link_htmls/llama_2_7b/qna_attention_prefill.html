@@ -1,0 +1,51 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>09 · Causal mask and softmax during prefill · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>09 · Causal mask and softmax during prefill</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>one head: Q′ [512,128] × K′ᵀ [128,512] → S [512,512]
+query i → allowed keys 0…i → mask future keys → stable softmax
+P [512,512] × V [512,128] → context [512,128]
+repeat across 32 heads → merge [512,4096]</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-10">How does Stage 09 work during prefill?</a></nav><section class="qa-pair" id="qa-10" data-qa-id="10"><h2>How does Stage 09 work during prefill?</h2><div class="qa-question"><b>Question · original</b><p>Explain Stage 09 clearly.</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Stage 09 converts raw attention scores into legal, normalized attention weights. Shape stays <code>[1,32,512,512]</code>.</p>
+<p>For one head, Stage 08 produced <code>S[512,512]</code>, where row <code>i</code> is query token <code>i</code>, column <code>j</code> is key token <code>j</code>, and <code>S[i,j]</code> is their raw relevance score.</p>
+<h3>Causal mask</h3>
+<p>For initial prefill, <code>C=0</code>, so:</p>
+<p><code>j &gt; i -&gt; S[i,j] = -infinity</code></p>
+<p>This creates a lower-triangular valid region. Token <code>i</code> may attend only to keys 0 through <code>i</code>.</p>
+<h3>Stable softmax</h3>
+<p>For each row:</p>
+<p><code>m = max(valid scores)</code></p>
+<p><code>P_j = exp(S_j-m) / sum_k exp(S_k-m)</code></p>
+<p>Masked <code>-infinity</code> entries become zero because <code>exp(-infinity)=0</code>. Every output row sums to 1.</p>
+<p>Stage 10 then computes <code>P*V</code>. Therefore Stage 09 means:</p>
+<p><code>raw relevance scores -&gt; remove future positions -&gt; normalized mixing weights</code></p>
+<p>Optimized implementations such as FlashAttention may fuse/tile these operations instead of materializing the full score/probability tensor.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Stage 09 converts raw attention scores into legal, normalized attention weights. Shape stays `[1,32,512,512]`.
+
+For one head, Stage 08 produced `S[512,512]`, where row `i` is query token `i`, column `j` is key token `j`, and `S[i,j]` is their raw relevance score.
+
+### Causal mask
+
+For initial prefill, `C=0`, so:
+
+`j &gt; i -&gt; S[i,j] = -infinity`
+
+This creates a lower-triangular valid region. Token `i` may attend only to keys 0 through `i`.
+
+### Stable softmax
+
+For each row:
+
+`m = max(valid scores)`
+
+`P_j = exp(S_j-m) / sum_k exp(S_k-m)`
+
+Masked `-infinity` entries become zero because `exp(-infinity)=0`. Every output row sums to 1.
+
+Stage 10 then computes `P*V`. Therefore Stage 09 means:
+
+`raw relevance scores -&gt; remove future positions -&gt; normalized mixing weights`
+
+Optimized implementations such as FlashAttention may fuse/tile these operations instead of materializing the full score/probability tensor.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=softmax&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-softmax">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-softmax">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

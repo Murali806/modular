@@ -170,6 +170,7 @@
   }
   const diagram=$('model-map');
   diagram.addEventListener('click',e=>{
+    if(e.target.closest('[data-qna-stage]')){stop();return;}
     const block=e.target.closest('[data-model-stage]');
     if(!block)return;
     e.preventDefault();selectStage(block.dataset.modelStage);
@@ -205,6 +206,8 @@
     if($('model-map-context').textContent!==context)$('model-map-context').textContent=context;
     const selected=`Selected: ${events[eventIndex].layer===null?'':`layer ${l} · `}${op.title}`;
     if($('model-map-selected').textContent!==selected)$('model-map-selected').textContent=selected;
+    for(const a of diagram.querySelectorAll('[data-qna-stage]'))a.setAttribute('href',window.LlamaQnA.href(a.dataset.qnaStage,pass,l));
+    $('math-qna').href=window.LlamaQnA.href(op.stage,pass,l);
   }
   function render(){
     loadOperation();const e=events[eventIndex];layer=e.layer??(e.stage==='embedding'?0:31);
@@ -266,5 +269,12 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});new IntersectionObserver(entries=>{if(!entries[0].isIntersecting)stop();}).observe(root);
   window.addEventListener('beforeprint',stop);reduce.addEventListener('change',stop);
   window.LlamaMath={stop,snapshot:()=>({pass,eventIndex,totalEvents:events.length,stage:op.stage,layer,head,row,col,step,steps:op.steps,inner:op.inner,playing:timer!==null,shapes:{left:op.left.shape,right:op.right.shape,result:op.result.shape},partial:probe.prefix.length>1?probe.prefix[step]:null,expected:probe.expected,cache:model.cacheState(pass,events[eventIndex],step),cachePos,cacheChannel,onlineIndex})};
+  const query=new URLSearchParams(location.search);
+  if(['prefill','decode','next'].includes(query.get('pass'))){pass=query.get('pass');$('math-pass').value=pass;}
+  const requestedLayer=Number(query.get('layer'));
+  if(query.has('layer')&&Number.isInteger(requestedLayer)&&requestedLayer>=0&&requestedLayer<32)layer=requestedLayer;
+  const requestedStage=({tokenizer:'embedding',layers:'norm1',attention:'softmax'})[query.get('stage')]||query.get('stage');
+  if(Object.hasOwn(definitions,requestedStage))eventIndex=eventAt(requestedStage,layer);
+  cachePos=model.route(pass).C;row=requestedStage==='kv'?cachePos:0;$('online-query').value=model.route(pass).T-1;
   render();
 })();

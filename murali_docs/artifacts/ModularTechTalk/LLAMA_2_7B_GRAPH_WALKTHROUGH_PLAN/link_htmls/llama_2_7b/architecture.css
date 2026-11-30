@@ -63,6 +63,13 @@
 .math-layer-caption{padding:.5rem 1rem 0;margin:0;font-size:.69rem;color:#4d6570}.math-layer-rail{padding-top:.35rem}
 /* Use the window width for the math explorer; keep the other lessons' reading measure. */
 .math-page{max-width:none;padding-inline:clamp(.5rem,1vw,1.25rem)}
+.stage-qna{display:inline-block;font-size:.74rem;font-weight:600;margin:.25rem .35rem;line-height:1.5}
+.math-detail-links{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .6rem}
+.actor-header .stage-qna{margin:0;flex-shrink:0}
+#model-map .model-qna circle{fill:#245b97;stroke:#fff;stroke-width:1}
+#model-map .model-qna text{font:700 10px system-ui,sans-serif;fill:#fff;pointer-events:none}
+#model-map .model-qna:hover circle,#model-map .model-qna:focus circle{fill:#a52262;stroke:#a52262;stroke-width:2}
+.model-map-toolbar .model-qna-key{display:inline;color:#245b97}
 @media(max-width:1000px){.math-matrices{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch}.math-matrices article{flex:1 1 300px}.math-matrices .math-operator{align-self:center}}
 @media(max-width:650px){.math-matrices article,.math-matrices .math-operator{flex-basis:100%}}
 @media(max-width:360px){.math-matrices article{padding:.4rem}}

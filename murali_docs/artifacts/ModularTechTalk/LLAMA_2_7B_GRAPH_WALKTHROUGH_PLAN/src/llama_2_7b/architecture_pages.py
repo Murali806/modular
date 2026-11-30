@@ -6,6 +6,7 @@ from functools import lru_cache
 
 from catalog import HERE, OUT, resolve
 from architecture_diagram import model_diagram
+from architecture_qna import link as qna_link
 
 ASSETS = ('architecture.css', 'architecture_model.js', 'architecture_costs.js',
           'architecture_tensor.js', 'architecture_math.js')
@@ -37,7 +38,8 @@ def count(n):
 
 def navigation(current='architecture'):
     links = [('architecture','Overview'), ('architecture_01_prefill','01 · Prefill + costs'),
-             ('architecture_02_decode','02 · Decode + costs'), ('architecture_math','03 · Animate the math')]
+             ('architecture_02_decode','02 · Decode + costs'), ('architecture_math','03 · Animate the math'),
+             ('qna_index','04 · Original stage Q&A')]
     return '<nav class="architecture-nav" aria-label="Architecture views">' + ''.join(
         f'<a href="{slug}.html" {"aria-current=page" if slug == current else ""}>{title}</a>'
         for slug, title in links) + '</nav>'
@@ -64,7 +66,7 @@ def ledger(report, mode='prefill'):
         weight = f'<small>Resident weight payload: {size(row["weight"])}.</small>' if row['weight'] else ''
         rows.append(f'<tr><th scope="row"><a href="{destination}#cost-{row["id"]}" title="Calculate this stage">{row["num"]} {esc(row["title"])}</a></th>'
                     f'<td><code>{esc(row["ins"])}</code></td><td><code>{esc(row["out"])}</code></td>'
-                    f'<td>{esc(row["operation"])}{weight}</td></tr>')
+                    f'<td>{esc(row["operation"])}{weight} {qna_link(row["id"],mode)}</td></tr>')
     return '<div class="table-scroll"><table class="architecture-ledger"><caption>Every stage in one pass · select a stage for its calculation</caption><thead><tr><th>Stage</th><th>Input shape</th><th>Output shape</th><th>Key weight / mathematical operation</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
 
 
@@ -143,12 +145,12 @@ def select(label, key, values, selected):
     return f'<label>{label}<select id="setting-{key}" name="{key}">{options(values,selected)}</select></label>'
 
 
-def cost_rows(report):
+def cost_rows(report, mode='prefill'):
     body=''
     for r in report['rows']:
         traffic = size(r['traffic']) if r['traffic'] is not None else ('group 08–10' if r['id'] in ('qk','softmax','pv') else 'outside ledger')
         ai = f'{r["ai"]:.3f}' if r['ai'] is not None and r['mac'] else '—'
-        body += f'<tr id="cost-{r["id"]}"><th scope="row"><button type="button" data-cost-stage="{r["id"]}">{r["num"]} {esc(r["title"])}</button></th><td>{r["repeat"]}</td><td>{count(r["mac"])}</td><td>{traffic}</td><td>{ai}</td><td>{size(r["weight"])}</td><td>{size(r["live"])}</td></tr>'
+        body += f'<tr id="cost-{r["id"]}"><th scope="row"><button type="button" data-cost-stage="{r["id"]}">{r["num"]} {esc(r["title"])}</button> {qna_link(r["id"],mode)}</th><td>{r["repeat"]}</td><td>{count(r["mac"])}</td><td>{traffic}</td><td>{ai}</td><td>{size(r["weight"])}</td><td>{size(r["live"])}</td></tr>'
     return body
 
 
@@ -173,8 +175,8 @@ The architecture table above is the named example; changing inputs here updates 
 <form id="cost-form"><div class="cost-controls">{fields}</div><div class="cost-presets"><button type="button" data-cost-preset="prefill">512-token prefill</button><button type="button" data-cost-preset="decode">Decode at C=512</button><button type="button" data-cost-preset="chunk">Chunk: C=384, T=128</button><button type="button" id="cost-reset">Reset all assumptions</button><button type="button" id="cost-export">Export exact ledger (JSON)</button></div></form>
 <p id="cost-error" role="alert" hidden></p><p class="architecture-note" id="cost-assumptions"></p>
 <div id="cost-summary" class="metric-grid" aria-live="polite"><article><b>Contraction MACs</b><strong>{count(report['totals']['mac'])}</strong></article><article><b>Used KV payload</b><strong>{size(report['memory']['usedKV'])}</strong></article></div>
-<section id="cost-inspector" class="cost-inspector"><label><b>Show the calculation for</b> <select id="cost-stage">{options([(r['id'],r['num']+' '+r['title']) for r in report['rows']],'q')}</select></label><div id="cost-formula" aria-live="polite"></div></section>
-<div class="table-scroll"><table class="cost-table"><caption>Per-stage ledger · click a stage to see substituted formulas, bandwidth and intensity</caption><thead><tr><th>Stage</th><th>Repeat</th><th>Contraction MACs / occurrence</th><th>Read + write bytes / occurrence</th><th>2×MAC / byte</th><th>Resident weight</th><th>Named live activations</th></tr></thead><tbody id="cost-rows">{cost_rows(report)}</tbody></table></div>
+<section id="cost-inspector" class="cost-inspector"><label><b>Show the calculation for</b> <select id="cost-stage">{options([(r['id'],r['num']+' '+r['title']) for r in report['rows']],'q')}</select></label><div id="cost-formula" aria-live="polite"></div><a class="stage-qna" id="cost-qna" href="qna_qkv_weights.html#qa-03">Original Q&A for this stage ↗</a></section>
+<div class="table-scroll"><table class="cost-table"><caption>Per-stage ledger · click a stage to see substituted formulas, bandwidth and intensity</caption><thead><tr><th>Stage</th><th>Repeat</th><th>Contraction MACs / occurrence</th><th>Read + write bytes / occurrence</th><th>2×MAC / byte</th><th>Resident weight</th><th>Named live activations</th></tr></thead><tbody id="cost-rows">{cost_rows(report,mode)}</tbody></table></div>
 <section id="cost-memory"><h3>Memory buffers and KV pages</h3><div id="cost-memory-result"></div></section>
 <noscript><p>The table above is the default {'512-token prefill' if mode=='prefill' else 'C=512, T=1 decode'} calculation. Enable JavaScript for interactive assumptions and per-stage substitution. The formulas and complete counting conventions follow below.</p></noscript></section>'''
 
@@ -226,7 +228,7 @@ def math_shell():
 <div class="controls"><label>Stage <select id="math-stage"></select></label><label>Layer <select id="math-layer" aria-label="Decoder layer"></select></label><label>Head <select id="math-head" aria-label="Attention head"></select></label><label>Step size <select id="math-chunk"><option value="128">128 terms / slots</option><option value="32">32 terms / slots</option><option value="1">1 term / slot</option><option value="512">512 terms / slots</option></select></label><label>Speed <select id="math-speed"><option value="1100">Normal</option><option value="400">Fast</option><option value="2200">Slow</option></select></label></div></div>
 ''' + model_diagram() + '''
 <p class="math-layer-caption">32 decoder layers · small numbers show valid KV positions per layer</p><div class="math-layer-rail" id="math-layers" aria-label="All 32 decoder layer slices"></div>
-<a class="model-return" href="#model-overview">↑ Full model diagram</a><div class="event" id="math-event" aria-live="polite"><strong>Explore a full-size operation.</strong><p>Choose a stage, then use Step to follow the reduction. Finish operation jumps to its result.</p></div>
+<div class="math-detail-links"><a class="model-return" href="#model-overview">↑ Full model diagram</a><a class="stage-qna" id="math-qna" href="qna_index.html#stage-embedding">Original Q&A for this block ↗</a></div><div class="event" id="math-event" aria-live="polite"><strong>Explore a full-size operation.</strong><p>Choose a stage, then use Step to follow the reduction. Finish operation jumps to its result.</p></div>
 <div class="math-pipeline" id="math-pipeline" aria-label="Select a mathematical operation"></div>
 <div class="math-shape-equation" id="math-shape-equation"></div>
 <div class="controls matrix-choices"><label>Result row <input type="number" id="math-row" min="0" value="0" aria-label="Result row"></label><label>Result column <input type="number" id="math-col" min="0" value="0" aria-label="Result column"></label><button id="math-last-row">Last row</button><button id="math-last-col">Last column</button><label id="math-rope-control" hidden>Rotate <select id="math-rope-kind"><option value="Q">Q</option><option value="K">K</option></select></label><span id="math-selection"></span></div>
@@ -252,7 +254,7 @@ def build_companions(nav, sources, header, footer, md, refs_html):
         text+=calculator(report,mode)+methodology(md)+refs
         text+='<p><a href="../../evidence/architecture_math_reference_notes.md">Reference notes, corrections and provenance</a> · <a href="architecture_math.html">Animate the numerical operations →</a></p>'
         text+=footer()
-        text=text.replace('</body>','<script src="architecture_model.js"></script><script src="architecture_costs.js"></script></body>')
+        text=text.replace('</body>','<script src="qna_links.js"></script><script src="architecture_model.js"></script><script src="architecture_costs.js"></script></body>')
         (OUT/(slug+'.html')).write_text(text)
     text=header('Animate the math: matrices, residuals and KV memory','Explore full-size tensor coordinates, complete reductions and the 512 → 513 token cache boundary.','architecture',nav)
     text=text.replace('<main id="main">','<main id="main" class="math-page">')
@@ -314,5 +316,5 @@ kv = 0 for rotated K; kv = 1 for V
         'logits':('transformer','last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)'),
         'sampling':('pipeline','self._sampler_device: Device = (')}.items()},ensure_ascii=False).replace('</','<\\/')+'</script>'
     text+=footer()
-    text=text.replace('</body>','<script src="architecture_tensor.js"></script><script src="architecture_math.js"></script></body>')
+    text=text.replace('</body>','<script src="qna_links.js"></script><script src="architecture_tensor.js"></script><script src="architecture_math.js"></script></body>')
     (OUT/'architecture_math.html').write_text(text)

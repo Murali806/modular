@@ -127,8 +127,14 @@ def chapter_html(c, nav, i, sources):
         text += '</ol>'
     text += '</details>'
     data = {k:v for k,v in c.items() if k not in ('sections','tree')}
+    if c['slug'] == 'architecture':
+        data['qa_actors'] = {'CFG':'tokenizer','W':'layers','X':'add1',
+                             'ATT':'softmax','MLP':'swiglu','LOG':'head'}
     text += '<script type="application/json" id="lesson-data">' + packed(data) + '</script>'
-    return text + footer(nav[i-1] if i else None,nav[i+1] if i+1<len(nav) else None)
+    text += footer(nav[i-1] if i else None,nav[i+1] if i+1<len(nav) else None)
+    if c['slug'] == 'architecture':
+        text = text.replace('<script src="reader.js">','<script src="qna_links.js"></script><script src="reader.js">')
+    return text
 
 
 def build_sources(sources):
@@ -163,8 +169,10 @@ def build():
     for i,c in enumerate(CHAPTERS): (OUT/(c['slug']+'.html')).write_text(chapter_html(c,CHAPTERS,i,sources))
     from architecture_pages import ASSETS, build_companions
     build_companions(CHAPTERS, sources, header, footer, md, refs_html)
+    from architecture_qna import ASSETS as QNA_ASSETS, build_pages
+    build_pages(CHAPTERS, sources, header, md)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
-    for name in ('reader.css','reader.js','model.js','labs.js','README.md') + ASSETS:
+    for name in ('reader.css','reader.js','model.js','labs.js','README.md') + ASSETS + QNA_ASSETS:
         shutil.copyfile(HERE/name,OUT/name)
     for ext in ('js','css'):
         # Reuse the accepted card implementation without duplicating authoring code.

@@ -1,0 +1,177 @@
+{
+  "sha256": "012d214284d864d8aa28358362b42fce68f7b1bc9bca26592147622c968e0fbe",
+  "targets": {
+    "tokenizer": {
+      "prefill": "qna_index.html#stage-tokenizer",
+      "decode": "qna_index.html#stage-tokenizer"
+    },
+    "embedding": {
+      "prefill": "qna_index.html#stage-embedding",
+      "decode": "qna_index.html#stage-embedding"
+    },
+    "norm1": {
+      "prefill": "qna_rmsnorm.html#qa-05",
+      "decode": "qna_rmsnorm.html#qa-05"
+    },
+    "q": {
+      "prefill": "qna_qkv_weights.html#qa-03",
+      "decode": "qna_qkv_weights.html#qa-03"
+    },
+    "k": {
+      "prefill": "qna_qkv_weights.html#qa-03",
+      "decode": "qna_qkv_weights.html#qa-03"
+    },
+    "v": {
+      "prefill": "qna_qkv_weights.html#qa-03",
+      "decode": "qna_qkv_weights.html#qa-03"
+    },
+    "rope": {
+      "prefill": "qna_rope.html#qa-06",
+      "decode": "qna_rope.html#qa-06"
+    },
+    "kv": {
+      "prefill": "qna_kv_cache.html#qa-02",
+      "decode": "qna_kv_cache.html#qa-02"
+    },
+    "qk": {
+      "prefill": "qna_rope.html#qa-08",
+      "decode": "qna_rope.html#qa-08"
+    },
+    "softmax": {
+      "prefill": "qna_attention_prefill.html#qa-10",
+      "decode": "qna_attention_decode.html#qa-11"
+    },
+    "pv": {
+      "prefill": "qna_rope.html#qa-09",
+      "decode": "qna_rope.html#qa-09"
+    },
+    "o": {
+      "prefill": "qna_index.html#stage-o",
+      "decode": "qna_index.html#stage-o"
+    },
+    "add1": {
+      "prefill": "qna_index.html#stage-add1",
+      "decode": "qna_index.html#stage-add1"
+    },
+    "norm2": {
+      "prefill": "qna_rmsnorm.html#qa-05",
+      "decode": "qna_rmsnorm.html#qa-05"
+    },
+    "gate": {
+      "prefill": "qna_index.html#stage-gate",
+      "decode": "qna_index.html#stage-gate"
+    },
+    "up": {
+      "prefill": "qna_index.html#stage-up",
+      "decode": "qna_index.html#stage-up"
+    },
+    "swiglu": {
+      "prefill": "qna_index.html#stage-swiglu",
+      "decode": "qna_index.html#stage-swiglu"
+    },
+    "down": {
+      "prefill": "qna_index.html#stage-down",
+      "decode": "qna_index.html#stage-down"
+    },
+    "add2": {
+      "prefill": "qna_index.html#stage-add2",
+      "decode": "qna_index.html#stage-add2"
+    },
+    "gather": {
+      "prefill": "qna_lm_head.html#qa-01",
+      "decode": "qna_lm_head.html#qa-01"
+    },
+    "finalnorm": {
+      "prefill": "qna_rmsnorm.html#qa-05",
+      "decode": "qna_rmsnorm.html#qa-05"
+    },
+    "head": {
+      "prefill": "qna_lm_head.html#qa-01",
+      "decode": "qna_lm_head.html#qa-01"
+    },
+    "sample": {
+      "prefill": "qna_lm_head.html#qa-01",
+      "decode": "qna_lm_head.html#qa-01"
+    },
+    "merge": {
+      "prefill": "qna_rope.html#qa-09",
+      "decode": "qna_rope.html#qa-09"
+    },
+    "attention": {
+      "prefill": "qna_attention_prefill.html#qa-10",
+      "decode": "qna_attention_decode.html#qa-11"
+    },
+    "layers": {
+      "prefill": "qna_qkv_weights.html#qa-03",
+      "decode": "qna_qkv_weights.html#qa-03"
+    }
+  },
+  "questions": [
+    {
+      "id": 1,
+      "title": "What is Stage 21, and why is it needed?",
+      "href": "qna_lm_head.html#qa-01",
+      "answer_sha256": "7b52a4899d74bdc38bd8b69d66a770b64d221805f80418f47eadd9800f0865f8"
+    },
+    {
+      "id": 2,
+      "title": "How much KV cache does a 512-token prefill need?",
+      "href": "qna_kv_cache.html#qa-02",
+      "answer_sha256": "97f885a1c48e8db32e3c4e1736b331e6825007fe45e0e07fa218290fde686d54"
+    },
+    {
+      "id": 3,
+      "title": "Are Q/K/V weights shared across layers? Is the KV formula correct?",
+      "href": "qna_qkv_weights.html#qa-03",
+      "answer_sha256": "4deff3315906360a4edc642fa2a3a5909ee9117ad0984cb302b7fbf8e9bef0c5"
+    },
+    {
+      "id": 4,
+      "title": "How many bytes are 32 × 4096 × 4096 × 2?",
+      "href": "qna_qkv_weights.html#qa-04",
+      "answer_sha256": "5e2f78e1349d6ecee7a135ee4214e739dd5d7c4e803a0a2fc17b79d512cf9d42"
+    },
+    {
+      "id": 5,
+      "title": "What happens inside pre-attention RMSNorm? Is it layer-wise?",
+      "href": "qna_rmsnorm.html#qa-05",
+      "answer_sha256": "a7fe4972d0125446b18f372308bf78526fbf87e43fc10adb81517835df04f2dc"
+    },
+    {
+      "id": 6,
+      "title": "What happens in Stage 06, heads and RoPE?",
+      "href": "qna_rope.html#qa-06",
+      "answer_sha256": "3adaba36ed7ceb17d1b851f8257060b21bed11f07a4a8d48118d481be03921ab"
+    },
+    {
+      "id": 7,
+      "title": "How should I picture 32 heads and 64 RoPE pairs?",
+      "href": "qna_rope.html#qa-07",
+      "answer_sha256": "18f049091fe2d5773f732c376ec61cc160229b17da366b1348b8888b5f1f3fe5"
+    },
+    {
+      "id": 8,
+      "title": "Where are the 64 rotations used?",
+      "href": "qna_rope.html#qa-08",
+      "answer_sha256": "81c7636c917cdcafc631778e7b357c76702b548d7d67b957d1b6b67bc8b0f425"
+    },
+    {
+      "id": 9,
+      "title": "Why rotate Q and K, but leave V unchanged?",
+      "href": "qna_rope.html#qa-09",
+      "answer_sha256": "b2ee886aff7f8361140b188abadbb461edae3aac12f1300490c32884d9fbc593"
+    },
+    {
+      "id": 10,
+      "title": "How does Stage 09 work during prefill?",
+      "href": "qna_attention_prefill.html#qa-10",
+      "answer_sha256": "586d276cbb86a046b72c5dce3ad63689fa7f7661633f95c09ec8ddb2c3d4f27d"
+    },
+    {
+      "id": 11,
+      "title": "How does Stage 09 work during decode?",
+      "href": "qna_attention_decode.html#qa-11",
+      "answer_sha256": "0ee7c1a801dd8cbabb8369db53af627e2903a3ecfaf888c7a9c9eba29b0ced4d"
+    }
+  ]
+}

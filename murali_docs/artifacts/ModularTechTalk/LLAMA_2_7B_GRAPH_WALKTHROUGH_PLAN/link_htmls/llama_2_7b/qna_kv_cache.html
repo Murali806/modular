@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>07 · KV-cache requirements · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>07 · KV-cache requirements</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=kv&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>layer 0:   K′ [512,32,128] | V [512,32,128]  → 8 MiB
+layer 1:   K′ [512,32,128] | V [512,32,128]  → 8 MiB
+   …       distinct cache slice for each layer
+layer 31:  K′ [512,32,128] | V [512,32,128]  → 8 MiB
+                                                     total: 256 MiB</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-02">How much KV cache does a 512-token prefill need?</a></nav><section class="qa-pair" id="qa-02" data-qa-id="2"><h2>How much KV cache does a 512-token prefill need?</h2><div class="qa-question"><b>Question · original</b><p>For the above 512-token prefill, what are the KV-cache requirements?</p></div><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>For batch 1, 512 tokens, 32 layers, 32 KV heads, head dimension 128, and FP16/BF16 cache:</p>
+<p><code>KV bytes = 2(K,V) * B * L * layers * KV_heads * head_dim * bytes</code></p>
+<p><code>= 2 * 1 * 512 * 32 * 32 * 128 * 2</code></p>
+<p><code>= 268,435,456 bytes = 256 MiB</code></p>
+<p>Per layer:</p>
+<ul>
+<li>K: <code>1*512*32*128*2 = 4 MiB</code></li>
+<li>V: <code>4 MiB</code></li>
+<li>K+V: <code>8 MiB</code></li>
+</ul>
+<p>Across 32 layers: <code>32 * 8 MiB = 256 MiB</code>.</p>
+<p>Each cached token adds 512 KiB across all layers. The attention score and probability tensors are temporary activations, not persistent KV cache.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>For batch 1, 512 tokens, 32 layers, 32 KV heads, head dimension 128, and FP16/BF16 cache:
+
+`KV bytes = 2(K,V) * B * L * layers * KV_heads * head_dim * bytes`
+
+`= 2 * 1 * 512 * 32 * 32 * 128 * 2`
+
+`= 268,435,456 bytes = 256 MiB`
+
+Per layer:
+
+- K: `1*512*32*128*2 = 4 MiB`
+- V: `4 MiB`
+- K+V: `8 MiB`
+
+Across 32 layers: `32 * 8 MiB = 256 MiB`.
+
+Each cached token adds 512 KiB across all layers. The attention score and probability tensors are temporary activations, not persistent KV cache.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=kv&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-kv">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-kv">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

@@ -1,0 +1,181 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>21 · Why the LM head is needed · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="qna.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" selected>01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main" class="qna-page"><div class="eyebrow">SOURCE · supplied Markdown conversation</div><h1>21 · Why the LM head is needed</h1><p class="subtitle">Original questions and answers · preserved wording, equations and text diagrams.</p><nav class="qa-nav" aria-label="Q&A and model views">
+<a href="qna_index.html">All stage Q&A</a><a data-qa-return href="architecture_math.html?stage=head&amp;pass=prefill#math-event">Return to animation block</a>
+<a href="architecture.html">Architecture</a><a href="architecture_01_prefill.html">Prefill + costs</a>
+<a href="architecture_02_decode.html">Decode + costs</a>
+<a href="qna_conversation.md" download>Download original conversation (.md)</a></nav><section class="qa-location"><h2>Stage location</h2><pre>last hidden [1,4096] → final RMSNorm
+        → W_headᵀ [4096,32000] → logits [1,32000] → sampling</pre></section><nav class="qa-question-nav" aria-label="Questions in this lesson"><a href="#qa-01">What is Stage 21, and why is it needed?</a></nav><section class="qa-pair" id="qa-01" data-qa-id="1"><h2>What is Stage 21, and why is it needed?</h2><details class="qa-question"><summary>Original question and its full stage-table context</summary><p>Every stage in one pass. Select a stage for its calculation.</p>
+<h3>Model configuration and stage table</h3>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Input shape</th>
+<th>Output shape</th>
+<th>Key operation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>00 Tokenizer / input IDs</td>
+<td><code>text</code></td>
+<td><code>[512]</code></td>
+<td>Host tokenization prepares prompt IDs once.</td>
+</tr>
+<tr>
+<td>01 Embedding</td>
+<td><code>[512]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>X = E[token_ids]</code>; <code>E [32000,4096]</code>; 250 MiB.</td>
+</tr>
+<tr>
+<td>02 Pre-attention RMSNorm</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>x * rsqrt(mean(x^2)+1e-5) * gamma</code>; <code>gamma [4096]</code>; 8 KiB/layer.</td>
+</tr>
+<tr>
+<td>03 Q projection</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>W_Q [4096,4096]</code>; <code>Y=A*W_Q^T</code>; 32 MiB/layer.</td>
+</tr>
+<tr>
+<td>04 K projection</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>W_K [4096,4096]</code>; <code>Y=A*W_K^T</code>; 32 MiB/layer.</td>
+</tr>
+<tr>
+<td>05 V projection</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>W_V [4096,4096]</code>; <code>Y=A*W_V^T</code>; 32 MiB/layer.</td>
+</tr>
+<tr>
+<td>06 Heads + RoPE</td>
+<td>Q,K,V <code>[512,4096]</code></td>
+<td>Q',K',V <code>[512,32,128]</code></td>
+<td>View as 32 heads x 128 channels. Rotate Q and K by position; V unchanged.</td>
+</tr>
+<tr>
+<td>07 Append layer KV</td>
+<td>K',V each <code>[512,32,128]</code></td>
+<td>cache K,V each <code>[1,512,32,128]</code></td>
+<td>Store K' and V for this layer.</td>
+</tr>
+<tr>
+<td>08 Attention scores</td>
+<td>Q' <code>[512,32,128]</code>, K cache <code>[1,512,32,128]</code></td>
+<td><code>[1,32,512,512]</code></td>
+<td><code>S=Q'K'^T/sqrt(128)</code>.</td>
+</tr>
+<tr>
+<td>09 Causal mask + softmax</td>
+<td><code>[1,32,512,512]</code></td>
+<td>same</td>
+<td>Future positions become <code>-inf</code>; softmax rows sum to 1.</td>
+</tr>
+<tr>
+<td>10 Weighted values + merge</td>
+<td>P <code>[1,32,512,512]</code>, V cache <code>[1,512,32,128]</code></td>
+<td><code>[512,4096]</code></td>
+<td>Per head <code>P[T,L]*V[L,128]</code>; concatenate heads.</td>
+</tr>
+<tr>
+<td>11 Output projection</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>W_O [4096,4096]</code>; 32 MiB/layer.</td>
+</tr>
+<tr>
+<td>12 Attention residual</td>
+<td>two <code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>H=X+attention_output</code>.</td>
+</tr>
+<tr>
+<td>13 Post-attention RMSNorm</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td>RMSNorm; 8 KiB/layer.</td>
+</tr>
+<tr>
+<td>14 FFN gate</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,11008]</code></td>
+<td><code>W_gate [11008,4096]</code>; 86 MiB/layer.</td>
+</tr>
+<tr>
+<td>15 FFN up</td>
+<td><code>[512,4096]</code></td>
+<td><code>[512,11008]</code></td>
+<td><code>W_up [11008,4096]</code>; 86 MiB/layer.</td>
+</tr>
+<tr>
+<td>16 SiLU(gate) x up</td>
+<td>G,U <code>[512,11008]</code></td>
+<td><code>[512,11008]</code></td>
+<td><code>Z=SiLU(G) elementwise-multiply U</code>.</td>
+</tr>
+<tr>
+<td>17 FFN down</td>
+<td><code>[512,11008]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>W_down [4096,11008]</code>; 86 MiB/layer.</td>
+</tr>
+<tr>
+<td>18 FFN residual</td>
+<td>two <code>[512,4096]</code></td>
+<td><code>[512,4096]</code></td>
+<td><code>X_next=H+FFN_output</code>; repeat stages 02-18 for 32 layers.</td>
+</tr>
+<tr>
+<td>19 Select last active row</td>
+<td><code>[512,4096]</code></td>
+<td><code>[1,4096]</code></td>
+<td>Gather last active token before final norm/head.</td>
+</tr>
+<tr>
+<td>20 Final RMSNorm</td>
+<td><code>[1,4096]</code></td>
+<td><code>[1,4096]</code></td>
+<td>RMSNorm; 8 KiB.</td>
+</tr>
+<tr>
+<td>21 Untied LM head + cast</td>
+<td><code>[1,4096]</code></td>
+<td><code>[1,32000]</code></td>
+<td><code>W_head [32000,4096]</code>; FP32 logits; 250 MiB.</td>
+</tr>
+<tr>
+<td>22 Sampling</td>
+<td><code>[1,32000]</code></td>
+<td><code>[1]</code></td>
+<td>Greedy/configured policy. Sampled token gets KV on its next forward pass.</td>
+</tr>
+</tbody>
+</table>
+<p>Question: What is the meaning of step 21, and why is it needed?</p></details><div class="qa-answer"><b class="qa-answer-label">Answer · original</b><p>Step 21 converts the model's internal 4096-dimensional representation into one score for every vocabulary token. Without it, the transformer has a meaningful hidden vector but cannot select a token ID.</p>
+<pre><code class="language-text">[1,4096] final normalized hidden state
+        x W_head^T [4096,32000]
+        -&gt; [1,32000] logits
+</code></pre>
+<p><code>W_head [32000,4096]</code> contains one learned 4096-dimensional output vector per vocabulary token. Each logit is a dot product:</p>
+<p><code>logit_j = sum_i h_i * W_head[j,i]</code></p>
+<p>The logits are unnormalized next-token scores. Stage 22 applies greedy selection or a sampling policy. "Untied" means the output matrix is separate from embedding matrix <code>E</code>, even though both have shape <code>[32000,4096]</code>. At 2 bytes/weight, it occupies 250 MiB.</p></div><details class="qa-markdown"><summary>Exact answer Markdown</summary><pre data-qa-markdown>Step 21 converts the model&#x27;s internal 4096-dimensional representation into one score for every vocabulary token. Without it, the transformer has a meaningful hidden vector but cannot select a token ID.
+
+```text
+[1,4096] final normalized hidden state
+        x W_head^T [4096,32000]
+        -&gt; [1,32000] logits
+```
+
+`W_head [32000,4096]` contains one learned 4096-dimensional output vector per vocabulary token. Each logit is a dot product:
+
+`logit_j = sum_i h_i * W_head[j,i]`
+
+The logits are unnormalized next-token scores. Stage 22 applies greedy selection or a sampling policy. &quot;Untied&quot; means the output matrix is separate from embedding matrix `E`, even though both have shape `[32000,4096]`. At 2 bytes/weight, it occupies 250 MiB.</pre></details></section><nav class="qa-nav"><a data-qa-return href="architecture_math.html?stage=head&amp;pass=prefill#math-event">Animate this stage ↗</a><a href="architecture_01_prefill.html#cost-head">Stage calculation · prefill</a><a href="architecture_02_decode.html#cost-head">Stage calculation · decode</a></nav><footer class="qa-footer">Questions, answers, equations and diagrams are reproduced from the supplied Markdown.
+Added stage links and context notes sit outside the original answers. <a href="qna_conversation.md" download>Original Markdown</a>.</footer>
+</main><script src="qna_links.js"></script><script src="qna_conversation.js"></script><script src="qna_reader.js"></script></body></html>

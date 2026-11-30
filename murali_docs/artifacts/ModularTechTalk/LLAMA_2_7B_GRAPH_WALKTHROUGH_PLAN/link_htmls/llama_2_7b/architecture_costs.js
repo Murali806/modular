@@ -14,6 +14,7 @@
   function inspector(){
     const r=report.rows.find(r=>r.id===selected)||report.rows.find(r=>r.id==='q');selected=r.id;
     $('cost-stage').value=selected;
+    $('cost-qna').href=window.LlamaQnA.href(selected,report.settings.T===1&&report.settings.C>0?'decode':'prefill');
     for(const row of $('cost-rows').children)row.classList.toggle('selected',row.id==='cost-'+selected);
     const {budgetMs,bandwidth,tflops}=report.settings;
     const grouped=r.traffic===null&&['qk','softmax','pv'].includes(r.id);
@@ -58,7 +59,8 @@
     $('cost-rows').innerHTML=report.rows.map(r=>{
       const traffic=r.traffic===null?(['qk','softmax','pv'].includes(r.id)?'group 08–10':'outside ledger'):bytes(r.traffic);
       const ai=r.ai!==null&&r.mac?number(r.ai,3):'—';
-      return `<tr id="cost-${r.id}"><th scope="row"><button type="button" data-cost-stage="${r.id}">${esc(r.num+' '+r.title)}</button></th><td>${r.repeat}</td><td title="${number(r.mac)} MACs">${count(r.mac)}</td><td>${traffic}</td><td>${ai}</td><td>${bytes(r.weight)}</td><td>${bytes(r.live)}</td></tr>`;
+      const qa=window.LlamaQnA.href(r.id,s.T===1&&s.C>0?'decode':'prefill');
+      return `<tr id="cost-${r.id}"><th scope="row"><button type="button" data-cost-stage="${r.id}">${esc(r.num+' '+r.title)}</button> <a class="stage-qna" href="${esc(qa)}">Q&amp;A ↗</a></th><td>${r.repeat}</td><td title="${number(r.mac)} MACs">${count(r.mac)}</td><td>${traffic}</td><td>${ai}</td><td>${bytes(r.weight)}</td><td>${bytes(r.live)}</td></tr>`;
     }).join('');
     inspector();memory();
   }

@@ -328,12 +328,67 @@ async function layouts(){
   assert.equal(await page.locator('#math-online').getAttribute('open'),null,'printing restores disclosures');
   report.checks.push('390px full-size viewports, page grid and card bounds; reduced motion; four no-JavaScript pages; real print and restored disclosures');
 }
+async function originalQnA(){
+  const crypto=require('node:crypto'),manifest=JSON.parse(fs.readFileSync(path.join(out,'qna_manifest.json'),'utf8'));
+  const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+  const original=fs.readFileSync(path.join(__dirname,'qna_conversation.md'));
+  assert.equal(hash(original),manifest.sha256);
+  for(const slug of new Set(manifest.questions.map(q=>q.href.split('.html')[0]))){
+    await open(slug);await fit();
+    for(const q of manifest.questions.filter(q=>q.href.startsWith(slug+'.html'))){
+      assert.equal(hash(await page.locator('#qa-'+String(q.id).padStart(2,'0')+' [data-qa-markdown]').textContent()),q.answer_sha256);
+    }
+    assert.equal(await page.locator('a[download]').count(),2);
+  }
+  await open('qna_index');
+  assert.equal(await page.locator('.qa-stage-table tbody tr').count(),23);
+  const downloading=page.waitForEvent('download');await page.locator('a[download]').first().click();
+  const download=await downloading;assert.equal(hash(fs.readFileSync(await download.path())),manifest.sha256);
+
+  await open('architecture');assert.equal(await page.locator('.actor-header .stage-qna').count(),6);
+  assert.equal(await page.locator('.architecture-ledger .stage-qna').count(),23);
+  await page.locator('[data-actor="LOG"] .stage-qna').click();await page.waitForURL('**/qna_lm_head.html*');
+  assert.equal(await page.locator('#qa-01').isVisible(),true);
+  for(const slug of ['architecture_01_prefill','architecture_02_decode']){
+    await open(slug);await page.selectOption('#cost-stage','softmax');
+    const suffix=slug.includes('01')?'prefill':'decode';
+    assert.ok((await page.locator('#cost-qna').getAttribute('href')).startsWith('qna_attention_'+suffix+'.html'));
+    assert.equal(await page.locator('#cost-rows .stage-qna').count(),await page.locator('#cost-rows tr').count());
+  }
+  await page.locator('[data-cost-preset="prefill"]').click();
+  assert.ok((await page.locator('#cost-qna').getAttribute('href')).startsWith('qna_attention_prefill.html'));
+  for(const pass of ['prefill','decode','next']){
+    await open('architecture_math');await page.selectOption('#math-pass',pass);await stage('softmax');await page.selectOption('#math-layer','31');
+    assert.equal(await page.locator('.model-qna').count(),26);
+    const links=await page.locator('.model-qna').evaluateAll(es=>es.map(e=>e.getAttribute('href')));
+    for(const href of links)assert.ok(fs.existsSync(path.join(out,href.split(/[?#]/)[0])));
+    const expected=pass==='prefill'?'qna_attention_prefill':'qna_attention_decode';
+    assert.ok((await page.locator('#math-qna').getAttribute('href')).startsWith(expected+'.html'));
+    await page.locator('.model-qna[data-qna-stage="softmax"]').click();await page.waitForURL('**/'+expected+'.html*');
+    await page.locator('[data-qa-return]').first().click();await page.waitForURL('**/architecture_math.html*');
+    const state=await page.evaluate(()=>LlamaMath.snapshot());
+    assert.equal(state.stage,'softmax');assert.equal(state.pass,pass);assert.equal(state.layer,31);assert.equal(state.playing,false);
+  }
+  await page.getByRole('link',{name:'Read original Q&A for SiLU on gate',exact:true}).click();await page.waitForURL('**/qna_index.html*');
+  assert.ok(page.url().endsWith('#stage-swiglu'));
+  const mobile=await context({viewport:{width:390,height:844}}),p=await mobile.newPage();
+  for(const slug of ['qna_index',...new Set(manifest.questions.map(q=>q.href.split('.html')[0]))]){await open(slug,p);await fit(p);}
+  await open('qna_rope',p);await p.screenshot({path:'/tmp/llama_qna_rope_mobile.png',fullPage:true});await mobile.close();
+  const nojs=await context({javaScriptEnabled:false}),n=await nojs.newPage();
+  await open('qna_rope',n);await fit(n);
+  assert.equal(await n.locator('.qa-pair').count(),4);assert.ok((await n.locator('.qa-answer').last().textContent()).includes('The cache stores rotated'));
+  await nojs.close();await open('qna_lm_head');
+  await page.pdf({path:'/tmp/llama_qna_print.pdf',format:'A4',printBackground:true});
+  assert.equal(await page.locator('details.qa-question').getAttribute('open'),null);
+  Object.assign(report,{qnaAnswers:11,qnaPages:8,qnaBlockLinks:26,qnaConversationSHA256:manifest.sha256});
+  report.checks.push('All 11 original answer hashes; complete 23-stage table; exact Markdown download; 26 block Q&A links; architecture actors and per-stage ledgers; prefill/decode/next return to layer 31; stage-only entries; all eight mobile Q&A pages; no-JavaScript answers and print');
+}
 (async()=>{
   browser=await chromium.launch({headless:true,args:['--no-sandbox']});page=await (await context()).newPage();
   await calculations();console.log('Calculators and navigation passed');
   await modelOverview();console.log('Full model block diagram passed');
   await timelines();console.log(report.numericalFrames+' actual-dimension frames passed');
-  await playbackAndWindows();await layouts();
+  await playbackAndWindows();await layouts();await originalQnA();
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
   Object.assign(report,{chromium:browser.version(),node:process.version,playwright:require('playwright/package.json').version,offline:true,pageErrors:errors,networkRequests:network,result:'PASS'});
   fs.writeFileSync('/tmp/llama_architecture_browser_report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));await browser.close();
