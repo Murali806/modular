@@ -1,0 +1,185 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Kernel guide research and design · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Kernel guide research and design</h1><p class="subtitle">Source-grounded page plan and teaching decisions</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><h1>Research and teaching design</h1>
+<p>The new course uses <strong>13 stage pages and 28 shared operation guides</strong>, plus this
+plan, an index and a Mojo reading primer. The plan is implemented in the pages;
+verification evidence is recorded separately. Source behavior is pinned to
+<code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>.</p>
+<h2>The reading route</h2>
+<pre><code class="language-text">model stage: what changes, actual dimensions, caller, retained state
+       ↓
+operation: one output's equation + buffer/ownership contract
+       ↓
+source steps: Python caller → graph name → wrapper ABI → numerical body
+       ↓
+implementation: coordinates → participants → arithmetic → sync → output
+       ↓
+precision / fusion / prefill-vs-decode / dispatch gates
+       ↓
+complete unchanged source windows + existing full-size math animation
+</code></pre>
+<p>The stage pages preserve the model view. Shared operation pages prevent the
+same matmul, gather and norm explanation from diverging across repeated rows.
+The operation pages still link every stage that uses them. The source-reading
+stepper changes the contract/working state at an exact source location; the
+separate existing math animation performs arithmetic on actual model dimensions.</p>
+<h2>Primary research and the design decisions it informs</h2>
+<p>References were checked on December 1, 2026. Online references explain concepts;
+the pinned source proves MAX's actual implementation. URLs are printed here so
+this page has no required network navigation or runtime dependency.</p>
+<table>
+<thead>
+<tr>
+<th>Primary reference</th>
+<th>Applied decision</th>
+<th>Limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Modular Mojo parameterization: <code>https://mojolang.org/docs/manual/parameters.md</code></td>
+<td>Explain square-bracket compile-time parameters before runtime buffer arguments; then show the exact historical signature</td>
+<td>Modern syntax does not replace pinned code</td>
+</tr>
+<tr>
+<td>Modular Mojo ownership: <code>https://mojolang.org/docs/manual/values/ownership.md</code></td>
+<td>Give every buffer an owner/lifetime and distinguish a typed cache view from owning storage</td>
+<td>Raw-pointer cache keepalive facts come from PagedKVCacheCollection</td>
+</tr>
+<tr>
+<td>Zhang and Sennrich, RMSNorm: <code>https://arxiv.org/abs/1910.07467</code></td>
+<td>Draw reduction-of-squares → inverse RMS → gamma map; distinguish row statistics from per-element arithmetic</td>
+<td>Numerical order/casts/cache tiers come from this revision's rowwise implementation</td>
+</tr>
+<tr>
+<td>Su et al., RoFormer: <code>https://arxiv.org/abs/2104.09864</code></td>
+<td>Explain one rotary pair and absolute position, then restore the actual 128-channel layout</td>
+<td>Safetensors/interleaved pairing and cache writes come from the pinned caller/body</td>
+</tr>
+<tr>
+<td>Dao et al., FlashAttention: <code>https://arxiv.org/abs/2205.14135</code></td>
+<td>Explain tiled QK → online normalization → PV through buffer/state changes</td>
+<td>Does not prove this MAX route's exact backend, tiles, workspace or launches</td>
+</tr>
+<tr>
+<td>Existing Example 04 source readers and local authoring recipe</td>
+<td>Keep full-width light scenes, exact source windows, portable diagrams, deterministic Step/Back/seek/Reset and no autoplay</td>
+<td>The new walkthrough follows Llama's actual source route rather than copying a small-example operation chain</td>
+</tr>
+</tbody>
+</table>
+<h2>Coverage against Example 04</h2>
+<table>
+<thead>
+<tr>
+<th>Existing depth</th>
+<th>New kernel reader treatment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build / P1</td>
+<td>Link prepared code packages separately from initialized weight data; each exact source file remains shared offline</td>
+</tr>
+<tr>
+<td>G1 / caller</td>
+<td>Start every operation with its model/graph caller and preserve logical tensor dimensions</td>
+</tr>
+<tr>
+<td>S1</td>
+<td>Link session/device/runtime ownership from the model view; no fictional per-kernel session</td>
+</tr>
+<tr>
+<td>Compiler / C1</td>
+<td>Explain wrapper ABI, static parameters, fusion/epilogue and the memory-plan boundary; link detailed lowering readers</td>
+</tr>
+<tr>
+<td>M1 / execution</td>
+<td>Separate retained initialized weights/cache from current-call activations and outputs</td>
+</tr>
+<tr>
+<td>Driver / AsyncRT</td>
+<td>Link host readiness and submission; distinguish device-internal barriers from AsyncRT scheduling</td>
+</tr>
+<tr>
+<td>Numerical explanation</td>
+<td>Use actual D=4096, I=11008, H=Hkv=32, d=128, V=32000 and 32 layers</td>
+</tr>
+<tr>
+<td>Sources / interaction</td>
+<td>Complete unchanged pinned files, exact lines, held windows, current-source step links, geometry controls and no-JS/print reading</td>
+</tr>
+</tbody>
+</table>
+<h2>Storyboard: RoPE/split/store</h2>
+<table>
+<thead>
+<tr>
+<th>Source moment</th>
+<th>Concrete thing the reader sees</th>
+<th>Invariant to verify</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Custom op receives joined QKV</td>
+<td>QKV(T,12288), offsets and retained pool</td>
+<td>Ordinary route is joined projection → RoPE/split/store</td>
+</tr>
+<tr>
+<td>Layer views are formed</td>
+<td>K and V refer to this layer in the same pool</td>
+<td>Views borrow; runtime retains owning storage</td>
+</tr>
+<tr>
+<td>Packed row is resolved</td>
+<td>b, local t and p=C[b]+t</td>
+<td>Decode p=512 after 512 cached tokens</td>
+</tr>
+<tr>
+<td>Q region is processed</td>
+<td>128-channel head pairs rotate into transient Q′</td>
+<td>Safetensors pair i with i+64; all 64 pairs accounted for</td>
+</tr>
+<tr>
+<td>K region is processed</td>
+<td>Rotated K′ reaches the assigned page/layer slot</td>
+<td>Earlier K′ prefix remains retained</td>
+</tr>
+<tr>
+<td>V region is processed</td>
+<td>V reaches the corresponding cache slot without rotation</td>
+<td>V is not rotary-transformed</td>
+</tr>
+<tr>
+<td>Attention follows</td>
+<td>Same layer views are read under causal/valid masks</td>
+<td>Assigned capacity does not imply initialized/visible tokens</td>
+</tr>
+</tbody>
+</table>
+<h2>Verification criteria</h2>
+<ul>
+<li>Every original table row has a stage destination; every operation has an
+  implementation destination. Repeated aliases link to the appropriate shared guide.</li>
+<li>Literal anchors and line numbers resolve against complete source with pinned
+  hashes. Paged cache anchors must not accidentally select continuous-cache overloads.</li>
+<li>No embedded source changes; no full-model checkpoint, MEF, profiler capture or
+  large probability/score tensor is written to Git.</li>
+<li>Every generated file is below 100 KiB. Shared code/source assets are reused
+  from the parent reader; nesting must not break <code>file://</code> source chunks or links.</li>
+<li>Actual browser checks cover Step/Back/seek/Reset, both geometry routes,
+  Play/Pause, source cards/full files, mobile width, reduced motion and print/no-JS.</li>
+<li>Retain all existing source readers, architecture calculations and original
+  transcript Q&amp;A. No diagram is labelled measured MAX/GPU execution.</li>
+</ul>
+<h2>Scope boundaries</h2>
+<p>The successful numerical walkthrough assumes a compatible resolved unquantized
+configuration. The saved FP16 checkpoint fails the pinned architecture's
+supported-encoding gate; the new pages retain the existing gate explanation.
+Target-specific file presence is availability, not proof of a chosen launch.
+Useful mathematical MACs, analytical payload/traffic and actual issued work are
+distinct. Measurement would require a separately requested compiler/runtime run.</p><section id="stage-plan"><h2>Stage-to-page coverage</h2><div class="kernel-table-scroll"><table><thead><tr><th>Stage page</th><th>Operation pages</th><th>Stage-specific question</th></tr></thead><tbody><tr><th><a href="stage_00_tokenizer.html">00 · Tokenizer</a></th><td><a href="tokenizer.html">TextTokenizer</a></td><td>The tokenizer chooses IDs from checkpoint assets. 512 is an example prompt length, not a fixed text-to-token ratio. Decode normally feeds the previously sampled ID directly; it does not tokenize the whole conversation again.</td></tr><tr><th><a href="stage_01_embedding.html">01 · Embedding</a></th><td><a href="embedding.html">Embedding</a> · <a href="gather.html">mo.gather</a> · <a href="gather.html">builtin_kernels/gather_scatter</a> · <a href="gather.html">nn/gather_scatter</a> · <a href="elementwise.html">CPU/GPU indexed loads</a></td><td>One lookup returns a 4096-channel row. E is retained model data; X belongs to the current call. There is no dot product across vocabulary rows. Encoded embeddings explicitly add dequantization after gathering.</td></tr><tr><th><a href="stage_02_attention_norm.html">02 · Pre-attention RMSNorm ×32</a></th><td><a href="rmsnorm.html">RMSNorm</a> · <a href="rmsnorm.html">mo.reduce.rms_norm</a> · <a href="rmsnorm.html">rowwise_normalization</a> · <a href="rowwise.html">algorithm.rowwise</a></td><td>Normalize across channels of each current token independently. Keep X available for the later attention residual. Each of the 32 layers has its own attention gamma. The implementation reduces squares; it does not subtract a mean.</td></tr><tr><th><a href="stage_03_qkv.html">03 · Joined Q/K/V projection ×32</a></th><td><a href="weight_join.html">StackedLinear</a> · <a href="linear.html">linear</a> · <a href="matmul.html">mo.matmul</a> · <a href="matmul.html">linalg.matmul</a> · <a href="matmul_dispatch.html">device dispatch</a></td><td>The ordinary unquantized graph joins three (4096,4096) checkpoint weights into one (12288,4096) projection weight. Q, K and V remain distinct 4096-column regions. stacked_qkv=False describes checkpoint storage; it does not force three matmul calls.</td></tr><tr><th><a href="stage_04_rope_store.html">04 · RoPE, split and cache write ×32</a></th><td><a href="rope_split_store.html">mo.rope_split_store.ragged.paged</a> · <a href="rope_split_store.html">nn/rope_split_store</a> · <a href="rope.html">rotary helpers</a> · <a href="ragged_offsets.html">ragged request/position lookup</a> · <a href="kv_address.html">KV views and stores</a></td><td>This operation splits the joined QKV regions while rotating Q/K and storing K/V. Only Q is an explicit transient output. Past K/V stay in request-assigned pages. V is copied without RoPE. Attention reads the same layer views after these writes.</td></tr><tr><th><a href="stage_05_attention.html">05 · Cached causal attention ×32</a></th><td><a href="cached_attention.html">mo.mha.ragged.paged</a> · <a href="kv_address.html">cache adapter</a> · <a href="cached_attention.html">nn/kv_cache_ragged</a> · <a href="attention_dispatch.html">CPU/GPU MHA</a> · <a href="qk.html">QKᵀ</a> · <a href="causal_softmax.html">causal online softmax</a> · <a href="pv.html">P·V</a></td><td>Prefill has 512 current query rows and 512 key positions; causal visibility grows from 1 to 512. The first decode has one query and 513 key positions after its new K/V append. Fused attention computes tiles and online statistics rather than requiring full score/probability buffers.</td></tr><tr><th><a href="stage_06_o_residual.html">06 · O projection and attention residual ×32</a></th><td><a href="linear.html">Linear</a> · <a href="matmul.html">matmul</a> · <a href="residual_add.html">mo.add</a> · <a href="elementwise.html">elementwise</a></td><td>The 32 head outputs cover 32×128=4096 channels. WO mixes heads into the hidden width. Add the preserved pre-attention X, then retain R until the FFN residual. A logical add is not proof of an independent GPU launch.</td></tr><tr><th><a href="stage_07_ffn_norm.html">07 · Pre-FFN RMSNorm ×32</a></th><td><a href="rmsnorm.html">RMSNorm with γffn</a> · <a href="rowwise.html">rowwise reduction/map</a></td><td>The code is shared with pre-attention normalization, but its input is the attention residual R and its gamma is the layer’s second norm weight. R stays available for the final layer residual.</td></tr><tr><th><a href="stage_08_gate_up.html">08 · Gate/up, SiLU and product ×32</a></th><td><a href="weight_join.html">joined gate/up weights</a> · <a href="matmul.html">matmul</a> · <a href="split.html">split</a> · <a href="silu.html">SiLU(gate)</a> · <a href="gate_product.html">× up</a></td><td>The ordinary MLP guard joins gate/up when neither a weight encoding nor quantization config is present. Split at channel 11008. SiLU applies to gate, and its result multiplies up. The two projections cost 2T×4096×11008 MACs; SiLU/product add elementwise work.</td></tr><tr><th><a href="stage_09_down_residual.html">09 · Down projection and FFN residual ×32</a></th><td><a href="linear.html">Linear</a> · <a href="matmul.html">matmul</a> · <a href="residual_add.html">mo.add</a> · <a href="elementwise.html">elementwise</a></td><td>Wdown is stored as (4096,11008); its contraction traverses all 11008 intermediate channels. Add R from before the FFN norm. Repeat stages 02–09 for the next layer, retaining distinct K/V slices and weights for each layer.</td></tr><tr><th><a href="stage_10_tail_norm.html">10 · Last-row selection and final norm</a></th><td><a href="last_row.html">offsets[1:] − 1</a> · <a href="gather.html">gather</a> · <a href="rmsnorm.html">final RMSNorm</a></td><td>Select each request’s final current row before final norm/head. A 512-token prefill therefore ordinarily produces one vocabulary logit row per request. Optional additional/all-logit output changes this behavior; it is a separate branch in logits_postprocess.</td></tr><tr><th><a href="stage_11_lm_head.html">11 · Untied LM head and logits cast</a></th><td><a href="lm_head.html">lm_head.weight</a> · <a href="linear.html">Linear</a> · <a href="matmul.html">matmul</a> · <a href="cast.html">FP32 cast</a></td><td>Ordinary Llama 2 uses a separate output weight; embedding tying happens only when configuration requests it. The head consumes B selected rows even during prefill. Cast the projected logits to float32 before passing them to the sampling graph.</td></tr><tr><th><a href="stage_12_sampling.html">12 · Sampling</a></th><td><a href="sampling.html">TopKSampler</a> · <a href="sampling.html">sampler.fused_token_sampling</a> · <a href="sampling_policy.html">nn.topk</a> · <a href="sampling_policy.html">CPU/GPU sampling</a></td><td>Sampling is a separate compiled graph using the session/device, not a mandatory CPU operation. The CPU max_k==1 branch is argmax; GPU dispatch reaches a fused logits sampler. The chosen ID becomes the next decoder input; its K/V does not exist until that forward runs.</td></tr></tbody></table></div></section><section id="operation-plan"><h2>Implementation page plan and exact entry sources</h2><div class="kernel-table-scroll"><table><thead><tr><th>Page</th><th>Reading/visual purpose</th><th>Exact source entry</th><th>Source steps</th></tr></thead><tbody><tr><th><a href="tokenizer.html">tokenizer.html</a></th><td>Keep text processing, token IDs and numerical kernels distinct.</td><td><a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=633" data-source="kernel_tokenizer" data-line="633">max/python/max/pipelines/lib/tokenizer.py <small>L633</small></a></td><td>4</td></tr><tr><th><a href="embedding.html">embedding.html</a></th><td>Read 4096 values for each ID; do not multiply by a vocabulary-sized one-hot matrix.</td><td><a class="source-link" href="../sources.html?file=llama_embedding&amp;line=34" data-source="llama_embedding" data-line="34">max/python/max/nn/embedding.py <small>L34</small></a></td><td>5</td></tr><tr><th><a href="gather.html">gather.html</a></th><td>The same implementation selects embedding rows and final hidden rows.</td><td><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038">max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo <small>L2038</small></a></td><td>5</td></tr><tr><th><a href="rmsnorm.html">rmsnorm.html</a></th><td>One 4096-channel row supplies a scalar statistic used by every output channel.</td><td><a class="source-link" href="../sources.html?file=norm&amp;line=32" data-source="norm" data-line="32">max/python/max/nn/norm/rms_norm.py <small>L32</small></a></td><td>5</td></tr><tr><th><a href="rowwise.html">rowwise.html</a></th><td>Separate numerical body logic from CPU/GPU row scheduling.</td><td><a class="source-link" href="../sources.html?file=llama_rowwise&amp;line=275" data-source="llama_rowwise" data-line="275">max/kernels/src/algorithm/rowwise.mojo <small>L275</small></a></td><td>5</td></tr><tr><th><a href="weight_join.html">weight_join.html</a></th><td>Join Q/K/V and eligible gate/up weights without changing their mathematics.</td><td><a class="source-link" href="../sources.html?file=llama_stacked&amp;line=30" data-source="llama_stacked" data-line="30">max/python/max/nn/stacked_linear.py <small>L30</small></a></td><td>5</td></tr><tr><th><a href="linear.html">linear.html</a></th><td>Connect Python layer metadata to the registered matmul contract.</td><td><a class="source-link" href="../sources.html?file=linear&amp;line=44" data-source="linear" data-line="44">max/python/max/nn/linear.py <small>L44</small></a></td><td>5</td></tr><tr><th><a href="matmul.html">matmul.html</a></th><td>Follow one output while preserving the actual model matrix extents.</td><td><a class="source-link" href="../sources.html?file=reg_linalg&amp;line=352" data-source="reg_linalg" data-line="352">max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo <small>L352</small></a></td><td>5</td></tr><tr><th><a href="matmul_dispatch.html">matmul_dispatch.html</a></th><td>Explain selection order before reading an architecture-specific MMA body.</td><td><a class="source-link" href="../sources.html?file=llama_matmul&amp;line=223" data-source="llama_matmul" data-line="223">max/kernels/src/linalg/matmul/__init__.mojo <small>L223</small></a></td><td>5</td></tr><tr><th><a href="rope_split_store.html">rope_split_store.html</a></th><td>One flat QKV read supplies three regions with different destinations.</td><td><a class="source-link" href="../sources.html?file=kernels&amp;line=438" data-source="kernels" data-line="438">max/python/max/nn/kernels.py <small>L438</small></a></td><td>6</td></tr><tr><th><a href="rope.html">rope.html</a></th><td>Read the actual pairing convention before applying the rotation formula.</td><td><a class="source-link" href="../sources.html?file=llama_fused_rope&amp;line=72" data-source="llama_fused_rope" data-line="72">max/kernels/src/nn/fused_qk_rope.mojo <small>L72</small></a></td><td>5</td></tr><tr><th><a href="ragged_offsets.html">ragged_offsets.html</a></th><td>A packed row index is neither a cache position nor a request ID.</td><td><a class="source-link" href="../sources.html?file=llama_ragged_utils&amp;line=27" data-source="llama_ragged_utils" data-line="27">max/kernels/src/nn/_ragged_utils.mojo <small>L27</small></a></td><td>5</td></tr><tr><th><a href="kv_address.html">kv_address.html</a></th><td>Explain the pool, views, retained prefix and page-capacity rounding separately.</td><td><a class="source-link" href="../sources.html?file=kv_types&amp;line=4267" data-source="kv_types" data-line="4267">max/kernels/src/kv_cache/types.mojo <small>L4267</small></a></td><td>5</td></tr><tr><th><a href="cached_attention.html">cached_attention.html</a></th><td>Follow cache reads and causal semantics across Python, wrapper and backend.</td><td><a class="source-link" href="../sources.html?file=kernels&amp;line=4718" data-source="kernels" data-line="4718">max/python/max/nn/kernels.py <small>L4718</small></a></td><td>5</td></tr><tr><th><a href="attention_dispatch.html">attention_dispatch.html</a></th><td>The same 128-wide heads can reach different prefill/decode backends.</td><td><a class="source-link" href="../sources.html?file=ragged_kernel&amp;line=3959" data-source="ragged_kernel" data-line="3959">max/kernels/src/nn/kv_cache_ragged.mojo <small>L3959</small></a></td><td>5</td></tr><tr><th><a href="qk.html">qk.html</a></th><td>Compute a score for one head and token pair before masking/normalization.</td><td><a class="source-link" href="../sources.html?file=ragged_kernel&amp;line=4018" data-source="ragged_kernel" data-line="4018">max/kernels/src/nn/kv_cache_ragged.mojo <small>L4018</small></a></td><td>4</td></tr><tr><th><a href="causal_softmax.html">causal_softmax.html</a></th><td>Keep a stable row normalizer while streaming key tiles.</td><td><a class="source-link" href="../sources.html?file=llama_mask&amp;line=228" data-source="llama_mask" data-line="228">max/kernels/src/nn/attention/mha_mask.mojo <small>L228</small></a></td><td>5</td></tr><tr><th><a href="pv.html">pv.html</a></th><td>The score normalizer and value accumulator must stay in the same scale.</td><td><a class="source-link" href="../sources.html?file=ragged_kernel&amp;line=4018" data-source="ragged_kernel" data-line="4018">max/kernels/src/nn/kv_cache_ragged.mojo <small>L4018</small></a></td><td>4</td></tr><tr><th><a href="elementwise.html">elementwise.html</a></th><td>A tiny arithmetic body gets its parallelism and memory access from a separate mapper.</td><td><a class="source-link" href="../sources.html?file=llama_elementwise_abi&amp;line=59" data-source="llama_elementwise_abi" data-line="59">max/kernels/src/graph_compiler/extensibility/operation_traits.mojo <small>L59</small></a></td><td>5</td></tr><tr><th><a href="residual_add.html">residual_add.html</a></th><td>The skip buffer must survive until all of its users have read it.</td><td><a class="source-link" href="../sources.html?file=transformer&amp;line=275" data-source="transformer" data-line="275">max/python/max/nn/transformer/transformer.py <small>L275</small></a></td><td>5</td></tr><tr><th><a href="split.html">split.html</a></th><td>Explain logical slicing and the standalone copying implementation separately.</td><td><a class="source-link" href="../sources.html?file=linear&amp;line=1079" data-source="linear" data-line="1079">max/python/max/nn/linear.py <small>L1079</small></a></td><td>5</td></tr><tr><th><a href="silu.html">silu.html</a></th><td>The gate’s sign and magnitude shape the FFN branch before multiplication by up.</td><td><a class="source-link" href="../sources.html?file=linear&amp;line=1079" data-source="linear" data-line="1079">max/python/max/nn/linear.py <small>L1079</small></a></td><td>4</td></tr><tr><th><a href="gate_product.html">gate_product.html</a></th><td>SwiGLU is two projections with asymmetric roles, followed by an elementwise product.</td><td><a class="source-link" href="../sources.html?file=linear&amp;line=1079" data-source="linear" data-line="1079">max/python/max/nn/linear.py <small>L1079</small></a></td><td>4</td></tr><tr><th><a href="last_row.html">last_row.html</a></th><td>Reduce head work before final norm and vocabulary projection.</td><td><a class="source-link" href="../sources.html?file=transformer&amp;line=413" data-source="transformer" data-line="413">max/python/max/nn/transformer/transformer.py <small>L413</small></a></td><td>5</td></tr><tr><th><a href="lm_head.html">lm_head.html</a></th><td>One selected hidden row produces one logit for each vocabulary item.</td><td><a class="source-link" href="../sources.html?file=llama&amp;line=227" data-source="llama" data-line="227">max/python/max/pipelines/architectures/llama3/llama3.py <small>L227</small></a></td><td>4</td></tr><tr><th><a href="cast.html">cast.html</a></th><td>Track storage dtype, accumulator dtype and returned dtype separately.</td><td><a class="source-link" href="../sources.html?file=transformer&amp;line=449" data-source="transformer" data-line="449">max/python/max/nn/transformer/transformer.py <small>L449</small></a></td><td>5</td></tr><tr><th><a href="sampling.html">sampling.html</a></th><td>Keep decoder computation and sampling model execution distinct.</td><td><a class="source-link" href="../sources.html?file=sampler&amp;line=174" data-source="sampler" data-line="174">max/python/max/pipelines/sampling/sampling.py <small>L174</small></a></td><td>5</td></tr><tr><th><a href="sampling_policy.html">sampling_policy.html</a></th><td>Explain the logical probability policy and the source’s fused implementation.</td><td><a class="source-link" href="../sources.html?file=reg_kernels&amp;line=2902" data-source="reg_kernels" data-line="2902">max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo <small>L2902</small></a></td><td>5</td></tr></tbody></table></div></section><p><a href="coverage.json">Download the source-anchor and stage-operation coverage matrix</a>. This matrix is generated from validated literal source anchors at revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>.</p><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

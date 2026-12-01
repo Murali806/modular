@@ -1,0 +1,164 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Read a Mojo kernel without getting lost · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Read a Mojo kernel without getting lost</h1><p class="subtitle">Contract → parameters → views → participants → arithmetic → synchronization → output</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p class="kernel-summary">Start with what one output means. Then read how the code obtains its inputs, assigns work and stores that output.</p>
+<pre class="kernel-diagram">
+Python caller     Graph operation      Mojo wrapper         Numerical body
+model dimensions → symbolic contract → typed buffers/ABI → loads/math/stores
+                                                            │
+                                    parameters/layout/target ↓
+                                     participants → synchronization → output
+</pre><section id="reading-order"><h2>Seven questions to ask while reading a file</h2>
+<ol><li>Which Llama stage calls it? What are the actual M/N/K or head/cache dimensions?</li>
+<li>What are the input, output and mutable buffers? Who owns their bytes?</li>
+<li>Which values are compile-time parameters, and which are runtime arguments?</li>
+<li>How does an output coordinate become a load/store address?</li>
+<li>Which participant computes each value? What does SIMD width count?</li>
+<li>Where are local states joined, buffers staged and synchronization required?</li>
+<li>Which output/cast/fusion contract must survive compilation?</li></ol></section><section id="syntax"><h2>Read the syntax through actual model code</h2><details class="kernel-step" id="syntax-1"><summary>01 · Square brackets after a function/struct</summary><p>Compile-time parameters specialize dtype, layout, widths, target and callable contracts. Parenthesized arguments carry runtime buffers/shape values.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=reg_rowwise_normalization&amp;line=47" data-source="reg_rowwise_normalization" data-line="47">max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo <small>L47</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   47  def rms_norm[</span>
+<span class="kernel-code-line">   48      dtype: DType,</span>
+<span class="kernel-code-line">   49      rank: Int,</span>
+<span class="kernel-code-line">   50      InputFn: ImplicitlyCopyable</span>
+<span class="kernel-code-line">   51      &amp; RegisterPassable</span>
+<span class="kernel-code-line">   52      &amp; (def[width: Int, alignment: Int](Coord) -&gt; SIMD[dtype, width]),</span>
+<span class="kernel-code-line">   53      OutputFn: ImplicitlyCopyable</span>
+<span class="kernel-code-line">   54      &amp; RegisterPassable</span>
+<span class="kernel-code-line">   55      &amp; (</span>
+<span class="kernel-code-line">   56          def[</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-2"><summary>02 · comptime / comptime if / comptime assert</summary><p>Resolve target/layout/type decisions at compilation and reject incompatible contracts. They are distinct from runtime if guards such as row/shape checks.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=reg_linalg&amp;line=397" data-source="reg_linalg" data-line="397">max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo <small>L397</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  397          comptime has_compute_lambda = type_of(c)._has_compute_fusion</span>
+<span class="kernel-code-line">  398  </span>
+<span class="kernel-code-line">  399          comptime if has_epilogue_fusion and has_compute_lambda:</span>
+<span class="kernel-code-line">  400              matmul[</span>
+<span class="kernel-code-line">  401                  transpose_a=False,</span>
+<span class="kernel-code-line">  402                  transpose_b=transpose_b,</span>
+<span class="kernel-code-line">  403                  _trace_description=_trace_name,</span>
+<span class="kernel-code-line">  404                  target=target,</span>
+<span class="kernel-code-line">  405              ](</span>
+<span class="kernel-code-line">  406                  c.to_tile_tensor[.int64](),</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-3"><summary>03 · //, / and * separators</summary><p>Separate inferred versus explicit parameters and positional versus keyword use in the pinned signature. Read the complete signature rather than interpreting every integer parameter as a runtime dimension.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_split&amp;line=37" data-source="llama_split" data-line="37">max/kernels/src/nn/split.mojo <small>L37</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   37  def split[</span>
+<span class="kernel-code-line">   38      OutputLayoutType: TensorLayout,</span>
+<span class="kernel-code-line">   39      OutputEngine: TensorEngine,</span>
+<span class="kernel-code-line">   40      //,</span>
+<span class="kernel-code-line">   41      dtype: DType,</span>
+<span class="kernel-code-line">   42      num_outputs: Int,</span>
+<span class="kernel-code-line">   43      target: StaticString,</span>
+<span class="kernel-code-line">   44      trace_description: StaticString,</span>
+<span class="kernel-code-line">   45      output_origin: MutOrigin,</span>
+<span class="kernel-code-line">   46      *,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-4"><summary>04 · SIMD[dtype,width]</summary><p>One value containing width scalar elements. GPU lanes/threads are separate execution participants; a lane can hold one SIMD group.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=reg_elementwise&amp;line=108" data-source="reg_elementwise" data-line="108">max/kernels/src/graph_compiler/builtin_kernels/elementwise.mojo <small>L108</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  108  struct Add(ElementwiseBinaryOp):</span>
+<span class="kernel-code-line">  109      &quot;&quot;&quot;Registers the `mo.add` graph op with the graph compiler.&quot;&quot;&quot;</span>
+<span class="kernel-code-line">  110  </span>
+<span class="kernel-code-line">  111      @staticmethod</span>
+<span class="kernel-code-line">  112      def elementwise[</span>
+<span class="kernel-code-line">  113          dtype: DType,</span>
+<span class="kernel-code-line">  114          width: SIMDLength,</span>
+<span class="kernel-code-line">  115      ](lhs: SIMD[dtype, width], rhs: SIMD[dtype, width]) -&gt; SIMD[dtype, width]:</span>
+<span class="kernel-code-line">  116          return lhs + rhs</span>
+<span class="kernel-code-line">  117  </span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-5"><summary>05 · TileTensor / TensorLayout / Engine</summary><p>Typed view combines storage, shape/strides and access policy. A view is not automatically an owning buffer, a device transfer or a materialized copy.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_tile_tensor&amp;line=455" data-source="llama_tile_tensor" data-line="455">max/kernels/src/layout/tile_tensor.mojo <small>L455</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  455  struct TileTensor[</span>
+<span class="kernel-code-line">  456      mut: Bool,</span>
+<span class="kernel-code-line">  457      //,</span>
+<span class="kernel-code-line">  458      dtype: DType,</span>
+<span class="kernel-code-line">  459      LayoutType: TensorLayout,</span>
+<span class="kernel-code-line">  460      origin: Origin[mut=mut],</span>
+<span class="kernel-code-line">  461      *,</span>
+<span class="kernel-code-line">  462      Engine: TensorEngine = DefaultEngine[element_width=1],</span>
+<span class="kernel-code-line">  463      address_space: AddressSpace = .GENERIC,</span>
+<span class="kernel-code-line">  464      linear_idx_type: DType = _get_index_type[LayoutType](address_space),</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-6"><summary>06 · Coord and flat_rank assertions</summary><p>Coordinates identify logical positions; layout maps them into storage. Rank evidence makes multidimensional accesses valid for the given tensor.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=rope_kernel&amp;line=105" data-source="rope_kernel" data-line="105">max/kernels/src/nn/rope_split_store.mojo <small>L105</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  105      comptime assert qkv.flat_rank == 2, &quot;qkv must be rank 2&quot;</span>
+<span class="kernel-code-line">  106      comptime assert q_output.flat_rank == 2, &quot;q_output must be rank 2&quot;</span>
+<span class="kernel-code-line">  107      comptime assert freqs_cis.flat_rank == 2, &quot;freqs_cis must be rank 2&quot;</span>
+<span class="kernel-code-line">  108  </span>
+<span class="kernel-code-line">  109      comptime assert q_out_dtype == dtype or (</span>
+<span class="kernel-code-line">  110          kv_type.is_float8() and q_out_dtype.is_float8()</span>
+<span class="kernel-code-line">  111      ), (</span>
+<span class="kernel-code-line">  112          &quot;Q output dtype must equal Q/K/V input dtype, or both Q output dtype&quot;</span>
+<span class="kernel-code-line">  113          &quot; and KV cache dtype must be float8&quot;</span>
+<span class="kernel-code-line">  114      )</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-7"><summary>07 · load/store width and alignment</summary><p>Access functions state scalar/SIMD width and alignment. Some wrappers express element alignment and convert to byte alignment before the underlying access.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_gather&amp;line=511" data-source="llama_gather" data-line="511">max/kernels/src/nn/gather_scatter.mojo <small>L511</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  511      def input_fn[</span>
+<span class="kernel-code-line">  512          width: Int, element_alignment: Int</span>
+<span class="kernel-code-line">  513      ](coords: Coord) {var input} -&gt; SIMD[dtype, width]:</span>
+<span class="kernel-code-line">  514          comptime assert input.flat_rank &gt;= coords.flat_rank</span>
+<span class="kernel-code-line">  515          return input.load[</span>
+<span class="kernel-code-line">  516              width=width, alignment=element_alignment * align_of[dtype]()</span>
+<span class="kernel-code-line">  517          ](coords)</span>
+<span class="kernel-code-line">  518  </span>
+<span class="kernel-code-line">  519      @inline(.always)</span>
+<span class="kernel-code-line">  520      def indices_fn[</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-8"><summary>08 · mut, imm/ref origins and borrowed views</summary><p>Distinguish mutation permission, reference provenance and owning storage. Cache K/V views share an external buffer whose keepalive remains in runtime state.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=kv_types&amp;line=4267" data-source="kv_types" data-line="4267">max/kernels/src/kv_cache/types.mojo <small>L4267</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line"> 4267  struct PagedKVCacheCollection[</span>
+<span class="kernel-code-line"> 4268      dtype_: DType,</span>
+<span class="kernel-code-line"> 4269      kv_params_: KVCacheStaticParams,</span>
+<span class="kernel-code-line"> 4270      page_size: Int,</span>
+<span class="kernel-code-line"> 4271      blocks_origin: MutOrigin,</span>
+<span class="kernel-code-line"> 4272      cache_lengths_origin: ImmOrigin,</span>
+<span class="kernel-code-line"> 4273      lookup_table_origin: ImmOrigin,</span>
+<span class="kernel-code-line"> 4274      scales_origin: MutOrigin,</span>
+<span class="kernel-code-line"> 4275      *,</span>
+<span class="kernel-code-line"> 4276      scale_dtype_: Optional[DType] = None,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-9"><summary>09 · Nested load/write/body functions and captures</summary><p>Closures retain the needed views/scalars and express numerical access to the generic mapper. This does not create an OS worker or imply a separate kernel launch.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=reg_rowwise_normalization&amp;line=85" data-source="reg_rowwise_normalization" data-line="85">max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo <small>L85</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   85      def body[</span>
+<span class="kernel-code-line">   86          params: rowwise.ContextParams</span>
+<span class="kernel-code-line">   87      ](row_coords: Coord, mut ctx_p: rowwise.Context[params]) {</span>
+<span class="kernel-code-line">   88          var axis_size,</span>
+<span class="kernel-code-line">   89          var gamma,</span>
+<span class="kernel-code-line">   90          var axis_size_accum,</span>
+<span class="kernel-code-line">   91          var input_fn,</span>
+<span class="kernel-code-line">   92          var output_fn,</span>
+<span class="kernel-code-line">   93      }:</span>
+<span class="kernel-code-line">   94          comptime row_rank = row_coords.rank</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-10"><summary>10 · FusedInputTensor / FusedOutputTensor</summary><p>Compiler-provided access/arithmetic closures let a numerical kernel compose eligible surrounding operations. Preserve their dtype, coordinate and mutation contracts.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=reg_reductions&amp;line=743" data-source="reg_reductions" data-line="743">max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo <small>L743</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  743  struct ReduceRMSNorm:</span>
+<span class="kernel-code-line">  744      &quot;&quot;&quot;Registers the `mo.reduce.rms_norm` graph op with the graph compiler.&quot;&quot;&quot;</span>
+<span class="kernel-code-line">  745  </span>
+<span class="kernel-code-line">  746      @staticmethod</span>
+<span class="kernel-code-line">  747      def execute[</span>
+<span class="kernel-code-line">  748          dtype: DType,</span>
+<span class="kernel-code-line">  749          rank: Int,</span>
+<span class="kernel-code-line">  750          target: StaticString,</span>
+<span class="kernel-code-line">  751          epsilon: Float32,</span>
+<span class="kernel-code-line">  752          weight_offset: Float32,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-11"><summary>11 · @extensibility.register</summary><p>Binds a graph operation name and device selection metadata to implementation code available in P1. It does not execute that operation while packaging.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=registration_api&amp;line=46" data-source="registration_api" data-line="46">max/kernels/src/graph_compiler/extensibility/decorators.mojo <small>L46</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   46  def register(</span>
+<span class="kernel-code-line">   47      name: StaticString,</span>
+<span class="kernel-code-line">   48      type: StaticString = &quot;&quot;,</span>
+<span class="kernel-code-line">   49      api: StaticString = &quot;&quot;,</span>
+<span class="kernel-code-line">   50      arch: StaticString = &quot;&quot;,</span>
+<span class="kernel-code-line">   51      model: StaticString = &quot;&quot;,</span>
+<span class="kernel-code-line">   52  ):</span>
+<span class="kernel-code-line">   53      &quot;&quot;&quot;Registers a struct as a kernel implementation for a MAX Graph op.</span>
+<span class="kernel-code-line">   54  </span>
+<span class="kernel-code-line">   55      At compile time, the Graph Compiler selects the most specific registered</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-12"><summary>12 · DeviceContext and enqueued work</summary><p>Host wrappers prepare launch/copy work; GPU body synchronization belongs to its selected participants. Host AsyncRT readiness is a separate layer.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_device_context&amp;line=4124" data-source="llama_device_context" data-line="4124">max/mojo/max/gpu/host/_legacy/device_context.mojo <small>L4124</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line"> 4124  struct DeviceContextBase[target: CompilationTarget = default_accelerator()](</span>
+<span class="kernel-code-line"> 4125      ImplicitlyCopyable, RegisterPassable, _FunctionEnqueuer</span>
+<span class="kernel-code-line"> 4126  ):</span>
+<span class="kernel-code-line"> 4127      &quot;&quot;&quot;Represents a single stream of execution on a particular accelerator</span>
+<span class="kernel-code-line"> 4128      (GPU).</span>
+<span class="kernel-code-line"> 4129  </span>
+<span class="kernel-code-line"> 4130      A `DeviceContext` serves as the low-level interface to the</span>
+<span class="kernel-code-line"> 4131      accelerator inside a MAX [custom operation](https://max.modular.com/develop/custom-ops/) and provides</span>
+<span class="kernel-code-line"> 4132      methods for allocating buffers on the device, copying data between host and</span>
+<span class="kernel-code-line"> 4133      device, and for compiling and running functions (also known as kernels) on</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-13"><summary>13 · ReduceSum, Row.reduce, Row.elementwise</summary><p>A reduction state defines accumulation/join; the row mapper defines participants; the body supplies squares and gamma scaling.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_rowwise&amp;line=990" data-source="llama_rowwise" data-line="990">max/kernels/src/algorithm/rowwise.mojo <small>L990</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  990  struct Row[</span>
+<span class="kernel-code-line">  991      params: ContextParams,</span>
+<span class="kernel-code-line">  992      accum: DType,</span>
+<span class="kernel-code-line">  993      dtype: DType,</span>
+<span class="kernel-code-line">  994      axis: Int,</span>
+<span class="kernel-code-line">  995      rank: Int,</span>
+<span class="kernel-code-line">  996      AxisSize: CoordLike,</span>
+<span class="kernel-code-line">  997      is_cached: Bool,</span>
+<span class="kernel-code-line">  998  ](Copyable, Movable):</span>
+<span class="kernel-code-line">  999      &quot;&quot;&quot;The body&#x27;s handle to one logical row. See the module-level note.</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-14"><summary>14 · MMA fragments and shared-stage iterators</summary><p>Matrix instructions consume tiled fragments; circular staging overlaps applicable copies with compute. Actual tile sizes and waits come from the accepted implementation.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_gemm_multistage&amp;line=219" data-source="llama_gemm_multistage" data-line="219">max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo <small>L219</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  219  def multistage_mma[</span>
+<span class="kernel-code-line">  220      c_type: DType,</span>
+<span class="kernel-code-line">  221      c_layout: TensorLayout,</span>
+<span class="kernel-code-line">  222      a_type: DType,</span>
+<span class="kernel-code-line">  223      a_layout: TensorLayout,</span>
+<span class="kernel-code-line">  224      a_smem_layout: TensorLayout,</span>
+<span class="kernel-code-line">  225      b_type: DType,</span>
+<span class="kernel-code-line">  226      b_layout: TensorLayout,</span>
+<span class="kernel-code-line">  227      b_smem_layout: TensorLayout,</span>
+<span class="kernel-code-line">  228      //,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="kernel-step" id="syntax-15"><summary>15 · exp2/log2 softmax statistics</summary><p>The stored FA4 partial-LSE format is base two. Match combine to producer, not to an unrelated natural-exp formula.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_attn_sm100_combine&amp;line=135" data-source="llama_attn_sm100_combine" data-line="135">max/kernels/src/nn/attention/gpu/nvidia/sm100/fa4_splitk_combine.mojo <small>L135</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  135  def _fa4_splitk_combine_kernel[</span>
+<span class="kernel-code-line">  136      output_type: DType,</span>
+<span class="kernel-code-line">  137      ov_depth: Int,</span>
+<span class="kernel-code-line">  138      intermediate_type: DType = output_type,</span>
+<span class="kernel-code-line">  139      P_STATIC: Int = 0,</span>
+<span class="kernel-code-line">  140  ](</span>
+<span class="kernel-code-line">  141      output_ptr: MutPointer[Scalar[output_type], MutAnyOrigin],</span>
+<span class="kernel-code-line">  142      o_partial_ptr: MutPointer[Scalar[intermediate_type], MutAnyOrigin],</span>
+<span class="kernel-code-line">  143      lse_partial_ptr: MutPointer[Scalar[_ACC], MutAnyOrigin],</span>
+<span class="kernel-code-line">  144      num_partitions: UInt32,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details></section><section id="example"><h2>Worked reading path: decoder RMSNorm</h2><pre>
+1. Model row is X(T,4096); learned gamma is γ(4096).
+2. Python RMSNorm records mo.reduce.rms_norm.
+3. ReduceRMSNorm builds fused input/output closures; preserves static width.
+4. rms_norm body supplies load → square → ReduceSum → rsqrt → gamma/write.
+5. Row mapper chooses SIMD and CPU/GPU participants; joins local state.
+6. Output uses every row channel’s complete sum, with exact cast ordering.
+7. Compiler can compose eligible loads/stores; output equation stays the same.
+</pre><p><a href="rmsnorm.html">Read the full norm walkthrough</a> · <a href="rowwise.html">Read participant mapping and caching</a></p></section>
+<p class="notice">These excerpts remain at the recorded repository revision. Modern Mojo documentation helps explain language concepts; it is not used to rewrite historical source syntax. No new Mojo program or GPU execution is claimed.</p><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

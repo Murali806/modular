@@ -4,6 +4,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
 const tensor=require('./architecture_tensor.js'),cost=require('./architecture_model.js');
 const out=path.resolve(__dirname,'../../link_htmls/llama_2_7b');
+const artifacts=process.env.LLAMA_ARTIFACT_DIR||'/tmp';
+fs.mkdirSync(artifacts,{recursive:true});
+const artifact=name=>path.join(artifacts,name);
 const url=slug=>pathToFileURL(path.join(out,slug+'.html')).href;
 const errors=[],network=[],report={checks:[],numericalFrames:0,mathPasses:0,mobilePages:0,noJavaScriptPages:0};
 let browser,page;
@@ -83,7 +86,7 @@ async function calculations(){
   assert.equal(await page.evaluate(()=>LlamaCosts.snapshot().memory.pages),15);
   assert.equal(await page.evaluate(()=>LlamaCosts.snapshot().memory.weights),13476831232);
   await page.locator('#cost-reset').click();await page.locator('#cost-calculator').scrollIntoViewIfNeeded();
-  await page.screenshot({path:'/tmp/llama_architecture_costs_desktop.png'});await fit();
+  await page.screenshot({path:artifact('llama_architecture_costs_desktop.png')});await fit();
   report.checks.push('Architecture stage links; prefill/decode/chunk presets; per-stage MAC/byte/BW/AI formulas; materialized vs fused accounting; invalid inputs; precision controls; page rounding; JSON export');
 }
 
@@ -118,9 +121,9 @@ async function modelOverview(){
     }));
     assert.deepEqual(overflow,[],'SVG labels fit their blocks');
   }
-  await page.locator('#model-map').screenshot({path:'/tmp/llama_model_map_decode.png'});
+  await page.locator('#model-map').screenshot({path:artifact('llama_model_map_decode.png')});
   await page.selectOption('#math-pass','prefill');await stage('qk');
-  await page.locator('#model-map').screenshot({path:'/tmp/llama_model_map_prefill.png'});
+  await page.locator('#model-map').screenshot({path:artifact('llama_model_map_prefill.png')});
   await page.locator('#model-overview>summary').click();
   assert.equal(await page.locator('#model-map').isVisible(),false);
   await page.locator('.model-return').click();
@@ -185,7 +188,7 @@ async function timelines(){
   await page.locator('#math-result td:not(.target) button').first().click();
   const clicked=await page.evaluate(()=>LlamaMath.snapshot());assert.notEqual(clicked.col,4095);
   await number('math-row',511);await number('math-col',4095);await seek(5632);
-  await page.locator('#math-matrices').scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/llama_tensor_down_desktop.png'});
+  await page.locator('#math-matrices').scrollIntoViewIfNeeded();await page.screenshot({path:artifact('llama_tensor_down_desktop.png')});
 
   // All 32 layers really select distinct cache slices, with last layer completion.
   await page.selectOption('#math-pass','decode');await stage('kv');
@@ -208,7 +211,7 @@ async function timelines(){
   await page.locator('.cache-slot[data-position="639"]').click();
   assert.ok((await page.locator('#math-cache-vector').textContent()).includes('unwritten'));
   await number('math-cache-position',513);
-  await page.locator('.math-cache').scrollIntoViewIfNeeded();await page.waitForTimeout(220);await page.screenshot({path:'/tmp/llama_tensor_cache_desktop.png'});
+  await page.locator('.math-cache').scrollIntoViewIfNeeded();await page.waitForTimeout(220);await page.screenshot({path:artifact('llama_tensor_cache_desktop.png')});
 
   // Full causal row and connected online attention, including masked tiles.
   await page.selectOption('#math-pass','prefill');await stage('softmax');await page.selectOption('#math-head','31');
@@ -221,13 +224,13 @@ async function timelines(){
   assert.equal(await page.locator('#online-step').isDisabled(),true);
   assert.ok((await page.locator('#online-result').textContent()).includes('All tiles included'));
   await page.locator('#online-back').click();assert.equal(await page.evaluate(()=>LlamaMath.snapshot().onlineIndex),2);
-  await page.locator('#math-online').scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/llama_tensor_online_desktop.png'});
+  await page.locator('#math-online').scrollIntoViewIfNeeded();await page.screenshot({path:artifact('llama_tensor_online_desktop.png')});
   await number('online-query',0);await page.locator('#online-step').click();
   assert.ok((await page.locator('#online-result').textContent()).includes('α = exp(old m − m′) = 1'));
   await stage('rope');await page.selectOption('#math-head','31');await page.selectOption('#math-rope-kind','K');
   await number('math-row',511);await number('math-col',127);await seek(3);
   assert.ok((await page.locator('#math-equation').textContent()).includes('pair (63, 127)'));
-  await page.locator('#math-equation').scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/llama_tensor_rope_desktop.png'});
+  await page.locator('#math-equation').scrollIntoViewIfNeeded();await page.screenshot({path:artifact('llama_tensor_rope_desktop.png')});
   report.checks.push('All 23 operations across three passes; actual shapes and full reductions; bounded DOM; every layer slice; complete down projection; viewports and last coordinates; stable DOM; retained KV values and 4→5 page boundary; causal mask; online 128-channel vectors; exact cost links');
 }
 
@@ -272,7 +275,7 @@ async function layouts(){
     report.mathWidths.push({viewport:width,workbench:workbench.width});
   }
   await page.setViewportSize({width:1024,height:1100});
-  await page.locator('#model-overview').screenshot({path:'/tmp/llama_model_fit_1024.png'});
+  await page.locator('#model-overview').screenshot({path:artifact('llama_model_fit_1024.png')});
   await page.locator('#model-map-enlarge').check();await fit();
   assert.ok(await page.locator('.model-map-scroll').evaluate(e=>e.scrollWidth>e.clientWidth));
   await page.locator('#model-sample').click();assert.equal(await page.evaluate(()=>LlamaMath.snapshot().stage),'sample');
@@ -289,21 +292,21 @@ async function layouts(){
   for(const slug of ['architecture','architecture_01_prefill','architecture_02_decode','architecture_math']){
     await open(slug,p);await fit(p);report.mobilePages++;
     if(slug==='architecture_02_decode'){
-      await p.locator('#cost-calculator').scrollIntoViewIfNeeded();await p.screenshot({path:'/tmp/llama_architecture_costs_mobile.png',fullPage:true});
+      await p.locator('#cost-calculator').scrollIntoViewIfNeeded();await p.screenshot({path:artifact('llama_architecture_costs_mobile.png'),fullPage:true});
     }
     if(slug==='architecture_math'){
       assert.equal(await p.locator('#model-map').isVisible(),true);
       await p.locator('#model-head').click();assert.equal(await p.evaluate(()=>LlamaMath.snapshot().stage),'head');
       await p.locator('.model-return').click();
-      await p.screenshot({path:'/tmp/llama_model_map_mobile.png'});
+      await p.screenshot({path:artifact('llama_model_map_mobile.png')});
       await p.locator('#model-overview>summary').click();
       await p.selectOption('#math-stage','pv');await p.locator('#math-last-row').click();await p.locator('#math-last-col').click();
       await seek(256,p);await fit(p);
-      await p.locator('#math-matrices').scrollIntoViewIfNeeded();await p.screenshot({path:'/tmp/llama_tensor_math_mobile.png',fullPage:true});
+      await p.locator('#math-matrices').scrollIntoViewIfNeeded();await p.screenshot({path:artifact('llama_tensor_math_mobile.png'),fullPage:true});
       await p.locator('#math-legend').click();const box=await p.locator('#detail-card').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);
       await p.locator('#detail-card [data-window-close]').click();
       await p.selectOption('#math-pass','decode');await p.selectOption('#math-stage','kv');await p.selectOption('#math-layer','31');await p.locator('#math-finish').click();
-      await p.locator('.math-cache').scrollIntoViewIfNeeded();await p.waitForTimeout(220);await p.screenshot({path:'/tmp/llama_tensor_cache_mobile.png'});await fit(p);
+      await p.locator('.math-cache').scrollIntoViewIfNeeded();await p.waitForTimeout(220);await p.screenshot({path:artifact('llama_tensor_cache_mobile.png')});await fit(p);
     }
   }
   await mobile.close();
@@ -324,7 +327,7 @@ async function layouts(){
     }else assert.equal(await n.locator('.architecture-ledger tbody tr:not(.layer-band)').count(),23);
   }
   await nojs.close();await open('architecture_math');await stage('softmax');
-  await page.pdf({path:'/tmp/llama_tensor_print.pdf',format:'A4',printBackground:true});
+  await page.pdf({path:artifact('llama_tensor_print.pdf'),format:'A4',printBackground:true});
   assert.equal(await page.locator('#math-online').getAttribute('open'),null,'printing restores disclosures');
   report.checks.push('390px full-size viewports, page grid and card bounds; reduced motion; four no-JavaScript pages; real print and restored disclosures');
 }
@@ -413,7 +416,7 @@ async function originalQnA(){
   assert.ok(page.url().endsWith('#stage-swiglu'));
   const mobile=await context({viewport:{width:390,height:844}}),p=await mobile.newPage();
   for(const slug of ['qna_index',...new Set(manifest.questions.map(q=>q.href.split('.html')[0]))]){await open(slug,p);await fit(p);}
-  await open('qna_rope',p);await p.screenshot({path:'/tmp/llama_qna_rope_mobile.png',fullPage:true});await mobile.close();
+  await open('qna_rope',p);await p.screenshot({path:artifact('llama_qna_rope_mobile.png'),fullPage:true});await mobile.close();
   const nojs=await context({javaScriptEnabled:false}),n=await nojs.newPage();
   await open('qna_rope',n);await fit(n);
   assert.equal(await n.locator('.qa-pair').count(),1);
@@ -422,7 +425,7 @@ async function originalQnA(){
   await n.locator('.qa-question-nav a').nth(2).click();
   assert.equal(hash(await n.locator('[data-qa-original]').textContent()),manifest.questions.find(q=>q.id===8).answer_sha256);
   await nojs.close();await open('qna_lm_head');
-  await page.pdf({path:'/tmp/llama_qna_print.pdf',format:'A4',printBackground:true});
+  await page.pdf({path:artifact('llama_qna_print.pdf'),format:'A4',printBackground:true});
   assert.equal(await page.locator('.qa-contents').getAttribute('open'),null);
   Object.assign(report,{qnaAnswers:manifest.questions.length,qnaRecordedQuestions:manifest.recorded_questions,
     qnaPages:1+new Set(manifest.questions.map(q=>q.href.split('.html')[0])).size,
@@ -441,5 +444,5 @@ async function originalQnA(){
   await originalQnA();
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
   Object.assign(report,{chromium:browser.version(),node:process.version,playwright:require('playwright/package.json').version,offline:true,pageErrors:errors,networkRequests:network,result:'PASS'});
-  fs.writeFileSync(qnaOnly?'/tmp/llama_qna_browser_report.json':'/tmp/llama_architecture_browser_report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));await browser.close();
+  fs.writeFileSync(qnaOnly?artifact('llama_qna_browser_report.json'):artifact('llama_architecture_browser_report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));await browser.close();
 })().catch(async e=>{console.error(e);console.error({errors,network});if(browser)await browser.close();process.exit(1);});

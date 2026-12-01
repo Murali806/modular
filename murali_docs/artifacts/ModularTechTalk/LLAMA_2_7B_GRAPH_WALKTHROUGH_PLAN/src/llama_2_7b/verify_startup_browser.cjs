@@ -3,6 +3,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
 const out=path.resolve(__dirname,'../../link_htmls/llama_2_7b');
+const artifacts=process.env.LLAMA_ARTIFACT_DIR||'/tmp';
+fs.mkdirSync(artifacts,{recursive:true});
+const artifact=name=>path.join(artifacts,name);
 const uri=(name,fragment='')=>pathToFileURL(path.join(out,name+'.html')).href+fragment;
 const errors=[],network=[],checks=[];
 async function fit(page){
@@ -158,7 +161,7 @@ async function fit(page){
     await plain.close();
     await page.goto(uri('build_startup','#q7'));
     await page.setViewportSize({width:1440,height:1050});
-    await page.screenshot({path:'/tmp/llama-startup-packages.png',fullPage:false});
+    await page.screenshot({path:artifact('llama-startup-packages.png'),fullPage:false});
     assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
     console.log(JSON.stringify({checks,errors,externalRequests:network},null,2));
   }finally{await browser.close();}

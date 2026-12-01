@@ -85,82 +85,9 @@
 
 These are selected explanatory edges. The table gives every declared deps edge.
 </code></pre></section><section id="stages"><h2>The model stages and their implementation chains</h2><p>For one 512-token initial prefill, <code>T=512</code>; for one ordinary decode, <code>T=1</code>. Ragged batches flatten current rows to <code>T=Σ Q_b</code>. Hidden width <code>D=4096</code>, query heads <code>H=32</code>, KV heads <code>Hkv=32</code>, head width <code>d=128</code>, FFN width <code>I=11008</code>, vocabulary <code>V=32000</code>, layers <code>L=32</code>. Decode attends to the existing cache plus the newly appended K/V row.</p>
-<table>
-<thead>
-<tr>
-<th>Stage</th>
-<th>Input → output</th>
-<th>Exact graph / numerical chain</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>00 · Tokenizer</td>
-<td>text → <code>(T,)</code> IDs</td>
-<td>Python tokenizer + checkpoint tokenizer assets; outside the Mojo numerical package</td>
-</tr>
-<tr>
-<td>01 · Embedding</td>
-<td><code>(T,)</code> → <code>(T,4096)</code></td>
-<td><code>Embedding → mo.gather → builtin_kernels/gather_scatter → nn/gather_scatter</code></td>
-</tr>
-<tr>
-<td>02 · Pre-attention RMSNorm ×32</td>
-<td><code>(T,4096)</code> → same</td>
-<td><code>RMSNorm → mo.reduce.rms_norm → rowwise_normalization → algorithm.rowwise</code></td>
-</tr>
-<tr>
-<td>03 · Q/K/V projection ×32</td>
-<td><code>(T,4096)</code> → <code>(T,12288)</code></td>
-<td><code>StackedLinear → linear → mo.matmul → linalg.matmul → device dispatch</code></td>
-</tr>
-<tr>
-<td>04 · RoPE + split + cache write ×32</td>
-<td>flat QKV → <code>Q′(T,32,128)</code> + retained K′/V</td>
-<td><code>mo.rope_split_store.ragged.paged → nn/rope_split_store + rotary helpers + KV views</code></td>
-</tr>
-<tr>
-<td>05 · Cached causal attention ×32</td>
-<td>Q′ + layer K′/V pages → <code>(T,32,128)</code></td>
-<td><code>mo.mha.ragged.paged → cache adapter → nn/kv_cache_ragged → CPU/GPU MHA</code></td>
-</tr>
-<tr>
-<td>06 · O projection + residual ×32</td>
-<td><code>(T,4096)</code> → same</td>
-<td><code>Linear → matmul</code>; <code>mo.add → elementwise</code></td>
-</tr>
-<tr>
-<td>07 · Pre-FFN RMSNorm ×32</td>
-<td><code>(T,4096)</code> → same</td>
-<td>Same rowwise RMSNorm code with the second layer gamma</td>
-</tr>
-<tr>
-<td>08 · Gate/up + SiLU/product ×32</td>
-<td><code>(T,4096)</code> → <code>(T,22016)</code> → <code>(T,11008)</code></td>
-<td>Unquantized MLP joins gate/up weights → matmul → split → SiLU(gate) × up</td>
-</tr>
-<tr>
-<td>09 · Down + residual ×32</td>
-<td><code>(T,11008)</code> → <code>(T,4096)</code></td>
-<td><code>Linear → matmul</code>; <code>mo.add → elementwise</code></td>
-</tr>
-<tr>
-<td>10 · Last-row selection + final norm</td>
-<td><code>(T,4096)</code> → <code>(B,4096)</code></td>
-<td><code>gather(offsets[1:]-1)</code> followed by rowwise RMSNorm</td>
-</tr>
-<tr>
-<td>11 · Untied LM head</td>
-<td><code>(B,4096)</code> → <code>(B,32000)</code></td>
-<td>Separate <code>lm_head.weight → Linear → matmul</code>; logits cast to FP32</td>
-</tr>
-<tr>
-<td>12 · Sampling</td>
-<td><code>(B,32000)</code> + policy → <code>(B,1)</code> token IDs</td>
-<td><code>TopKSampler → sampler.fused_token_sampling → nn.topk → CPU/GPU sampling</code></td>
-</tr>
-</tbody>
-</table>
+<div class="kernel-table-scroll"><table class="kernel-stage-table"><thead><tr><th>Stage</th><th>Input → output</th><th>Implementation guides · select each operation</th></tr></thead><tbody><tr data-kernel-stage="00_tokenizer"><th><a href="kernels/stage_00_tokenizer.html">00 · Tokenizer</a></th><td><code>text → (T,) token IDs</code></td><td><a data-kernel-op="tokenizer" href="kernels/tokenizer.html">TextTokenizer</a></td></tr><tr data-kernel-stage="01_embedding"><th><a href="kernels/stage_01_embedding.html">01 · Embedding</a></th><td><code>(T,) → (T,4096)</code></td><td><a data-kernel-op="embedding" href="kernels/embedding.html">Embedding</a> → <a data-kernel-op="gather" href="kernels/gather.html">mo.gather</a> → <a data-kernel-op="gather" href="kernels/gather.html">builtin_kernels/gather_scatter</a> → <a data-kernel-op="gather" href="kernels/gather.html">nn/gather_scatter</a> → <a data-kernel-op="elementwise" href="kernels/elementwise.html">CPU/GPU indexed loads</a></td></tr><tr data-kernel-stage="02_attention_norm"><th><a href="kernels/stage_02_attention_norm.html">02 · Pre-attention RMSNorm ×32</a></th><td><code>(T,4096) → (T,4096)</code></td><td><a data-kernel-op="rmsnorm" href="kernels/rmsnorm.html">RMSNorm</a> → <a data-kernel-op="rmsnorm" href="kernels/rmsnorm.html">mo.reduce.rms_norm</a> → <a data-kernel-op="rmsnorm" href="kernels/rmsnorm.html">rowwise_normalization</a> → <a data-kernel-op="rowwise" href="kernels/rowwise.html">algorithm.rowwise</a></td></tr><tr data-kernel-stage="03_qkv"><th><a href="kernels/stage_03_qkv.html">03 · Joined Q/K/V projection ×32</a></th><td><code>(T,4096) → (T,12288)</code></td><td><a data-kernel-op="weight_join" href="kernels/weight_join.html">StackedLinear</a> → <a data-kernel-op="linear" href="kernels/linear.html">linear</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">mo.matmul</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">linalg.matmul</a> → <a data-kernel-op="matmul_dispatch" href="kernels/matmul_dispatch.html">device dispatch</a></td></tr><tr data-kernel-stage="04_rope_store"><th><a href="kernels/stage_04_rope_store.html">04 · RoPE, split and cache write ×32</a></th><td><code>(T,12288) → Q′(T,32,128) + K′/V cache writes</code></td><td><a data-kernel-op="rope_split_store" href="kernels/rope_split_store.html">mo.rope_split_store.ragged.paged</a> → <a data-kernel-op="rope_split_store" href="kernels/rope_split_store.html">nn/rope_split_store</a> → <a data-kernel-op="rope" href="kernels/rope.html">rotary helpers</a> → <a data-kernel-op="ragged_offsets" href="kernels/ragged_offsets.html">ragged request/position lookup</a> → <a data-kernel-op="kv_address" href="kernels/kv_address.html">KV views and stores</a></td></tr><tr data-kernel-stage="05_attention"><th><a href="kernels/stage_05_attention.html">05 · Cached causal attention ×32</a></th><td><code>Q′(T,32,128) + K′/V(S,32,128) → (T,32,128)</code></td><td><a data-kernel-op="cached_attention" href="kernels/cached_attention.html">mo.mha.ragged.paged</a> → <a data-kernel-op="kv_address" href="kernels/kv_address.html">cache adapter</a> → <a data-kernel-op="cached_attention" href="kernels/cached_attention.html">nn/kv_cache_ragged</a> → <a data-kernel-op="attention_dispatch" href="kernels/attention_dispatch.html">CPU/GPU MHA</a> → <a data-kernel-op="qk" href="kernels/qk.html">QKᵀ</a> → <a data-kernel-op="causal_softmax" href="kernels/causal_softmax.html">causal online softmax</a> → <a data-kernel-op="pv" href="kernels/pv.html">P·V</a></td></tr><tr data-kernel-stage="06_o_residual"><th><a href="kernels/stage_06_o_residual.html">06 · O projection and attention residual ×32</a></th><td><code>(T,4096) → (T,4096)</code></td><td><a data-kernel-op="linear" href="kernels/linear.html">Linear</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">matmul</a> → <a data-kernel-op="residual_add" href="kernels/residual_add.html">mo.add</a> → <a data-kernel-op="elementwise" href="kernels/elementwise.html">elementwise</a></td></tr><tr data-kernel-stage="07_ffn_norm"><th><a href="kernels/stage_07_ffn_norm.html">07 · Pre-FFN RMSNorm ×32</a></th><td><code>(T,4096) → (T,4096)</code></td><td><a data-kernel-op="rmsnorm" href="kernels/rmsnorm.html">RMSNorm with γffn</a> → <a data-kernel-op="rowwise" href="kernels/rowwise.html">rowwise reduction/map</a></td></tr><tr data-kernel-stage="08_gate_up"><th><a href="kernels/stage_08_gate_up.html">08 · Gate/up, SiLU and product ×32</a></th><td><code>(T,4096) → (T,22016) → (T,11008)</code></td><td><a data-kernel-op="weight_join" href="kernels/weight_join.html">joined gate/up weights</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">matmul</a> → <a data-kernel-op="split" href="kernels/split.html">split</a> → <a data-kernel-op="silu" href="kernels/silu.html">SiLU(gate)</a> → <a data-kernel-op="gate_product" href="kernels/gate_product.html">× up</a></td></tr><tr data-kernel-stage="09_down_residual"><th><a href="kernels/stage_09_down_residual.html">09 · Down projection and FFN residual ×32</a></th><td><code>(T,11008) → (T,4096)</code></td><td><a data-kernel-op="linear" href="kernels/linear.html">Linear</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">matmul</a> → <a data-kernel-op="residual_add" href="kernels/residual_add.html">mo.add</a> → <a data-kernel-op="elementwise" href="kernels/elementwise.html">elementwise</a></td></tr><tr data-kernel-stage="10_tail_norm"><th><a href="kernels/stage_10_tail_norm.html">10 · Last-row selection and final norm</a></th><td><code>(T,4096) → (B,4096); B=1 in this view</code></td><td><a data-kernel-op="last_row" href="kernels/last_row.html">offsets[1:] − 1</a> → <a data-kernel-op="gather" href="kernels/gather.html">gather</a> → <a data-kernel-op="rmsnorm" href="kernels/rmsnorm.html">final RMSNorm</a></td></tr><tr data-kernel-stage="11_lm_head"><th><a href="kernels/stage_11_lm_head.html">11 · Untied LM head and logits cast</a></th><td><code>(B,4096) → (B,32000) FP32</code></td><td><a data-kernel-op="lm_head" href="kernels/lm_head.html">lm_head.weight</a> → <a data-kernel-op="linear" href="kernels/linear.html">Linear</a> → <a data-kernel-op="matmul" href="kernels/matmul.html">matmul</a> → <a data-kernel-op="cast" href="kernels/cast.html">FP32 cast</a></td></tr><tr data-kernel-stage="12_sampling"><th><a href="kernels/stage_12_sampling.html">12 · Sampling</a></th><td><code>(B,32000) logits + policy → (B,1) IDs</code></td><td><a data-kernel-op="sampling" href="kernels/sampling.html">TopKSampler</a> → <a data-kernel-op="sampling" href="kernels/sampling.html">sampler.fused_token_sampling</a> → <a data-kernel-op="sampling_policy" href="kernels/sampling_policy.html">nn.topk</a> → <a data-kernel-op="sampling_policy" href="kernels/sampling_policy.html">CPU/GPU sampling</a></td></tr></tbody></table></div>
+
+<p><a href="kernels/index.html">Open all kernel implementation guides</a> · <a href="kernels/plan.html">Research and teaching plan</a> · <a href="kernels/read_mojo.html">How to read Mojo</a></p>
 <p><a class="source-link" href="sources.html?file=llama&amp;line=91" data-source="llama" data-line="91">Llama module and class selection</a> · <a class="source-link" href="sources.html?file=config&amp;line=468" data-source="config" data-line="468">Config and stacked flags</a> · <a class="source-link" href="sources.html?file=attention&amp;line=511" data-source="attention" data-line="511">Actual attention call order</a> · <a class="source-link" href="sources.html?file=linear&amp;line=1040" data-source="linear" data-line="1040">Gate/up fusion gate</a> · <a class="source-link" href="sources.html?file=transformer&amp;line=413" data-source="transformer" data-line="413">Last-row / norm / head order</a></p>
 <p><strong>QKV and gate/up are already joined at the Python graph level on the ordinary unquantized route.</strong> <code>stacked_qkv=False</code> means the checkpoint stores separate weights; <code>StackedLinear</code> still concatenates them for its matmul. Similarly, <code>stacked_mlp=False</code> selects <code>MLP</code>, whose <code>_can_used_fused_mlp()</code> returns true when both encoding and quant config are absent. The logical Q/K/V and gate/up branches remain distinct slices, even when they share one projection.</p><section id="embedding"><h3>01 · Embedding: indexed reads, then general tensor machinery</h3><pre><code class="language-text">token IDs (T,) + embedding weight E(32000,4096)
     → Embedding: gather(E, IDs, axis=0)

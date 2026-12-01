@@ -208,6 +208,11 @@
     if($('model-map-selected').textContent!==selected)$('model-map-selected').textContent=selected;
     for(const a of diagram.querySelectorAll('[data-qna-stage]'))a.setAttribute('href',window.LlamaQnA.href(a.dataset.qnaStage,pass,l));
     $('math-qna').href=window.LlamaQnA.href(op.stage,pass,l);
+    const kernel={embedding:'embedding',norm1:'rmsnorm',q:'weight_join',k:'weight_join',v:'weight_join',
+      rope:'rope',kv:'kv_address',qk:'qk',softmax:'causal_softmax',pv:'pv',merge:'cached_attention',
+      o:'matmul',add1:'residual_add',norm2:'rmsnorm',gate:'weight_join',up:'weight_join',swiglu:'gate_product',
+      down:'matmul',add2:'residual_add',gather:'last_row',finalnorm:'rmsnorm',head:'lm_head',sample:'sampling'}[op.stage];
+    $('math-kernel-link').href='kernels/'+kernel+'.html';
   }
   function render(){
     loadOperation();const e=events[eventIndex];layer=e.layer??(e.stage==='embedding'?0:31);

@@ -109,7 +109,7 @@ def main():
     assert {r['example'] for r in coverage} == {f'max_example_04_{key}.html' for key in MAPPING}
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
-    pages = {p.resolve(): Page(p) for p in OUT.glob('*.html')}
+    pages = {p.resolve(): Page(p) for p in OUT.rglob('*.html')}
     startup_page = (OUT/'build_startup.html').read_text()
     assert all(f'id="q{i}"' in startup_page for i in range(1,16))
     assert startup_page.count('class="tree-symbol tree-explanation"') == len(TREE_DETAILS['build_startup'])
@@ -153,9 +153,47 @@ def main():
         assert row['sha256'] == manifest[row['alias']]['sha256']
     assert 'startup_llama_kernels.html#prep' in startup_page
     assert 'startup_llama_device_kernels.html' in startup_page
+    # New nested guides must preserve each original stage and every named operation.
+    from kernel_pages import validate as validate_kernel_guides, snippet
+    from kernel_lessons import OPS as KERNEL_OPS
+    kernel_manifest = validate_kernel_guides(sources)
+    assert json.loads((OUT/'kernels/coverage.json').read_text()) == kernel_manifest
+    assert len(kernel_manifest['stages']) == 13 and len(kernel_manifest['operations']) == 28
+    kernel_steps = sum(len(op['steps']) for op in kernel_manifest['operations'].values())
+    for stage in kernel_manifest['stages']:
+        assert f'data-kernel-stage="{stage["id"]}"' in (OUT/'startup_llama_kernels.html').read_text()
+        assert (OUT/'kernels'/('stage_'+stage['id']+'.html')).is_file()
+        for label, op in stage['operations']:
+            assert f'data-kernel-op="{op}" href="kernels/{op}.html">{html.escape(label)}</a>' in (OUT/'startup_llama_kernels.html').read_text()
+    for key, lesson in KERNEL_OPS.items():
+        path = OUT/'kernels'/(key+'.html')
+        text = path.read_text()
+        assert {'contract', 'implementation', 'invariants', 'kernel-trace', 'kernel-data'} <= pages[path.resolve()].ids
+        for event in lesson['steps']:
+            spec = resolve(sources,event['alias'],event['needle'],event['occurrence'])
+            assert snippet(sources,event,spec) in text, (key,'source excerpt changed')
+    # Specifically rule out the similarly-named continuous cache key accessor.
+    cache_page = (OUT/'kernels/kv_address.html').read_text()
+    paged_key_line = resolve(sources,'kv_types','return self._get_cache[0](layer_idx)',2)['line']
+    assert ('kv_types',paged_key_line) in pages[(OUT/'kernels/kv_address.html').resolve()].refs
+    # Tokenizer symbols must resolve to the real text implementation, not its
+    # earlier identity tokenizer; the startup caller must be retrieve_factory.
+    from tokenizer_trees import SYMBOLS, TREES
+    tokenizer_page = pages[(OUT/'kernels/tokenizer.html').resolve()]
+    assert {'tokenizer-call-stack', 'tokenizer-handoff'} | {'tokenizer-'+tree[0] for tree in TREES} <= tokenizer_page.ids
+    for symbol, (alias, needle, occurrence) in SYMBOLS.items():
+        line = resolve(sources,alias,needle,occurrence)['line']
+        assert (alias,line) in tokenizer_page.refs, symbol
+    text_class = resolve(sources,'kernel_tokenizer','class TextTokenizer(')['line']
+    next_class = resolve(sources,'kernel_tokenizer','class ReasoningTextTokenizer(')['line']
+    for symbol in ('TextTokenizer.encode', 'TextTokenizer.decode', 'TextTokenizer.new_context'):
+        alias,needle,occurrence = SYMBOLS[symbol]
+        assert text_class < resolve(sources,alias,needle,occurrence)['line'] < next_class
+    alias,needle,occurrence = SYMBOLS['arch.tokenizer(...)']
+    assert resolve(sources,alias,needle,occurrence)['line'] > resolve(sources,'registry','    def retrieve_factory(')['line']
     links = inline_refs = 0
     for path, page in list(pages.items()):
-        if path.stem in slugs:
+        if path.parent == OUT.resolve() and path.stem in slugs:
             assert page.tree_links >= 2, path.name
             assert {'call-tree', 'animation', 'deep-dive', 'event-transcript'} <= page.ids
         for alias, line in page.refs:
@@ -240,6 +278,7 @@ def main():
     report = dict(lessons=len(CHAPTERS), routes=len(CHAPTERS)+sum(len(c['scenarios']) for c in CHAPTERS),
                   states=states, author_anchors=anchors, rendered_source_links=inline_refs,
                   local_links=links, complete_sources=len(sources), provenance=provenance,
+                  kernel_stage_pages=13, kernel_operation_pages=28, kernel_source_steps=kernel_steps,
                   llama_mapped_files=len(focused['files']),
                   llama_caller_edges=len(focused['caller_edges']),
                   prepared_package_lists=len(focused['packages']),
@@ -247,7 +286,7 @@ def main():
                   example_04_companions=len(coverage), files=len(files),
                   total_bytes=sum(p.stat().st_size for p in files),
                   largest_file_bytes=max(p.stat().st_size for p in files),
-                  largest_html_bytes=max(p.stat().st_size for p in OUT.glob('*.html')),
+                  largest_html_bytes=max(p.stat().st_size for p in OUT.rglob('*.html')),
                   original_qna_answers=len(pairs), recorded_qna_questions=qa_manifest['recorded_questions'],
                   qna_pages=len(GROUPS)+1, full_transcript_bytes=qa_manifest['bytes'],
                   original_conversation_sha256=qa_manifest['sha256'])

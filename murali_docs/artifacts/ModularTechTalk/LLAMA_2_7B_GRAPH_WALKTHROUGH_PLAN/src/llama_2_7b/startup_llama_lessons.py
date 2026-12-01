@@ -5,6 +5,7 @@ from startup_llama_files import FILES, package_inputs, source
 
 
 def core_lesson(sources, repo, md):
+    from kernel_pages import stage_table
     def L(alias, needle=None, label=None):
         return source(sources,alias,needle,label)
 
@@ -91,21 +92,9 @@ These are selected explanatory edges. The table gives every declared deps edge.
     text += md(f'''
 For one 512-token initial prefill, `T=512`; for one ordinary decode, `T=1`. Ragged batches flatten current rows to `T=Σ Q_b`. Hidden width `D=4096`, query heads `H=32`, KV heads `Hkv=32`, head width `d=128`, FFN width `I=11008`, vocabulary `V=32000`, layers `L=32`. Decode attends to the existing cache plus the newly appended K/V row.
 
-| Stage | Input → output | Exact graph / numerical chain |
-|---|---|---|
-| 00 · Tokenizer | text → `(T,)` IDs | Python tokenizer + checkpoint tokenizer assets; outside the Mojo numerical package |
-| 01 · Embedding | `(T,)` → `(T,4096)` | `Embedding → mo.gather → builtin_kernels/gather_scatter → nn/gather_scatter` |
-| 02 · Pre-attention RMSNorm ×32 | `(T,4096)` → same | `RMSNorm → mo.reduce.rms_norm → rowwise_normalization → algorithm.rowwise` |
-| 03 · Q/K/V projection ×32 | `(T,4096)` → `(T,12288)` | `StackedLinear → linear → mo.matmul → linalg.matmul → device dispatch` |
-| 04 · RoPE + split + cache write ×32 | flat QKV → `Q′(T,32,128)` + retained K′/V | `mo.rope_split_store.ragged.paged → nn/rope_split_store + rotary helpers + KV views` |
-| 05 · Cached causal attention ×32 | Q′ + layer K′/V pages → `(T,32,128)` | `mo.mha.ragged.paged → cache adapter → nn/kv_cache_ragged → CPU/GPU MHA` |
-| 06 · O projection + residual ×32 | `(T,4096)` → same | `Linear → matmul`; `mo.add → elementwise` |
-| 07 · Pre-FFN RMSNorm ×32 | `(T,4096)` → same | Same rowwise RMSNorm code with the second layer gamma |
-| 08 · Gate/up + SiLU/product ×32 | `(T,4096)` → `(T,22016)` → `(T,11008)` | Unquantized MLP joins gate/up weights → matmul → split → SiLU(gate) × up |
-| 09 · Down + residual ×32 | `(T,11008)` → `(T,4096)` | `Linear → matmul`; `mo.add → elementwise` |
-| 10 · Last-row selection + final norm | `(T,4096)` → `(B,4096)` | `gather(offsets[1:]-1)` followed by rowwise RMSNorm |
-| 11 · Untied LM head | `(B,4096)` → `(B,32000)` | Separate `lm_head.weight → Linear → matmul`; logits cast to FP32 |
-| 12 · Sampling | `(B,32000)` + policy → `(B,1)` token IDs | `TopKSampler → sampler.fused_token_sampling → nn.topk → CPU/GPU sampling` |
+{stage_table('kernels/')}
+
+[Open all kernel implementation guides](kernels/index.html) · [Research and teaching plan](kernels/plan.html) · [How to read Mojo](kernels/read_mojo.html)
 
 {L('llama',label='Llama module and class selection')} · {L('config',label='Config and stacked flags')} · {L('attention',label='Actual attention call order')} · {L('linear','def _can_used_fused_mlp','Gate/up fusion gate')} · {L('transformer',label='Last-row / norm / head order')}
 

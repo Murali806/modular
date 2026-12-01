@@ -11,6 +11,11 @@ OUT = TASK / "link_htmls" / "llama_2_7b"
 REVISION = "610f7111836d9a950d45ba52ec9b3e0ed589fe3f"
 
 PATHS = {
+    "kernel_tokenizer": "max/python/max/pipelines/lib/tokenizer.py",
+    "kernel_chat_encoder": "max/python/max/pipelines/lib/_chat_encoder.py",
+    "kernel_serve_tokens": "max/python/max/serve/pipelines/llm.py",
+    "kernel_detokenizer": "max/python/max/serve/pipelines/incremental_detokenizer.py",
+    "kernel_argmax_cpu": "max/kernels/src/nn/argmaxmin.mojo",
     "arch": "max/python/max/pipelines/architectures/llama3/arch.py",
     "config": "max/python/max/pipelines/architectures/llama3/model_config.py",
     "model": "max/python/max/pipelines/architectures/llama3/model.py",

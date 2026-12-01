@@ -39,6 +39,22 @@ CPU/GPU paths in a separate graph. The source map and caller edges are exported
 as `startup_llama_kernels.json`; per-package input globs are small separate JSON
 files. These inputs describe reusable code availability, not measured launches.
 
+`kernels/index.html` opens the implementation course: 13 stage pages, 28
+operation guides, a research/design plan and a pinned-source Mojo reading
+primer. Every row and operation in the startup stage table links its guide.
+Its 13 implementation groups cover the math view's 23 steps; joined Q/K/V
+and gate/up projections share guides. `kernels/tokenizer.html` adds clickable
+call-stack trees for construction, request contexts, text/supplied-ID encoding,
+chat formatting and both streaming detokenizer branches, plus the CPU executor
+handoff. It marks Transformers/tokenizers implementation boundaries explicitly.
+The math animation's selected block also links its implementation. Stage pages
+retain model context and actual dimensions; operation pages follow equations,
+buffers, callers, registration/ABI, numerical body and precision/fusion rules.
+The source-reading stepper has deterministic Step/Back/seek/Reset, Play/Pause
+and prefill/decode geometry, with complete unchanged source windows. It is a
+source-reading sequence, not a recorded launch timeline. Nested pages share
+the parent source chunks and window assets; all files remain below 100 KiB.
+
 Source links open the exact line. The source window supports **Hold**,
 **Expand**, dragging and resizing. A held window preserves its current
 contents when another explanation opens. Focus a window header or its resize
@@ -216,6 +232,7 @@ node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_architecture.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_browser.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_startup_browser.cjs
+node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_kernel_browser.cjs
 node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify_architecture_browser.cjs
 git diff --check
 ```
@@ -232,7 +249,9 @@ Playwright lives outside this repository, point `NODE_PATH` at its
 disabled, checks every lesson and alternative route, exercises playback and
 window controls, and inspects mobile/fullscreen/reduced-motion/no-JavaScript
 behavior. Temporary screenshots and the browser report go to `/tmp` by
-default; they are not committed as large assets.
+default; set `LLAMA_ARTIFACT_DIR` (or `LLAMA_KERNEL_ARTIFACT_DIR` for the kernel
+check) to use another directory. Set `TMPDIR` there too when the system's
+temporary filesystem is full. These browser artifacts are not committed.
 
 `verify.py` checks source hashes and anchors, coverage, local paths/fragments,
 object identities and startup HTML/TXT agreement. `verify_model.cjs` checks
@@ -257,6 +276,11 @@ miniature version; its forward-parity checks do not describe this explorer.
 |---|---|
 | `chapters_*.py` | Focused lessons, explicit scene events and exact source needles |
 | `catalog.py` | Pinned source catalog, hashes and line-anchor resolution |
+| `kernel_lessons.py`, `kernel_pages.py` | Stage/operation contracts, exact implementation source steps, nested pages and coverage matrix |
+| `kernel_mechanisms.py` | Focused annotations of difficult addressing, SIMD, staging, synchronization and attention-combine statements |
+| `tokenizer_trees.py` | Clickable source-resolved tokenizer startup/request/encode/chat/streaming call trees |
+| `kernel_reference.py`, `kernel_plan.md` | Primary research, teaching design and pinned-source Mojo primer |
+| `kernel_trace.js`, `kernel_trace.css` | Deterministic source-reading controls, buffer shelves and responsive layout |
 | `tree_links.py` | Direct call-tree symbol links |
 | `startup_details.py` | Every requested build/startup branch, source origins and ownership contracts |
 | `startup_catalog.py` | Source-derived package roots, registered kernels/primitives/shape functions and small catalog pages |

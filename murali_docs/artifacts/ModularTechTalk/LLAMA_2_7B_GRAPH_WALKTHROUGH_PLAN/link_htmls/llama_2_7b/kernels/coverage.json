@@ -1,0 +1,1340 @@
+{
+  "revision": "610f7111836d9a950d45ba52ec9b3e0ed589fe3f",
+  "stages": [
+    {
+      "id": "00_tokenizer",
+      "title": "00 \u00b7 Tokenizer",
+      "shape": "text \u2192 (T,) token IDs",
+      "operations": [
+        [
+          "TextTokenizer",
+          "tokenizer"
+        ]
+      ],
+      "math": "embedding",
+      "qa": "tokenizer",
+      "equation": "IDs = tokenizer.encode(text); T = number of IDs",
+      "context": "The tokenizer chooses IDs from checkpoint assets. 512 is an example prompt length, not a fixed text-to-token ratio. Decode normally feeds the previously sampled ID directly; it does not tokenize the whole conversation again."
+    },
+    {
+      "id": "01_embedding",
+      "title": "01 \u00b7 Embedding",
+      "shape": "(T,) \u2192 (T,4096)",
+      "operations": [
+        [
+          "Embedding",
+          "embedding"
+        ],
+        [
+          "mo.gather",
+          "gather"
+        ],
+        [
+          "builtin_kernels/gather_scatter",
+          "gather"
+        ],
+        [
+          "nn/gather_scatter",
+          "gather"
+        ],
+        [
+          "CPU/GPU indexed loads",
+          "elementwise"
+        ]
+      ],
+      "math": "embedding",
+      "qa": "embedding",
+      "equation": "X[t,j] = E[IDs[t],j]; E.shape = (32000,4096)",
+      "context": "One lookup returns a 4096-channel row. E is retained model data; X belongs to the current call. There is no dot product across vocabulary rows. Encoded embeddings explicitly add dequantization after gathering."
+    },
+    {
+      "id": "02_attention_norm",
+      "title": "02 \u00b7 Pre-attention RMSNorm \u00d732",
+      "shape": "(T,4096) \u2192 (T,4096)",
+      "operations": [
+        [
+          "RMSNorm",
+          "rmsnorm"
+        ],
+        [
+          "mo.reduce.rms_norm",
+          "rmsnorm"
+        ],
+        [
+          "rowwise_normalization",
+          "rmsnorm"
+        ],
+        [
+          "algorithm.rowwise",
+          "rowwise"
+        ]
+      ],
+      "math": "norm1",
+      "qa": "norm1",
+      "equation": "N[t,j] = X[t,j] \u03b3attn[j] / sqrt(\u03a3k X[t,k]\u00b2 / 4096 + \u03b5)",
+      "context": "Normalize across channels of each current token independently. Keep X available for the later attention residual. Each of the 32 layers has its own attention gamma. The implementation reduces squares; it does not subtract a mean."
+    },
+    {
+      "id": "03_qkv",
+      "title": "03 \u00b7 Joined Q/K/V projection \u00d732",
+      "shape": "(T,4096) \u2192 (T,12288)",
+      "operations": [
+        [
+          "StackedLinear",
+          "weight_join"
+        ],
+        [
+          "linear",
+          "linear"
+        ],
+        [
+          "mo.matmul",
+          "matmul"
+        ],
+        [
+          "linalg.matmul",
+          "matmul"
+        ],
+        [
+          "device dispatch",
+          "matmul_dispatch"
+        ]
+      ],
+      "math": "q",
+      "qa": "q",
+      "equation": "QKV = N @ concat_rows(WQ,WK,WV).T; MACs = T \u00d7 4096 \u00d7 12288",
+      "context": "The ordinary unquantized graph joins three (4096,4096) checkpoint weights into one (12288,4096) projection weight. Q, K and V remain distinct 4096-column regions. stacked_qkv=False describes checkpoint storage; it does not force three matmul calls."
+    },
+    {
+      "id": "04_rope_store",
+      "title": "04 \u00b7 RoPE, split and cache write \u00d732",
+      "shape": "(T,12288) \u2192 Q\u2032(T,32,128) + K\u2032/V cache writes",
+      "operations": [
+        [
+          "mo.rope_split_store.ragged.paged",
+          "rope_split_store"
+        ],
+        [
+          "nn/rope_split_store",
+          "rope_split_store"
+        ],
+        [
+          "rotary helpers",
+          "rope"
+        ],
+        [
+          "ragged request/position lookup",
+          "ragged_offsets"
+        ],
+        [
+          "KV views and stores",
+          "kv_address"
+        ]
+      ],
+      "math": "rope",
+      "qa": "rope",
+      "equation": "Q\u2032,K\u2032 = rotate(Q,K,absolute_position); cache[layer,p] \u2190 K\u2032,V",
+      "context": "This operation splits the joined QKV regions while rotating Q/K and storing K/V. Only Q is an explicit transient output. Past K/V stay in request-assigned pages. V is copied without RoPE. Attention reads the same layer views after these writes."
+    },
+    {
+      "id": "05_attention",
+      "title": "05 \u00b7 Cached causal attention \u00d732",
+      "shape": "Q\u2032(T,32,128) + K\u2032/V(S,32,128) \u2192 (T,32,128)",
+      "operations": [
+        [
+          "mo.mha.ragged.paged",
+          "cached_attention"
+        ],
+        [
+          "cache adapter",
+          "kv_address"
+        ],
+        [
+          "nn/kv_cache_ragged",
+          "cached_attention"
+        ],
+        [
+          "CPU/GPU MHA",
+          "attention_dispatch"
+        ],
+        [
+          "QK\u1d40",
+          "qk"
+        ],
+        [
+          "causal online softmax",
+          "causal_softmax"
+        ],
+        [
+          "P\u00b7V",
+          "pv"
+        ]
+      ],
+      "math": "qk",
+      "qa": "softmax",
+      "equation": "O = softmax_causal(Q\u2032K\u2032\u1d40 / sqrt(128)) V",
+      "context": "Prefill has 512 current query rows and 512 key positions; causal visibility grows from 1 to 512. The first decode has one query and 513 key positions after its new K/V append. Fused attention computes tiles and online statistics rather than requiring full score/probability buffers."
+    },
+    {
+      "id": "06_o_residual",
+      "title": "06 \u00b7 O projection and attention residual \u00d732",
+      "shape": "(T,4096) \u2192 (T,4096)",
+      "operations": [
+        [
+          "Linear",
+          "linear"
+        ],
+        [
+          "matmul",
+          "matmul"
+        ],
+        [
+          "mo.add",
+          "residual_add"
+        ],
+        [
+          "elementwise",
+          "elementwise"
+        ]
+      ],
+      "math": "o",
+      "qa": "add1",
+      "equation": "R = X + flatten_heads(O) @ WO.T; MACs = T \u00d7 4096\u00b2",
+      "context": "The 32 head outputs cover 32\u00d7128=4096 channels. WO mixes heads into the hidden width. Add the preserved pre-attention X, then retain R until the FFN residual. A logical add is not proof of an independent GPU launch."
+    },
+    {
+      "id": "07_ffn_norm",
+      "title": "07 \u00b7 Pre-FFN RMSNorm \u00d732",
+      "shape": "(T,4096) \u2192 (T,4096)",
+      "operations": [
+        [
+          "RMSNorm with \u03b3ffn",
+          "rmsnorm"
+        ],
+        [
+          "rowwise reduction/map",
+          "rowwise"
+        ]
+      ],
+      "math": "norm2",
+      "qa": "norm2",
+      "equation": "Nffn[t,j] = R[t,j] \u03b3ffn[j] / sqrt(\u03a3k R[t,k]\u00b2 / 4096 + \u03b5)",
+      "context": "The code is shared with pre-attention normalization, but its input is the attention residual R and its gamma is the layer\u2019s second norm weight. R stays available for the final layer residual."
+    },
+    {
+      "id": "08_gate_up",
+      "title": "08 \u00b7 Gate/up, SiLU and product \u00d732",
+      "shape": "(T,4096) \u2192 (T,22016) \u2192 (T,11008)",
+      "operations": [
+        [
+          "joined gate/up weights",
+          "weight_join"
+        ],
+        [
+          "matmul",
+          "matmul"
+        ],
+        [
+          "split",
+          "split"
+        ],
+        [
+          "SiLU(gate)",
+          "silu"
+        ],
+        [
+          "\u00d7 up",
+          "gate_product"
+        ]
+      ],
+      "math": "gate",
+      "qa": "swiglu",
+      "equation": "[G,U] = Nffn @ concat_rows(Wgate,Wup).T; Z = (G / (1+exp(\u2212G))) \u00d7 U",
+      "context": "The ordinary MLP guard joins gate/up when neither a weight encoding nor quantization config is present. Split at channel 11008. SiLU applies to gate, and its result multiplies up. The two projections cost 2T\u00d74096\u00d711008 MACs; SiLU/product add elementwise work."
+    },
+    {
+      "id": "09_down_residual",
+      "title": "09 \u00b7 Down projection and FFN residual \u00d732",
+      "shape": "(T,11008) \u2192 (T,4096)",
+      "operations": [
+        [
+          "Linear",
+          "linear"
+        ],
+        [
+          "matmul",
+          "matmul"
+        ],
+        [
+          "mo.add",
+          "residual_add"
+        ],
+        [
+          "elementwise",
+          "elementwise"
+        ]
+      ],
+      "math": "down",
+      "qa": "add2",
+      "equation": "Xnext = R + Z @ Wdown.T; MACs = T \u00d7 11008 \u00d7 4096",
+      "context": "Wdown is stored as (4096,11008); its contraction traverses all 11008 intermediate channels. Add R from before the FFN norm. Repeat stages 02\u201309 for the next layer, retaining distinct K/V slices and weights for each layer."
+    },
+    {
+      "id": "10_tail_norm",
+      "title": "10 \u00b7 Last-row selection and final norm",
+      "shape": "(T,4096) \u2192 (B,4096); B=1 in this view",
+      "operations": [
+        [
+          "offsets[1:] \u2212 1",
+          "last_row"
+        ],
+        [
+          "gather",
+          "gather"
+        ],
+        [
+          "final RMSNorm",
+          "rmsnorm"
+        ]
+      ],
+      "math": "gather",
+      "qa": "gather",
+      "equation": "last[b,j] = H[offsets[b+1]\u22121,j]; final = RMSNorm(last,\u03b3final)",
+      "context": "Select each request\u2019s final current row before final norm/head. A 512-token prefill therefore ordinarily produces one vocabulary logit row per request. Optional additional/all-logit output changes this behavior; it is a separate branch in logits_postprocess."
+    },
+    {
+      "id": "11_lm_head",
+      "title": "11 \u00b7 Untied LM head and logits cast",
+      "shape": "(B,4096) \u2192 (B,32000) FP32",
+      "operations": [
+        [
+          "lm_head.weight",
+          "lm_head"
+        ],
+        [
+          "Linear",
+          "linear"
+        ],
+        [
+          "matmul",
+          "matmul"
+        ],
+        [
+          "FP32 cast",
+          "cast"
+        ]
+      ],
+      "math": "head",
+      "qa": "head",
+      "equation": "logits[b,v] = \u03a3k final[b,k] Whead[v,k]; MACs = B \u00d7 4096 \u00d7 32000",
+      "context": "Ordinary Llama 2 uses a separate output weight; embedding tying happens only when configuration requests it. The head consumes B selected rows even during prefill. Cast the projected logits to float32 before passing them to the sampling graph."
+    },
+    {
+      "id": "12_sampling",
+      "title": "12 \u00b7 Sampling",
+      "shape": "(B,32000) logits + policy \u2192 (B,1) IDs",
+      "operations": [
+        [
+          "TopKSampler",
+          "sampling"
+        ],
+        [
+          "sampler.fused_token_sampling",
+          "sampling"
+        ],
+        [
+          "nn.topk",
+          "sampling_policy"
+        ],
+        [
+          "CPU/GPU sampling",
+          "sampling_policy"
+        ]
+      ],
+      "math": "sample",
+      "qa": "sample",
+      "equation": "next_id[b] ~ policy(logits[b,:],temperature,top_k,top_p,min_p,seed)",
+      "context": "Sampling is a separate compiled graph using the session/device, not a mandatory CPU operation. The CPU max_k==1 branch is argmax; GPU dispatch reaches a fused logits sampler. The chosen ID becomes the next decoder input; its K/V does not exist until that forward runs."
+    }
+  ],
+  "operations": {
+    "tokenizer": {
+      "title": "Tokenizer: assets \u2192 checked IDs",
+      "page": "tokenizer.html",
+      "steps": [
+        {
+          "alias": "kernel_tokenizer",
+          "needle": "self.delegate = AutoTokenizer.from_pretrained(",
+          "occurrence": 1,
+          "line": 633
+        },
+        {
+          "alias": "kernel_tokenizer",
+          "needle": "async def encode(",
+          "occurrence": 2,
+          "line": 752
+        },
+        {
+          "alias": "kernel_tokenizer",
+          "needle": "return self.delegate.encode(",
+          "occurrence": 1,
+          "line": 775
+        },
+        {
+          "alias": "kernel_tokenizer",
+          "needle": "raise PromptTooLongError(",
+          "occurrence": 1,
+          "line": 765
+        }
+      ]
+    },
+    "embedding": {
+      "title": "Embedding: IDs select weight rows",
+      "page": "embedding.html",
+      "steps": [
+        {
+          "alias": "llama_embedding",
+          "needle": "class Embedding(",
+          "occurrence": 1,
+          "line": 34
+        },
+        {
+          "alias": "llama_embedding",
+          "needle": "result = ops.gather(weight, indices, axis=0)",
+          "occurrence": 1,
+          "line": 124
+        },
+        {
+          "alias": "reg_gather_scatter",
+          "needle": "@extensibility.register(\"mo.gather\")",
+          "occurrence": 1,
+          "line": 2038
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def gather[",
+          "occurrence": 1,
+          "line": 436
+        },
+        {
+          "alias": "llama_embedding",
+          "needle": "if self.weight.quantization_encoding",
+          "occurrence": 1,
+          "line": 125
+        }
+      ]
+    },
+    "gather": {
+      "title": "Gather: output coordinate \u2192 indexed input coordinate",
+      "page": "gather.html",
+      "steps": [
+        {
+          "alias": "reg_gather_scatter",
+          "needle": "@extensibility.register(\"mo.gather\")",
+          "occurrence": 1,
+          "line": 2038
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def gather[",
+          "occurrence": 1,
+          "line": 436
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def gather_guards(",
+          "occurrence": 1,
+          "line": 555
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def gather_elementwise_fn_wrapper[",
+          "occurrence": 1,
+          "line": 600
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def prefetch_fn(",
+          "occurrence": 1,
+          "line": 472
+        }
+      ]
+    },
+    "rmsnorm": {
+      "title": "RMSNorm: reduce squares \u2192 inverse RMS \u2192 gamma scale",
+      "page": "rmsnorm.html",
+      "steps": [
+        {
+          "alias": "norm",
+          "needle": "class RMSNorm(",
+          "occurrence": 1,
+          "line": 32
+        },
+        {
+          "alias": "reg_reductions",
+          "needle": "struct ReduceRMSNorm:",
+          "occurrence": 1,
+          "line": 743
+        },
+        {
+          "alias": "reg_rowwise_normalization",
+          "needle": "var ssq = row.reduce[",
+          "occurrence": 1,
+          "line": 120
+        },
+        {
+          "alias": "reg_rowwise_normalization",
+          "needle": "var inv_rms = rsqrt(",
+          "occurrence": 1,
+          "line": 123
+        },
+        {
+          "alias": "reg_rowwise_normalization",
+          "needle": "comptime if multiply_before_cast:",
+          "occurrence": 1,
+          "line": 153
+        }
+      ]
+    },
+    "rowwise": {
+      "title": "Rowwise: map participants \u2192 reduce state \u2192 replay row",
+      "page": "rowwise.html",
+      "steps": [
+        {
+          "alias": "llama_rowwise",
+          "needle": "def pick_simd_width[",
+          "occurrence": 1,
+          "line": 275
+        },
+        {
+          "alias": "llama_rowwise",
+          "needle": "def launch[",
+          "occurrence": 1,
+          "line": 633
+        },
+        {
+          "alias": "llama_rowwise",
+          "needle": "struct Row[",
+          "occurrence": 1,
+          "line": 990
+        },
+        {
+          "alias": "llama_rowwise",
+          "needle": "def reduce[",
+          "occurrence": 1,
+          "line": 130
+        },
+        {
+          "alias": "llama_rowwise",
+          "needle": "def elementwise[",
+          "occurrence": 1,
+          "line": 1307
+        }
+      ]
+    },
+    "weight_join": {
+      "title": "Weight joining: storage names \u2192 one projection",
+      "page": "weight_join.html",
+      "steps": [
+        {
+          "alias": "llama_stacked",
+          "needle": "class StackedLinear(",
+          "occurrence": 1,
+          "line": 30
+        },
+        {
+          "alias": "llama_stacked",
+          "needle": "def _concat_child_weights(",
+          "occurrence": 1,
+          "line": 176
+        },
+        {
+          "alias": "llama_stacked",
+          "needle": "def __call__(self, x: TensorValue)",
+          "occurrence": 1,
+          "line": 403
+        },
+        {
+          "alias": "linear",
+          "needle": "def _can_used_fused_mlp",
+          "occurrence": 1,
+          "line": 1040
+        },
+        {
+          "alias": "linear",
+          "needle": "gate_out, up_out = ops.split(",
+          "occurrence": 1,
+          "line": 1079
+        }
+      ]
+    },
+    "linear": {
+      "title": "Linear: stored W(out,in) \u2192 X @ W.T",
+      "page": "linear.html",
+      "steps": [
+        {
+          "alias": "linear",
+          "needle": "class Linear(",
+          "occurrence": 1,
+          "line": 44
+        },
+        {
+          "alias": "linear",
+          "needle": "def linear(",
+          "occurrence": 1,
+          "line": 566
+        },
+        {
+          "alias": "linear",
+          "needle": "ops.matmul(",
+          "occurrence": 1,
+          "line": 625
+        },
+        {
+          "alias": "reg_linalg",
+          "needle": "struct MatmulGPU",
+          "occurrence": 1,
+          "line": 352
+        },
+        {
+          "alias": "llama_matmul",
+          "needle": "def _matmul_impl[",
+          "occurrence": 1,
+          "line": 223
+        }
+      ]
+    },
+    "matmul": {
+      "title": "Matmul: complete K reduction with tiled reuse",
+      "page": "matmul.html",
+      "steps": [
+        {
+          "alias": "reg_linalg",
+          "needle": "struct MatmulGPU",
+          "occurrence": 1,
+          "line": 352
+        },
+        {
+          "alias": "reg_linalg",
+          "needle": "comptime has_compute_lambda =",
+          "occurrence": 1,
+          "line": 397
+        },
+        {
+          "alias": "llama_matmul",
+          "needle": "def _matmul_impl[",
+          "occurrence": 1,
+          "line": 223
+        },
+        {
+          "alias": "llama_gemm_multistage",
+          "needle": "def multistage_mma[",
+          "occurrence": 1,
+          "line": 219
+        },
+        {
+          "alias": "reg_linalg",
+          "needle": "def epilogue_fn[",
+          "occurrence": 1,
+          "line": 265
+        }
+      ]
+    },
+    "matmul_dispatch": {
+      "title": "Projection dispatch: guards \u2192 accepted implementation",
+      "page": "matmul_dispatch.html",
+      "steps": [
+        {
+          "alias": "llama_matmul",
+          "needle": "def _matmul_impl[",
+          "occurrence": 1,
+          "line": 223
+        },
+        {
+          "alias": "llama_matmul_cpu_impl",
+          "needle": "def _matmul_cpu_dispatch[",
+          "occurrence": 1,
+          "line": 885
+        },
+        {
+          "alias": "llama_matmul_gpu",
+          "needle": "def _matmul_gpu_impl[",
+          "occurrence": 1,
+          "line": 804
+        },
+        {
+          "alias": "llama_matmul_gpu",
+          "needle": "var multi_gemm_cond =",
+          "occurrence": 1,
+          "line": 922
+        },
+        {
+          "alias": "llama_matmul_gpu",
+          "needle": "if n == 1 or m == 1:",
+          "occurrence": 1,
+          "line": 1767
+        }
+      ]
+    },
+    "rope_split_store": {
+      "title": "RoPE/split/store: query output + cache side effects",
+      "page": "rope_split_store.html",
+      "steps": [
+        {
+          "alias": "kernels",
+          "needle": "def rope_split_store_ragged(",
+          "occurrence": 1,
+          "line": 438
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "def rope_split_store_paged_ragged[",
+          "occurrence": 1,
+          "line": 397
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "var bi: Int = get_batch_from_row_offsets(",
+          "occurrence": 1,
+          "line": 164
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "if col < q_dim:",
+          "occurrence": 1,
+          "line": 176
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "if col < qk_offset:",
+          "occurrence": 1,
+          "line": 231
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "# V region: store directly",
+          "occurrence": 1,
+          "line": 297
+        }
+      ]
+    },
+    "rope": {
+      "title": "RoPE: pair layout \u2192 complex multiply \u2192 correct channels",
+      "page": "rope.html",
+      "steps": [
+        {
+          "alias": "llama_fused_rope",
+          "needle": "def get_safetensors_idx(",
+          "occurrence": 1,
+          "line": 72
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "# Non-interleaved: gather re/im halves",
+          "occurrence": 1,
+          "line": 193
+        },
+        {
+          "alias": "llama_fused_rope",
+          "needle": "def rope_value[",
+          "occurrence": 1,
+          "line": 39
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "var res = rope_value(val, freq)",
+          "occurrence": 1,
+          "line": 217
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "# V region: store directly",
+          "occurrence": 1,
+          "line": 297
+        }
+      ]
+    },
+    "ragged_offsets": {
+      "title": "Ragged offsets: global row \u2192 request \u2192 absolute position",
+      "page": "ragged_offsets.html",
+      "steps": [
+        {
+          "alias": "llama_ragged_utils",
+          "needle": "def get_batch_from_row_offsets(",
+          "occurrence": 1,
+          "line": 27
+        },
+        {
+          "alias": "llama_ragged_utils",
+          "needle": "while low + 1 != high:",
+          "occurrence": 1,
+          "line": 42
+        },
+        {
+          "alias": "llama_ragged_utils",
+          "needle": "def get_batch_and_token_idx_from_row_offsets(",
+          "occurrence": 1,
+          "line": 54
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "var cache_pos = k_cache.cache_length(bi) + ti",
+          "occurrence": 1,
+          "line": 174
+        },
+        {
+          "alias": "transformer",
+          "needle": "last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)",
+          "occurrence": 1,
+          "line": 448
+        }
+      ]
+    },
+    "kv_address": {
+      "title": "KV cache: logical token \u2192 assigned page \u2192 byte address",
+      "page": "kv_address.html",
+      "steps": [
+        {
+          "alias": "kv_types",
+          "needle": "struct PagedKVCacheCollection[",
+          "occurrence": 1,
+          "line": 4267
+        },
+        {
+          "alias": "kv_types",
+          "needle": "return self._get_cache[0](layer_idx)",
+          "occurrence": 2,
+          "line": 4540
+        },
+        {
+          "alias": "kv_types",
+          "needle": "struct PagedKVCache[",
+          "occurrence": 1,
+          "line": 2693
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "k_cache.store(",
+          "occurrence": 1,
+          "line": 249
+        },
+        {
+          "alias": "ragged_kernel",
+          "needle": "def _flash_attention_dispatch[",
+          "occurrence": 1,
+          "line": 4018
+        }
+      ]
+    },
+    "cached_attention": {
+      "title": "Paged attention: ABI \u2192 layer views \u2192 fused attention",
+      "page": "cached_attention.html",
+      "steps": [
+        {
+          "alias": "kernels",
+          "needle": "def flash_attention_ragged(",
+          "occurrence": 1,
+          "line": 4718
+        },
+        {
+          "alias": "reg_attention",
+          "needle": "struct Struct_mha_ragged_paged_scalar_args",
+          "occurrence": 1,
+          "line": 2778
+        },
+        {
+          "alias": "reg_kernels",
+          "needle": "def _execute_mha_ragged_paged_scalar_args[",
+          "occurrence": 1,
+          "line": 1936
+        },
+        {
+          "alias": "ragged_kernel",
+          "needle": "def generic_flash_attention_kv_cache_ragged[",
+          "occurrence": 1,
+          "line": 3861
+        },
+        {
+          "alias": "ragged_kernel",
+          "needle": "def _launch_flash_attention_with_mask[",
+          "occurrence": 1,
+          "line": 3959
+        }
+      ]
+    },
+    "attention_dispatch": {
+      "title": "Attention dispatch: target, mask and lengths choose work",
+      "page": "attention_dispatch.html",
+      "steps": [
+        {
+          "alias": "ragged_kernel",
+          "needle": "def _launch_flash_attention_with_mask[",
+          "occurrence": 1,
+          "line": 3959
+        },
+        {
+          "alias": "mha",
+          "needle": "def flash_attention_dispatch[",
+          "occurrence": 1,
+          "line": 884
+        },
+        {
+          "alias": "mha",
+          "needle": "comptime fa4_route =",
+          "occurrence": 1,
+          "line": 1015
+        },
+        {
+          "alias": "llama_attn_sm100",
+          "needle": "struct SM100MHA2Q[",
+          "occurrence": 1,
+          "line": 79
+        },
+        {
+          "alias": "llama_attn_sm100_combine",
+          "needle": "def fa4_splitk_combine[",
+          "occurrence": 1,
+          "line": 426
+        }
+      ]
+    },
+    "qk": {
+      "title": "Attention QK\u1d40: 128 products per query/key pair",
+      "page": "qk.html",
+      "steps": [
+        {
+          "alias": "ragged_kernel",
+          "needle": "def _flash_attention_dispatch[",
+          "occurrence": 1,
+          "line": 4018
+        },
+        {
+          "alias": "mha",
+          "needle": "def flash_attention_dispatch[",
+          "occurrence": 1,
+          "line": 884
+        },
+        {
+          "alias": "llama_attn_sm100_mma",
+          "needle": "def fa4_mma[",
+          "occurrence": 1,
+          "line": 49
+        },
+        {
+          "alias": "llama_attn_sm100_softmax",
+          "needle": "def fa4_softmax[",
+          "occurrence": 1,
+          "line": 2459
+        }
+      ]
+    },
+    "causal_softmax": {
+      "title": "Causal online softmax: update m, l and output state",
+      "page": "causal_softmax.html",
+      "steps": [
+        {
+          "alias": "llama_mask",
+          "needle": "trait MHAMask",
+          "occurrence": 1,
+          "line": 228
+        },
+        {
+          "alias": "llama_softmax",
+          "needle": "def _online_softmax_iter_for_mma_output",
+          "occurrence": 1,
+          "line": 1490
+        },
+        {
+          "alias": "llama_attn_sm100_softmax",
+          "needle": "def fa4_softmax[",
+          "occurrence": 1,
+          "line": 2459
+        },
+        {
+          "alias": "llama_attn_sm100_correct",
+          "needle": "def fa4_correction[",
+          "occurrence": 1,
+          "line": 41
+        },
+        {
+          "alias": "llama_attn_sm100_combine",
+          "needle": "def fa4_splitk_combine[",
+          "occurrence": 1,
+          "line": 426
+        }
+      ]
+    },
+    "pv": {
+      "title": "Attention P\u00b7V: accumulate weighted cached values",
+      "page": "pv.html",
+      "steps": [
+        {
+          "alias": "ragged_kernel",
+          "needle": "def _flash_attention_dispatch[",
+          "occurrence": 1,
+          "line": 4018
+        },
+        {
+          "alias": "llama_attn_sm100_mma",
+          "needle": "def fa4_mma[",
+          "occurrence": 1,
+          "line": 49
+        },
+        {
+          "alias": "llama_attn_sm100_correct",
+          "needle": "def fa4_correction[",
+          "occurrence": 1,
+          "line": 41
+        },
+        {
+          "alias": "llama_attn_sm100_combine",
+          "needle": "def fa4_splitk_combine[",
+          "occurrence": 1,
+          "line": 426
+        }
+      ]
+    },
+    "elementwise": {
+      "title": "Elementwise: scalar/SIMD arithmetic + tensor mapping",
+      "page": "elementwise.html",
+      "steps": [
+        {
+          "alias": "llama_elementwise_abi",
+          "needle": "trait ElementwiseBinaryOp:",
+          "occurrence": 1,
+          "line": 59
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.add\")",
+          "occurrence": 1,
+          "line": 107
+        },
+        {
+          "alias": "llama_functional",
+          "needle": "def elementwise[",
+          "occurrence": 1,
+          "line": 125
+        },
+        {
+          "alias": "fusion",
+          "needle": "FuseKernels",
+          "occurrence": 1,
+          "line": 34
+        },
+        {
+          "alias": "reg_linalg",
+          "needle": "def epilogue_fn[",
+          "occurrence": 1,
+          "line": 265
+        }
+      ]
+    },
+    "residual_add": {
+      "title": "Residual add: preserved hidden row + sublayer result",
+      "page": "residual_add.html",
+      "steps": [
+        {
+          "alias": "transformer",
+          "needle": "class TransformerBlock",
+          "occurrence": 1,
+          "line": 275
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.add\")",
+          "occurrence": 1,
+          "line": 107
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "struct Add(ElementwiseBinaryOp):",
+          "occurrence": 1,
+          "line": 108
+        },
+        {
+          "alias": "fusion",
+          "needle": "FuseKernels",
+          "occurrence": 1,
+          "line": 34
+        },
+        {
+          "alias": "llama_elementwise_abi",
+          "needle": "trait ElementwiseBinaryOp:",
+          "occurrence": 1,
+          "line": 59
+        }
+      ]
+    },
+    "split": {
+      "title": "Split: joined gate/up channels \u2192 two consumers",
+      "page": "split.html",
+      "steps": [
+        {
+          "alias": "linear",
+          "needle": "gate_out, up_out = ops.split(",
+          "occurrence": 1,
+          "line": 1079
+        },
+        {
+          "alias": "reg_gather_scatter",
+          "needle": "\"mo.split\"",
+          "occurrence": 1,
+          "line": 2274
+        },
+        {
+          "alias": "llama_split",
+          "needle": "def split[",
+          "occurrence": 1,
+          "line": 37
+        },
+        {
+          "alias": "llama_split",
+          "needle": "def split[",
+          "occurrence": 1,
+          "line": 37
+        },
+        {
+          "alias": "fusion",
+          "needle": "FuseKernels",
+          "occurrence": 1,
+          "line": 34
+        }
+      ]
+    },
+    "silu": {
+      "title": "SiLU: apply sigmoid to gate, then multiply gate",
+      "page": "silu.html",
+      "steps": [
+        {
+          "alias": "linear",
+          "needle": "gate_out, up_out = ops.split(",
+          "occurrence": 1,
+          "line": 1079
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.silu\")",
+          "occurrence": 1,
+          "line": 441
+        },
+        {
+          "alias": "llama_activations",
+          "needle": "def silu[",
+          "occurrence": 1,
+          "line": 223
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.mul\")",
+          "occurrence": 1,
+          "line": 153
+        }
+      ]
+    },
+    "gate_product": {
+      "title": "Gate product: activated gate \u00d7 up",
+      "page": "gate_product.html",
+      "steps": [
+        {
+          "alias": "linear",
+          "needle": "gate_out, up_out = ops.split(",
+          "occurrence": 1,
+          "line": 1079
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.silu\")",
+          "occurrence": 1,
+          "line": 441
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.mul\")",
+          "occurrence": 1,
+          "line": 153
+        },
+        {
+          "alias": "linear",
+          "needle": "def linear(",
+          "occurrence": 1,
+          "line": 566
+        }
+      ]
+    },
+    "last_row": {
+      "title": "Last-row selection: one hidden row per request",
+      "page": "last_row.html",
+      "steps": [
+        {
+          "alias": "transformer",
+          "needle": "def logits_postprocess(",
+          "occurrence": 1,
+          "line": 413
+        },
+        {
+          "alias": "transformer",
+          "needle": "last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)",
+          "occurrence": 1,
+          "line": 448
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "def gather[",
+          "occurrence": 1,
+          "line": 436
+        },
+        {
+          "alias": "transformer",
+          "needle": "last_logits = ops.cast(lm_head(norm(last_h)), DType.float32)",
+          "occurrence": 1,
+          "line": 449
+        },
+        {
+          "alias": "transformer",
+          "needle": "def logits_postprocess(",
+          "occurrence": 1,
+          "line": 413
+        }
+      ]
+    },
+    "lm_head": {
+      "title": "LM head: untied 32000\u00d74096 output weight",
+      "page": "lm_head.html",
+      "steps": [
+        {
+          "alias": "llama",
+          "needle": "if config.tie_word_embeddings:",
+          "occurrence": 1,
+          "line": 227
+        },
+        {
+          "alias": "transformer",
+          "needle": "last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)",
+          "occurrence": 1,
+          "line": 448
+        },
+        {
+          "alias": "linear",
+          "needle": "def linear(",
+          "occurrence": 1,
+          "line": 566
+        },
+        {
+          "alias": "transformer",
+          "needle": "last_logits = ops.cast(lm_head(norm(last_h)), DType.float32)",
+          "occurrence": 1,
+          "line": 449
+        }
+      ]
+    },
+    "cast": {
+      "title": "Cast: explicit dtype conversion at the operation boundary",
+      "page": "cast.html",
+      "steps": [
+        {
+          "alias": "transformer",
+          "needle": "last_logits = ops.cast(lm_head(norm(last_h)), DType.float32)",
+          "occurrence": 1,
+          "line": 449
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "@extensibility.register(\"mo.cast\")",
+          "occurrence": 1,
+          "line": 345
+        },
+        {
+          "alias": "reg_elementwise",
+          "needle": "return x.cast[out_dtype]()",
+          "occurrence": 1,
+          "line": 355
+        },
+        {
+          "alias": "reg_rowwise_normalization",
+          "needle": "comptime if multiply_before_cast:",
+          "occurrence": 1,
+          "line": 153
+        },
+        {
+          "alias": "rope_kernel",
+          "needle": "cast_saturating[q_out_dtype]",
+          "occurrence": 1,
+          "line": 190
+        }
+      ]
+    },
+    "sampling": {
+      "title": "Sampler graph: logits + request policy \u2192 next IDs",
+      "page": "sampling.html",
+      "steps": [
+        {
+          "alias": "sampler",
+          "needle": "class TopKSampler(",
+          "occurrence": 1,
+          "line": 174
+        },
+        {
+          "alias": "kernels",
+          "needle": "def topk_fused_sampling(",
+          "occurrence": 1,
+          "line": 12731
+        },
+        {
+          "alias": "reg_kernels",
+          "needle": "struct Struct_fused_token_sampling:",
+          "occurrence": 1,
+          "line": 2872
+        },
+        {
+          "alias": "llama_topk",
+          "needle": "def fused_token_sampling_gpu[",
+          "occurrence": 1,
+          "line": 2312
+        },
+        {
+          "alias": "sampler",
+          "needle": "class TopKSampler(",
+          "occurrence": 1,
+          "line": 174
+        }
+      ]
+    },
+    "sampling_policy": {
+      "title": "Fused sampling: temperature, filters, rejection and RNG",
+      "page": "sampling_policy.html",
+      "steps": [
+        {
+          "alias": "reg_kernels",
+          "needle": "if max_k == 1:",
+          "occurrence": 1,
+          "line": 2902
+        },
+        {
+          "alias": "llama_topk",
+          "needle": "topk_topp_sampling_from_prob[dtype, out_idx_type, from_logits=True](",
+          "occurrence": 1,
+          "line": 2297
+        },
+        {
+          "alias": "llama_sampling_exports",
+          "needle": "def topk_topp_sampling_from_prob[",
+          "occurrence": 1,
+          "line": 160
+        },
+        {
+          "alias": "llama_topk_fi",
+          "needle": "def topk_topp_sampling_from_prob[",
+          "occurrence": 1,
+          "line": 2603
+        },
+        {
+          "alias": "llama_sampling_coop",
+          "needle": "def coop_row_words(",
+          "occurrence": 1,
+          "line": 52
+        }
+      ]
+    }
+  }
+}

@@ -4,6 +4,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {pathToFileURL}=require('node:url'),{createHash}=require('node:crypto');
 const {chromium}=require('playwright');
 const out=path.resolve(__dirname,'../../link_htmls/llama_2_7b');
+const artifacts=process.env.LLAMA_ARTIFACT_DIR||'/tmp';
+fs.mkdirSync(artifacts,{recursive:true});
+const artifact=name=>path.join(artifacts,name);
 const url=(slug,suffix='')=>pathToFileURL(path.join(out,slug+'.html')).href+suffix;
 const chapters=JSON.parse(fs.readFileSync(path.join(out,'chapters.json'),'utf8'));
 const readData=slug=>JSON.parse(fs.readFileSync(path.join(out,slug+'.html'),'utf8').match(/<script type="application\/json" id="lesson-data">(.*?)<\/script>/s)[1]);
@@ -201,7 +204,7 @@ async function layoutsAndLabs(){
   assert.ok((await page.locator('#address-result').textContent()).includes('physical page 7'));
   await page.locator('[data-page-token="128"]').click();
   assert.ok((await page.locator('#address-result').textContent()).includes('physical page 2'));
-  await page.locator('.address-lab').screenshot({path:'/tmp/llama_kv_address.png'});
+  await page.locator('.address-lab').screenshot({path:artifact('llama_kv_address.png')});
   await open('attention_rope');
   assert.ok((await page.locator('#lab-result').textContent()).includes('24.205125'));
   await page.selectOption('#sm-tile','1');
@@ -214,7 +217,7 @@ async function layoutsAndLabs(){
   const mobile=await mobileContext.newPage();
   for(const {slug}of chapters){await open(slug,mobile);await fit(mobile);await mobile.locator('#step').click();report.mobilePages++;}
   await open('kv_cache',mobile);await mobile.locator('.address-lab').scrollIntoViewIfNeeded();
-  await mobile.screenshot({path:'/tmp/llama_mobile.png'});
+  await mobile.screenshot({path:artifact('llama_mobile.png')});
   await mobile.locator('.call-tree .tree-symbol').first().click();await sourceReady(mobile);
   await fit(mobile);const card=await mobile.locator('#source-card').boundingBox();
   assert.ok(card.x>=0&&card.x+card.width<=391);
@@ -241,9 +244,9 @@ async function noScriptAndPrint(){
   await ctx.close();
   await open('driver');
   const original=await page.locator('details').evaluateAll(ds=>ds.map(d=>d.open));
-  await page.pdf({path:'/tmp/llama_driver_print.pdf',format:'A4',printBackground:true});
+  await page.pdf({path:artifact('llama_driver_print.pdf'),format:'A4',printBackground:true});
   assert.deepEqual(await page.locator('details').evaluateAll(ds=>ds.map(d=>d.open)),original,'printing restores disclosures');
-  await page.locator('#animation').screenshot({path:'/tmp/llama_driver.png'});
+  await page.locator('#animation').screenshot({path:artifact('llama_driver.png')});
   report.checks.push('Every lesson readable without JavaScript; original source fallback links; no-JavaScript print; real PDF print/restored disclosures');
 }
 
@@ -284,10 +287,10 @@ async function navigation(){
   await navigation();
   assert.deepEqual(errors,[],'browser errors');assert.deepEqual(network,[],'reader must make no network requests');
   report.offline=true;report.pageErrors=errors;report.networkRequests=network;report.result='PASS';
-  fs.writeFileSync(navigationOnly?'/tmp/llama_2_7b_navigation_report.json':'/tmp/llama_2_7b_browser_report.json',JSON.stringify(report,null,2)+'\n');
+  fs.writeFileSync(navigationOnly?artifact('llama_2_7b_navigation_report.json'):artifact('llama_2_7b_browser_report.json'),JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));await browser.close();
 })().catch(async error=>{
-  if(page)await page.screenshot({path:'/tmp/llama_browser_failure.png',fullPage:false}).catch(()=>{});
+  if(page)await page.screenshot({path:artifact('llama_browser_failure.png'),fullPage:false}).catch(()=>{});
   console.error(error);console.error(JSON.stringify({errors,network}));
   if(browser)await browser.close();process.exitCode=1;
 });
