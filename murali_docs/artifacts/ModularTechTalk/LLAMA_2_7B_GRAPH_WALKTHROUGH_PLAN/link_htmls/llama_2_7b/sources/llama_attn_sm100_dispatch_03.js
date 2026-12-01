@@ -1,0 +1,1 @@
+window.LLAMA_CHUNKS=window.LLAMA_CHUNKS||{};window.LLAMA_CHUNKS["llama_attn_sm100_dispatch:3"]="h_fa4_config[fa4_config_2q](\n                StaticInt[1](), NoPartition[.float32]()\n            )\n";

@@ -391,6 +391,7 @@ def build_pages(nav, sources, repo, out, header, footer, md):
                   'Package origins → build dependencies → compiler registration → model specialization.', '', nav)
     text = text.replace('</head>', '<link rel="stylesheet" href="startup.css"></head>')
     text += '<nav class="in-page"><a href="build_startup.html#q7">Return to startup packages</a><a href="#packages">26 direct packages</a><a href="#registrations">Kernel / primitive inventory</a><a href="#connection">Llama connection</a></nav>'
+    text += '<div class="route-note"><b>Llama 2 7B specifically:</b> <a href="startup_llama_kernels.html">package preparation, exact stage chains and complete kernel files</a> · <a href="startup_llama_device_kernels.html">prefill/decode device and encoding selection</a>.</div>'
     text += '<section id="packages"><h2>Default direct package labels</h2><p>SOURCE · Derived from <code>bazel/mojo_aliases.bzl</code> with the default <code>MODULE.bazel</code> invocation. Each source link opens the complete unchanged file offline. Build files show exact sources, imports, Mojo and C++ dependencies; exports show the package API.</p>'
     text += '<table><thead><tr><th>Label → real source root</th><th>One-line role</th><th>Complete source</th></tr></thead><tbody>'
     for name, label, root in packages_rows:

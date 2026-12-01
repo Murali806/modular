@@ -88,14 +88,49 @@ async function fit(page){
     }
     assert.equal(entries,548);
     checks.push('All 548 entries across 23 inventory pages render; each module opens its exact declaration line offline.');
+    const focused=JSON.parse(fs.readFileSync(path.join(out,'startup_llama_kernels.json'),'utf8'));
+    await page.goto(uri('build_startup','#q7'));
+    await page.locator('#q7 a[href="startup_llama_kernels.html#prep"]').click();
+    assert.ok(page.url().endsWith('startup_llama_kernels.html#prep'));
+    assert.equal(await page.locator('[data-prepared-package]').count(),focused.packages.length);
+    for(const name of ['startup_llama_kernels','startup_llama_device_kernels']){
+      await page.goto(uri(name));
+      const rows=focused.files.filter(r=>r.page===name+'.html');
+      assert.equal(await page.locator('[data-kernel-file]').count(),rows.length);
+      for(const row of rows){
+        await page.locator(`#file-${row.alias} [data-source]`).click();
+        await page.locator('#source-body .source-line.target').waitFor({state:'visible'});
+        assert.equal(await page.locator('#source-body').getAttribute('data-file'),row.alias);
+        assert.equal(await page.locator('#source-body .target').getAttribute('data-line'),String(row.line));
+        await page.locator('#source-card [data-window-close]').click();
+      }
+      await fit(page);
+    }
+    await page.goto(uri('startup_llama_kernels','#file-llama_stacked'));
+    await page.locator('#file-llama_stacked [data-source]').click();
+    await page.locator('#source-body .source-line.target').waitFor({state:'visible'});
+    await page.locator('#source-body [data-source-all]').click();
+    await page.waitForFunction(()=>document.querySelector('#source-body').dataset.sourceComplete==='true');
+    assert.equal(await page.locator('#source-body .source-line').count(),
+      await page.evaluate(()=>LLAMA_SOURCES.llama_stacked.lines));
+    await page.locator('#source-card [data-window-close]').click();
+    await page.locator('a[href="startup_llama_device_kernels.html"]').first().click();
+    assert.ok(page.url().endsWith('startup_llama_device_kernels.html'));
+    checks.push(`${focused.files.length} model/backend file links open their exact source entries offline; package inputs, full StackedLinear source and companion navigation pass.`);
     await page.setViewportSize({width:390,height:844});
-    for(const name of ['build_startup','startup_packages','startup_kernels_attention','startup_kernels_linalg']){
+    for(const name of ['build_startup','startup_packages','startup_kernels_attention','startup_kernels_linalg','startup_llama_kernels','startup_llama_device_kernels']){
       await page.goto(uri(name));await fit(page);
       if(name==='build_startup'){
         await page.locator('[data-actor="P1"] .startup-detail').click();
         assert.ok(await page.locator('#q7 .section-body').isVisible());
       }
     }
+    await page.goto(uri('startup_llama_kernels','#qkv'));
+    await page.locator('#qkv [data-source="llama_stacked"]').first().click();
+    await page.locator('#source-body .source-line.target').waitFor({state:'visible'});
+    await fit(page);
+    await page.locator('#source-card [data-window-close]').click();
+    checks.push('Both focused kernel pages, their scrollable tables and a mobile source card fit 390px.');
     checks.push('Startup/package/attention/matmul guides fit a 390px viewport; mobile actor details open P1.');
     await page.goto(uri('build_startup'));
     await page.emulateMedia({media:'print'});
@@ -104,9 +139,17 @@ async function fit(page){
     await page.emulateMedia({media:'screen'});
     const plain=await browser.newContext({offline:true,javaScriptEnabled:false,viewport:{width:390,height:844}});
     const nojs=await plain.newPage();
-    for(const name of ['build_startup','startup_packages','startup_kernels_linalg']){
+    for(const name of ['build_startup','startup_packages','startup_kernels_linalg','startup_llama_kernels','startup_llama_device_kernels']){
       await nojs.goto(uri(name));await fit(nojs);
     }
+    await nojs.goto(uri('startup_llama_kernels','#cache'));
+    assert.ok(await nojs.locator('#cache').isVisible());
+    await nojs.emulateMedia({media:'print'});
+    assert.ok(await nojs.locator('#qkv').isVisible());
+    assert.ok(await nojs.locator('#cache').isVisible());
+    await fit(nojs);
+    await nojs.emulateMedia({media:'screen'});
+    checks.push('Focused stage chains, ASCII diagrams and source tables remain readable without JavaScript and in print.');
     await nojs.goto(uri('build_startup'));
     await nojs.locator('#q6 summary').click();
     assert.ok(await nojs.locator('#q6 .section-body').isVisible());

@@ -28,6 +28,17 @@ operation families. Packaging follows `.mojoc` precompilation → MojoInfo →
 transitive runfiles/import/toolchain/shared-library discovery; P1 is a teaching
 label for the package set. Every generated artifact is below 100 KiB.
 
+`startup_llama_kernels.html` explains P1 specifically through Llama's actual
+stage chains, package BUILD inputs, complete prepared source lists and
+file-by-file jobs. `startup_llama_device_kernels.html` separates CPU/GPU,
+prefill/decode geometry and encoding-dependent implementation choices.
+The ordinary unquantized graph joins Q/K/V weights in `StackedLinear`, then
+uses RoPE/split/store; its MLP joins gate/up when the eligibility guard passes.
+Decoder RMSNorm reaches the shared rowwise implementation, and sampling has
+CPU/GPU paths in a separate graph. The source map and caller edges are exported
+as `startup_llama_kernels.json`; per-package input globs are small separate JSON
+files. These inputs describe reusable code availability, not measured launches.
+
 Source links open the exact line. The source window supports **Hold**,
 **Expand**, dragging and resizing. A held window preserves its current
 contents when another explanation opens. Focus a window header or its resize

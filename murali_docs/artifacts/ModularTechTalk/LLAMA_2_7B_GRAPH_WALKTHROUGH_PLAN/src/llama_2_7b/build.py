@@ -187,6 +187,8 @@ def build():
     build_pages(CHAPTERS, sources, header, md)
     from startup_catalog import build_pages as build_startup_pages
     build_startup_pages(CHAPTERS, sources, REPO, OUT, header, footer, md)
+    from startup_llama_files import build_pages as build_llama_kernel_pages
+    build_llama_kernel_pages(CHAPTERS, sources, REPO, OUT, header, footer, md)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
     for name in ('reader.css','reader.js','model.js','labs.js','README.md','startup.css','startup_navigation.js') + ASSETS + QNA_ASSETS:
         shutil.copyfile(HERE/name,OUT/name)

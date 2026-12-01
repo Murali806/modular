@@ -1,0 +1,20 @@
+{
+  "name": "builtin_primitives",
+  "label": "//max:builtin_primitives",
+  "root": "max/kernels/src/graph_compiler/builtin_primitives",
+  "library_name": "builtin_primitives",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/graph_compiler/builtin_primitives/__init__.mojo",
+    "max/kernels/src/graph_compiler/builtin_primitives/buffer_plan.mojo",
+    "max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo"
+  ],
+  "deps": [
+    "//max:algorithm",
+    "//max:extensibility",
+    "//max:layout",
+    "//max:max_mojo",
+    "//max:nn",
+    "@mojo//:std"
+  ]
+}

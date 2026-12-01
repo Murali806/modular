@@ -1,0 +1,14 @@
+{
+  "name": "weights_registry",
+  "label": "//max:weights_registry",
+  "root": "max/kernels/src/weights_registry",
+  "library_name": "weights_registry",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/weights_registry/__init__.mojo",
+    "max/kernels/src/weights_registry/weights_registry.mojo"
+  ],
+  "deps": [
+    "@mojo//:std"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "kv_cache",
+  "label": "//max:kv_cache",
+  "root": "max/kernels/src/kv_cache",
+  "library_name": "kv_cache",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/kv_cache/__init__.mojo",
+    "max/kernels/src/kv_cache/paged_sparse_kv_index_remap.mojo",
+    "max/kernels/src/kv_cache/types.mojo"
+  ],
+  "deps": [
+    "//max:extensibility",
+    "//max:layout",
+    "@mojo//:std"
+  ]
+}

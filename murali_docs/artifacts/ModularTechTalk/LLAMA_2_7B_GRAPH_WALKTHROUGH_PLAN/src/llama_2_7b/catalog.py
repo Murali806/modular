@@ -91,6 +91,10 @@ PATHS = {
 
 from startup_catalog import extra_paths
 PATHS.update(extra_paths(REPO))
+from startup_llama_files import EXTRA_PATHS
+for alias, path in EXTRA_PATHS.items():
+    assert alias not in PATHS or PATHS[alias] == path, (alias, path)
+    PATHS[alias] = path
 
 
 def embedded_sources():

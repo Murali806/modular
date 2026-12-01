@@ -100,6 +100,8 @@ P1 = reusable installed/launch-accessible implementation package set
 
 **26 default direct labels**, derived from the source. [Open the complete package table and kernel inventory](startup_packages.html): every package has a one-line role, exact source root, complete `BUILD.bazel` and `__init__.mojo` links.
 
+**Llama 2 7B kernel files:** [Package preparation → every model stage → file-by-file jobs and complete source](startup_llama_kernels.html#prep). Follow [prefill/decode device dispatch and encoded alternatives](startup_llama_device_kernels.html) for the selection conditions. The focused map connects the model to projection, rowwise norm, rotary/cache, attention, sampling, buffer and AsyncRT files; complete prepared source lists are linked per package.
+
 | Question | Exact mechanism / source |
 |---|---|
 | Where is the constant? | {link('package_aliases','PROD_MOJOPKGS =','mojo_aliases.bzl · generated template')} writes `@mojo//:mojo.bzl`; it is generated Starlark, not a hand-maintained file under `max/` |
@@ -345,7 +347,8 @@ Llama Python operation
 | Embedding and row selection | Gather wrappers | Select embedding/logit rows; {link('reg_gather_scatter','@extensibility.register("mo.gather")','gather implementation')} |
 | RMSNorm | `mo.reduce.rms_norm` | Normalize each hidden row by RMS and learned scale; {link('reg_reductions','mo.reduce.rms_norm','normalization wrapper')} |
 | Q/K/V, O and FFN projections; LM head | `mo.matmul` CPU/GPU variants | Multiply activation rows by projection weights; {link('reg_linalg','struct MatmulGPU','GPU matmul wrapper')} / {link('reg_linalg','struct MatmulCPU','CPU variant')} |
-| Q/K/V and cache preparation | `mo.fused_qkv_matmul.ragged.paged` | Project ragged token rows with cache-aware Q/K/V handling; {link('reg_attention','mo.fused_qkv_matmul.ragged.paged"','registered wrapper')} |
+| Ordinary unquantized Q/K/V | `StackedLinear → linear → mo.matmul` | Concatenate separate checkpoint Q/K/V weights for one projection, then RoPE/split/store; {link('llama_stacked','class StackedLinear(','actual projection path')} |
+| Alternative cache-aware Q/K/V | `mo.fused_qkv_matmul.ragged.paged` family | Available for callers that emit it; distinguish this family from the ordinary current projection path; {link('reg_attention','mo.fused_qkv_matmul.ragged.paged"','registered alternative')} |
 | RoPE + split + KV-store | `mo.rope_split_store.ragged.paged` | Rotate Q/K at token positions, split heads and write new KV; {link('reg_kernels','mo.rope_split_store.ragged.paged"','wrapper')} → {link('rope_kernel','def rope_split_store_paged_ragged[','lower computation')} |
 | Cached causal attention | `mo.mha.ragged.paged` | Compute attention using current query rows and paged historical K/V; {link('reg_attention','mo.mha.ragged.paged"','wrapper')} → {link('reg_kernels','def _execute_mha_ragged_paged_scalar_args[','cache-view adapter')} → {link('ragged_kernel','def generic_flash_attention_kv_cache_ragged[','attention dispatch')} |
 | SwiGLU / residuals | Elementwise/composite implementations | Apply SiLU-gating, product and residual add; {link('reg_elementwise','@extensibility.register("mo.silu")','SiLU wrapper')} and {link('reg_elementwise','@extensibility.register("mo.add")','residual-add wrapper')} |
@@ -353,6 +356,8 @@ Llama Python operation
 | Allocation, copies and readiness | `@register_internal` primitive functions | Manage buffer/view/async dependencies around numerical kernels; {link('reg_primitives','@register_internal(','runtime primitive source')} |
 
 These are source-connected families, not a captured exact launch list. QKV stacking, fusion, shapes, dtype and target settings determine which registered variants survive compilation. Quantization, MLA, convolution, state-space and distributed entries in P1 remain cataloged but are not thereby active in this single-device unquantized Llama walkthrough.
+
+[Open the complete Llama stage and kernel-file map](startup_llama_kernels.html#stages): it explains joined QKV, joined gate/up FFN, rowwise RMSNorm, paged K/V writes/reads, final-row logits and CPU/GPU sampling with exact source chains. [Inspect backend files and selection gates](startup_llama_device_kernels.html#file-map).
 
 {link('graph','class KernelLibrary','KernelLibrary Python')} creates native `Analysis`. {link('graph_analysis','M::Graph::Python::Analysis::ensureModule()','Analysis::ensureModule')} imports built-in declarations even with no user paths; `MojoRegistry` indexes them. {link('registration_api','def register(','Registration selection source')} defines `type`, `api`, `arch`, `model` matching and precedence. [MO → MAP selection](mo_to_map.html), [MAP → MOGG](map_to_mogg.html), [Mojo code generation](mojo_codegen.html) and [AsyncRT execution](asyncrt_execution.html) follow the remaining transformations.
 ''',[R('graph','class KernelLibrary'),R('graph_analysis','M::Graph::Python::Analysis::ensureModule()'),R('registration_api','def register('),R('reg_linalg','struct MatmulGPU'),R('reg_attention','mo.mha.ragged.paged"')])

@@ -1,0 +1,38 @@
+{
+  "name": "layout",
+  "label": "//max:layout",
+  "root": "max/kernels/src/layout",
+  "library_name": "layout",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/layout/__init__.mojo",
+    "max/kernels/src/layout/_fillers.mojo",
+    "max/kernels/src/layout/_host_device_tile_tensor.mojo",
+    "max/kernels/src/layout/_plugin/__init__.mojo",
+    "max/kernels/src/layout/_plugin/_impl.mojo",
+    "max/kernels/src/layout/_plugin/_overlay.mojo",
+    "max/kernels/src/layout/_plugin/_trait.mojo",
+    "max/kernels/src/layout/_print_svg.mojo",
+    "max/kernels/src/layout/_utils.mojo",
+    "max/kernels/src/layout/coord.mojo",
+    "max/kernels/src/layout/int_tuple.mojo",
+    "max/kernels/src/layout/layout.mojo",
+    "max/kernels/src/layout/math.mojo",
+    "max/kernels/src/layout/numpy.mojo",
+    "max/kernels/src/layout/swizzle.mojo",
+    "max/kernels/src/layout/tensor_core.mojo",
+    "max/kernels/src/layout/tensor_core_async.mojo",
+    "max/kernels/src/layout/tensor_engine.mojo",
+    "max/kernels/src/layout/tile_async_copy.mojo",
+    "max/kernels/src/layout/tile_io.mojo",
+    "max/kernels/src/layout/tile_iterator.mojo",
+    "max/kernels/src/layout/tile_layout.mojo",
+    "max/kernels/src/layout/tile_tensor.mojo",
+    "max/kernels/src/layout/tma_async.mojo",
+    "max/kernels/src/layout/tmem_engine.mojo"
+  ],
+  "deps": [
+    "//max:max_mojo",
+    "@mojo//:std"
+  ]
+}

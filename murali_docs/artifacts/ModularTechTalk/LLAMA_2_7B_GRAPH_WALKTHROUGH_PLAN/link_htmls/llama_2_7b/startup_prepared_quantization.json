@@ -1,0 +1,21 @@
+{
+  "name": "quantization",
+  "label": "//max:quantization",
+  "root": "max/kernels/src/quantization",
+  "library_name": "quantization",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/quantization/__init__.mojo",
+    "max/kernels/src/quantization/_utils.mojo",
+    "max/kernels/src/quantization/per_channel_grouped_4bit.mojo",
+    "max/kernels/src/quantization/qmatmul.mojo",
+    "max/kernels/src/quantization/qmatmul_gpu.mojo",
+    "max/kernels/src/quantization/qmatmul_k.mojo"
+  ],
+  "deps": [
+    "//max:layout",
+    "//max:linalg",
+    "//max:max_mojo",
+    "@mojo//:std"
+  ]
+}

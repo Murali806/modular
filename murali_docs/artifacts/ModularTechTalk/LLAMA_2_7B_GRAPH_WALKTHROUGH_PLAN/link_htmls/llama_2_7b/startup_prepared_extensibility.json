@@ -1,0 +1,23 @@
+{
+  "name": "extensibility",
+  "label": "//max:extensibility",
+  "root": "max/kernels/src/graph_compiler/extensibility",
+  "library_name": "extensibility",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/graph_compiler/extensibility/__init__.mojo",
+    "max/kernels/src/graph_compiler/extensibility/decorators.mojo",
+    "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
+    "max/kernels/src/graph_compiler/extensibility/operation_traits.mojo",
+    "max/kernels/src/graph_compiler/extensibility/stable_addr_engine.mojo",
+    "max/kernels/src/graph_compiler/extensibility/stable_tensor.mojo",
+    "max/kernels/src/graph_compiler/extensibility/tensor_arg_traits.mojo",
+    "max/kernels/src/graph_compiler/extensibility/tensor_tuple.mojo",
+    "max/kernels/src/graph_compiler/extensibility/tile_tensor_adapters.mojo"
+  ],
+  "deps": [
+    "//max:layout",
+    "//max:max_mojo",
+    "@mojo//:std"
+  ]
+}

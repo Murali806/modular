@@ -1,0 +1,256 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>P1 · Llama kernel dispatch by device and encoding · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="startup.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>P1 · Llama kernel dispatch by device and encoding</h1><p class="subtitle">Prefill/decode shapes select among the implementations already prepared in P1.</p><nav class="in-page"><a href="startup_llama_kernels.html">← Llama stage/file map</a><a href="build_startup.html#q7">Startup P1</a><a href="#matmul">Projection dispatch</a><a href="#attention">Attention dispatch</a><a href="#encoding">Encoding branches</a><a href="#file-map">Backend files</a></nav><p><strong>SOURCE · Selectable implementations, with their gates.</strong> These files are prepared by reusable <code>linalg</code>, <code>nn</code> and related packages. The caller’s operation, target, dtype, shapes and fusion contract determine which path is reached. The page describes source conditions; a compiler dump or trace is needed to identify the exact generated specialization or launch sequence of a concrete run.</p>
+<pre><code class="language-text">one prepared package set P1
+    │
+    ├─ device: CPU / NVIDIA / AMD / Apple
+    ├─ encoding: unquantized / supported encoded path
+    ├─ shape: prefill rows / decode rows / cache length / head width
+    ├─ fusion: ordinary output / epilogue / computed output
+    └─ defines + hardware capability + dispatch acceptance
+            ▼
+        selected implementation and parameters → specialized host/device code
+</code></pre><section id="matmul"><h2>Projection dispatch: actual M/N/K, then target gates</h2><p>Weights are stored as <code>(out_dim,in_dim)</code> and the projection evaluates <code>X @ W.T</code>. The logical contraction is <code>M×K</code> times <code>K×N</code>. For one request, ordinary prefill has <code>M=512</code>; decode has <code>M=1</code>. A batched decode has <code>M=B</code>, so “decode always uses GEMV” is incorrect.</p>
+<table>
+<thead>
+<tr>
+<th>Projection</th>
+<th>M</th>
+<th>N</th>
+<th>K</th>
+<th>Per-layer mathematical MACs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Joined QKV</td>
+<td>current rows</td>
+<td>12288</td>
+<td>4096</td>
+<td><code>M×4096×12288</code></td>
+</tr>
+<tr>
+<td>Attention O</td>
+<td>current rows</td>
+<td>4096</td>
+<td>4096</td>
+<td><code>M×4096×4096</code></td>
+</tr>
+<tr>
+<td>Joined gate/up</td>
+<td>current rows</td>
+<td>22016</td>
+<td>4096</td>
+<td><code>M×4096×22016</code></td>
+</tr>
+<tr>
+<td>FFN down</td>
+<td>current rows</td>
+<td>4096</td>
+<td>11008</td>
+<td><code>M×11008×4096</code></td>
+</tr>
+<tr>
+<td>Last-row LM head</td>
+<td>B requests</td>
+<td>32000</td>
+<td>4096</td>
+<td><code>B×4096×32000</code>; once after all layers</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text">mo.matmul → MatmulCPU / MatmulGPU → linalg.matmul._matmul_impl
+    │
+    ├─ CPU → cpu.matmul → impl._matmul_cpu_dispatch
+    │         ├─ applicable GEMV / Apple Accelerate
+    │         └─ baseline or CPU-feature tile kernel + scratch/packing
+    │
+    └─ GPU → _matmul_gpu_impl
+              ├─ applicable Apple small-M GEMV / simdgroup matmul
+              ├─ explicit vendor define → vendor BLAS
+              ├─ Blackwell → default SM100 dispatch
+              ├─ H100 → SM90 dispatch if accepted
+              ├─ compatible multistage route → tuned / generic tiles
+              ├─ if not already returned: M==1 or N==1 → GEMV (non-FP8)
+              └─ remaining compatible vendor / naive fallback
+</code></pre>
+<p><a class="source-link" href="sources.html?file=reg_linalg&amp;line=352" data-source="reg_linalg" data-line="352">GPU wrapper</a> → <a class="source-link" href="sources.html?file=llama_matmul&amp;line=223" data-source="llama_matmul" data-line="223">Shared entry</a> → <a class="source-link" href="sources.html?file=llama_matmul_gpu&amp;line=804" data-source="llama_matmul_gpu" data-line="804">GPU decision source</a> · <a class="source-link" href="sources.html?file=llama_matmul_cpu_impl&amp;line=885" data-source="llama_matmul_cpu_impl" data-line="885">CPU decision source</a></p>
+<table>
+<thead>
+<tr>
+<th>Source decision</th>
+<th>What it means for this model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Runtime M, static N/K where available</td>
+<td>The same model can select different launch geometry at prefill and decode</td>
+</tr>
+<tr>
+<td><code>multi_gemm_cond</code></td>
+<td>Includes row count, N alignment, K alignment/size and backend-specific checks; it is not only a “prefill” flag</td>
+</tr>
+<tr>
+<td>Ampere tuned shapes</td>
+<td>On A100, matching half-precision transposed-weight shapes may use a tuned config; generic multistage configurations remain available</td>
+</tr>
+<tr>
+<td>H100 dispatch status</td>
+<td>A false acceptance result falls through to other supported paths; the model name does not guarantee a particular Hopper kernel</td>
+</tr>
+<tr>
+<td>Blackwell target</td>
+<td>SM100 default matmul dispatch runs earlier than the generic GEMV fallback, so single-row decode can still reach target-specific matmul logic</td>
+</tr>
+<tr>
+<td>Apple gates</td>
+<td>Small-batch GEMV and simdgroup matmul have explicit size/dtype/precision checks</td>
+</tr>
+<tr>
+<td>AMD gates</td>
+<td>Format/alignment and gfx950 static-shape conditions select structured, four-wave, split-K or generic paths</td>
+</tr>
+<tr>
+<td><code>MODULE_USE_VENDOR_BLAS</code></td>
+<td>Explicitly selects vendor-backed projection work when enabled</td>
+</tr>
+<tr>
+<td>Remaining vendor fallback</td>
+<td>Requires supported operand/output dtypes and target/define checks; vendor matmul may need a separate epilogue pass</td>
+</tr>
+</tbody>
+</table>
+<p><a class="source-link" href="sources.html?file=llama_matmul_gpu&amp;line=922" data-source="llama_matmul_gpu" data-line="922">GEMM geometry gate</a> · <a class="source-link" href="sources.html?file=llama_matmul_gpu&amp;line=1767" data-source="llama_matmul_gpu" data-line="1767">Later GEMV fallback</a> · <a class="source-link" href="sources.html?file=llama_matmul_gpu&amp;line=1040" data-source="llama_matmul_gpu" data-line="1040">Vendor define</a> · <a class="source-link" href="sources.html?file=llama_vendor_matmul&amp;line=28" data-source="llama_vendor_matmul" data-line="28">Vendor tensor adapter</a> · <a class="source-link" href="sources.html?file=llama_vendor_blas&amp;line=410" data-source="llama_vendor_blas" data-line="410">BLAS calls</a></p>
+<p><code>//max:linalg</code> declares dependencies on <code>//max:_cublas</code> and <code>//max:_rocblas</code>. Their Mojo APIs and native libraries are separate from the reusable matmul source package. <a class="source-link" href="sources.html?file=pkg_linalg_build&amp;line=40" data-source="pkg_linalg_build" data-line="40">linalg BUILD</a> · <a class="source-link" href="sources.html?file=pkg__cublas_build&amp;line=6" data-source="pkg__cublas_build" data-line="6">cuBLAS BUILD</a> · <a class="source-link" href="sources.html?file=pkg__rocblas_build&amp;line=6" data-source="pkg__rocblas_build" data-line="6">rocBLAS BUILD</a>. The target selection determines which binding is used.</p>
+<p><strong>Precision:</strong> a float32 graph is not an automatic guarantee of IEEE FP32 GPU multiply. The shared GPU entry permits TF32 by default for compatible paths; <code>use_tf32=False</code> tightens that entry’s contract. CPU FP32 uses IEEE FP32. Float32, BF16 and low-precision branches must be described using their actual source checks. <a class="source-link" href="sources.html?file=llama_matmul&amp;line=56" data-source="llama_matmul" data-line="56">Matmul precision parameter</a>.</p></section><section id="attention"><h2>Attention dispatch: same 128-wide heads, different current/cache lengths</h2><pre><code class="language-text">ordinary Llama: 32 query heads / 32 KV heads / depth 128
+               group = query_heads / KV_heads = 1
+                         │
+           mo.mha.ragged.paged + mask + lengths + cache view
+                         ▼
+          nn.kv_cache_ragged → GPU mha.flash_attention_dispatch
+                         ├─ CPU target uses CPU MHA through earlier adapter
+                         └─ GPU target
+                              ├─ NVIDIA generic / Hopper / Blackwell
+                              ├─ AMD structured / streaming / RDNA
+                              └─ Apple enabled prefill / decode / fallback
+
+initial prefill: Q=512, cache-before=0,   visible keys grow 1..512
+ordinary decode: Q=1,   cache-before=512, visible keys=513
+</code></pre>
+<p><a class="source-link" href="sources.html?file=ragged_kernel&amp;line=3959" data-source="ragged_kernel" data-line="3959">CPU/GPU adapter</a> · <a class="source-link" href="sources.html?file=mha&amp;line=884" data-source="mha" data-line="884">GPU dispatch tree</a> · <a class="source-link" href="sources.html?file=llama_decode_partitions&amp;line=468" data-source="llama_decode_partitions" data-line="468">Decode partition heuristics</a></p>
+<table>
+<thead>
+<tr>
+<th>Target source branch</th>
+<th>Selection conditions / role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Generic NVIDIA attention</td>
+<td>Supported attention dtype/depth/capability and configuration; fused tile loops and decode partition paths are in <code>gpu/mha.mojo</code></td>
+</tr>
+<tr>
+<td>Hopper prefill</td>
+<td>H100, applicable half-precision route, mask/valid-length conditions and configured flash algorithm select <code>sm90/mha.mojo</code></td>
+</tr>
+<tr>
+<td>Blackwell FA4</td>
+<td>SM10x + a mask safe outside valid bounds + supported dtype/ragged-valid-length conditions selects the FA4 dispatch; both prefill and decode can use it</td>
+</tr>
+<tr>
+<td>Deep-head special path</td>
+<td>The shared code has depth 256/512 carveouts. Llama’s <code>d=128</code> does not enter that deep-head carveout</td>
+</tr>
+<tr>
+<td>AMD</td>
+<td>Device family, query lengths, dtype/depth and backend config choose structured prefill, decode, streaming or RDNA implementations</td>
+</tr>
+<tr>
+<td>Apple</td>
+<td>Enable flags, supported depth/dtype/device checks choose the separate prefill/decode kernels or fallback</td>
+</tr>
+<tr>
+<td>Decode split-K</td>
+<td>Selected paths partition the historical K/V range for parallelism; partition partials are combined with correct softmax rescaling</td>
+</tr>
+</tbody>
+</table>
+<p><a class="source-link" href="sources.html?file=mha&amp;line=1015" data-source="mha" data-line="1015">Blackwell mask/dtype gate</a> · <a class="source-link" href="sources.html?file=mha&amp;line=1043" data-source="mha" data-line="1043">Deep-head carveout</a> · <a class="source-link" href="sources.html?file=llama_attn_sm90&amp;line=118" data-source="llama_attn_sm90" data-line="118">Hopper dispatch</a> · <a class="source-link" href="sources.html?file=llama_attn_sm100_dispatch&amp;line=365" data-source="llama_attn_sm100_dispatch" data-line="365">Blackwell dispatch</a></p>
+<p><strong>Blackwell file roles form one cooperating kernel.</strong> <code>dispatch.mojo</code> chooses/launches; <code>kernel.mojo</code> coordinates warp roles; <code>load_warp.mojo</code> stages Q/K/V; <code>mma_warp.mojo</code> computes QK/PV; <code>softmax_warp.mojo</code> updates probabilities/statistics; <code>correction_warp.mojo</code> rescales and normalizes output; <code>smem.mojo</code> describes shared storage/barriers. These are source modules, not seven mandatory independent device launches.</p>
+<pre><code class="language-text">selected FA4 kernel
+    load warp ─► staged Q/K/V ─► MMA warp: QK scores
+                                     │
+                               softmax warp: m,l,P
+                                     │
+                               MMA warp: P@V partial o
+                                     │
+                           correction: rescale + normalize → output
+    shared memory / tensor memory / barriers synchronize the warp roles
+</code></pre>
+<p>For a selected FA4 workspace split-K route, the source stores <strong>locally normalized</strong> outputs plus fused <strong>log2-domain LSE</strong> values. The combine consumes these buffers directly:</p>
+<pre><code class="language-text">o_partial   [P, current_query_rows, 32 heads, 128 depth] = local O_r / l_r
+lse_partial [P, current_query_rows, 32 heads]           = log2(l_r) + m_r
+
+m_star = max_r(lse_r)
+global_lse = log2(sum_r(exp2(lse_r - m_star))) + m_star
+weight_r = exp2(lse_r - global_lse)
+final_output = sum_r(weight_r * o_partial_r)
+</code></pre>
+<p><a class="source-link" href="sources.html?file=llama_attn_sm100_combine&amp;line=426" data-source="llama_attn_sm100_combine" data-line="426">FA4 combine implementation</a> · <a class="source-link" href="sources.html?file=llama_attn_sm100_softmax&amp;line=100" data-source="llama_attn_sm100_softmax" data-line="100">Online softmax file</a> · <a class="source-link" href="sources.html?file=llama_attn_sm100_correct&amp;line=41" data-source="llama_attn_sm100_correct" data-line="41">Output correction file</a>. Its <code>exp2/log2</code> domain matches the producer; natural-exponential formulas cannot consume these stored values unchanged. Partition count/workspace/grids are backend-specific. In the SM100 FA4 path, the main MHA source documents which supplied dispatch metadata fields are consumed and that FA4 sizes its own automatic partition count. <a href="architecture_math.html">Run the existing attention math animation</a>.</p></section><section id="encoding"><h2>Encoded-weight branches: what changes after the support gate</h2><p>The exact supported encodings in this pinned Llama architecture are <code>gptq</code>, <code>q4_k</code>, <code>q4_0</code>, <code>q6_k</code>, <code>float32</code>, <code>bfloat16</code>, <code>float8_e4m3fn</code>, <code>float4_e2m1fnx2</code>. Files and devices must also pass resolution checks. These are distinct checkpoint/graph paths; package preparation itself does not quantize arbitrary FP16 weights.</p>
+<p><a class="source-link" href="sources.html?file=config&amp;line=112" data-source="config" data-line="112">Encoding support set</a> · <a class="source-link" href="sources.html?file=model_config&amp;line=678" data-source="model_config" data-line="678">Actual acceptance guard</a> · <a href="build_startup.html#q9">Complete validation order</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Resolved model path</th>
+<th>Python / registered operation connection</th>
+<th>Prepared numerical files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unquantized</td>
+<td><code>AttentionWithRope → StackedLinear → mo.matmul</code>; <code>MLP</code> joins gate/up when allowed</td>
+<td>Ordinary matmul + rowwise norm + RoPE/store + cached MHA files in <a href="startup_llama_kernels.html">the main map</a></td>
+</tr>
+<tr>
+<td>GGUF Q4/Q6</td>
+<td><code>GGUFQAttentionWithRope</code> emits separate encoded Q/K/V cache-aware projections; packing/repacking preserves the encoded format’s contract</td>
+<td><code>nn/kv_cache_ragged</code>, <code>quantization/qmatmul</code>, <code>qmatmul_k</code>, applicable quantized wrappers</td>
+</tr>
+<tr>
+<td>GPTQ</td>
+<td><code>GPTQAttentionWithRope</code> emits quantized cache-aware QKV with group-size/scales and optional activation-permutation repacking</td>
+<td><code>builtin_kernels/quantization</code>, <code>quantization/qmatmul_gpu</code>, <code>nn/kv_cache_ragged</code></td>
+</tr>
+<tr>
+<td>FP8 / block-scaled low precision</td>
+<td>Quant config, scale layout and hardware checks choose scaled matmul/quantization routes</td>
+<td><code>linalg/fp8_quantization</code>, <code>block_scaled_quantization</code> and applicable target-specialized sources</td>
+</tr>
+<tr>
+<td>Encoded embedding/head</td>
+<td>Embedding explicitly gathers then dequantizes when its weight encoding requests it; the output projection follows its own encoded linear path</td>
+<td>Gather + registered dequant/matmul wrappers; dtype/encoding may differ by component</td>
+</tr>
+</tbody>
+</table>
+<p><a class="source-link" href="sources.html?file=llama&amp;line=153" data-source="llama" data-line="153">Attention class selection</a> · <a class="source-link" href="sources.html?file=attention&amp;line=597" data-source="attention" data-line="597">GGUF class</a> · <a class="source-link" href="sources.html?file=attention&amp;line=777" data-source="attention" data-line="777">GPTQ class</a> · <a class="source-link" href="sources.html?file=kernels&amp;line=1711" data-source="kernels" data-line="1711">GGUF operation</a> · <a class="source-link" href="sources.html?file=kernels&amp;line=1776" data-source="kernels" data-line="1776">GPTQ repacking call</a> · <a class="source-link" href="sources.html?file=reg_quantization&amp;line=840" data-source="reg_quantization" data-line="840">Encoded registered wrappers</a></p>
+<pre><code class="language-text">P1 precompile: packed-matmul / dequant / repack implementation code
+                            │
+resolved encoded checkpoint bytes + scale/zero-point/permutation metadata
+                            │ graph / compiler / initialization if needed
+                            ▼
+                  target-compatible packed weight buffers
+                            │ every execution
+                            ▼
+                selected encoded matmul → floating activation output
+                            │
+                  applicable RoPE/store + cache-aware attention
+</code></pre>
+<p>The plain <code>mo.fused_qkv_matmul.ragged.paged</code> family is also reusable package code: its wrapper adapts cache buffers and calls <code>generic_fused_qkv_matmul_kv_cache_paged_ragged</code>. It differs from the ordinary current <code>StackedLinear → RoPE/split/store</code> call sequence. It must be emitted by a caller or a proved compiler rewrite to claim it is selected. <a class="source-link" href="sources.html?file=reg_attention&amp;line=1587" data-source="reg_attention" data-line="1587">Plain fused cache-QKV registration</a> · <a class="source-link" href="sources.html?file=ragged_kernel&amp;line=104" data-source="ragged_kernel" data-line="104">Cache-aware QKV implementation</a>.</p>
+<p>Scaled, quantized, MoE, MLA, convolution, state-space, distributed and speculative-decoding implementations may share these source packages. Their preparation is reusable platform coverage. The ordinary single-device Llama 2 graph does not acquire those model mechanisms merely because their files appear in a package glob.</p></section><section id="file-map"><h2>File-by-file source map</h2><p>SOURCE · Each entry opens the complete unchanged file at the shown symbol. Paths below <code>max/kernels/src/</code> identify Mojo packages; Python paths below <code>max/python/max/</code> emit the graph; MAX runtime paths below <code>max/mojo/max/</code> provide device/runtime APIs. Every Mojo row is checked against its owning library’s actual source glob.</p><section id="gpu-projections"><h3>Selectable GPU projection files · 15 files</h3><div class="llama-file-table"><table><thead><tr><th>Complete file · exact entry</th><th>Prepared package / use</th><th>One-line job</th></tr></thead><tbody><tr id="file-llama_gemm_multistage" data-kernel-file="llama_gemm_multistage"><td><a class="source-link" href="sources.html?file=llama_gemm_multistage&amp;line=219" data-source="llama_gemm_multistage" data-line="219">linalg/matmul/gpu/_multistage_gemm_gpu.mojo</a><small><code>def multistage_mma[</code></small></td><td><code>//max:linalg</code><br>compatible GPU shapes</td><td>Implements tiled matrix loading and pipelined tensor-core/MMA work for generic multistage GEMM.</td></tr><tr id="file-llama_gemm_sm80" data-kernel-file="llama_gemm_sm80"><td><a class="source-link" href="sources.html?file=llama_gemm_sm80&amp;line=21" data-source="llama_gemm_sm80" data-line="21">linalg/matmul/gpu/sm80/dispatch.mojo</a><small><code>def create_matmul_configs_ampere[</code></small></td><td><code>//max:linalg</code><br>A100 matching shapes</td><td>Supplies Ampere tuning/config choices consumed by the generic multistage matmul dispatch.</td></tr><tr id="file-llama_gemm_sm90_dispatch" data-kernel-file="llama_gemm_sm90_dispatch"><td><a class="source-link" href="sources.html?file=llama_gemm_sm90_dispatch&amp;line=67" data-source="llama_gemm_sm90_dispatch" data-line="67">linalg/matmul/gpu/sm90/dispatch.mojo</a><small><code>def matmul_dispatch_sm90[</code></small></td><td><code>//max:linalg</code><br>H100 supported shapes</td><td>Chooses Hopper matmul configuration and reports whether that optimized route accepted the operands.</td></tr><tr id="file-llama_gemm_sm90" data-kernel-file="llama_gemm_sm90"><td><a class="source-link" href="sources.html?file=llama_gemm_sm90&amp;line=240" data-source="llama_gemm_sm90" data-line="240">linalg/matmul/gpu/sm90/matmul_kernels.mojo</a><small><code>struct HopperMatmulSM90Kernel[</code></small></td><td><code>//max:linalg</code><br>Hopper dispatch accepted</td><td>Runs Hopper producer/consumer GEMM with TMA loads and WGMMA matrix operations.</td></tr><tr id="file-llama_gemm_sm100_dispatch" data-kernel-file="llama_gemm_sm100_dispatch"><td><a class="source-link" href="sources.html?file=llama_gemm_sm100_dispatch&amp;line=368" data-source="llama_gemm_sm100_dispatch" data-line="368">linalg/matmul/gpu/sm100_structured/default/dispatch.mojo</a><small><code>def matmul_dispatch_sm100[</code></small></td><td><code>//max:linalg</code><br>Blackwell target</td><td>Selects Blackwell BF16/FP8 default matmul tiles, schedules and compatible output-fusion routes.</td></tr><tr id="file-llama_gemm_sm100" data-kernel-file="llama_gemm_sm100"><td><a class="source-link" href="sources.html?file=llama_gemm_sm100&amp;line=1625" data-source="llama_gemm_sm100" data-line="1625">linalg/matmul/gpu/sm100_structured/default/matmul.mojo</a><small><code>def matmul_sm100_fallback[</code></small></td><td><code>//max:linalg</code><br>Blackwell target</td><td>Launches SM100 matmul bodies and the default fallback configuration.</td></tr><tr id="file-llama_gemm_sm100_body" data-kernel-file="llama_gemm_sm100_body"><td><a class="source-link" href="sources.html?file=llama_gemm_sm100_body&amp;line=350" data-source="llama_gemm_sm100_body" data-line="350">linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo</a><small><code>struct BlackwellMatmulSM100Kernel[</code></small></td><td><code>//max:linalg</code><br>Blackwell dispatch accepted</td><td>Defines Blackwell shared-memory state and warp-specialized matmul/split-K kernel bodies.</td></tr><tr id="file-llama_gemm_amd_exports" data-kernel-file="llama_gemm_amd_exports"><td><a class="source-link" href="sources.html?file=llama_gemm_amd_exports&amp;line=15" data-source="llama_gemm_amd_exports" data-line="15">linalg/matmul/gpu/amd/__init__.mojo</a><small><code>from</code></small></td><td><code>//max:linalg</code><br>AMD target</td><td>Exports AMD structured, four-wave and split-K matmul launchers to the common GPU dispatcher.</td></tr><tr id="file-llama_gemm_amd" data-kernel-file="llama_gemm_amd"><td><a class="source-link" href="sources.html?file=llama_gemm_amd&amp;line=88" data-source="llama_gemm_amd" data-line="88">linalg/matmul/gpu/amd/amd_matmul.mojo</a><small><code>struct AMDMatmul[</code></small></td><td><code>//max:linalg</code><br>supported AMD shapes</td><td>Runs structured AMD tiled matmul with register tile loading, shared-memory staging and MFMA.</td></tr><tr id="file-llama_gemm_amd_four" data-kernel-file="llama_gemm_amd_four"><td><a class="source-link" href="sources.html?file=llama_gemm_amd_four&amp;line=2013" data-source="llama_gemm_amd_four" data-line="2013">linalg/matmul/gpu/amd/amd_4wave_matmul.mojo</a><small><code>def structured_4wave_matmul[</code></small></td><td><code>//max:linalg</code><br>gfx950 shape gate</td><td>Runs the MI355X four-wave matmul pipeline and optional split-K routes selected for compatible shapes.</td></tr><tr id="file-llama_gemm_apple_exports" data-kernel-file="llama_gemm_apple_exports"><td><a class="source-link" href="sources.html?file=llama_gemm_apple_exports&amp;line=15" data-source="llama_gemm_apple_exports" data-line="15">linalg/matmul/gpu/apple/__init__.mojo</a><small><code>from</code></small></td><td><code>//max:linalg</code><br>Apple GPU</td><td>Exports Apple simdgroup matmul kernels used by the GPU dispatcher.</td></tr><tr id="file-llama_gemm_apple" data-kernel-file="llama_gemm_apple"><td><a class="source-link" href="sources.html?file=llama_gemm_apple&amp;line=2143" data-source="llama_gemm_apple" data-line="2143">linalg/matmul/gpu/apple/matmul_kernel.mojo</a><small><code>def enqueue_apple_matmul[</code></small></td><td><code>//max:linalg</code><br>Apple supported shape/dtype</td><td>Launches Apple GPU tiled matrix multiplication with its target-specific layout and precision gates.</td></tr><tr id="file-llama_gemv_apple" data-kernel-file="llama_gemv_apple"><td><a class="source-link" href="sources.html?file=llama_gemv_apple&amp;line=302" data-source="llama_gemv_apple" data-line="302">linalg/matmul/gpu/apple/gemv.mojo</a><small><code>def enqueue_apple_gemv[</code></small></td><td><code>//max:linalg</code><br>Apple small M</td><td>Launches Apple matrix-vector/small-batch kernels when the projection dispatch accepts those dimensions.</td></tr><tr id="file-llama_vendor_matmul" data-kernel-file="llama_vendor_matmul"><td><a class="source-link" href="sources.html?file=llama_vendor_matmul&amp;line=28" data-source="llama_vendor_matmul" data-line="28">linalg/matmul/vendor/matmul.mojo</a><small><code>from .blas import matmul as vendor_matmul</code></small></td><td><code>//max:linalg</code><br>vendor route enabled</td><td>Adapts TileTensor operands to vendor BLAS and performs a separate output pass when the epilogue requires it.</td></tr><tr id="file-llama_vendor_blas" data-kernel-file="llama_vendor_blas"><td><a class="source-link" href="sources.html?file=llama_vendor_blas&amp;line=410" data-source="llama_vendor_blas" data-line="410">linalg/matmul/vendor/blas.mojo</a><small><code>def matmul[</code></small></td><td><code>//max:linalg</code><br>vendor route enabled</td><td>Calls the target vendor BLAS bindings with dtype, transpose, scale and output-layout parameters.</td></tr></tbody></table></div></section><section id="gpu-attention"><h3>Selectable GPU attention files · 18 files</h3><div class="llama-file-table"><table><thead><tr><th>Complete file · exact entry</th><th>Prepared package / use</th><th>One-line job</th></tr></thead><tbody><tr id="file-llama_attn_sm90" data-kernel-file="llama_attn_sm90"><td><a class="source-link" href="sources.html?file=llama_attn_sm90&amp;line=118" data-source="llama_attn_sm90" data-line="118">nn/attention/gpu/nvidia/sm90/mha.mojo</a><small><code>def mha_sm90_dispatch[</code></small></td><td><code>//max:nn</code><br>H100 prefill/algorithm gate</td><td>Selects and launches Hopper FlashAttention with paged operands, causal mask and TMA/WGMMA staging.</td></tr><tr id="file-llama_attn_sm90_config" data-kernel-file="llama_attn_sm90_config"><td><a class="source-link" href="sources.html?file=llama_attn_sm90_config&amp;line=393" data-source="llama_attn_sm90_config" data-line="393">nn/attention/gpu/nvidia/sm90/attention.mojo</a><small><code>def produce[</code></small></td><td><code>//max:nn</code><br>Hopper attention</td><td>Provides Hopper Q/K/V producer staging, mask application and output tile movement for the SM90 kernel.</td></tr><tr id="file-llama_attn_sm100_dispatch" data-kernel-file="llama_attn_sm100_dispatch"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_dispatch&amp;line=365" data-source="llama_attn_sm100_dispatch" data-line="365">nn/attention/gpu/nvidia/sm100/dispatch.mojo</a><small><code>def mha_sm100_dispatch[</code></small></td><td><code>//max:nn</code><br>SM100 mask/dtype gate</td><td>Selects Blackwell FA4 tiles/partitions, allocates needed workspace and enqueues the two-query attention route.</td></tr><tr id="file-llama_attn_sm100" data-kernel-file="llama_attn_sm100"><td><a class="source-link" href="sources.html?file=llama_attn_sm100&amp;line=79" data-source="llama_attn_sm100" data-line="79">nn/attention/gpu/nvidia/sm100/kernel.mojo</a><small><code>struct SM100MHA2Q[</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Coordinates warp roles and barriers for Blackwell two-query fused QK-softmax-PV attention.</td></tr><tr id="file-llama_attn_sm100_config" data-kernel-file="llama_attn_sm100_config"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_config&amp;line=58" data-source="llama_attn_sm100_config" data-line="58">nn/attention/gpu/nvidia/sm100/attention.mojo</a><small><code>struct FA4Config[</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Defines the FA4 tile, warp-role and shared-memory configuration contracts.</td></tr><tr id="file-llama_attn_sm100_load" data-kernel-file="llama_attn_sm100_load"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_load&amp;line=57" data-source="llama_attn_sm100_load" data-line="57">nn/attention/gpu/nvidia/sm100/load_warp.mojo</a><small><code>def fa4_load[</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Loads query and paged K/V tiles with TMA and signals the ready stages to consumer warps.</td></tr><tr id="file-llama_attn_sm100_mma" data-kernel-file="llama_attn_sm100_mma"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_mma&amp;line=49" data-source="llama_attn_sm100_mma" data-line="49">nn/attention/gpu/nvidia/sm100/mma_warp.mojo</a><small><code>def fa4_mma[</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Performs the QK and probability-times-V matrix operations for each FA4 attention tile.</td></tr><tr id="file-llama_attn_sm100_softmax" data-kernel-file="llama_attn_sm100_softmax"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_softmax&amp;line=100" data-source="llama_attn_sm100_softmax" data-line="100">nn/attention/gpu/nvidia/sm100/softmax_warp.mojo</a><small><code>def</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Computes masked online softmax statistics/probability tiles and hands normalization state to correction.</td></tr><tr id="file-llama_attn_sm100_correct" data-kernel-file="llama_attn_sm100_correct"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_correct&amp;line=41" data-source="llama_attn_sm100_correct" data-line="41">nn/attention/gpu/nvidia/sm100/correction_warp.mojo</a><small><code>def fa4_correction[</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Rescales accumulated output after changes to the running softmax maximum and writes normalized attention rows.</td></tr><tr id="file-llama_attn_sm100_smem" data-kernel-file="llama_attn_sm100_smem"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_smem&amp;line=77" data-source="llama_attn_sm100_smem" data-line="77">nn/attention/gpu/nvidia/sm100/smem.mojo</a><small><code>struct</code></small></td><td><code>//max:nn</code><br>SM100 FA4</td><td>Defines FA4 shared-memory regions, tensor storage and barrier state used by cooperating warp roles.</td></tr><tr id="file-llama_attn_sm100_combine" data-kernel-file="llama_attn_sm100_combine"><td><a class="source-link" href="sources.html?file=llama_attn_sm100_combine&amp;line=426" data-source="llama_attn_sm100_combine" data-line="426">nn/attention/gpu/nvidia/sm100/fa4_splitk_combine.mojo</a><small><code>def fa4_splitk_combine[</code></small></td><td><code>//max:nn</code><br>FA4 split-K only</td><td>Combines locally normalized partition outputs using their fused log2-LSE weights for workspace split-K.</td></tr><tr id="file-llama_attn_scheduler" data-kernel-file="llama_attn_scheduler"><td><a class="source-link" href="sources.html?file=llama_attn_scheduler&amp;line=38" data-source="llama_attn_scheduler" data-line="38">nn/attention/gpu/nvidia/mha_tile_scheduler.mojo</a><small><code>struct</code></small></td><td><code>//max:nn</code><br>NVIDIA tiled attention</td><td>Assigns attention query/head/cache tiles to NVIDIA work groups and supported schedules.</td></tr><tr id="file-llama_attn_amd" data-kernel-file="llama_attn_amd"><td><a class="source-link" href="sources.html?file=llama_attn_amd&amp;line=68" data-source="llama_attn_amd" data-line="68">nn/attention/gpu/amd_structured/attention.mojo</a><small><code>struct Attention[</code></small></td><td><code>//max:nn</code><br>gfx950 target</td><td>Defines gfx950 attention operands, mask application and shared prefill/decode methods.</td></tr><tr id="file-llama_attn_amd_prefill" data-kernel-file="llama_attn_amd_prefill"><td><a class="source-link" href="sources.html?file=llama_attn_amd_prefill&amp;line=2391" data-source="llama_attn_amd_prefill" data-line="2391">nn/attention/gpu/amd_structured/mha_prefill_v2.mojo</a><small><code>def mha_prefill_v2_ragged[</code></small></td><td><code>//max:nn</code><br>AMD prefill gate</td><td>Launches ragged AMD prefill with configured query/KV tiles and fused online normalization.</td></tr><tr id="file-llama_attn_amd_decode" data-kernel-file="llama_attn_amd_decode"><td><a class="source-link" href="sources.html?file=llama_attn_amd_decode&amp;line=57" data-source="llama_attn_amd_decode" data-line="57">nn/attention/gpu/amd_structured/mha_decode.mojo</a><small><code>def</code></small></td><td><code>//max:nn</code><br>AMD decode gate</td><td>Implements the AMD cached decode attention work and partitioned accumulation.</td></tr><tr id="file-llama_attn_amd_streaming" data-kernel-file="llama_attn_amd_streaming"><td><a class="source-link" href="sources.html?file=llama_attn_amd_streaming&amp;line=39" data-source="llama_attn_amd_streaming" data-line="39">nn/attention/gpu/amd_structured/mha_decode_streaming.mojo</a><small><code>def</code></small></td><td><code>//max:nn</code><br>AMD streaming gate</td><td>Implements the separate AMD streaming decode alternative chosen under its dispatch conditions.</td></tr><tr id="file-llama_attn_apple_prefill" data-kernel-file="llama_attn_apple_prefill"><td><a class="source-link" href="sources.html?file=llama_attn_apple_prefill&amp;line=876" data-source="llama_attn_apple_prefill" data-line="876">nn/attention/gpu/apple/fa_prefill.mojo</a><small><code>def fa_prefill_apple[</code></small></td><td><code>//max:nn</code><br>Apple prefill gate</td><td>Launches Apple flash prefill for supported head widths, dtypes and device/feature gates.</td></tr><tr id="file-llama_attn_apple_decode" data-kernel-file="llama_attn_apple_decode"><td><a class="source-link" href="sources.html?file=llama_attn_apple_decode&amp;line=568" data-source="llama_attn_apple_decode" data-line="568">nn/attention/gpu/apple/naive_fa_decode.mojo</a><small><code>def naive_fa_decode_apple[</code></small></td><td><code>//max:nn</code><br>Apple decode gate</td><td>Runs the separate Apple cached decode implementation when its enable/depth checks pass.</td></tr></tbody></table></div></section><section id="cpu-projections"><h3>Selectable CPU projection files · 4 files</h3><div class="llama-file-table"><table><thead><tr><th>Complete file · exact entry</th><th>Prepared package / use</th><th>One-line job</th></tr></thead><tbody><tr id="file-llama_cpu_default" data-kernel-file="llama_cpu_default"><td><a class="source-link" href="sources.html?file=llama_cpu_default&amp;line=47" data-source="llama_cpu_default" data-line="47">linalg/matmul/cpu/default.mojo</a><small><code>def</code></small></td><td><code>//max:linalg</code><br>CPU baseline</td><td>Implements the baseline SIMD CPU tile kernel beneath CPU matmul dispatch.</td></tr><tr id="file-llama_cpu_neon" data-kernel-file="llama_cpu_neon"><td><a class="source-link" href="sources.html?file=llama_cpu_neon&amp;line=48" data-source="llama_cpu_neon" data-line="48">linalg/matmul/cpu/neon.mojo</a><small><code>def</code></small></td><td><code>//max:linalg</code><br>ARM CPU feature gate</td><td>Implements ARM NEON-oriented CPU matrix tiles when the CPU feature/dtype path selects them.</td></tr><tr id="file-llama_cpu_vnni" data-kernel-file="llama_cpu_vnni"><td><a class="source-link" href="sources.html?file=llama_cpu_vnni&amp;line=68" data-source="llama_cpu_vnni" data-line="68">linalg/matmul/cpu/vnni.mojo</a><small><code>def</code></small></td><td><code>//max:linalg</code><br>x86 VNNI dtype gate</td><td>Implements x86 VNNI dot-product tile kernels for the compatible operand formats.</td></tr><tr id="file-llama_cpu_apple" data-kernel-file="llama_cpu_apple"><td><a class="source-link" href="sources.html?file=llama_cpu_apple&amp;line=414" data-source="llama_cpu_apple" data-line="414">linalg/matmul/cpu/apple_accelerate.mojo</a><small><code>def apple_matmul[</code></small></td><td><code>//max:linalg</code><br>Apple CPU vendor gate</td><td>Calls Apple Accelerate GEMM/GEMV when enabled for the applicable CPU projection.</td></tr></tbody></table></div></section><section id="encoded-files"><h3>Additional encoded-weight files · 6 files</h3><div class="llama-file-table"><table><thead><tr><th>Complete file · exact entry</th><th>Prepared package / use</th><th>One-line job</th></tr></thead><tbody><tr id="file-reg_quantization" data-kernel-file="reg_quantization"><td><a class="source-link" href="sources.html?file=reg_quantization&amp;line=840" data-source="reg_quantization" data-line="840">graph_compiler/builtin_kernels/quantization.mojo</a><small><code>GPTQ_gpu_repack_b4_g128</code></small></td><td><code>//max:builtin_kernels</code><br>resolved encoded weights</td><td>Registers encoded matmul, dequantization and target-specific repacking interfaces.</td></tr><tr id="file-llama_qmatmul" data-kernel-file="llama_qmatmul"><td><a class="source-link" href="sources.html?file=llama_qmatmul&amp;line=1285" data-source="llama_qmatmul" data-line="1285">quantization/qmatmul.mojo</a><small><code>def matmul_qint4[</code></small></td><td><code>//max:quantization</code><br>INT4 compatible CPU path</td><td>Implements CPU INT4 packed matrix multiplication and the associated scale/layout handling.</td></tr><tr id="file-llama_qmatmul_gpu" data-kernel-file="llama_qmatmul_gpu"><td><a class="source-link" href="sources.html?file=llama_qmatmul_gpu&amp;line=1703" data-source="llama_qmatmul_gpu" data-line="1703">quantization/qmatmul_gpu.mojo</a><small><code>def matmul_gpu_qint4_impl[</code></small></td><td><code>//max:quantization</code><br>GPTQ GPU path</td><td>Implements GPU INT4/GPTQ matrix multiplication with group scales and packed weight handling.</td></tr><tr id="file-llama_qmatmul_k" data-kernel-file="llama_qmatmul_k"><td><a class="source-link" href="sources.html?file=llama_qmatmul_k&amp;line=1634" data-source="llama_qmatmul_k" data-line="1634">quantization/qmatmul_k.mojo</a><small><code>def matmul_Q4_K[</code></small></td><td><code>//max:quantization</code><br>GGUF K-block path</td><td>Implements GGUF K-block matrix multiplication, including Q4_K and Q6_K routines.</td></tr><tr id="file-llama_fp8_matmul" data-kernel-file="llama_fp8_matmul"><td><a class="source-link" href="sources.html?file=llama_fp8_matmul&amp;line=1225" data-source="llama_fp8_matmul" data-line="1225">linalg/fp8_quantization.mojo</a><small><code>def matmul_dynamic_scaled_fp8[</code></small></td><td><code>//max:linalg</code><br>resolved FP8 path</td><td>Quantizes/scales operands and dispatches applicable FP8 projections with fusion support.</td></tr><tr id="file-llama_block_scaled" data-kernel-file="llama_block_scaled"><td><a class="source-link" href="sources.html?file=llama_block_scaled&amp;line=2925" data-source="llama_block_scaled" data-line="2925">linalg/block_scaled_quantization.mojo</a><small><code>def block_scaled_matmul[</code></small></td><td><code>//max:linalg</code><br>resolved block-scaled path</td><td>Dispatches compatible block-scaled low-precision projection formats and scale layouts.</td></tr></tbody></table></div></section></section><p><a href="startup_llama_kernels.json">Download the source, package-input and caller-edge manifest</a>. This is a source-connected file map; exact compiled specializations and launch counts require compiler output or a runtime trace.</p><nav class="page-turn"><a href="index.html">Course map</a><a href="coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="windows.js"></script><script src="sources/manifest.js"></script><script src="model.js"></script><script src="reader.js"></script><script src="labs.js"></script></body></html>

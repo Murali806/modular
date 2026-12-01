@@ -1,0 +1,21 @@
+{
+  "name": "algorithm",
+  "label": "//max:algorithm",
+  "root": "max/kernels/src/algorithm",
+  "library_name": "algorithm",
+  "source_spec": "glob([\"**/*.mojo\"])",
+  "files": [
+    "max/kernels/src/algorithm/__init__.mojo",
+    "max/kernels/src/algorithm/cpu/__init__.mojo",
+    "max/kernels/src/algorithm/cpu/rowwise.mojo",
+    "max/kernels/src/algorithm/gpu/__init__.mojo",
+    "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "max/kernels/src/algorithm/reduce_op.mojo",
+    "max/kernels/src/algorithm/rowwise.mojo",
+    "max/kernels/src/algorithm/rowwise_types.mojo"
+  ],
+  "deps": [
+    "//max:max_mojo",
+    "@mojo//:std"
+  ]
+}

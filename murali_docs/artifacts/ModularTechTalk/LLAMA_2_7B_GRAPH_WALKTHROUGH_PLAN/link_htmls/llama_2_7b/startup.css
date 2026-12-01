@@ -6,5 +6,14 @@
 [data-package] td:first-child{min-width:18rem}
 [data-registration] td:first-child{min-width:15rem;max-width:30rem}
 [data-registration] td:last-child{min-width:20rem;max-width:45rem}
+.llama-file-table{max-width:100%;overflow:auto;margin:1rem 0}
+.llama-file-table td{vertical-align:top}
+.llama-file-table td:first-child{min-width:16rem;max-width:27rem}
+.llama-file-table td:nth-child(2){min-width:12rem}
+.llama-file-table td:last-child{min-width:19rem;max-width:44rem}
+.llama-file-table code,.llama-file-table .source-link{overflow-wrap:anywhere;white-space:normal}
+.llama-file-table td small{display:block;margin-top:.45rem}
+[data-kernel-file]{scroll-margin-top:7rem}
 @media(max-width:600px){[data-package] td:first-child{min-width:13rem}[data-registration] td:first-child{min-width:12rem}.lesson-section{scroll-margin-top:11rem}.startup-detail{font-size:.65rem}}
 @media print{.startup-detail{display:none}[data-package] td:first-child,[data-registration] td:first-child,[data-registration] td:last-child{min-width:0;max-width:none}}
+@media print{.llama-file-table{overflow:visible}.llama-file-table td{min-width:0!important;max-width:none!important;font-size:.68rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}}

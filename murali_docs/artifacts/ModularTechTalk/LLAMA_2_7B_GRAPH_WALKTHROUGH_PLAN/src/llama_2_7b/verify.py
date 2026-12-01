@@ -132,6 +132,27 @@ def main():
         assert r['fragment'] in pages[(OUT/r['page']).resolve()].ids
         assert not ('documentation example' in r['description'].lower())
     assert len({(r['op'],tuple(r['device'].items())) for r in inventory if r['op']=='mo.matmul'}) == 3
+    # Independently audit the focused map against actual pinned package inputs.
+    from startup_llama_files import validate_files
+    focused = validate_files(REPO,sources)
+    saved_focused = json.loads((OUT/'startup_llama_kernels.json').read_text())
+    assert saved_focused['revision'] == REVISION
+    assert saved_focused['files'] == focused['files']
+    assert saved_focused['caller_edges'] == focused['caller_edges']
+    for package in saved_focused['packages']:
+        prepared = json.loads((OUT/package['file_list']).read_text())
+        pinned_paths = subprocess.check_output(
+            ['git','ls-tree','-r','--name-only',REVISION,'--',package['root']], cwd=REPO).decode().splitlines()
+        assert prepared['files'] == sorted(p for p in pinned_paths if p.endswith('.mojo')), package['name']
+        assert package['count'] == len(prepared['files'])
+        assert prepared == next(p for p in focused['packages'] if p['name']==package['name'])
+    for row in saved_focused['files']:
+        page = pages[(OUT/row['page']).resolve()]
+        assert 'file-'+row['alias'] in page.ids
+        assert (row['alias'],row['line']) in page.refs
+        assert row['sha256'] == manifest[row['alias']]['sha256']
+    assert 'startup_llama_kernels.html#prep' in startup_page
+    assert 'startup_llama_device_kernels.html' in startup_page
     links = inline_refs = 0
     for path, page in list(pages.items()):
         if path.stem in slugs:
@@ -219,6 +240,10 @@ def main():
     report = dict(lessons=len(CHAPTERS), routes=len(CHAPTERS)+sum(len(c['scenarios']) for c in CHAPTERS),
                   states=states, author_anchors=anchors, rendered_source_links=inline_refs,
                   local_links=links, complete_sources=len(sources), provenance=provenance,
+                  llama_mapped_files=len(focused['files']),
+                  llama_caller_edges=len(focused['caller_edges']),
+                  prepared_package_lists=len(focused['packages']),
+                  prepared_mojo_source_inputs=sum(len(p['files']) for p in focused['packages']),
                   example_04_companions=len(coverage), files=len(files),
                   total_bytes=sum(p.stat().st_size for p in files),
                   largest_file_bytes=max(p.stat().st_size for p in files),
