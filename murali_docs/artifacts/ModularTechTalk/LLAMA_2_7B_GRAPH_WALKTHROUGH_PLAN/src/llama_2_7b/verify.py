@@ -191,6 +191,16 @@ def main():
         assert text_class < resolve(sources,alias,needle,occurrence)['line'] < next_class
     alias,needle,occurrence = SYMBOLS['arch.tokenizer(...)']
     assert resolve(sources,alias,needle,occurrence)['line'] > resolve(sources,'registry','    def retrieve_factory(')['line']
+    from tokenizer_startup import BRANCH_LINKS, report as tokenizer_example_report
+    assert {'tokenizer-startup-examples'} | {'startup-'+key for _,key in BRANCH_LINKS} <= tokenizer_page.ids
+    tokenizer_examples = tokenizer_example_report()
+    assert tokenizer_examples['source_revision'] == REVISION
+    for row in tokenizer_examples['source_bodies']:
+        actual = next(s for s in sources.values() if s['path'] == row['path'])
+        assert row['sha256'] == actual['sha256'], row['path']
+    tokenizer_text = (OUT/'kernels/tokenizer.html').read_text()
+    for row in tokenizer_examples['text_cases']:
+        assert html.escape(str(row['ids'])) in tokenizer_text
     links = inline_refs = 0
     for path, page in list(pages.items()):
         if path.parent == OUT.resolve() and path.stem in slugs:

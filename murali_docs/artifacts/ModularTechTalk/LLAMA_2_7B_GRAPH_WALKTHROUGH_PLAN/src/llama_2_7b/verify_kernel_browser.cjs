@@ -12,11 +12,75 @@ async function fit(page){
   const size=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
   assert.ok(size.scroll<=size.width+1,JSON.stringify({url:page.url(),...size}));
 }
+async function checkTokenizer(page,nojs){
+  await page.emulateMedia({media:'screen'});
+  await page.goto(url('kernels/tokenizer.html'));await page.waitForFunction(()=>window.KernelTrace);await fit(page);
+  assert.equal(await page.locator('#tokenizer-call-stack .tokenizer-tree').count(),6);
+  for(const [id,label,file,needle] of [
+    ['startup','arch.tokenizer(...)','registry','tokenizer = arch.tokenizer('],
+    ['request','TextTokenizer.new_context','kernel_tokenizer','async def new_context'],
+    ['encode','TextTokenizer.encode','kernel_tokenizer','async def encode'],
+    ['chat','_encode_chat_prompt','kernel_tokenizer','async def _encode_chat_prompt'],
+    ['decode','DecodeStreamDetokenizer','kernel_detokenizer','class DecodeStreamDetokenizer']
+  ]){
+    await page.locator('#tokenizer-'+id).evaluate(el=>el.open=true);
+    await page.locator('#tokenizer-'+id+' a[data-source]').filter({hasText:label}).first().click();
+    await page.waitForFunction(()=>document.querySelector('#source-body .source-code'));
+    assert.equal(await page.locator('#source-body').getAttribute('data-file'),file);
+    assert.ok((await page.locator('#source-body .target').textContent()).includes(needle));
+    await page.locator('#source-card [data-window-close]').click();
+  }
+  const keys=['pretrained','template','length','encoder','whitespace','eos','bound'];
+  assert.equal(await page.locator('.tokenizer-example').count(),7);
+  assert.equal(await page.locator('#tokenizer-startup .tokenizer-example-link').count(),7);
+  for(const key of keys){
+    const card=page.locator('#startup-'+key);
+    await card.evaluate(el=>el.open=false);
+    await page.locator('#tokenizer-startup .tokenizer-example-link[data-tokenizer-example="'+key+'"]').click();
+    await page.waitForFunction(key=>document.getElementById('startup-'+key).open,key);
+    assert.ok(await card.locator('.tokenizer-example-body').isVisible());
+    const source=card.locator('a[data-source]').first(),file=await source.getAttribute('data-source'),line=await source.getAttribute('data-line');
+    await source.click();await page.waitForFunction(()=>document.querySelector('#source-body .source-code'));
+    assert.equal(await page.locator('#source-body').getAttribute('data-file'),file);
+    assert.equal(await page.locator('#source-body .target').getAttribute('data-line'),line);
+    await page.locator('#source-card [data-window-close]').click();await fit(page);
+  }
+  await page.goto(url('kernels/tokenizer.html#startup-encoder'));assert.equal(await page.locator('#startup-encoder').getAttribute('open'),'');
+  assert.ok((await page.locator('#startup-pretrained').textContent()).includes('[1, 15043, 3186]'));
+  assert.ok((await page.locator('#startup-template').textContent()).includes('[1, 1, ...]'));
+  assert.ok((await page.locator('#startup-length').textContent()).includes('1000000000000000019884624838656'));
+  await page.locator('#startup-length').evaluate(el=>el.open=true);
+  await page.evaluate(()=>document.activeElement?.blur());
+  await page.locator('#startup-length').screenshot({path:path.join(artifacts,'llama-tokenizer-length-desktop.png')});
+  await page.setViewportSize({width:390,height:844});
+  for(const key of keys){await page.locator('#startup-'+key).evaluate(el=>el.open=true);await fit(page);}
+  await page.evaluate(()=>document.activeElement?.blur());
+  await page.locator('#startup-pretrained').screenshot({path:path.join(artifacts,'llama-tokenizer-pretrained-mobile.png')});
+  await nojs.goto(url('kernels/tokenizer.html'));await fit(nojs);
+  assert.ok(await nojs.locator('#tokenizer-encode pre').isVisible());
+  await nojs.locator('#tokenizer-chat summary').click();assert.ok(await nojs.locator('#tokenizer-chat pre').isVisible());
+  await nojs.locator('#tokenizer-decode summary').click();assert.ok(await nojs.locator('#tokenizer-decode pre').isVisible());
+  for(const key of keys){
+    if(!await nojs.locator('#startup-'+key+' .tokenizer-example-body').isVisible())await nojs.locator('#startup-'+key+' summary').click();
+    assert.ok(await nojs.locator('#startup-'+key+' .tokenizer-example-body').isVisible());await fit(nojs);
+  }
+  await page.emulateMedia({media:'print'});assert.ok(await page.locator('#tokenizer-decode pre').isVisible());
+  await nojs.emulateMedia({media:'print'});assert.ok(await nojs.locator('#startup-encoder .tokenizer-example-body').isVisible());
+  results.push('Tokenizer call trees and all seven startup explain links open exact source and examples; direct fragments, 390px, no-JavaScript and print preserve diagrams/tables.');
+}
 (async()=>{
   const browser=await chromium.launch({headless:true});
   try{
     const ctx=await browser.newContext({offline:true,viewport:{width:1440,height:1000}}),page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url()))network.push(r.url());});
+    if(process.argv.includes('--tokenizer-only')){
+      const plain=await browser.newContext({offline:true,javaScriptEnabled:false,viewport:{width:390,height:844}}),nojs=await plain.newPage();
+      await checkTokenizer(page,nojs);
+      assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
+      const report={result:'PASS',pages:1,startupExamples:7,results,errors,network,chromium:browser.version()};
+      fs.writeFileSync(path.join(artifacts,'llama-tokenizer-startup-browser.json'),JSON.stringify(report,null,2)+'\n');
+      console.log(JSON.stringify(report,null,2));return;
+    }
     await page.goto(url('startup_llama_kernels.html#stages'));
     assert.equal(await page.locator('[data-kernel-stage]').count(),13);
     for(const stage of manifest.stages){
@@ -113,30 +177,7 @@ async function fit(page){
     }
     results.push('Every mathematical block links an existing kernel guide across prefill and both decode passes (69 destinations).');
     results.push('No-JavaScript source/ASCII contract reading and linked actual-dimension prefill math work.');
-    await page.goto(url('kernels/tokenizer.html'));await fit(page);
-    assert.equal(await page.locator('#tokenizer-call-stack .tokenizer-tree').count(),6);
-    for(const [id,label,file,needle] of [
-      ['startup','arch.tokenizer(...)','registry','tokenizer = arch.tokenizer('],
-      ['request','TextTokenizer.new_context','kernel_tokenizer','async def new_context'],
-      ['encode','TextTokenizer.encode','kernel_tokenizer','async def encode'],
-      ['chat','_encode_chat_prompt','kernel_tokenizer','async def _encode_chat_prompt'],
-      ['decode','DecodeStreamDetokenizer','kernel_detokenizer','class DecodeStreamDetokenizer']
-    ]){
-      await page.locator('#tokenizer-'+id).evaluate(el=>el.open=true);
-      await page.locator('#tokenizer-'+id+' a[data-source]').filter({hasText:label}).first().click();
-      await page.waitForFunction(()=>document.querySelector('#source-body .source-code'));
-      assert.equal(await page.locator('#source-body').getAttribute('data-file'),file);
-      assert.ok((await page.locator('#source-body .target').textContent()).includes(needle));
-      await page.locator('#source-card [data-window-close]').click();
-    }
-    await page.evaluate(()=>document.activeElement?.blur());
-    await page.locator('#tokenizer-call-stack').screenshot({path:path.join(artifacts,'llama-tokenizer-call-trees.png')});
-    await nojs.goto(url('kernels/tokenizer.html'));await fit(nojs);
-    assert.ok(await nojs.locator('#tokenizer-encode pre').isVisible());
-    await nojs.locator('#tokenizer-chat summary').click();assert.ok(await nojs.locator('#tokenizer-chat pre').isVisible());
-    await nojs.locator('#tokenizer-decode summary').click();assert.ok(await nojs.locator('#tokenizer-decode pre').isVisible());
-    await page.emulateMedia({media:'print'});assert.ok(await page.locator('#tokenizer-decode pre').isVisible());
-    results.push('Tokenizer construction/request/encode/chat/streaming trees open exact source; mobile/no-JavaScript/print preserve ASCII diagrams.');
+    await checkTokenizer(page,nojs);
     assert.deepEqual(errors,[]);assert.deepEqual(network,[]);console.log(JSON.stringify({pages:44,states,sourceFiles,results,errors,network},null,2));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

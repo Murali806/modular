@@ -47,6 +47,16 @@ and gate/up projections share guides. `kernels/tokenizer.html` adds clickable
 call-stack trees for construction, request contexts, text/supplied-ID encoding,
 chat formatting and both streaming detokenizer branches, plus the CPU executor
 handoff. It marks Transformers/tokenizers implementation boundaries explicitly.
+The startup tree's seven **[explain]** links open concrete examples of asset
+loading, template rendering/BOS handling, usable sequence limits, custom
+encoder compatibility and fallbacks, whitespace restoration, EOS policy and
+embedding row bounds. `evidence/tokenizer_startup_examples.json` records
+actual token IDs and helper results from the pinned public mirror with
+Transformers 4.50.0, Tokenizers 0.21.4, NumPy 2.2.6 and Jinja2 3.1.6. The
+tokenizer's huge metadata limit is distinguished from the model's 4096-position
+capacity and MAX's memory-plan limit. These CPU examples use selected MAX
+helper bodies with interface inheritance omitted and tracker/exception
+stand-ins; no native model execution or tokenizer speed measurement is claimed.
 The math animation's selected block also links its implementation. Stage pages
 retain model context and actual dimensions; operation pages follow equations,
 buffers, callers, registration/ABI, numerical body and precision/fusion rules.
@@ -279,6 +289,8 @@ miniature version; its forward-parity checks do not describe this explorer.
 | `kernel_lessons.py`, `kernel_pages.py` | Stage/operation contracts, exact implementation source steps, nested pages and coverage matrix |
 | `kernel_mechanisms.py` | Focused annotations of difficult addressing, SIMD, staging, synchronization and attention-combine statements |
 | `tokenizer_trees.py` | Clickable source-resolved tokenizer startup/request/encode/chat/streaming call trees |
+| `tokenizer_startup.py` | Source-linked explanations and reproduced examples for every tokenizer startup branch |
+| `verify_tokenizer_examples.py` | Optional offline CPU reproduction of tokenization, templates, limits, whitespace, EOS/bounds and encoder gates from local assets |
 | `kernel_reference.py`, `kernel_plan.md` | Primary research, teaching design and pinned-source Mojo primer |
 | `kernel_trace.js`, `kernel_trace.css` | Deterministic source-reading controls, buffer shelves and responsive layout |
 | `tree_links.py` | Direct call-tree symbol links |

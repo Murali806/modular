@@ -1,21 +1,383 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Tokenizer: assets → checked IDs · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
-<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Tokenizer: assets → checked IDs</h1><p class="subtitle">Keep text processing, token IDs and numerical kernels distinct.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p class="kernel-summary">Keep text processing, token IDs and numerical kernels distinct.</p><div class="kernel-used"><b>Used at:</b> <a href="stage_00_tokenizer.html">00 · Tokenizer</a></div><details><summary>Locate this operation in the full model</summary><details class="kernel-model" open><summary>Full model view · stages 02–09 repeat for 32 layers</summary><div class="kernel-model-flow"><a href="stage_00_tokenizer.html"><b>00</b><span>Tokenizer</span></a><a href="stage_01_embedding.html"><b>01</b><span>Embedding</span></a><a href="stage_02_attention_norm.html"><b>02</b><span>Pre-attention RMSNorm ×32</span></a><a href="stage_03_qkv.html"><b>03</b><span>Joined Q/K/V projection ×32</span></a><a href="stage_04_rope_store.html"><b>04</b><span>RoPE, split and cache write ×32</span></a><a href="stage_05_attention.html"><b>05</b><span>Cached causal attention ×32</span></a><a href="stage_06_o_residual.html"><b>06</b><span>O projection and attention residual ×32</span></a><a href="stage_07_ffn_norm.html"><b>07</b><span>Pre-FFN RMSNorm ×32</span></a><a href="stage_08_gate_up.html"><b>08</b><span>Gate/up, SiLU and product ×32</span></a><a href="stage_09_down_residual.html"><b>09</b><span>Down projection and FFN residual ×32</span></a><a href="stage_10_tail_norm.html"><b>10</b><span>Last-row selection and final norm</span></a><a href="stage_11_lm_head.html"><b>11</b><span>Untied LM head and logits cast</span></a><a href="stage_12_sampling.html"><b>12</b><span>Sampling</span></a></div></details></details><section id="tokenizer-call-stack"><h2>Tokenizer call-stack trees · SOURCE</h2><p>Select a function to open its exact pinned source. Read startup once, then the request and encode trees for each new prompt.</p><nav class="kernel-actions" aria-label="Tokenizer call trees"><a href="#tokenizer-startup">01 · Startup</a><a href="#tokenizer-request">02 · Request</a><a href="#tokenizer-encode">03 · Encode</a><a href="#tokenizer-chat">04 · Chat</a><a href="#tokenizer-decode">05 · Decode</a></nav><details class="call-tree tokenizer-tree" id="tokenizer-startup" open><summary>01 · Startup: choose and retain the tokenizer</summary><pre><a class="tree-symbol source-link" href="../sources.html?file=registry&amp;line=711" data-source="registry" data-line="711" title="max/python/max/pipelines/lib/registry.py:711">PipelineRegistry.retrieve_factory</a>(pipeline_config)
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Tokenizer: assets → checked IDs</h1><p class="subtitle">Keep text processing, token IDs and numerical kernels distinct.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p class="kernel-summary">Keep text processing, token IDs and numerical kernels distinct.</p><div class="kernel-used"><b>Used at:</b> <a href="stage_00_tokenizer.html">00 · Tokenizer</a></div><details><summary>Locate this operation in the full model</summary><details class="kernel-model" open><summary>Full model view · stages 02–09 repeat for 32 layers</summary><div class="kernel-model-flow"><a href="stage_00_tokenizer.html"><b>00</b><span>Tokenizer</span></a><a href="stage_01_embedding.html"><b>01</b><span>Embedding</span></a><a href="stage_02_attention_norm.html"><b>02</b><span>Pre-attention RMSNorm ×32</span></a><a href="stage_03_qkv.html"><b>03</b><span>Joined Q/K/V projection ×32</span></a><a href="stage_04_rope_store.html"><b>04</b><span>RoPE, split and cache write ×32</span></a><a href="stage_05_attention.html"><b>05</b><span>Cached causal attention ×32</span></a><a href="stage_06_o_residual.html"><b>06</b><span>O projection and attention residual ×32</span></a><a href="stage_07_ffn_norm.html"><b>07</b><span>Pre-FFN RMSNorm ×32</span></a><a href="stage_08_gate_up.html"><b>08</b><span>Gate/up, SiLU and product ×32</span></a><a href="stage_09_down_residual.html"><b>09</b><span>Down projection and FFN residual ×32</span></a><a href="stage_10_tail_norm.html"><b>10</b><span>Last-row selection and final norm</span></a><a href="stage_11_lm_head.html"><b>11</b><span>Untied LM head and logits cast</span></a><a href="stage_12_sampling.html"><b>12</b><span>Sampling</span></a></div></details></details><section id="tokenizer-call-stack"><h2>Tokenizer call-stack trees · SOURCE</h2><p>Select a function to open its exact pinned source; select [explain] for a startup branch’s examples. Read startup once, then the request and encode trees for each new prompt.</p><nav class="kernel-actions" aria-label="Tokenizer call trees"><a href="#tokenizer-startup">01 · Startup</a><a href="#tokenizer-request">02 · Request</a><a href="#tokenizer-encode">03 · Encode</a><a href="#tokenizer-chat">04 · Chat</a><a href="#tokenizer-decode">05 · Decode</a></nav><details class="call-tree tokenizer-tree" id="tokenizer-startup" open><summary>01 · Startup: choose and retain the tokenizer</summary><pre><a class="tree-symbol source-link" href="../sources.html?file=registry&amp;line=711" data-source="registry" data-line="711" title="max/python/max/pipelines/lib/registry.py:711">PipelineRegistry.retrieve_factory</a>(pipeline_config)
 ├─ architecture entry: <a class="tree-symbol source-link" href="../sources.html?file=arch&amp;line=42" data-source="arch" data-line="42" title="max/python/max/pipelines/architectures/llama3/arch.py:42">arch.tokenizer = TextTokenizer</a>
 └─ <a class="tree-symbol source-link" href="../sources.html?file=registry&amp;line=957" data-source="registry" data-line="957" title="max/python/max/pipelines/lib/registry.py:957">arch.tokenizer(...)</a>                           [normal Llama branch]
    └─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=630" data-source="kernel_tokenizer" data-line="630" title="max/python/max/pipelines/lib/tokenizer.py:630">TextTokenizer.__init__</a>(model_path, pipeline_config, ...)
-      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=633" data-source="kernel_tokenizer" data-line="633" title="max/python/max/pipelines/lib/tokenizer.py:633">AutoTokenizer.from_pretrained</a>(...)      [BOUNDARY: Transformers]
+      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=633" data-source="kernel_tokenizer" data-line="633" title="max/python/max/pipelines/lib/tokenizer.py:633">AutoTokenizer.from_pretrained</a>(...)      [BOUNDARY: Transformers]  <a class="tokenizer-example-link" href="#startup-pretrained" data-tokenizer-example="pretrained">[explain ↓]</a>
       │  └─ checkpoint vocabulary + tokenizer config + special-token rules
-      ├─ optional chat_template override → delegate.chat_template
-      ├─ max_length ← caller limit OR delegate.model_max_length
-      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=90" data-source="kernel_chat_encoder" data-line="90" title="max/python/max/pipelines/lib/_chat_encoder.py:90">load_chat_encoder</a>(--tokenizer-impl, ...)
+      ├─ optional chat_template override → delegate.chat_template  <a class="tokenizer-example-link" href="#startup-template" data-tokenizer-example="template">[explain ↓]</a>
+      ├─ max_length ← caller limit OR delegate.model_max_length  <a class="tokenizer-example-link" href="#startup-length" data-tokenizer-example="length">[explain ↓]</a>
+      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=90" data-source="kernel_chat_encoder" data-line="90" title="max/python/max/pipelines/lib/_chat_encoder.py:90">load_chat_encoder</a>(--tokenizer-impl, ...)  <a class="tokenizer-example-link" href="#startup-encoder" data-tokenizer-example="encoder">[explain ↓]</a>
       │  ├─ unset / unavailable → None          [default delegate route]
-      │  └─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=63" data-source="kernel_chat_encoder" data-line="63" title="max/python/max/pipelines/lib/_chat_encoder.py:63">_why_not_eligible</a> → digest/config checks → accept OR None
-      ├─ whitespace-fix flag + <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=1005" data-source="kernel_tokenizer" data-line="1005" title="max/python/max/pipelines/lib/tokenizer.py:1005">_llama_whitespace_fix_dummy_token</a>
-      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=476" data-source="kernel_tokenizer" data-line="476" title="max/python/max/pipelines/lib/tokenizer.py:476">resolve_eos_token_ids</a> → tokenizer/model/generation EOS set
-      └─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=513" data-source="kernel_tokenizer" data-line="513" title="max/python/max/pipelines/lib/tokenizer.py:513">resolve_token_id_bound</a> → embedding row count; here 32000
+      │  └─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=63" data-source="kernel_chat_encoder" data-line="63" title="max/python/max/pipelines/lib/_chat_encoder.py:63">_why_not_eligible</a> → compatibility checks → encoder OR None
+      ├─ whitespace-fix flag + <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=1005" data-source="kernel_tokenizer" data-line="1005" title="max/python/max/pipelines/lib/tokenizer.py:1005">_llama_whitespace_fix_dummy_token</a>  <a class="tokenizer-example-link" href="#startup-whitespace" data-tokenizer-example="whitespace">[explain ↓]</a>
+      ├─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=476" data-source="kernel_tokenizer" data-line="476" title="max/python/max/pipelines/lib/tokenizer.py:476">resolve_eos_token_ids</a> → tokenizer/model/generation EOS set  <a class="tokenizer-example-link" href="#startup-eos" data-tokenizer-example="eos">[explain ↓]</a>
+      └─ <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=513" data-source="kernel_tokenizer" data-line="513" title="max/python/max/pipelines/lib/tokenizer.py:513">resolve_token_id_bound</a> → embedding row count; here 32000  <a class="tokenizer-example-link" href="#startup-bound" data-tokenizer-example="bound">[explain ↓]</a>
 
-Retained object: vocabulary + policies, reused across requests.</pre><p class="tokenizer-tree-note">The registry passes the model path, revision, maximum length, trust policy and optional template. For this Llama branch it leaves the whitespace-fix flag at its default False; the constructor still initializes its dummy-token metadata. Transformer vocabulary loading is an external boundary.</p></details><details class="call-tree tokenizer-tree" id="tokenizer-request" open><summary>02 · One request: prompt → IDs → TextContext</summary><pre><a class="tree-symbol source-link" href="../sources.html?file=kernel_serve_tokens&amp;line=320" data-source="kernel_serve_tokens" data-line="320" title="max/python/max/serve/pipelines/llm.py:320">TokenGeneratorPipeline.next_token_chunk</a>(request)
+Retained object: vocabulary + policies, reused across requests.</pre><p class="tokenizer-tree-note">The registry passes the model path, revision, maximum length, trust policy and optional template. For this Llama branch it leaves the whitespace-fix flag at its default False; the constructor still initializes its dummy-token metadata. Transformer vocabulary loading is an external boundary.</p></details><section id="tokenizer-startup-examples" class="tokenizer-examples"><h2>Startup branches explained with examples</h2><p>MAX call behavior is SOURCE. Concrete token IDs, template rendering, length guards and helper results are CPU-RUN against the recorded public mirror and library versions. Transformer/tokenizer internals remain BOUNDARY.</p><nav class="kernel-actions" aria-label="Startup examples"><a href="#startup-pretrained" data-tokenizer-example="pretrained">1 · Pretrained</a><a href="#startup-template" data-tokenizer-example="template">2 · Template</a><a href="#startup-length" data-tokenizer-example="length">3 · Length</a><a href="#startup-encoder" data-tokenizer-example="encoder">4 · Encoder</a><a href="#startup-whitespace" data-tokenizer-example="whitespace">5 · Whitespace</a><a href="#startup-eos" data-tokenizer-example="eos">6 · Eos</a><a href="#startup-bound" data-tokenizer-example="bound">7 · Bound</a></nav><details class="tokenizer-example" id="startup-pretrained" open><summary>1 · AutoTokenizer.from_pretrained: load the text ↔ ID dictionary and rules</summary><div class="tokenizer-example-body"><p><strong>What is created?</strong> A Hugging Face tokenizer object becomes <code>self.delegate</code>.
+It reads the checkpoint's tokenizer assets. MAX later asks this object to
+encode text and decode IDs. The numerical model loads its weights elsewhere.</p>
+<pre><code class="language-text">model_path + revision
+   ├─ tokenizer_config.json   → class, BOS/EOS policy, metadata limit
+   ├─ tokenizer.json          → vocabulary, normalization, splitting,
+   │                            BPE merges and post-processing
+   ├─ special_tokens_map.json → special-token roles
+   └─ tokenizer.model         → SentencePiece asset for a slow/conversion path,
+                                when that selected path needs it
+                ↓ AutoTokenizer chooses a compatible implementation
+          self.delegate = LlamaTokenizerFast   [this CPU example]
+                ↓ encode(&quot;Hello world&quot;)
+             [1, 15043, 3186] → later embedding gathers three rows
+</code></pre>
+<p><code>model_path</code> can name a local directory or a Hugging Face repository.
+<code>revision</code> selects the asset version; a repository load resolves/downloads
+missing assets into the Hugging Face cache. <code>trust_remote_code=False</code> keeps
+this ordinary built-in Llama tokenizer route. Which files and implementation
+are needed depends on the checkpoint and Transformers version.</p>
+<p><strong>CPU-RUN · exact examples from the pinned public mirror:</strong></p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Text</th>
+<th>add_special_tokens</th>
+<th>Returned IDs</th>
+<th>Vocabulary pieces</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Hello</code></td>
+<td><code>False</code></td>
+<td><code>[15043]</code></td>
+<td><code>▁Hello</code></td>
+</tr>
+<tr>
+<td><code>Hello</code></td>
+<td><code>True</code></td>
+<td><code>[1, 15043]</code></td>
+<td><code>&lt;s&gt;, ▁Hello</code></td>
+</tr>
+<tr>
+<td><code>Hello world</code></td>
+<td><code>False</code></td>
+<td><code>[15043, 3186]</code></td>
+<td><code>▁Hello, ▁world</code></td>
+</tr>
+<tr>
+<td><code>Hello world</code></td>
+<td><code>True</code></td>
+<td><code>[1, 15043, 3186]</code></td>
+<td><code>&lt;s&gt;, ▁Hello, ▁world</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Here <code>1 = &lt;s&gt;</code> is BOS. The asset sets <code>add_bos_token=True</code> and
+<code>add_eos_token=False</code>, so this policy prepends BOS without appending EOS.
+<code>▁</code> is the tokenizer's word-boundary marker, not an extra model feature.
+The vocabulary maps pieces to IDs; it is distinct from the model's learned
+<code>E(32000,4096)</code> embedding table.</p>
+<pre><code class="language-python">delegate = AutoTokenizer.from_pretrained(
+    model_path, revision=revision,
+    trust_remote_code=False, model_max_length=4096,
+)
+delegate.encode(&quot;Hello world&quot;, add_special_tokens=True)
+# [1, 15043, 3186] for these recorded assets/version
+</code></pre><div class="source-refs"><a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=633" data-source="kernel_tokenizer" data-line="633">max/python/max/pipelines/lib/tokenizer.py <small>L633</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=775" data-source="kernel_tokenizer" data-line="775">max/python/max/pipelines/lib/tokenizer.py <small>L775</small></a></div></div></details><details class="tokenizer-example" id="startup-template" ><summary>2 · chat_template override: messages → the exact prompt string</summary><div class="tokenizer-example-body"><p><strong>Job:</strong> Convert structured chat messages into the textual format expected by
+the model. The template runs before text encoding.</p>
+<pre><code class="language-text">--chat-template /path/to/template.jinja
+   ↓ registry reads the UTF-8 file
+TextTokenizer(chat_template=template_text)
+   ├─ retains self._chat_template
+   └─ sets delegate.chat_template
+messages → render template → one prompt string → encode(special=False)
+</code></pre>
+<p><strong>Single-user-turn demonstration template</strong> (the <code>{{ bos_token }}[INST] {{ messages[0]['content'] }} [/INST]</code> expression):</p>
+<pre><code class="language-jinja">{{ bos_token }}[INST] {{ messages[0]['content'] }} [/INST]
+</code></pre>
+<pre><code class="language-text">messages = [{role: &quot;user&quot;, content: &quot;Hello&quot;}]
+rendered = &quot;&lt;s&gt;[INST] Hello [/INST]&quot;
+</code></pre>
+<p><strong>CPU-RUN IDs:</strong> <code>[1, 29961, 25580, 29962, 15043, 518, 29914, 25580, 29962]</code>. The rendered <code>&lt;s&gt;</code> already supplies BOS.
+Encoding this string with <code>add_special_tokens=True</code> instead starts with
+<code>[1, 1, ...]</code> and duplicates BOS. MAX's chat branch uses <code>False</code>.</p>
+<p>The pinned base checkpoint supplies no <code>chat_template</code>. An explicit template
+provides formatting for a chat request; a plain-text prompt uses the direct
+encode branch. This example handles one user turn. System messages, history
+and tools require a template designed for those inputs and the model's
+training format. Changing the template changes prompt IDs and prompt length;
+it does not alter the model weights.</p>
+<p>The constructor sets <code>delegate.chat_template</code>, but MAX also retains its own
+override string. When supplied, <code>apply_chat_template</code> calls
+<code>_render_custom_chat_template</code>, which renders through the Transformers base
+implementation so a tokenizer override cannot silently discard the requested
+template. <code>add_generation_prompt=True</code> is forwarded by default; it only
+changes output when the selected template uses that variable.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=registry&amp;line=278" data-source="registry" data-line="278">max/python/max/pipelines/lib/registry.py <small>L278</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=656" data-source="kernel_tokenizer" data-line="656">max/python/max/pipelines/lib/tokenizer.py <small>L656</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=413" data-source="kernel_tokenizer" data-line="413">max/python/max/pipelines/lib/tokenizer.py <small>L413</small></a></div></div></details><details class="tokenizer-example" id="startup-length" open><summary>3 · max_length: accepted prompt + available generation budget</summary><div class="tokenizer-example-body"><p><strong>Unit: tokens, after formatting and special tokens.</strong> It counts prompt tokens
+plus generated tokens in one request. It is independent of character count,
+vocabulary size, hidden width and batch size.</p>
+<pre><code class="language-text">model/CLI length policy → memory planning → planned_max_length
+                                      ↓ registry passes max_length
+TextTokenizer.__init__:
+   delegate = AutoTokenizer(..., model_max_length=max_length)
+   self.max_length = max_length OR delegate.model_max_length
+                                      ↓ request encode
+   prompt T &gt; limit? → PromptTooLongError (no automatic truncation)
+   accepted prompt  → remaining = max(limit - T, 0)
+                     budget = min(requested_new_tokens, remaining)
+                     context.max_length = T + budget
+</code></pre>
+<p>If <code>max_new_tokens</code> is unset, the remaining budget is used. EOS can finish
+earlier. The limit is a ceiling, not a command to generate exactly that many
+tokens. For this serving route, the constructor's caller limit comes from
+<code>memory_plan.planned_max_length</code>, which follows the model's resolved policy
+and memory planning.</p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Tokenizer limit</th>
+<th>Prompt T</th>
+<th>Requested new tokens</th>
+<th>Allowed budget</th>
+<th>Request context limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4096</td>
+<td>512</td>
+<td>128</td>
+<td>128</td>
+<td>640</td>
+</tr>
+<tr>
+<td>4096</td>
+<td>4000</td>
+<td>256</td>
+<td>96</td>
+<td>4096</td>
+</tr>
+<tr>
+<td>2048</td>
+<td>512</td>
+<td>2000</td>
+<td>1536</td>
+<td>2048</td>
+</tr>
+<tr>
+<td>4096</td>
+<td>4096</td>
+<td>unset</td>
+<td>0</td>
+<td>4096</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Rejection example:</strong> <code>max_length=2</code>, prompt <code>"Hello world"</code> with BOS has
+three IDs. The actual encode helper raises <code>PromptTooLongError</code>; it does not
+shorten the text to two tokens. A 4,200-token prompt similarly exceeds a
+4,096-token serving limit. A prompt equal to the limit leaves zero generation
+budget.</p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Meaning in these assets / this source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Model <code>max_position_embeddings=4096</code></td>
+<td>Recorded model sequence-position capacity</td>
+</tr>
+<tr>
+<td>Tokenizer metadata <code>model_max_length=1000000000000000019884624838656</code></td>
+<td>Huge unspecified-limit sentinel; not a trained context window</td>
+</tr>
+<tr>
+<td>Constructor caller limit, e.g. <code>2048</code></td>
+<td>The usable length passed by the memory plan</td>
+</tr>
+<tr>
+<td>Request <code>max_new_tokens=128</code></td>
+<td>Requested continuation length, capped by remaining space</td>
+</tr>
+</tbody>
+</table></div>
+<p>Changing the usable limit changes admission and generation budgets. Existing
+KV is created as tokens are processed; changing this Python field alone does
+not allocate a cache buffer. The serving configuration also feeds memory
+planning. For the two-byte KV teaching route, filling 512 positions uses
+256 MiB of K/V payload; filling 2,048 uses 1 GiB. Assigned capacity is page
+rounded, and the shared pool has its own allocation policy. The model still
+has <code>D=4096</code>, 32 layers, 32 heads and a 32,000-row vocabulary. A larger
+tokenizer limit alone does not change model position support.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=registry&amp;line=809" data-source="registry" data-line="809">max/python/max/pipelines/lib/registry.py <small>L809</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=661" data-source="kernel_tokenizer" data-line="661">max/python/max/pipelines/lib/tokenizer.py <small>L661</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=349" data-source="kernel_tokenizer" data-line="349">max/python/max/pipelines/lib/tokenizer.py <small>L349</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=765" data-source="kernel_tokenizer" data-line="765">max/python/max/pipelines/lib/tokenizer.py <small>L765</small></a></div></div></details><details class="tokenizer-example" id="startup-encoder" ><summary>4 · load_chat_encoder: optionally replace only rendered-chat encoding</summary><div class="tokenizer-example-body"><p><strong>Default:</strong> Leave <code>--tokenizer-impl</code> unset. <code>load_chat_encoder</code> returns <code>None</code>
+and the retained Hugging Face delegate encodes chat prompts normally.</p>
+<p><strong>Optional flag example:</strong> <code>--tokenizer-impl my_encoders:Llama2Encoder</code>.
+This is an illustrative import path, not a shipped module: <code>my_encoders</code>
+must be an importable Python module, and <code>Llama2Encoder</code> a class constructible
+without arguments. The source imports and constructs that object.</p>
+<pre><code class="language-text">messages → Hugging Face / custom chat-template rendering → prompt string
+                                                    │
+                   no eligible encoder ─────────────┼─► HF delegate.encode
+                   eligible optional encoder ───────┘   encoder.encode
+                                                        ↓ identical-ID contract
+                                                      checked prompt IDs
+</code></pre>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Required encoder method</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tokenizer_json_sha256()</code></td>
+<td>SHA-256 of the exact checkpoint tokenizer.json it claims to reproduce</td>
+</tr>
+<tr>
+<td><code>encode(text)</code></td>
+<td>Token IDs as little-endian unsigned 32-bit bytes, with special tokens not added</td>
+</tr>
+</tbody>
+</table></div>
+<p>For <code>"Hello world"</code>, ordinary no-special encoding returns <code>[15043, 3186]</code>.
+The optional encoder must reproduce those IDs. <code>_encode_with</code> views its byte
+buffer as <code>&lt;u4</code>, then converts to an int64 array. The CPU fixture returns the
+same IDs; its purpose is to demonstrate the contract, not measure speed.
+An implementation may reduce per-token Python objects or release the GIL;
+the flag itself does not establish either a speedup or a GPU/Mojo path.</p>
+<p><strong>Eligibility gates, in source order:</strong></p>
+<ol>
+<li>Object satisfies the <code>ChatEncoder</code> method protocol.</li>
+<li>The selected checkpoint/revision provides <code>tokenizer.json</code>.</li>
+<li>File SHA-256 equals the encoder's declared digest.</li>
+<li>Delegate has a backend and <code>split_special_tokens</code> is false.</li>
+<li>Loaded backend and saved JSON agree in <code>added_tokens</code>, <code>normalizer</code>,
+   <code>pre_tokenizer</code> and <code>model</code> sections.</li>
+</ol>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Its <code>None</code> return means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_why_not_eligible(...)</code></td>
+<td>No rejection reason: the compatibility gate passed</td>
+</tr>
+<tr>
+<td><code>load_chat_encoder(...)</code></td>
+<td>No encoder selected: use the Hugging Face delegate</td>
+</tr>
+</tbody>
+</table></div>
+<p>Thus <code>_why_not_eligible</code> returns a reason string for an ineligible object;
+the loader logs the reason and returns <code>None</code>. Import/construction failures
+also fall back. A failure while encoding a later chat request similarly
+falls back through <code>_encode_chat_prompt</code>. Plain-text prompts and output
+detokenization continue to use the delegate.</p>
+<p><strong>CPU-RUN nuance:</strong> With the original recorded JSON and Tokenizers 0.21.4,
+the backend serializes the <code>model</code> section differently, so the strict
+structural gate rejects the optional encoder even though this sample's IDs
+match. A separate local fixture using the backend's canonical JSON passes;
+an encoder with the wrong digest fails. The fixture is not the original
+checkpoint asset. Matching one input or a 32,000-entry vocabulary is not
+the compatibility check performed by this source.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=43" data-source="kernel_chat_encoder" data-line="43">max/python/max/pipelines/lib/_chat_encoder.py <small>L43</small></a> <a class="source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=90" data-source="kernel_chat_encoder" data-line="90">max/python/max/pipelines/lib/_chat_encoder.py <small>L90</small></a> <a class="source-link" href="../sources.html?file=kernel_chat_encoder&amp;line=63" data-source="kernel_chat_encoder" data-line="63">max/python/max/pipelines/lib/_chat_encoder.py <small>L63</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=407" data-source="kernel_tokenizer" data-line="407">max/python/max/pipelines/lib/tokenizer.py <small>L407</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=840" data-source="kernel_tokenizer" data-line="840">max/python/max/pipelines/lib/tokenizer.py <small>L840</small></a></div></div></details><details class="tokenizer-example" id="startup-whitespace" ><summary>5 · Whitespace-fix flag: preserve a leading word boundary in single-token text</summary><div class="tokenizer-example-body"><p>Some Llama tokenizer delegates strip a word's leading space when decoding
+that token alone. MAX contains a conditional workaround.</p>
+<pre><code class="language-text">CPU example: token 350 = ▁B
+   ordinary delegate decode([350]) → &quot;B&quot;
+   conditional fix:
+      prepend dummy ID 33 → decode([33, 350]) → &quot;\x1e B&quot;
+      remove dummy's decoded character prefix → &quot; B&quot;
+</code></pre>
+<p>The effective flag is <code>enable_llama_whitespace_fix AND
+_strips_leading_whitespace</code>. The probe encodes <code>"A B"</code> and <code>"A"</code>, isolates
+the B token and tests whether single-token decoding retains its space.
+The constructor also computes the decoded length of dummy token 33, even
+when the fix is disabled. The dummy is used for text decoding, not passed
+to the model as a generated token.</p>
+<p><strong>For this Llama serving branch the caller leaves the flag at its default
+False.</strong> The CPU example separately enables it to demonstrate the helper.
+The workaround applies only when the flag is effective and the input has
+one token; other decoding uses the delegate normally. The fast streaming
+DecodeStream branch is explained in tree 05 and can bypass this helper.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=675" data-source="kernel_tokenizer" data-line="675">max/python/max/pipelines/lib/tokenizer.py <small>L675</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=988" data-source="kernel_tokenizer" data-line="988">max/python/max/pipelines/lib/tokenizer.py <small>L988</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=1010" data-source="kernel_tokenizer" data-line="1010">max/python/max/pipelines/lib/tokenizer.py <small>L1010</small></a></div></div></details><details class="tokenizer-example" id="startup-eos" ><summary>6 · resolve_eos_token_ids: collect the token IDs that mean generation is finished</summary><div class="tokenizer-example-body"><p><strong>EOS = end of sequence.</strong> For the recorded Llama 2 assets, <code>2 = &lt;/s&gt;</code>.
+Startup combines the applicable EOS declarations into one set; duplicate
+declarations do not produce duplicate stop rules.</p>
+<pre><code class="language-text">tokenizer.eos_token_id          2   ─┐
+target config.json             2    ├─ union → retained EOS IDs = {2}
+target generation_config       2    │
+draft config (if configured)   ... ─┘
+                                       ↓ new request: create_eos_tracker
+                                   copy defaults + apply request stop policy
+                                       ↓ generated ID = 2
+                                   EOSTracker → end-of-sequence status
+</code></pre>
+<p><code>generation_config</code> above denotes the resolved pipeline object; its values
+can come from checkpoint generation metadata. The CPU example supplies <code>2</code>
+explicitly. It does not claim a downloaded generation_config.json file.
+The helper also handles a list of EOS IDs or an unset field.</p>
+<p><strong>Examples:</strong></p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Policy</th>
+<th>Effective token EOS IDs / result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tokenizer=2, model=2, generation=2</td>
+<td><code>{2}</code></td>
+</tr>
+<tr>
+<td>Illustrative generation policy <code>[2, 13]</code></td>
+<td><code>{2,13}</code>; 13 is this tokenizer's newline ID, an added stop policy rather than its default EOS</td>
+</tr>
+<tr>
+<td>Request <code>stop_token_ids=[13]</code>, EOS enabled</td>
+<td>Extend defaults to stop on ID 2 or the requested newline ID</td>
+</tr>
+<tr>
+<td>Request <code>ignore_eos=True</code></td>
+<td>This builder clears the EOS set and skips its extra-stop branches; the length ceiling still applies</td>
+</tr>
+</tbody>
+</table></div>
+<p>String stops are separately encoded into sequences when EOS policy is
+enabled; they need not be a single token. <code>skip_special_tokens=True</code> controls
+visible decoded text: decoding <code>[2]</code> gives <code>""</code> rather than <code>"&lt;/s&gt;"</code>.
+Stopping and hiding special tokens are separate decisions. BOS <code>1 = &lt;s&gt;</code>
+marks the beginning of the prompt; it is not this default EOS ID.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=476" data-source="kernel_tokenizer" data-line="476">max/python/max/pipelines/lib/tokenizer.py <small>L476</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=562" data-source="kernel_tokenizer" data-line="562">max/python/max/pipelines/lib/tokenizer.py <small>L562</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=917" data-source="kernel_tokenizer" data-line="917">max/python/max/pipelines/lib/tokenizer.py <small>L917</small></a></div></div></details><details class="tokenizer-example" id="startup-bound" ><summary>7 · resolve_token_id_bound: IDs must fit the embedding table</summary><div class="tokenizer-example-body"><p><code>token_id_bound</code> is one past the largest allowed prompt ID. The helper reads
+the model's text vocabulary size, falling back to <code>len(delegate)</code> when model
+metadata has none. This Llama model has 32,000 embedding rows.</p>
+<pre><code class="language-text">E.shape = (32000,4096)
+valid row indices: 0 ... 31999
+   ID 15043 → E[15043, :]     accepted
+   ID 31999 → last row        accepted
+   ID 32000 → no such row     InputError
+   ID -1    → invalid prompt  InputError
+</code></pre>
+<p>The bound checks ID values; <code>max_length</code> checks the number of IDs. A one-ID
+prompt <code>[32000]</code> can fit the length budget and still fail the value check.
+Supplied IDs are checked directly. Text-derived IDs receive the extra range
+check when the delegate's vocabulary can exceed the model's row count.</p>
+<p><strong>Retained startup state and request state:</strong></p>
+<pre><code class="language-text">CPU tokenizer retained across requests
+  delegate vocabulary/rules + template + usable limit + EOS set + ID bound
+  optional compatible encoder + dummy-token metadata
+                  │ encode current prompt
+                  ▼
+per-request IDs → int64 TokenBuffer + request EOS tracker + length budget
+                  │ later batching / device staging
+                  ▼
+model execution uses separately retained weights and KV storage
+</code></pre>
+<p>The startup object retains policy and text-processing resources. Each request
+gets its own token/context state; the retained EOS defaults are copied into
+the request tracker.</p><div class="source-refs"><a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=513" data-source="kernel_tokenizer" data-line="513">max/python/max/pipelines/lib/tokenizer.py <small>L513</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=535" data-source="kernel_tokenizer" data-line="535">max/python/max/pipelines/lib/tokenizer.py <small>L535</small></a> <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=961" data-source="kernel_tokenizer" data-line="961">max/python/max/pipelines/lib/tokenizer.py <small>L961</small></a></div></div></details><p class="tokenizer-example-provenance">CPU example assets: <code>NousResearch/Llama-2-7b-hf</code> at <code>8efe6c9b93655b934e27bd9981e3ec13e55aee9d</code>; Transformers 4.50.0, Tokenizers 0.21.4. <a href="../../../evidence/tokenizer_startup_examples.json">Exact inputs, outputs, hashes and scope</a>. Only tokenizer/config JSON assets were downloaded. No model weights, native MAX inference or speed measurement were used. The helper run omits MAX interface inheritance and uses stand-ins for exception/tracker types.</p></section><details class="call-tree tokenizer-tree" id="tokenizer-request" open><summary>02 · One request: prompt → IDs → TextContext</summary><pre><a class="tree-symbol source-link" href="../sources.html?file=kernel_serve_tokens&amp;line=320" data-source="kernel_serve_tokens" data-line="320" title="max/python/max/serve/pipelines/llm.py:320">TokenGeneratorPipeline.next_token_chunk</a>(request)
 └─ await <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=927" data-source="kernel_tokenizer" data-line="927" title="max/python/max/pipelines/lib/tokenizer.py:927">TextTokenizer.new_context</a>(request)
    ├─ await <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=815" data-source="kernel_tokenizer" data-line="815" title="max/python/max/pipelines/lib/tokenizer.py:815">_generate_prompt_and_token_ids</a>(...)
    │  ├─ prompt is str/list → <a class="tree-symbol source-link" href="../sources.html?file=kernel_tokenizer&amp;line=752" data-source="kernel_tokenizer" data-line="752" title="max/python/max/pipelines/lib/tokenizer.py:752">TextTokenizer.encode</a>(..., special=True)

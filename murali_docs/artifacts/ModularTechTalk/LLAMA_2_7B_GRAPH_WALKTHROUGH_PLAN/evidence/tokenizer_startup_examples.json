@@ -1,0 +1,247 @@
+{
+  "result": "PASS",
+  "evidence": "CPU-RUN",
+  "source_revision": "610f7111836d9a950d45ba52ec9b3e0ed589fe3f",
+  "asset_revision": "8efe6c9b93655b934e27bd9981e3ec13e55aee9d",
+  "model_mirror": "NousResearch/Llama-2-7b-hf",
+  "versions": {
+    "transformers": "4.50.0",
+    "tokenizers": "0.21.4",
+    "numpy": "2.2.6",
+    "jinja2": "3.1.6"
+  },
+  "assets": {
+    "tokenizer_config.json": {
+      "url": "https://huggingface.co/NousResearch/Llama-2-7b-hf/resolve/8efe6c9b93655b934e27bd9981e3ec13e55aee9d/tokenizer_config.json",
+      "bytes": 746,
+      "sha256": "37951d5a1e0c6a77f88c61f79972f17e889b62258aadff4c61eacd3fb567fe72"
+    },
+    "special_tokens_map.json": {
+      "url": "https://huggingface.co/NousResearch/Llama-2-7b-hf/resolve/8efe6c9b93655b934e27bd9981e3ec13e55aee9d/special_tokens_map.json",
+      "bytes": 435,
+      "sha256": "2ea88203b955648951a454e73a73967ff77ba4e79ae8ceb4400d4ab2cb040777"
+    },
+    "config.json": {
+      "url": "https://huggingface.co/NousResearch/Llama-2-7b-hf/resolve/8efe6c9b93655b934e27bd9981e3ec13e55aee9d/config.json",
+      "bytes": 583,
+      "sha256": "3c66a81e29ce617a74ff2e4055e7fb275b5c9457103864745693fbce59b368a2"
+    },
+    "tokenizer.json": {
+      "url": "https://huggingface.co/NousResearch/Llama-2-7b-hf/resolve/8efe6c9b93655b934e27bd9981e3ec13e55aee9d/tokenizer.json",
+      "bytes": 1842764,
+      "sha256": "f7b50bcf6d6672eade5e43514d48e9c1e4e63a56aef7b14acdaca94ce93436f7"
+    }
+  },
+  "source_bodies": [
+    {
+      "path": "max/python/max/pipelines/lib/_chat_encoder.py",
+      "sha256": "fe7b6f5c9406832d1703b8d3bea3b68e6ab3bd1ac3b069ebb2cda55a7f22a980",
+      "bodies": {
+        "_ENCODE_SECTIONS": "9da8f5b09d82be5ed5d44540e7947335c93adc0f2bedf4d83c79121a81b809a6",
+        "ChatEncoder": "cefe10dda19a6db4e2125023a86c1aabb3f8ce4c24aed0ae27dcee6f228cdaf2",
+        "_why_not_eligible": "1ad56ae6283f7b42f7faf697293e84a146fad6653a0b0dfed57d4c25668b2d6c",
+        "load_chat_encoder": "114aa3957a8a9c64e7c528aa78e437d8ca34aaa5c1c1c3ebccd3c8110bca8dff"
+      }
+    },
+    {
+      "path": "max/python/max/pipelines/lib/tokenizer.py",
+      "sha256": "29996b05cbdbb0693331f585a5f8ecfed0db3342bd818cccebd2affdef002d8b",
+      "bodies": {
+        "_handle_decode_overflow": "a9763766e1c6c002ef490e5587aa628f2ac86e461bcd2e39eb7526b309386c50",
+        "max_tokens_to_generate": "665a8b9345c54599270d3b7e4cc1898f276485594580f450aae17c0df45d27df",
+        "run_with_default_executor": "f40da3e718af3c2264587dc0f417850399b34b55be5462b99e4b8fa03f763066",
+        "replace_unpaired_surrogates": "99112768e003f4879ad6152becef79ff8ebf2d29b60be25f7e147d555239dc01",
+        "_encode_with": "5f0a1a2eab3e1629c1446083997e9cd842a4d7078af7fcc6adeea86af715da60",
+        "_render_custom_chat_template": "62d53d29a9eb1410e2efe0ea401da9c1d3a0c40a138601a15cd292e61f76ca4e",
+        "_as_token_id_set": "4613751901e3a45942d91ce3b46bf89276187f8de4885c1f6ae17cd669c0a5aa",
+        "resolve_eos_token_ids": "d471b89071ab95139a1f921edc9d90ee17f66caa26d01acf55f8493273cbea16",
+        "resolve_token_id_bound": "fdeabab387589ae810fc57b7245d849f74321d5574671ee600bd423ed6d12c3d",
+        "checked_token_ids": "48d0ec72b12fa1a0106d03d998af27a06004c53d4532ff28aa0d0361e23760be",
+        "build_eos_tracker_for_request": "f2d757603ac25a9ba10432c69a0200bf6bab71a658070789a448a0eea0554e30",
+        "TextTokenizer": "9e62acfb8707c828ec6c1960e47454f2775d83b580ea2340448bb4e8fbb6c4ed"
+      }
+    }
+  ],
+  "startup": {
+    "delegate_class": "LlamaTokenizerFast",
+    "vocab_size": 32000,
+    "bos_token_id": 1,
+    "eos_token_id": 2,
+    "model_max_length_metadata": 1000000000000000019884624838656,
+    "model_position_limit": 4096,
+    "caller_max_length": 4096,
+    "effective_max_length": 4096,
+    "checkpoint_chat_template": null
+  },
+  "text_cases": [
+    {
+      "text": "Hello",
+      "add_special_tokens": false,
+      "ids": [
+        15043
+      ],
+      "pieces": [
+        "▁Hello"
+      ]
+    },
+    {
+      "text": "Hello",
+      "add_special_tokens": true,
+      "ids": [
+        1,
+        15043
+      ],
+      "pieces": [
+        "<s>",
+        "▁Hello"
+      ]
+    },
+    {
+      "text": "Hello world",
+      "add_special_tokens": false,
+      "ids": [
+        15043,
+        3186
+      ],
+      "pieces": [
+        "▁Hello",
+        "▁world"
+      ]
+    },
+    {
+      "text": "Hello world",
+      "add_special_tokens": true,
+      "ids": [
+        1,
+        15043,
+        3186
+      ],
+      "pieces": [
+        "<s>",
+        "▁Hello",
+        "▁world"
+      ]
+    }
+  ],
+  "chat": {
+    "template": "{{ bos_token }}[INST] {{ messages[0]['content'] }} [/INST]",
+    "rendered": "<s>[INST] Hello [/INST]",
+    "ids": [
+      1,
+      29961,
+      25580,
+      29962,
+      15043,
+      518,
+      29914,
+      25580,
+      29962
+    ],
+    "duplicate_bos_ids": [
+      1,
+      1,
+      29961,
+      25580,
+      29962,
+      15043,
+      518,
+      29914,
+      25580,
+      29962
+    ],
+    "scope": "Single user-turn formatting demonstration"
+  },
+  "limits": [
+    {
+      "max_length": 4096,
+      "prompt_tokens": 512,
+      "max_new_tokens": 128,
+      "generation_budget": 128,
+      "context_max_length": 640
+    },
+    {
+      "max_length": 4096,
+      "prompt_tokens": 4000,
+      "max_new_tokens": 256,
+      "generation_budget": 96,
+      "context_max_length": 4096
+    },
+    {
+      "max_length": 2048,
+      "prompt_tokens": 512,
+      "max_new_tokens": 2000,
+      "generation_budget": 1536,
+      "context_max_length": 2048
+    },
+    {
+      "max_length": 4096,
+      "prompt_tokens": 4096,
+      "max_new_tokens": null,
+      "generation_budget": 0,
+      "context_max_length": 4096
+    }
+  ],
+  "oversized_prompt": {
+    "max_length": 2,
+    "prompt_tokens": 3,
+    "error": "PromptTooLongError",
+    "truncated": false
+  },
+  "bounds": [
+    {
+      "ids": [
+        0,
+        1,
+        31999
+      ],
+      "accepted": true
+    },
+    {
+      "ids": [
+        -1
+      ],
+      "accepted": false
+    },
+    {
+      "ids": [
+        32000
+      ],
+      "accepted": false
+    }
+  ],
+  "whitespace": {
+    "id": 350,
+    "ordinary": "B",
+    "with_fix": " B",
+    "dummy_token_id": 33,
+    "dummy_decoded": "\u001e"
+  },
+  "eos": {
+    "default_ids": [
+      2
+    ],
+    "illustrative_newline_policy_ids": [
+      2,
+      13
+    ],
+    "ignore_eos_ids": [],
+    "decode_eos_visible": "</s>",
+    "decode_eos_skipped": ""
+  },
+  "encoder": {
+    "unset": null,
+    "missing": null,
+    "compatible_fixture_selected": true,
+    "fixture_sha256": "35e861d3cbb2857d7c182841c645497c5a34445018d1c863ab8461bd27c0ce4f",
+    "fixture_ids": [
+      15043,
+      3186
+    ],
+    "wrong_hash_selected": false,
+    "original_mirror_reason": "the HuggingFace tokenizer does not encode as its tokenizer.json",
+    "original_mirror_differing_sections": [
+      "model"
+    ]
+  },
+  "limits_of_run": "Local tokenizer and unchanged MAX helper bodies only. MAX interface inheritance omitted; exceptions/EOSTracker use stand-ins. No native engine, model weights, inference, performance measurement or remote encoder was run."
+}
