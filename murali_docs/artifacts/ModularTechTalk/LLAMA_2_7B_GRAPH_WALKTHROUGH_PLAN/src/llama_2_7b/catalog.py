@@ -43,6 +43,8 @@ PATHS = {
     "attn_metadata": "max/python/max/nn/kv_cache/utils.py",
     "kernels": "max/python/max/nn/kernels.py",
     "graph": "max/python/max/graph/graph.py",
+    "graph_weight": "max/python/max/graph/weight.py",
+    "nn_layer": "max/python/max/nn/layer/layer.py",
     "types": "max/python/max/graph/type.py",
     "tensor_shape": "Support/include/Support/ML/TensorShape.h",
     "mlir": "max/python/max/_mlir_context.py",

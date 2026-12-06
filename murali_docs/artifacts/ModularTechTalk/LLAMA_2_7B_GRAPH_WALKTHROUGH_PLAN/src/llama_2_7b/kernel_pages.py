@@ -86,7 +86,7 @@ def contract_table(lesson):
     return text + '</tbody></table></div>'
 
 
-def trace(sources, key, lesson):
+def trace(sources, key, lesson, md):
     events = []
     transcript = '<section id="implementation"><h2>Read the implementation in source order</h2>'
     for i, event in enumerate(lesson['steps']):
@@ -96,6 +96,9 @@ def trace(sources, key, lesson):
         transcript += (f'<details class="kernel-step" id="step-{i+1}" {"open" if i==0 else ""}><summary>{i+1:02d} · {E(event["title"])}</summary>'
                        f'<p>{E(event["detail"])}</p><div class="kernel-effect">Visible consequence: {E(values(event["work"]))}</div>'
                        f'<div class="source-refs">{link}</div>{snippet(sources,event,spec)}</details>')
+        if key == 'embedding' and i == 0:
+            from embedding_qna import cell
+            transcript += cell(sources, md)
     transcript += '</section>'
     number = list(OPS).index(key) + 1
     payload = dict(id=key, number=number, title=lesson['title'], inputs=lesson['inputs'], output=lesson['output'],
@@ -188,7 +191,7 @@ def build_pages(nav,sources,out,header,footer,md):
         body+='<section id="contract"><h2>Buffer contract · full dimensions</h2>'+contract_table(l)+'<pre class="kernel-diagram">'+E(l['diagram'])+'</pre><div class="kernel-equation">'+E(l['equation'])+'</div></section>'
         if key in ('linear','matmul','matmul_dispatch','weight_join'):
             body+=projection_table()
-        body+=trace(sources,key,l)
+        body+=trace(sources,key,l,md)
         from kernel_mechanisms import microscope
         body+=microscope(sources,key)
         body+='<section id="invariants"><h2>Precision, fusion and invariants</h2><p>'+E(l['notes'])+'</p></section>'
@@ -197,6 +200,9 @@ def build_pages(nav,sources,out,header,footer,md):
         body+=' · '.join(f'<a href="../architecture_math.html?stage={math_stage(key,s)}">Animate {E(s["title"])} math</a>' for s in used)
         body+='</p></section>'+runtime_links()
         page=page_shell(header,footer,nav,l['title'],l['purpose'],body)
+        if key == 'embedding':
+            from embedding_qna import STYLES
+            page=page.replace('</head>', '<style>'+STYLES+'</style></head>')
         page=page.replace('</body>','<script src="kernel_trace.js"></script></body>')
         (folder/(key+'.html')).write_text(page)
     for i,s in enumerate(STAGES):
