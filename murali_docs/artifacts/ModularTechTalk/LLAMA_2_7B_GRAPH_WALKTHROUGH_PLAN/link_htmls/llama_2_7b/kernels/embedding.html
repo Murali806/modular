@@ -362,11 +362,29 @@ new_state_dict[max_name] = value.data()
             ├─ specs = self.graph_specs(model_config)
             │  └─ self._single_device_spec(model_config)
             │     ├─ single_model = Llama3(model_config)
-            │     │  └─ construct Embedding and its Weight declaration
+            │     │  └─ Llama3.__init__(config)       [embedding branch]
+            │     │     ├─ resolve embedding dtype + encoding from config
+            │     │     ├─ embedding_layer = Embedding(...)
+            │     │     │  └─ Embedding.__init__(32000, 4096, dtype, device, ...)
+            │     │     │     ├─ Module.__init__() → create empty registries
+            │     │     │     ├─ self.device = device
+            │     │     │     └─ self.weight = Weight(&quot;weight&quot;, dtype, ...)
+            │     │     │        ├─ Weight.__new__() → create Python object
+            │     │     │        ├─ Weight.__init__(...)
+            │     │     │        │  └─ retain name, dtype, shape=(32000,4096),
+            │     │     │        │     device, encoding and default flags
+            │     │     │        └─ Module.__setattr__(&quot;weight&quot;, declaration)
+            │     │     │           └─ self._layer_weights[&quot;weight&quot;] = declaration
+            │     │     │
+            │     │     └─ Transformer.__init__(..., embedding=embedding_layer)
+            │     │        ├─ Module.__init__() → retain/create model registries
+            │     │        └─ self.embed_tokens = embedding
+            │     │           └─ Module.__setattr__(&quot;embed_tokens&quot;, embedding_layer)
+            │     │              └─ self._sublayers[&quot;embed_tokens&quot;] = embedding_layer
             │     │
             │     ├─ _load_weights(single_model, self.state_dict)
             │     │  └─ single_model.load_state_dict(state_dict, ...)
-            │     │     ├─ iterate declared parameters by full name
+            │     │     ├─ self._iter_named_weights() → traverse module registries
             │     │     ├─ full_weight_name = &quot;embed_tokens.weight&quot;
             │     │     ├─ data = state_dict[full_weight_name]
             │     │     ├─ _array_from_weight_loader(...).data → E_host Buffer
@@ -381,6 +399,27 @@ new_state_dict[max_name] = value.data()
                └─ trace graph → compile → initialize device weights
 </code></pre>
 <p><a class="source-link" href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305">Pipeline constructor</a> · <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255">Llama startup order</a> · <a class="source-link" href="../sources.html?file=pipeline_utils&amp;line=138" data-source="pipeline_utils" data-line="138">State-dictionary parser</a> · <a class="source-link" href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57">Adapter loop</a> · <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Single-device model construction</a> · <a class="source-link" href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121"><code>_load_weights</code> helper</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556">Exact buffer association</a></p>
+<h4>Inside the expanded constructor branch</h4>
+
+<p><strong>1 · Llama chooses the embedding arguments.</strong> <code>config.vocab_size</code> supplies <code>32000</code>, <code>config.hidden_size</code> supplies <code>4096</code>, and <code>config.devices[0]</code> supplies the intended execution device. The dtype starts as <code>config.dtype</code>, and the encoding starts as <code>config.model_quantization_encoding</code>. This reader follows the unquantized route, where the encoding is <code>None</code>. The constructor also handles GPTQ by choosing BF16 embedding weights with no embedding quantization; a configured <code>embedding_output_dtype</code> override is applied afterward. <a class="source-link" href="../sources.html?file=llama&amp;line=205" data-source="llama" data-line="205">Argument resolution and Embedding call</a></p>
+<p><strong>2 · Embedding declares its parameter.</strong> <code>Embedding.__init__</code> first calls <code>Module.__init__</code>, which creates <code>_sublayers</code>, <code>_layer_weights</code>, <code>_weight_values</code> and <code>_shared_weights</code> dictionaries. It retains the device and constructs <code>Weight("weight", dtype, shape=(32000, 4096), device=device, quantization_encoding=...)</code>. Llama passes no explicit embedding name, so <code>name or "weight"</code> selects <code>"weight"</code>. <code>Weight.__new__</code> permits construction outside a graph; <code>Weight.__init__</code> retains the metadata described in 01.4. Assigning the result to <code>self.weight</code> invokes <code>Module.__setattr__</code>, which records the same declaration in <code>_layer_weights["weight"]</code>. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=177" data-source="nn_layer" data-line="177">Module initialization</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=102" data-source="llama_embedding" data-line="102">Weight declaration</a> · <a class="source-link" href="../sources.html?file=graph_weight&amp;line=784" data-source="graph_weight" data-line="784">Weight construction</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=187" data-source="nn_layer" data-line="187">Attribute registration</a></p>
+<p><strong>3 · Transformer gives the embedding its place in the model.</strong> <code>Llama3</code> passes <code>embedding_layer</code> to its parent <code>Transformer.__init__</code>. The parent assigns <code>self.embed_tokens = embedding</code>. Here <code>self</code> is the new Llama model. <code>Module.__setattr__</code> retains this child in <code>_sublayers["embed_tokens"]</code>. Both attribute access and the module registries now lead to the same objects. <a class="source-link" href="../sources.html?file=transformer&amp;line=597" data-source="transformer" data-line="597">Parent assignment</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=187" data-source="nn_layer" data-line="187">Child registration</a></p>
+<pre><code class="language-text">After single_model = Llama3(model_config) returns
+
+single_model                       (Llama3 / Transformer / Module)
+├─ embed_tokens ──────────────► embedding_layer
+│                              ├─ weight ───────────────► Weight declaration
+│                              └─ _layer_weights[&quot;weight&quot;] ──► same declaration
+├─ _sublayers[&quot;embed_tokens&quot;] ──► same embedding_layer
+└─ _weight_values = {}          (values will be attached by _load_weights)
+
+Python access path             single_model.embed_tokens.weight
+Declaration's current name     &quot;weight&quot;
+Name built by module traversal &quot;embed_tokens.&quot; + &quot;weight&quot;
+                               = &quot;embed_tokens.weight&quot;
+</code></pre>
+<p><strong>4 · The following <code>_load_weights</code> call joins the declaration to the values.</strong> <code>_iter_named_weights()</code> combines the registered child path with its local weight key. It yields <code>("embed_tokens.weight", declaration, embedding_layer)</code>. <code>load_state_dict()</code> uses that full name to find the already-loaded checkpoint entry, validate it, retain its host buffer in the root model’s <code>_weight_values</code>, and then set <code>declaration.name = "embed_tokens.weight"</code>. The Python <code>Weight</code> object describes E; its trained numerical payload is supplied by that host buffer. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=702" data-source="nn_layer" data-line="702">Full-name traversal</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556">Buffer association and declaration rename</a></p>
+<p><code>Embedding.__init__</code> runs during Python model construction. <code>Embedding.__call__</code> runs later during graph tracing, when token IDs become the input to the embedding gather. Compilation and device initialization follow that tracing step; the constructor’s <code>device</code> field records the intended device. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Tracing and lookup</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compile/init order</a></p>
 <p><strong>Inside <code>single_model.load_state_dict(...)</code>, <code>self</code> is the <code>single_model</code> object.</strong> For this iteration, <code>weight</code> is its embedding’s <code>Weight</code> declaration, <code>full_weight_name</code> is <code>"embed_tokens.weight"</code>, and <code>data</code> is the validated host buffer. The assignment below retains that buffer reference and gives the declaration its matching full name. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556">Validation and assignment</a></p>
 <pre><code class="language-python">self._weight_values[full_weight_name] = data
 weight.name = full_weight_name

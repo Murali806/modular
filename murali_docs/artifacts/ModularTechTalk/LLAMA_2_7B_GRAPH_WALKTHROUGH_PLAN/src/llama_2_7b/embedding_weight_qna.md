@@ -307,11 +307,29 @@ TextGenerationPipeline.__init__(...)
             ├─ specs = self.graph_specs(model_config)
             │  └─ self._single_device_spec(model_config)
             │     ├─ single_model = Llama3(model_config)
-            │     │  └─ construct Embedding and its Weight declaration
+            │     │  └─ Llama3.__init__(config)       [embedding branch]
+            │     │     ├─ resolve embedding dtype + encoding from config
+            │     │     ├─ embedding_layer = Embedding(...)
+            │     │     │  └─ Embedding.__init__(32000, 4096, dtype, device, ...)
+            │     │     │     ├─ Module.__init__() → create empty registries
+            │     │     │     ├─ self.device = device
+            │     │     │     └─ self.weight = Weight("weight", dtype, ...)
+            │     │     │        ├─ Weight.__new__() → create Python object
+            │     │     │        ├─ Weight.__init__(...)
+            │     │     │        │  └─ retain name, dtype, shape=(32000,4096),
+            │     │     │        │     device, encoding and default flags
+            │     │     │        └─ Module.__setattr__("weight", declaration)
+            │     │     │           └─ self._layer_weights["weight"] = declaration
+            │     │     │
+            │     │     └─ Transformer.__init__(..., embedding=embedding_layer)
+            │     │        ├─ Module.__init__() → retain/create model registries
+            │     │        └─ self.embed_tokens = embedding
+            │     │           └─ Module.__setattr__("embed_tokens", embedding_layer)
+            │     │              └─ self._sublayers["embed_tokens"] = embedding_layer
             │     │
             │     ├─ _load_weights(single_model, self.state_dict)
             │     │  └─ single_model.load_state_dict(state_dict, ...)
-            │     │     ├─ iterate declared parameters by full name
+            │     │     ├─ self._iter_named_weights() → traverse module registries
             │     │     ├─ full_weight_name = "embed_tokens.weight"
             │     │     ├─ data = state_dict[full_weight_name]
             │     │     ├─ _array_from_weight_loader(...).data → E_host Buffer
@@ -327,6 +345,34 @@ TextGenerationPipeline.__init__(...)
 ```
 
 [Pipeline constructor](source:pipeline-startup) · [Llama startup order](source:llama-load) · [State-dictionary parser](source:parse-weights) · [Adapter loop](source:adapter-loop) · [Single-device model construction](source:single-model) · [`_load_weights` helper](source:load-weight-helper) · [Exact buffer association](source:retain-weight)
+
+<h4>Inside the expanded constructor branch</h4>
+
+**1 · Llama chooses the embedding arguments.** `config.vocab_size` supplies `32000`, `config.hidden_size` supplies `4096`, and `config.devices[0]` supplies the intended execution device. The dtype starts as `config.dtype`, and the encoding starts as `config.model_quantization_encoding`. This reader follows the unquantized route, where the encoding is `None`. The constructor also handles GPTQ by choosing BF16 embedding weights with no embedding quantization; a configured `embedding_output_dtype` override is applied afterward. [Argument resolution and Embedding call](source:llama-embedding-construct)
+
+**2 · Embedding declares its parameter.** `Embedding.__init__` first calls `Module.__init__`, which creates `_sublayers`, `_layer_weights`, `_weight_values` and `_shared_weights` dictionaries. It retains the device and constructs `Weight("weight", dtype, shape=(32000, 4096), device=device, quantization_encoding=...)`. Llama passes no explicit embedding name, so `name or "weight"` selects `"weight"`. `Weight.__new__` permits construction outside a graph; `Weight.__init__` retains the metadata described in 01.4. Assigning the result to `self.weight` invokes `Module.__setattr__`, which records the same declaration in `_layer_weights["weight"]`. [Module initialization](source:module-init) · [Weight declaration](source:embedding-weight-declaration) · [Weight construction](source:weight-init) · [Attribute registration](source:module-setattr)
+
+**3 · Transformer gives the embedding its place in the model.** `Llama3` passes `embedding_layer` to its parent `Transformer.__init__`. The parent assigns `self.embed_tokens = embedding`. Here `self` is the new Llama model. `Module.__setattr__` retains this child in `_sublayers["embed_tokens"]`. Both attribute access and the module registries now lead to the same objects. [Parent assignment](source:transformer-embedding) · [Child registration](source:module-setattr)
+
+```text
+After single_model = Llama3(model_config) returns
+
+single_model                       (Llama3 / Transformer / Module)
+├─ embed_tokens ──────────────► embedding_layer
+│                              ├─ weight ───────────────► Weight declaration
+│                              └─ _layer_weights["weight"] ──► same declaration
+├─ _sublayers["embed_tokens"] ──► same embedding_layer
+└─ _weight_values = {}          (values will be attached by _load_weights)
+
+Python access path             single_model.embed_tokens.weight
+Declaration's current name     "weight"
+Name built by module traversal "embed_tokens." + "weight"
+                               = "embed_tokens.weight"
+```
+
+**4 · The following `_load_weights` call joins the declaration to the values.** `_iter_named_weights()` combines the registered child path with its local weight key. It yields `("embed_tokens.weight", declaration, embedding_layer)`. `load_state_dict()` uses that full name to find the already-loaded checkpoint entry, validate it, retain its host buffer in the root model’s `_weight_values`, and then set `declaration.name = "embed_tokens.weight"`. The Python `Weight` object describes E; its trained numerical payload is supplied by that host buffer. [Full-name traversal](source:named-weights) · [Buffer association and declaration rename](source:retain-weight)
+
+`Embedding.__init__` runs during Python model construction. `Embedding.__call__` runs later during graph tracing, when token IDs become the input to the embedding gather. Compilation and device initialization follow that tracing step; the constructor’s `device` field records the intended device. [Tracing and lookup](source:embedding-call) · [Compile/init order](source:compile-init)
 
 **Inside `single_model.load_state_dict(...)`, `self` is the `single_model` object.** For this iteration, `weight` is its embedding’s `Weight` declaration, `full_weight_name` is `"embed_tokens.weight"`, and `data` is the validated host buffer. The assignment below retains that buffer reference and gives the declaration its matching full name. [Validation and assignment](source:retain-weight)
 
