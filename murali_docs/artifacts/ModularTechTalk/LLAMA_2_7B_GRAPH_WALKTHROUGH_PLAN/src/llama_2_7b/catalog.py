@@ -44,6 +44,8 @@ PATHS = {
     "attn_metadata": "max/python/max/nn/kv_cache/utils.py",
     "kernels": "max/python/max/nn/kernels.py",
     "graph": "max/python/max/graph/graph.py",
+    "graph_value": "max/python/max/graph/value.py",
+    "graph_gather": "max/python/max/graph/ops/gather.py",
     "graph_weight": "max/python/max/graph/weight.py",
     "nn_layer": "max/python/max/nn/layer/layer.py",
     "weights_load": "max/python/max/graph/weights/load.py",

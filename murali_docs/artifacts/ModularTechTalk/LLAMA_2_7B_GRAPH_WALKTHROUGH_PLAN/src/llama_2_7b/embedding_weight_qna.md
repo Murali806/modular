@@ -413,7 +413,70 @@ model.embed_tokens.weight ───► embed_tokens.weight
 
 <h3 id="embedding-graph">01.6 · When does __call__ run, and what exactly does Graph.add_weight register?</h3>
 
-`GraphSpec.trace()` invokes the model’s Python graph-building methods. Reaching the embedding layer executes its `__call__` with symbolic token IDs. This records the tensor operations the compiler will transform. [Module tracing](source:trace) · [Compile/init caller](source:compile-init)
+**“Symbolic token IDs” means a graph reference to the token tensor that a future execution will supply. “Recording operations” means constructing typed computation nodes and their connections in the compiler’s intermediate representation (IR).** The Python methods run now to build this graph; the compiled embedding gather reads actual token IDs and trained vectors later. [Graph input references](source:graph-inputs) · [Operation builder](source:graph-op-build) · [Compile/init caller](source:compile-init)
+
+<h4>1 · What is known about the tokens during tracing?</h4>
+
+`Llama3.input_tree()` obtains a description of the model inputs from the ragged-batch helper. Its token input has this type. `device_ref` is the first configured device; in this page’s GPU example it is GPU 0. [Llama input tree](source:llama-input-tree) · [Token input type](source:token-input-type)
+
+```python
+TensorType(DType.int64, shape=["total_seq_len"], device=device_ref)
+```
+
+| Property | During graph construction | Example at execution |
+|---|---|---|
+| Element type | `int64` | Each token ID occupies an int64 element. |
+| Rank | One-dimensional | A packed token buffer of shape `(3,)`. |
+| Length | Symbolic dimension `total_seq_len`, called `N` below | `N = 3` for this example batch. |
+| Device | Declared input device, here GPU 0 | The batch’s token buffer is staged to that device. |
+| Token contents | Supplied through a graph input when executed | `[1, 15043, 3186]` — illustrative IDs. |
+| Python object | `TensorValue` referencing a graph input | Execution supplies numerical buffers to the compiled model. |
+
+The graph constructor creates an input argument for this type. `Graph.inputs` wraps that argument in a `Value`; the Llama tracing adapter accesses `tokens.tensor` as a `TensorValue`. This object holds a reference to an IR value, with a type describing its shape, dtype and device. It contains no request’s token array. [Input wrapping](source:graph-inputs) · [Llama adapter](source:llama-trace) · [TensorValue implementation](source:tensor-value)
+
+```text
+Trace time
+  %tokens : int64[N] on GPU 0
+      │
+      └─ graph input reference: “use the token buffer supplied here”
+
+Execution A                     Execution B
+  N = 3                           N = 1
+  tokens = [1, 15043, 3186]        tokens = [29901]
+      │                               │
+      └──── bind the token input ──────┘
+             of the compiled graph
+```
+
+`%tokens` is an illustrative IR label. **Symbolic contents and symbolic shape are separate concepts:** even an input declared with fixed shape `(512,)` would still receive its 512 actual IDs at execution. `N` is the total number of active tokens packed into this invocation, across the selected requests. One-request prefill may use `N=512`; one-request decode normally uses `N=1`. The row offsets and KV inputs accompany these tokens. [Input declaration](source:token-input-type) · [Concrete batch packing](source:stage-tokens)
+
+<h4>2 · Who calls Embedding.__call__ with that reference?</h4>
+
+This Llama class overrides the generic `Module.trace()` to reconstruct its KV arguments. The precise route is below; the final model call uses the inherited `Transformer.__call__`. [GraphSpec dispatch](source:spec-trace) · [Llama trace override](source:llama-trace) · [Graph constructor calls forward](source:graph-forward) · [Transformer embedding call](source:transformer-lookup)
+
+```text
+compile_and_init_graphs(session, specs)
+└─ GraphSpec.trace()
+   └─ single_model.trace(*input_types, ...) → Llama3.trace(...)
+      ├─ define forward(tokens, row_offsets, return_n_logits, *kv_inputs)
+      └─ Graph(name, forward, input_types=...)
+         ├─ create typed graph input arguments
+         ├─ with graph active: forward(*graph.inputs)
+         │  ├─ reconstruct the KV input collection
+         │  └─ self(tokens.tensor, kv_collection, ...)
+         │     └─ Transformer.__call__(tokens, ...)
+         │        ├─ h = self.embed_tokens(tokens)
+         │        │  └─ Embedding.__call__(indices=%tokens)
+         │        │     ├─ resolve symbolic token/weight placement
+         │        │     └─ ops.gather(...) → symbolic result %X
+         │        └─ _process_hidden_states(h=%X, ...)
+         │           └─ build the remaining transformer computations
+         └─ register the returned graph outputs
+```
+
+<h4>3 · What exactly does “record the operations” do?</h4>
+
+The embedding’s Python body runs these three lines while the graph is active. Each `TensorValue` refers to an input, external parameter or operation result. [Embedding forward](source:embedding-call)
 
 ```python
 indices = TensorValue(indices).to(self.device)
@@ -421,23 +484,51 @@ weight = TensorValue(self.weight).to(self.device)
 result = ops.gather(weight, indices, axis=0)
 ```
 
-For an encoded embedding, the following branch also records `ops.dequantize(...)`. The ordinary unquantized example follows the gather directly. [Embedding forward](source:embedding-call)
+| Python expression | Effect while tracing |
+|---|---|
+| `TensorValue(indices)` | Wrap/reuse the existing graph reference for the token input. |
+| `.to(self.device)` for indices | Reuse the value when already on that device; otherwise build a transfer operation. This input is already declared on the embedding device. |
+| `TensorValue(self.weight)` | Register the named external parameter and obtain its graph reference through `Graph.add_weight`. |
+| `.to(self.device)` for the weight | Ensure target placement in the graph. `Graph.add_weight` already represents the ordinary host-to-device weight transfer; a same-device `.to()` adds no second transfer. |
+| `ops.gather(weight, indices, axis=0)` | Create a gather operation with two input references, the attribute `axis=0`, and a typed output reference. |
+
+[TensorValue wrapping](source:tensor-value) · [Placement behavior](source:graph-transfer) · [Weight registration](source:add-weight) · [Gather builder](source:gather-build)
+
+For an encoded embedding, the following branch also records `ops.dequantize(...)`. The ordinary unquantized example follows the gather directly. Here is the actual graph-building chain for the gather. [Embedding forward](source:embedding-call) · [Gather construction](source:gather-build) · [IR insertion and verification](source:graph-op-build)
 
 ```text
-GraphSpec.trace()
-└─ model trace → layer calls → Embedding.__call__(symbolic_ids)
-   ├─ TensorValue(indices).to(device)
-   │  └─ input reference + required input placement
-   ├─ TensorValue(self.weight)
-   │  └─ Weight._mlir_value
-   │     └─ _add_weight_to_graph(weight)
-   │        └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
-   │           ├─ resolve name and Weight identity
-   │           ├─ create external CPU tensor reference
-   │           ├─ remember declaration + original external reference
-   │           └─ represent CPU → target-device transfer
-   └─ ops.gather(weight, indices, axis=0)
-      └─ symbolic X, shape (N,4096)
+ops.gather(E_reference, token_reference, axis=0)
+├─ obtain the inputs' symbolic shapes
+├─ validate axis; check both inputs are on the same device
+├─ infer output_shape = E.shape[:0] + tokens.shape + E.shape[1:]
+│                      = [] + [N] + [4096] = [N,4096]
+└─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+   ├─ insert a typed operation into the active graph block
+   │  ├─ operands: references to E and tokens
+   │  ├─ attribute: axis = 0
+   │  └─ result type: E.dtype, shape [N,4096], target device
+   ├─ verify the operation
+   └─ wrap the operation's result as a TensorValue → %X
+```
+
+This records **one tensor-level gather**, expressing `X[i,j] = E[tokens[i],j]` for `0 ≤ i < N` and `0 ≤ j < 4096`. The builder can derive `[N,4096]` from the input types before the token contents arrive. The next layer consumes `%X` and adds its own operations, creating the graph’s data dependencies. Kernel selection and lowering follow during compilation, as described in 01.7. [Gather shape rule](source:gather-build) · [Next model stages](source:transformer-lookup)
+
+<h4>4 · How does the embedding table enter this graph?</h4>
+
+```text
+Embedding.__call__(indices=%tokens)
+├─ TensorValue(indices).to(device)
+│  └─ input reference + required input placement
+├─ TensorValue(self.weight)
+│  └─ Weight._mlir_value
+│     └─ _add_weight_to_graph(weight)
+│        └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
+│           ├─ resolve name and Weight identity
+│           ├─ create external CPU tensor reference
+│           ├─ remember declaration + original external reference
+│           └─ represent CPU → target-device transfer
+└─ ops.gather(weight, indices, axis=0)
+   └─ symbolic X, shape (N,4096)
 ```
 
 The ordinary weight path sets `force_initial_weight_on_host = not weight._has_alias`. Here `_has_alias` is false. [Lazy registration](source:weight-register)
@@ -463,13 +554,42 @@ external reference "embed_tokens.weight"   (CPU, 32000×4096)
                        │
                        ├──────────► E_gpu symbolic value
                        │                   │
-current token IDs ────────────────────────► gather(axis=0)
+token input %tokens ──────────────────────► gather(axis=0)
                                            │
                                            ▼
                                       X(N,4096)
 ```
 
 **The actual trained values are still supplied by the host buffer and registry.** The graph carries a name and type that refer to them. Calling graph `.to()` constructs a transfer operation. Identical source and target devices are a no-op. CPU↔device transfers use an always-ready chain so eligible weight setup can move into model initialization. [Transfer construction](source:graph-transfer)
+
+<h4>5 · What happens when actual token IDs arrive?</h4>
+
+The batch processor packs the actual token IDs and stages device input buffers. Execution passes these buffers, row offsets and KV inputs to the compiled model. The embedding portion then selects rows from the initialized GPU table. The numerical relationship below uses the real embedding dimensions and illustrative token IDs; it is not a captured GPU result. [Batch staging](source:stage-tokens) · [Compiled model execution](source:llama-execute)
+
+```values
+Initialized E_device has shape [32000,4096] and real trained values.
+
+Invocation A: token buffer [1, 15043, 3186] → N = 3
+  X[0, 0:4096] = E_device[1,     0:4096]
+  X[1, 0:4096] = E_device[15043, 0:4096]
+  X[2, 0:4096] = E_device[3186,  0:4096]
+  Actual activation shape: [3,4096]
+
+Invocation B: token buffer [29901] → N = 1
+  X[0, 0:4096] = E_device[29901, 0:4096]
+  Actual activation shape: [1,4096]
+```
+
+Both invocations can use the same compiled dynamic-input graph when the input and serving limits are satisfied. New token contents supply new operands for execution; they do not require rebuilding this Python embedding graph. The complete decoder consumes the resulting activation and ultimately returns its configured outputs, such as logits. [Input types](source:token-input-type) · [Compiled execution](source:llama-execute) · [Transformer computation](source:transformer-lookup)
+
+| Phase | Work |
+|---|---|
+| Trace | Run Python graph-building methods; create symbolic inputs and typed operations. |
+| Compile | Transform those operations into executable implementations. |
+| Initialize | Bind trained weights and perform compiled model setup. |
+| Execute | Supply concrete token/KV buffers and compute numerical results. |
+
+[Trace dispatch](source:spec-trace) · [Compile and initialize](source:compile-init) · [Execute](source:llama-execute)
 
 <h3 id="embedding-compiler">01.7 · How do the compiler passes use this graph?</h3>
 

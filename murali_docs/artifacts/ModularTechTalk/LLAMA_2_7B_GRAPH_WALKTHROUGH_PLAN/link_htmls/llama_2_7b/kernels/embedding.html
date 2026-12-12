@@ -475,26 +475,156 @@ model.embed_tokens.weight ───► embed_tokens.weight
 <p><code>load_state_dict()</code> also validates dtype, shape and alignment, including supported conversion/encoding handling. The normal Llama flow associates these values <strong>before graph tracing</strong>. The optional <code>state_dict(auto_initialize=True)</code> API can zero-initialize missing values when explicitly requested. Pretrained serving supplies checkpoint values through <code>_load_weights()</code>. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=591" data-source="nn_layer" data-line="591">Module dictionaries</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=489" data-source="nn_layer" data-line="489">Validation and association</a> · <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Llama ordering</a></p>
 <h3 id="embedding-graph">01.6 · When does __call__ run, and what exactly does Graph.add_weight register?</h3>
 
-<p><code>GraphSpec.trace()</code> invokes the model’s Python graph-building methods. Reaching the embedding layer executes its <code>__call__</code> with symbolic token IDs. This records the tensor operations the compiler will transform. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=359" data-source="nn_layer" data-line="359">Module tracing</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compile/init caller</a></p>
+<p><strong>“Symbolic token IDs” means a graph reference to the token tensor that a future execution will supply. “Recording operations” means constructing typed computation nodes and their connections in the compiler’s intermediate representation (IR).</strong> The Python methods run now to build this graph; the compiled embedding gather reads actual token IDs and trained vectors later. <a class="source-link" href="../sources.html?file=graph&amp;line=935" data-source="graph" data-line="935">Graph input references</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246">Operation builder</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compile/init caller</a></p>
+<h4>1 · What is known about the tokens during tracing?</h4>
+
+<p><code>Llama3.input_tree()</code> obtains a description of the model inputs from the ragged-batch helper. Its token input has this type. <code>device_ref</code> is the first configured device; in this page’s GPU example it is GPU 0. <a class="source-link" href="../sources.html?file=llama&amp;line=246" data-source="llama" data-line="246">Llama input tree</a> · <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567">Token input type</a></p>
+<pre><code class="language-python"><span class="py-call">TensorType</span>(DType.int64, shape=[<span class="py-string">&quot;total_seq_len&quot;</span>], device=device_ref)
+</code></pre>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Property</th>
+<th>During graph construction</th>
+<th>Example at execution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Element type</td>
+<td><code>int64</code></td>
+<td>Each token ID occupies an int64 element.</td>
+</tr>
+<tr>
+<td>Rank</td>
+<td>One-dimensional</td>
+<td>A packed token buffer of shape <code>(3,)</code>.</td>
+</tr>
+<tr>
+<td>Length</td>
+<td>Symbolic dimension <code>total_seq_len</code>, called <code>N</code> below</td>
+<td><code>N = 3</code> for this example batch.</td>
+</tr>
+<tr>
+<td>Device</td>
+<td>Declared input device, here GPU 0</td>
+<td>The batch’s token buffer is staged to that device.</td>
+</tr>
+<tr>
+<td>Token contents</td>
+<td>Supplied through a graph input when executed</td>
+<td><code>[1, 15043, 3186]</code> — illustrative IDs.</td>
+</tr>
+<tr>
+<td>Python object</td>
+<td><code>TensorValue</code> referencing a graph input</td>
+<td>Execution supplies numerical buffers to the compiled model.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The graph constructor creates an input argument for this type. <code>Graph.inputs</code> wraps that argument in a <code>Value</code>; the Llama tracing adapter accesses <code>tokens.tensor</code> as a <code>TensorValue</code>. This object holds a reference to an IR value, with a type describing its shape, dtype and device. It contains no request’s token array. <a class="source-link" href="../sources.html?file=graph&amp;line=935" data-source="graph" data-line="935">Input wrapping</a> · <a class="source-link" href="../sources.html?file=llama&amp;line=273" data-source="llama" data-line="273">Llama adapter</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362">TensorValue implementation</a></p>
+<pre><code class="language-text">Trace time
+  %tokens : int64[N] on GPU 0
+      │
+      └─ graph input reference: “use the token buffer supplied here”
+
+Execution A                     Execution B
+  N = 3                           N = 1
+  tokens = [1, 15043, 3186]        tokens = [29901]
+      │                               │
+      └──── bind the token input ──────┘
+             of the compiled graph
+</code></pre>
+<p><code>%tokens</code> is an illustrative IR label. <strong>Symbolic contents and symbolic shape are separate concepts:</strong> even an input declared with fixed shape <code>(512,)</code> would still receive its 512 actual IDs at execution. <code>N</code> is the total number of active tokens packed into this invocation, across the selected requests. One-request prefill may use <code>N=512</code>; one-request decode normally uses <code>N=1</code>. The row offsets and KV inputs accompany these tokens. <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567">Input declaration</a> · <a class="source-link" href="../sources.html?file=batch&amp;line=56" data-source="batch" data-line="56">Concrete batch packing</a></p>
+<h4>2 · Who calls Embedding.__call__ with that reference?</h4>
+
+<p>This Llama class overrides the generic <code>Module.trace()</code> to reconstruct its KV arguments. The precise route is below; the final model call uses the inherited <code>Transformer.__call__</code>. <a class="source-link" href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114">GraphSpec dispatch</a> · <a class="source-link" href="../sources.html?file=llama&amp;line=273" data-source="llama" data-line="273">Llama trace override</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922">Graph constructor calls forward</a> · <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665">Transformer embedding call</a></p>
+<pre><code class="language-text">compile_and_init_graphs(session, specs)
+└─ GraphSpec.trace()
+   └─ single_model.trace(*input_types, ...) → Llama3.trace(...)
+      ├─ define forward(tokens, row_offsets, return_n_logits, *kv_inputs)
+      └─ Graph(name, forward, input_types=...)
+         ├─ create typed graph input arguments
+         ├─ with graph active: forward(*graph.inputs)
+         │  ├─ reconstruct the KV input collection
+         │  └─ self(tokens.tensor, kv_collection, ...)
+         │     └─ Transformer.__call__(tokens, ...)
+         │        ├─ h = self.embed_tokens(tokens)
+         │        │  └─ Embedding.__call__(indices=%tokens)
+         │        │     ├─ resolve symbolic token/weight placement
+         │        │     └─ ops.gather(...) → symbolic result %X
+         │        └─ _process_hidden_states(h=%X, ...)
+         │           └─ build the remaining transformer computations
+         └─ register the returned graph outputs
+</code></pre>
+<h4>3 · What exactly does “record the operations” do?</h4>
+
+<p>The embedding’s Python body runs these three lines while the graph is active. Each <code>TensorValue</code> refers to an input, external parameter or operation result. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding forward</a></p>
 <pre><code class="language-python">indices = <span class="py-call">TensorValue</span>(indices).<span class="py-call">to</span>(self.device)
 weight = <span class="py-call">TensorValue</span>(self.weight).<span class="py-call">to</span>(self.device)
 result = ops.<span class="py-call">gather</span>(weight, indices, axis=<span class="py-number">0</span>)
 </code></pre>
-<p>For an encoded embedding, the following branch also records <code>ops.dequantize(...)</code>. The ordinary unquantized example follows the gather directly. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding forward</a></p>
-<pre><code class="language-text">GraphSpec.trace()
-└─ model trace → layer calls → Embedding.__call__(symbolic_ids)
-   ├─ TensorValue(indices).to(device)
-   │  └─ input reference + required input placement
-   ├─ TensorValue(self.weight)
-   │  └─ Weight._mlir_value
-   │     └─ _add_weight_to_graph(weight)
-   │        └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
-   │           ├─ resolve name and Weight identity
-   │           ├─ create external CPU tensor reference
-   │           ├─ remember declaration + original external reference
-   │           └─ represent CPU → target-device transfer
-   └─ ops.gather(weight, indices, axis=0)
-      └─ symbolic X, shape (N,4096)
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Python expression</th>
+<th>Effect while tracing</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TensorValue(indices)</code></td>
+<td>Wrap/reuse the existing graph reference for the token input.</td>
+</tr>
+<tr>
+<td><code>.to(self.device)</code> for indices</td>
+<td>Reuse the value when already on that device; otherwise build a transfer operation. This input is already declared on the embedding device.</td>
+</tr>
+<tr>
+<td><code>TensorValue(self.weight)</code></td>
+<td>Register the named external parameter and obtain its graph reference through <code>Graph.add_weight</code>.</td>
+</tr>
+<tr>
+<td><code>.to(self.device)</code> for the weight</td>
+<td>Ensure target placement in the graph. <code>Graph.add_weight</code> already represents the ordinary host-to-device weight transfer; a same-device <code>.to()</code> adds no second transfer.</td>
+</tr>
+<tr>
+<td><code>ops.gather(weight, indices, axis=0)</code></td>
+<td>Create a gather operation with two input references, the attribute <code>axis=0</code>, and a typed output reference.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362">TensorValue wrapping</a> · <a class="source-link" href="../sources.html?file=graph_transfer&amp;line=69" data-source="graph_transfer" data-line="69">Placement behavior</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1619" data-source="graph" data-line="1619">Weight registration</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24">Gather builder</a></p>
+<p>For an encoded embedding, the following branch also records <code>ops.dequantize(...)</code>. The ordinary unquantized example follows the gather directly. Here is the actual graph-building chain for the gather. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding forward</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24">Gather construction</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246">IR insertion and verification</a></p>
+<pre><code class="language-text">ops.gather(E_reference, token_reference, axis=0)
+├─ obtain the inputs' symbolic shapes
+├─ validate axis; check both inputs are on the same device
+├─ infer output_shape = E.shape[:0] + tokens.shape + E.shape[1:]
+│                      = [] + [N] + [4096] = [N,4096]
+└─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+   ├─ insert a typed operation into the active graph block
+   │  ├─ operands: references to E and tokens
+   │  ├─ attribute: axis = 0
+   │  └─ result type: E.dtype, shape [N,4096], target device
+   ├─ verify the operation
+   └─ wrap the operation's result as a TensorValue → %X
+</code></pre>
+<p>This records <strong>one tensor-level gather</strong>, expressing <code>X[i,j] = E[tokens[i],j]</code> for <code>0 ≤ i &lt; N</code> and <code>0 ≤ j &lt; 4096</code>. The builder can derive <code>[N,4096]</code> from the input types before the token contents arrive. The next layer consumes <code>%X</code> and adds its own operations, creating the graph’s data dependencies. Kernel selection and lowering follow during compilation, as described in 01.7. <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24">Gather shape rule</a> · <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665">Next model stages</a></p>
+<h4>4 · How does the embedding table enter this graph?</h4>
+
+<pre><code class="language-text">Embedding.__call__(indices=%tokens)
+├─ TensorValue(indices).to(device)
+│  └─ input reference + required input placement
+├─ TensorValue(self.weight)
+│  └─ Weight._mlir_value
+│     └─ _add_weight_to_graph(weight)
+│        └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
+│           ├─ resolve name and Weight identity
+│           ├─ create external CPU tensor reference
+│           ├─ remember declaration + original external reference
+│           └─ represent CPU → target-device transfer
+└─ ops.gather(weight, indices, axis=0)
+   └─ symbolic X, shape (N,4096)
 </code></pre>
 <p>The ordinary weight path sets <code>force_initial_weight_on_host = not weight._has_alias</code>. Here <code>_has_alias</code> is false. <a class="source-link" href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938">Lazy registration</a></p>
 <div class="embedding-qna-table"><table>
@@ -541,12 +671,55 @@ external reference &quot;embed_tokens.weight&quot;   (CPU, 32000×4096)
                        │
                        ├──────────► E_gpu symbolic value
                        │                   │
-current token IDs ────────────────────────► gather(axis=0)
+token input %tokens ──────────────────────► gather(axis=0)
                                            │
                                            ▼
                                       X(N,4096)
 </code></pre>
 <p><strong>The actual trained values are still supplied by the host buffer and registry.</strong> The graph carries a name and type that refer to them. Calling graph <code>.to()</code> constructs a transfer operation. Identical source and target devices are a no-op. CPU↔device transfers use an always-ready chain so eligible weight setup can move into model initialization. <a class="source-link" href="../sources.html?file=graph_transfer&amp;line=69" data-source="graph_transfer" data-line="69">Transfer construction</a></p>
+<h4>5 · What happens when actual token IDs arrive?</h4>
+
+<p>The batch processor packs the actual token IDs and stages device input buffers. Execution passes these buffers, row offsets and KV inputs to the compiled model. The embedding portion then selects rows from the initialized GPU table. The numerical relationship below uses the real embedding dimensions and illustrative token IDs; it is not a captured GPU result. <a class="source-link" href="../sources.html?file=batch&amp;line=56" data-source="batch" data-line="56">Batch staging</a> · <a class="source-link" href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201">Compiled model execution</a></p>
+<pre><code class="language-values">Initialized E_device has shape [32000,4096] and real trained values.
+
+Invocation A: token buffer [1, 15043, 3186] → N = 3
+  X[0, 0:4096] = E_device[1,     0:4096]
+  X[1, 0:4096] = E_device[15043, 0:4096]
+  X[2, 0:4096] = E_device[3186,  0:4096]
+  Actual activation shape: [3,4096]
+
+Invocation B: token buffer [29901] → N = 1
+  X[0, 0:4096] = E_device[29901, 0:4096]
+  Actual activation shape: [1,4096]
+</code></pre>
+<p>Both invocations can use the same compiled dynamic-input graph when the input and serving limits are satisfied. New token contents supply new operands for execution; they do not require rebuilding this Python embedding graph. The complete decoder consumes the resulting activation and ultimately returns its configured outputs, such as logits. <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567">Input types</a> · <a class="source-link" href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201">Compiled execution</a> · <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665">Transformer computation</a></p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Work</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Trace</td>
+<td>Run Python graph-building methods; create symbolic inputs and typed operations.</td>
+</tr>
+<tr>
+<td>Compile</td>
+<td>Transform those operations into executable implementations.</td>
+</tr>
+<tr>
+<td>Initialize</td>
+<td>Bind trained weights and perform compiled model setup.</td>
+</tr>
+<tr>
+<td>Execute</td>
+<td>Supply concrete token/KV buffers and compute numerical results.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a class="source-link" href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114">Trace dispatch</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compile and initialize</a> · <a class="source-link" href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201">Execute</a></p>
 <h3 id="embedding-compiler">01.7 · How do the compiler passes use this graph?</h3>
 
 <p>The compiler receives the traced graph. It knows E’s name, dimensions, dtype and placement contract. The runtime receives the external numerical values through the weights registry. The external-constant and transfer operations are explicitly excluded from the MO constant-folding candidate set. <a class="source-link" href="../sources.html?file=mo_constant_fold&amp;line=174" data-source="mo_constant_fold" data-line="174">Constant-folding rule</a> · <a class="source-link" href="../sources.html?file=mogg_mgp&amp;line=850" data-source="mogg_mgp" data-line="850">External-constant lowering</a></p>
