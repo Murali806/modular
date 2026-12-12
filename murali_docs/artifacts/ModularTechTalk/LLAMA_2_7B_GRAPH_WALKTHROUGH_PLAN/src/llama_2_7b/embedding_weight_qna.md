@@ -278,6 +278,58 @@ These fields let graph construction and compilation reason about a parameter’s
 
 The adapter maps checkpoint names into the Python model’s namespace. For the ordinary safetensors mapping, removing `model.` converts `model.embed_tokens.weight` into `embed_tokens.weight`. `model.load_state_dict()` checks the supplied values and retains the concrete array/buffer under that name. [Adapter mapping](source:adapter) · [Association](source:load-state)
 
+The single-device startup path performs the name conversion, then associates the resulting host buffer with the model’s parameter.
+
+```text
+TextGenerationPipeline.__init__(...)
+├─ weight_paths = model_config.resolved_weight_paths()
+├─ evaluate weights=load_weights(weight_paths)
+│  └─ SafetensorWeights(paths) → checkpoint reader + file mappings
+└─ pipeline_model(...) → Llama3Model.__init__(...)
+   └─ LlamaModelBase.__init__(...)
+      ├─ parent initialization retains self.weights and self.adapter
+      └─ self.load_model(session)
+         └─ self.load_graphs(session)
+            │
+            ├─ self._load_state_dict()
+            │  └─ PipelineModelWithKVCache._load_state_dict()
+            │     └─ parse_state_dict_from_weights(...)
+            │        └─ convert_safetensor_state_dict(...)
+            │           └─ _convert_safetensor_with_model_config(...)
+            │              ├─ model.embed_tokens.weight → embed_tokens.weight
+            │              ├─ value.data() → WeightData holding E_host
+            │              └─ new_state_dict["embed_tokens.weight"] = WeightData
+            │     returned dictionary is retained as self.state_dict
+            │
+            ├─ model_config = self._create_model_config(state_dict)
+            ├─ self._init_distributed_runtime(session, model_config)
+            │
+            ├─ specs = self.graph_specs(model_config)
+            │  └─ self._single_device_spec(model_config)
+            │     ├─ single_model = Llama3(model_config)
+            │     │  └─ construct Embedding and its Weight declaration
+            │     │
+            │     ├─ _load_weights(single_model, self.state_dict)
+            │     │  └─ single_model.load_state_dict(state_dict, ...)
+            │     │     ├─ iterate declared parameters by full name
+            │     │     ├─ full_weight_name = "embed_tokens.weight"
+            │     │     ├─ data = state_dict[full_weight_name]
+            │     │     ├─ _array_from_weight_loader(...).data → E_host Buffer
+            │     │     ├─ apply/check alignment
+            │     │     ├─ self._weight_values[full_weight_name] = data
+            │     │     │  └─ HOST BUFFER ASSOCIATED HERE
+            │     │     └─ weight.name = full_weight_name
+            │     │
+            │     └─ GraphSpec(..., weights=single_model.state_dict())
+            │
+            └─ compile_and_init_graphs(session, specs)
+               └─ trace graph → compile → initialize device weights
+```
+
+[Pipeline constructor](source:pipeline-startup) · [Llama startup order](source:llama-load) · [State-dictionary parser](source:parse-weights) · [Adapter loop](source:adapter-loop) · [Single-device model construction](source:single-model) · [`_load_weights` helper](source:load-weight-helper) · [Exact buffer association](source:retain-weight)
+
+**Inside `single_model.load_state_dict(...)`, `self` is the `single_model` object.** For this iteration, `weight` is its embedding’s `Weight` declaration, `full_weight_name` is `"embed_tokens.weight"`, and `data` is the validated host buffer. The assignment below retains that buffer reference and gives the declaration its matching full name. [Validation and assignment](source:retain-weight)
+
 ```python
 self._weight_values[full_weight_name] = data
 weight.name = full_weight_name

@@ -335,6 +335,53 @@ new_state_dict[max_name] = value.data()
 <h3 id="embedding-bind">01.5 · Where is the host buffer associated with the model’s embedding?</h3>
 
 <p>The adapter maps checkpoint names into the Python model’s namespace. For the ordinary safetensors mapping, removing <code>model.</code> converts <code>model.embed_tokens.weight</code> into <code>embed_tokens.weight</code>. <code>model.load_state_dict()</code> checks the supplied values and retains the concrete array/buffer under that name. <a class="source-link" href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33">Adapter mapping</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=489" data-source="nn_layer" data-line="489">Association</a></p>
+<p>The single-device startup path performs the name conversion, then associates the resulting host buffer with the model’s parameter.</p>
+<pre><code class="language-text">TextGenerationPipeline.__init__(...)
+├─ weight_paths = model_config.resolved_weight_paths()
+├─ evaluate weights=load_weights(weight_paths)
+│  └─ SafetensorWeights(paths) → checkpoint reader + file mappings
+└─ pipeline_model(...) → Llama3Model.__init__(...)
+   └─ LlamaModelBase.__init__(...)
+      ├─ parent initialization retains self.weights and self.adapter
+      └─ self.load_model(session)
+         └─ self.load_graphs(session)
+            │
+            ├─ self._load_state_dict()
+            │  └─ PipelineModelWithKVCache._load_state_dict()
+            │     └─ parse_state_dict_from_weights(...)
+            │        └─ convert_safetensor_state_dict(...)
+            │           └─ _convert_safetensor_with_model_config(...)
+            │              ├─ model.embed_tokens.weight → embed_tokens.weight
+            │              ├─ value.data() → WeightData holding E_host
+            │              └─ new_state_dict[&quot;embed_tokens.weight&quot;] = WeightData
+            │     returned dictionary is retained as self.state_dict
+            │
+            ├─ model_config = self._create_model_config(state_dict)
+            ├─ self._init_distributed_runtime(session, model_config)
+            │
+            ├─ specs = self.graph_specs(model_config)
+            │  └─ self._single_device_spec(model_config)
+            │     ├─ single_model = Llama3(model_config)
+            │     │  └─ construct Embedding and its Weight declaration
+            │     │
+            │     ├─ _load_weights(single_model, self.state_dict)
+            │     │  └─ single_model.load_state_dict(state_dict, ...)
+            │     │     ├─ iterate declared parameters by full name
+            │     │     ├─ full_weight_name = &quot;embed_tokens.weight&quot;
+            │     │     ├─ data = state_dict[full_weight_name]
+            │     │     ├─ _array_from_weight_loader(...).data → E_host Buffer
+            │     │     ├─ apply/check alignment
+            │     │     ├─ self._weight_values[full_weight_name] = data
+            │     │     │  └─ HOST BUFFER ASSOCIATED HERE
+            │     │     └─ weight.name = full_weight_name
+            │     │
+            │     └─ GraphSpec(..., weights=single_model.state_dict())
+            │
+            └─ compile_and_init_graphs(session, specs)
+               └─ trace graph → compile → initialize device weights
+</code></pre>
+<p><a class="source-link" href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305">Pipeline constructor</a> · <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255">Llama startup order</a> · <a class="source-link" href="../sources.html?file=pipeline_utils&amp;line=138" data-source="pipeline_utils" data-line="138">State-dictionary parser</a> · <a class="source-link" href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57">Adapter loop</a> · <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Single-device model construction</a> · <a class="source-link" href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121"><code>_load_weights</code> helper</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556">Exact buffer association</a></p>
+<p><strong>Inside <code>single_model.load_state_dict(...)</code>, <code>self</code> is the <code>single_model</code> object.</strong> For this iteration, <code>weight</code> is its embedding’s <code>Weight</code> declaration, <code>full_weight_name</code> is <code>"embed_tokens.weight"</code>, and <code>data</code> is the validated host buffer. The assignment below retains that buffer reference and gives the declaration its matching full name. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556">Validation and assignment</a></p>
 <pre><code class="language-python">self._weight_values[full_weight_name] = data
 weight.name = full_weight_name
 </code></pre>
