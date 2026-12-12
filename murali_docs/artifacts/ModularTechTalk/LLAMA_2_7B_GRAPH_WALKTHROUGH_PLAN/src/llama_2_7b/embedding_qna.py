@@ -1,4 +1,4 @@
-"""Render the retained six-point chat answer as an offline embedding Q&A cell."""
+"""Render the ordered embedding storage and compilation Q&A with source links."""
 import html
 import io
 import keyword
@@ -6,27 +6,67 @@ import re
 import tokenize
 from pathlib import Path
 
-from catalog import REPO
+from catalog import resolve
 
 
 ANSWER = Path(__file__).with_name("embedding_weight_qna.md")
-QUESTION = """In above 4 => __call__ => only during this actual vocabulary with trained vectors is (the wiights from model path is regsitered - correct)?
-
-In 5 => we will start storing the values as and when needed - correct?
-
-can you explain 4 & 5 with real time examples
-
-and then copy paste entire answer (including 1  to 6) here"""
+REFERENCES = {
+    "download": ("hf", "def download_weight_files("),
+    "paths": ("model_config", "    def resolved_weight_paths("),
+    "pipeline-load": ("pipeline", "weights=load_weights(weight_paths),"),
+    "weights-load": ("weights_load", "def load_weights("),
+    "safetensors-load": ("weights_safetensors", "    def __init__("),
+    "safetensors-data": ("weights_safetensors", "    def _load_tensor("),
+    "safetensors-native": ("safetensors_native", '      "safe_open",'),
+    "mapped-storage": ("safetensors_storage", "ErrorOr<SafeTensor> SafeTensor::get(const std::filesystem::path &path,"),
+    "tokenizer": ("kernel_tokenizer", "class TextTokenizer("),
+    "embedding": ("llama_embedding", "    vocab_size: int,"),
+    "embedding-call": ("llama_embedding", "    def __call__(self, indices: TensorValueLike)"),
+    "weight-init": ("graph_weight", "    def __new__(cls, *args, **kwargs):"),
+    "adapter": ("adapter", "LLAMA_SAFETENSOR_MAPPING ="),
+    "single-model": ("model", "    def _single_device_spec("),
+    "llama-load": ("model", "    def load_graphs("),
+    "load-state": ("nn_layer", "    def load_state_dict("),
+    "state-dict": ("nn_layer", "    def state_dict("),
+    "trace": ("nn_layer", "    def trace("),
+    "weight-register": ("graph_weight", "def _add_weight_to_graph("),
+    "add-weight": ("graph", "    def add_weight("),
+    "graph-transfer": ("graph_transfer", "    if device == x.type.device:"),
+    "compile-init": ("spec", "        compiled = session.compile_reusing_mefs("),
+    "compiler-pipeline": ("compiler", '  buildStage([&](auto &p) { buildMoPipeline(p, moOpts); }, "mo-pre-map");'),
+    "mgp-pipeline": ("compiler", "void M::MO::buildMgpPipeline("),
+    "constant-fold": ("mo_constant_fold", "static bool isMaybeConstantFoldable("),
+    "external-lower": ("mogg_mgp", "LogicalResult MOGraphLowering::lower(MO::ConstantExternalOp"),
+    "transfer-lower": ("mogg_mgp", "LogicalResult MOGraphLowering::lower(MO::TransferOp"),
+    "hoist": ("exec_invariant", "static bool canBeLifted("),
+    "registry-lookup": ("mgp_cpu_primitives", "static void mgp_buffer_constant_external_cpu("),
+    "registry-build": ("session_native", "buildWeightsFromDict(const nb::dict &weightsDict)"),
+    "native-init": ("session_native", "M::Core::InferenceSession::load(const M::Model *model,"),
+    "runtime-init": ("engine_context", "Engine::Context::initModel(const M::Model *model,"),
+    "model-setup": ("mef", "Model::setup(CPUDevice &cpuDevice,"),
+    "buffer-builder": ("mgp_buffer_builder", "Value MGPBufferBuilder::bufferTransferFromHost("),
+    "copy-emission": ("mgp_device_ops", "LogicalResult BufferHostToDeviceOp::emitMojo("),
+    "alloc-primitive": ("reg_primitives", "def mgp_buffer_alloc("),
+    "copy-primitive": ("reg_primitives", "def mgp_buffer_host_to_device["),
+    "copy-binding": ("device_bindings", "MODULAR_EXPORT const char *AsyncRT_DeviceContext_HtoD_async("),
+    "cuda-copy": ("cuda", "ErrorOrSuccess CUDADeviceContext::enqueueCopyToDevice("),
+    "host-release": ("pipeline_model_base", "    def _maybe_release_host_weights("),
+}
 
 STYLES = """
-#embedding-weight-qna{background:#e9edef;border-color:#bfcbd0}
-#embedding-weight-qna>summary{background:#e9edef}
-.embedding-qna-question,.embedding-qna-body{padding:0 1.2rem 1.2rem;min-width:0}
-.embedding-qna-question{padding-bottom:.3rem}
-.embedding-qna-question pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.embedding-qna{background:#e9edef;border-color:#bfcbd0}
+.embedding-qna>summary{background:#e9edef}
+.embedding-qna-body{padding:0 1.2rem 1.2rem;min-width:0}
 .embedding-qna-body{font-size:1rem;line-height:1.65}
 .embedding-qna-body>p{max-width:1100px}
 .embedding-qna-body strong{color:inherit}
+.embedding-qna-body h3{border-top:1px solid #bfcbd0;padding-top:1.3rem;margin-top:2rem;scroll-margin-top:5rem}
+.embedding-scope{font-size:.9rem;color:#465963}
+.embedding-qna-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.2rem 0}
+.embedding-qna-nav a{padding:.3rem .65rem;border:1px solid #bfcbd0;border-radius:6px;background:#f2f5f6}
+.embedding-qna-body .weight-values{color:#096649;border-left:4px solid #096649;padding:.5rem 1rem;margin:1rem 0;background:#f2f5f6}
+.embedding-qna-body .weight-values p{margin:.4rem 0}
+.embedding-qna-body pre code.language-values{color:#096649}
 .embedding-qna-body pre{background:#f2f5f6;color:#18252d;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%}
 .embedding-qna-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
 .embedding-qna-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit}
@@ -37,8 +77,8 @@ STYLES = """
 .embedding-qna-body .py-number{color:#9b5016}
 .embedding-qna-body .py-call{color:#245b97}
 .embedding-qna-body .py-comment{color:#4d606b}
-@media(max-width:650px){.embedding-qna-question,.embedding-qna-body{padding:0 .8rem .8rem}.embedding-qna-body pre{font-size:12px}}
-@media print{#embedding-weight-qna>*{display:block}#embedding-weight-qna::details-content{display:block;content-visibility:visible}.embedding-qna-table{overflow:visible}.embedding-qna-table table{min-width:0}.embedding-qna-body pre{white-space:pre-wrap;print-color-adjust:exact}}
+@media(max-width:650px){.embedding-qna-body{padding:0 .8rem .8rem}.embedding-qna-body pre{font-size:12px}}
+@media print{.embedding-qna>*{display:block}.embedding-qna::details-content{display:block;content-visibility:visible}.embedding-qna-table{overflow:visible}.embedding-qna-table table{min-width:0}.embedding-qna-body pre{white-space:pre-wrap;print-color-adjust:exact}.weight-values{print-color-adjust:exact}}
 """
 
 
@@ -76,8 +116,8 @@ def highlighted_python(code):
     return "".join(parts)
 
 
-def cell(sources, md):
-    """Keep the answer wording while adapting source links to offline windows."""
+def cell(sources, md, declaration):
+    """Resolve source anchors and retain both existing section fragments."""
     body = md(ANSWER.read_text())
     body = re.sub(
         r'<pre><code class="language-python">(.*?)</code></pre>',
@@ -85,22 +125,22 @@ def cell(sources, md):
         + highlighted_python(html.unescape(match[1])) + '</code></pre>',
         body, flags=re.S,
     )
-    by_path = {row['path']: alias for alias, row in sources.items()}
-
     def source_link(match):
         target = html.unescape(match[1])
-        if not target.startswith(str(REPO) + "/"):
+        if not target.startswith("source:"):
             return match[0]
-        path, _, line = target.rpartition(":")
-        alias = by_path[str(Path(path).relative_to(REPO))]
+        alias, needle = REFERENCES[target.removeprefix("source:")]
+        line = resolve(sources, alias, needle)["line"]
         return (f'<a class="source-link" href="../sources.html?file={alias}&amp;line={line}" '
                 f'data-source="{alias}" data-line="{line}">{match[2]}</a>')
 
     body = re.sub(r'<a href="([^"]+)">(.*?)</a>', source_link, body, flags=re.S)
     body = body.replace('<table>', '<div class="embedding-qna-table"><table>')
     body = body.replace('</table>', '</table></div>')
-    return ('<details class="embedding-qna" id="embedding-weight-qna" open>'
-            '<summary><span>01.1</span> · Q&amp;A: Weight construction, graph registration and trained vectors</summary>'
-            '<div class="embedding-qna-question"><b>Question</b><pre>'
-            + html.escape(QUESTION) + '</pre></div><div class="embedding-qna-body">'
+    body = body.replace('<!-- embedding-declaration -->',
+                        '<details class="embedding-declaration"><summary>Embedding class declaration · source excerpt</summary>'
+                        + declaration + '</details>')
+    return ('<details class="kernel-step embedding-qna" id="step-1" open>'
+            '<summary>01 · Resolve embedding weight · disk → host RAM → GPU E</summary>'
+            '<div class="embedding-qna-body" id="embedding-weight-qna">'
             + body + '</div></details>')

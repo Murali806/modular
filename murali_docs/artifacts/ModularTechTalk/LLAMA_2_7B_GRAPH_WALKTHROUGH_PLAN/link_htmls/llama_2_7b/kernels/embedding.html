@@ -1,12 +1,17 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Embedding: IDs select weight rows · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><style>
-#embedding-weight-qna{background:#e9edef;border-color:#bfcbd0}
-#embedding-weight-qna>summary{background:#e9edef}
-.embedding-qna-question,.embedding-qna-body{padding:0 1.2rem 1.2rem;min-width:0}
-.embedding-qna-question{padding-bottom:.3rem}
-.embedding-qna-question pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.embedding-qna{background:#e9edef;border-color:#bfcbd0}
+.embedding-qna>summary{background:#e9edef}
+.embedding-qna-body{padding:0 1.2rem 1.2rem;min-width:0}
 .embedding-qna-body{font-size:1rem;line-height:1.65}
 .embedding-qna-body>p{max-width:1100px}
 .embedding-qna-body strong{color:inherit}
+.embedding-qna-body h3{border-top:1px solid #bfcbd0;padding-top:1.3rem;margin-top:2rem;scroll-margin-top:5rem}
+.embedding-scope{font-size:.9rem;color:#465963}
+.embedding-qna-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.2rem 0}
+.embedding-qna-nav a{padding:.3rem .65rem;border:1px solid #bfcbd0;border-radius:6px;background:#f2f5f6}
+.embedding-qna-body .weight-values{color:#096649;border-left:4px solid #096649;padding:.5rem 1rem;margin:1rem 0;background:#f2f5f6}
+.embedding-qna-body .weight-values p{margin:.4rem 0}
+.embedding-qna-body pre code.language-values{color:#096649}
 .embedding-qna-body pre{background:#f2f5f6;color:#18252d;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%}
 .embedding-qna-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
 .embedding-qna-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit}
@@ -17,8 +22,8 @@
 .embedding-qna-body .py-number{color:#9b5016}
 .embedding-qna-body .py-call{color:#245b97}
 .embedding-qna-body .py-comment{color:#4d606b}
-@media(max-width:650px){.embedding-qna-question,.embedding-qna-body{padding:0 .8rem .8rem}.embedding-qna-body pre{font-size:12px}}
-@media print{#embedding-weight-qna>*{display:block}#embedding-weight-qna::details-content{display:block;content-visibility:visible}.embedding-qna-table{overflow:visible}.embedding-qna-table table{min-width:0}.embedding-qna-body pre{white-space:pre-wrap;print-color-adjust:exact}}
+@media(max-width:650px){.embedding-qna-body{padding:0 .8rem .8rem}.embedding-qna-body pre{font-size:12px}}
+@media print{.embedding-qna>*{display:block}.embedding-qna::details-content{display:block;content-visibility:visible}.embedding-qna-table{overflow:visible}.embedding-qna-table table{min-width:0}.embedding-qna-body pre{white-space:pre-wrap;print-color-adjust:exact}.weight-values{print-color-adjust:exact}}
 </style></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
 <main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>Embedding: IDs select weight rows</h1><p class="subtitle">Read 4096 values for each ID; do not multiply by a vocabulary-sized one-hot matrix.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p class="kernel-summary">Read 4096 values for each ID; do not multiply by a vocabulary-sized one-hot matrix.</p><div class="kernel-used"><b>Used at:</b> <a href="stage_01_embedding.html">01 · Embedding</a></div><details><summary>Locate this operation in the full model</summary><details class="kernel-model" open><summary>Full model view · stages 02–09 repeat for 32 layers</summary><div class="kernel-model-flow"><a href="stage_00_tokenizer.html"><b>00</b><span>Tokenizer</span></a><a href="stage_01_embedding.html"><b>01</b><span>Embedding</span></a><a href="stage_02_attention_norm.html"><b>02</b><span>Pre-attention RMSNorm ×32</span></a><a href="stage_03_qkv.html"><b>03</b><span>Joined Q/K/V projection ×32</span></a><a href="stage_04_rope_store.html"><b>04</b><span>RoPE, split and cache write ×32</span></a><a href="stage_05_attention.html"><b>05</b><span>Cached causal attention ×32</span></a><a href="stage_06_o_residual.html"><b>06</b><span>O projection and attention residual ×32</span></a><a href="stage_07_ffn_norm.html"><b>07</b><span>Pre-FFN RMSNorm ×32</span></a><a href="stage_08_gate_up.html"><b>08</b><span>Gate/up, SiLU and product ×32</span></a><a href="stage_09_down_residual.html"><b>09</b><span>Down projection and FFN residual ×32</span></a><a href="stage_10_tail_norm.html"><b>10</b><span>Last-row selection and final norm</span></a><a href="stage_11_lm_head.html"><b>11</b><span>Untied LM head and logits cast</span></a><a href="stage_12_sampling.html"><b>12</b><span>Sampling</span></a></div></details></details><section id="contract"><h2>Buffer contract · full dimensions</h2><div class="kernel-table-scroll"><table><thead><tr><th>Buffer / contract</th><th>512-token prefill</th><th>First decode after 512 tokens</th><th>Owner / lifetime</th></tr></thead><tbody><tr><th>IDs</th><td><code>(512,)</code></td><td><code>(1,)</code></td><td>current call</td></tr><tr><th>E</th><td><code>(32000,4096)</code></td><td><code>(32000,4096)</code></td><td>retained model weight</td></tr><tr><th>X</th><td><code>(512,4096)</code></td><td><code>(1,4096)</code></td><td>current activation</td></tr></tbody></table></div><pre class="kernel-diagram">IDs[t] ── index ──► E[row=IDs[t], 0…4095]
@@ -33,26 +38,161 @@
 <article class="kernel-buffer work" data-role="work"><h3>Contract / working state</h3><div class="kernel-work-history" id="kernel-history"></div><strong id="kernel-work"></strong><code id="kernel-equation"></code></article>
 <article class="kernel-buffer output" data-role="output"><h3>Result / side effects</h3><div id="kernel-result"></div><div class="kernel-result-status" id="kernel-result-status"></div></article>
 </div><div id="kernel-source" class="source-refs"></div><a id="kernel-step-link" href="#step-1">Read this source step ↓</a>
-<noscript><p>The prefill/decode buffer contracts and complete source walkthrough are available below.</p></noscript></section><section id="implementation"><h2>Read the implementation in source order</h2><details class="kernel-step" id="step-1" open><summary>01 · Resolve embedding weight</summary><p>Embedding receives a Weight/TensorValue table and the current indices. The model constructs this table once; its data remains available across calls.</p><div class="kernel-effect">Visible consequence: retained E + current IDs</div><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_embedding&amp;line=34" data-source="llama_embedding" data-line="34">max/python/max/nn/embedding.py <small>L34</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   34  class Embedding(Module):</span>
-<span class="kernel-code-line">   35      &quot;&quot;&quot;A lookup table for embedding integer indices into dense vectors.</span>
-<span class="kernel-code-line">   36  </span>
-<span class="kernel-code-line">   37      When called, ``Embedding`` maps each integer index to a dense vector of</span>
-<span class="kernel-code-line">   38      fixed size. It accepts a :class:`~max.graph.TensorValueLike` of integer</span>
-<span class="kernel-code-line">   39      indices with shape ``(batch, ..., num_indices)`` and returns a</span>
-<span class="kernel-code-line">   40      :class:`~max.graph.TensorValue` of shape ``(batch, ..., num_indices,</span>
-<span class="kernel-code-line">   41      hidden_dim)`` containing the corresponding embedding vectors.</span>
-<span class="kernel-code-line">   42  </span>
-<span class="kernel-code-line">   43      Embedding weights are stored on the CPU but are moved to the specified</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details><details class="embedding-qna" id="embedding-weight-qna" open><summary><span>01.1</span> · Q&amp;A: Weight construction, graph registration and trained vectors</summary><div class="embedding-qna-question"><b>Question</b><pre>In above 4 =&gt; __call__ =&gt; only during this actual vocabulary with trained vectors is (the wiights from model path is regsitered - correct)?
+<noscript><p>The prefill/decode buffer contracts and complete source walkthrough are available below.</p></noscript></section><section id="implementation"><h2>Read the implementation in source order</h2><details class="kernel-step embedding-qna" id="step-1" open><summary>01 · Resolve embedding weight · disk → host RAM → GPU E</summary><div class="embedding-qna-body" id="embedding-weight-qna"><p class="embedding-scope"><b>SOURCE</b> · This follows the reader’s single-device, unquantized Llama configuration through the shared <code>Llama3</code> implementation and a safetensors checkpoint. The geometry is Llama 2 7B, <code>E.shape = (32000, 4096)</code>. GPU calls below describe the CUDA backend in the source.</p>
 
-In 5 =&gt; we will start storing the values as and when needed - correct?
+<p><strong>Yes. The downloaded checkpoint is stored as a file on disk. The loader exposes its numerical tensor data through host memory. During compiled-model initialization, the runtime allocates GPU storage and schedules the host-to-GPU copy. The embedding kernel subsequently reads that GPU table.</strong> <a class="source-link" href="../sources.html?file=hf&amp;line=239" data-source="hf" data-line="239">Download path</a> · <a class="source-link" href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206">Host tensor storage</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=79" data-source="llama_embedding" data-line="79">Embedding initialization contract</a></p>
+<div class="weight-values"><p><b>Green text identifies storage containing the actual trained numbers.</b> For this example, the complete E payload contains 131,072,000 values. At two bytes per value, that is 262,144,000 bytes, or 250 MiB.</p></div>
 
-can you explain 4 &amp; 5 with real time examples
+<pre><code class="language-values">Hugging Face checkpoint
+         │ download selected weight files
+         ▼
+DISK / SSD / HDD / mounted filesystem
+  checkpoint file → tensor entry model.embed_tokens.weight
+  [ actual serialized E values, shape (32000,4096) ]
+         │ map file and access its tensor byte range
+         ▼
+HOST RAM / system DRAM, commonly DDR
+  E_host → mapped checkpoint pages or a converted host buffer
+  [ actual E values accessible through a host pointer ]
+         │ compiled model INIT → allocate + enqueue H→D copy
+         ▼
+GPU MEMORY / VRAM, typically HBM or GDDR on a discrete GPU
+  E_device → retained GPU buffer
+  [ actual E values used by the embedding gather ]
+         │ current IDs select rows on every execution
+         ▼
+GPU ACTIVATION X, shape (number_of_input_tokens,4096)
+</code></pre>
+<p>The arrows describe the model’s storage lifecycle. An operating-system page cache can already hold the downloaded file’s pages in RAM. Mapping the file provides a virtual-memory view, and pages become resident as needed. A dtype conversion can create additional host storage. The diagram’s host and GPU boxes describe a discrete-GPU deployment. <a class="source-link" href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206">Native mapping</a> · <a class="source-link" href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33">Adapter conversion</a> · <a class="source-link" href="../sources.html?file=cuda&amp;line=1907" data-source="cuda" data-line="1907">GPU copy</a></p>
+<nav class="embedding-qna-nav" aria-label="Embedding questions">
+<a href="#embedding-vocabulary">Vocabulary and E</a>
+<a href="#embedding-disk">Checkpoint on disk</a>
+<a href="#embedding-host">Host RAM</a>
+<a href="#embedding-constructor">Weight constructor</a>
+<a href="#embedding-bind">Bind trained values</a>
+<a href="#embedding-graph">Graph.add_weight</a>
+<a href="#embedding-compiler">Compiler passes</a>
+<a href="#embedding-gpu">Exact GPU transfer</a>
+<a href="#embedding-reuse">Inference and lifetime</a>
+</nav>
 
-and then copy paste entire answer (including 1  to 6) here</pre></div><div class="embedding-qna-body"><p><strong>For 4:</strong> <code>Embedding.__call__</code> registers the weight’s <strong>graph reference</strong> and builds the lookup operation. Loading the trained vectors from the checkpoint happens through a separate startup path.</p>
-<p><strong>For 5:</strong> The model associates checkpoint arrays with its parameters during startup, then initializes the executable with those arrays. Requests subsequently <strong>read selected rows</strong> from the initialized embedding table.</p>
-<p>Below is the complete explanation, including all six points. The numbering describes concepts; section 5 shows their actual execution order.</p>
-<p><strong>1. What <code>Embedding</code> creates</strong></p>
-<p>The embedding constructor creates a <code>Weight</code> declaration:</p>
+<h3 id="embedding-vocabulary">01.1 · What exactly are the vocabulary and the embedding matrix?</h3>
+
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Object</th>
+<th>Contents</th>
+<th>How serving uses it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tokenizer vocabulary and rules</td>
+<td>Text pieces, integer IDs, special-token and encoding rules</td>
+<td>Convert a prompt into IDs</td>
+</tr>
+<tr>
+<td>Trained embedding parameter E</td>
+<td>A dense numerical matrix with 32000 rows and 4096 columns</td>
+<td>ID <code>i</code> selects row <code>E[i, :]</code></td>
+</tr>
+<tr>
+<td><code>Weight</code> Python object</td>
+<td>Name, dtype, shape, intended device and optional encoding metadata</td>
+<td>Declare the parameter while building the model</td>
+</tr>
+<tr>
+<td>Concrete host/device buffer</td>
+<td>Serialized or in-memory numerical payload</td>
+<td>Supply the values for the compiled lookup</td>
+</tr>
+</tbody>
+</table></div>
+<p>Your “vocab dict of embedding vectors” corresponds mathematically to <strong>token ID → a 4096-value learned vector</strong>. The checkpoint stores this as a named tensor. The tokenizer owns the text-to-ID mapping. The row index joins the two. <a class="source-link" href="../sources.html?file=kernel_tokenizer&amp;line=597" data-source="kernel_tokenizer" data-line="597">Tokenizer</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=79" data-source="llama_embedding" data-line="79">Embedding</a></p>
+<pre><code class="language-text">prompt text → tokenizer → IDs [1, 15043, 3186]   (illustrative IDs)
+                               │     │    │
+                               ▼     ▼    ▼
+E has 32000 rows          row 1  row 15043  row 3186
+Each selected row has 4096 trained coordinates.
+</code></pre>
+<pre><code class="language-values">                       4096 learned coordinates per row
+                      ┌────────────────────────────────┐
+token ID     0         │ E[0,0]       ...     E[0,4095]   │
+token ID     1         │ E[1,0]       ...     E[1,4095]   │
+                      │               ...              │
+token ID 31999         │ E[31999,0]   ... E[31999,4095]   │
+                      └────────────────────────────────┘
+                      Complete trained matrix E
+</code></pre>
+<h3 id="embedding-disk">01.2 · Does E arrive as a binary artifact and get stored on a hard disk first?</h3>
+
+<p><strong>Yes, for the download path.</strong> The numerical parameters arrive inside checkpoint files. A safetensors file contains a metadata header and a binary tensor-data payload. A large model can use several checkpoint shards. The embedding is one named tensor among the model’s parameters. Its entry identifies its dtype, shape and byte offsets. <a class="source-link" href="../sources.html?file=weights_safetensors&amp;line=114" data-source="weights_safetensors" data-line="114">Safetensors loader</a> · <a class="source-link" href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206">Tensor byte range</a></p>
+<p>In this checkout, <code>load_weights()</code> accepts <strong><code>.safetensors</code> and <code>.gguf</code></strong>. A Hugging Face repository may also contain a PyTorch <code>.bin</code> checkpoint, but this loader’s supported extensions determine which files MAX can consume. Here, follow the <code>.safetensors</code> path. <a class="source-link" href="../sources.html?file=weights_load&amp;line=24" data-source="weights_load" data-line="24">Supported checkpoint formats</a></p>
+<pre><code class="language-text">TextGenerationPipeline.__init__(...)
+└─ resolve model weight paths
+   └─ model_config.resolved_weight_paths()
+      ├─ online model repository
+      │  └─ download_weight_files(model_id, selected_filenames, revision)
+      │     ├─ existing local paths → use those paths
+      │     ├─ all files in HF cache → use cached paths
+      │     └─ cache miss → hf_hub_download(...) → local file paths
+      └─ local model repository → paths under its local directory
+
+load_weights(paths)
+└─ SafetensorWeights(paths) for this example
+</code></pre>
+<p>“Disk” means the filesystem backing those local paths. It can be an SSD, HDD or mounted storage. An existing cached checkpoint can be reused on later starts. Downloading completes before this path opens the selected weight files. <a class="source-link" href="../sources.html?file=pipeline&amp;line=310" data-source="pipeline" data-line="310">Pipeline caller</a> · <a class="source-link" href="../sources.html?file=model_config&amp;line=1563" data-source="model_config" data-line="1563">Path resolution</a> · <a class="source-link" href="../sources.html?file=hf&amp;line=239" data-source="hf" data-line="239">Download and cache checks</a></p>
+<p>An illustrative shard layout is shown below. The actual filename depends on the selected checkpoint.</p>
+<pre><code class="language-text">model-00001-of-00002.safetensors
+├─ header
+│  └─ model.embed_tokens.weight
+│     ├─ dtype          F16 or BF16 for a two-byte example
+│     ├─ shape          [32000, 4096]
+│     └─ data_offsets   [start, end] within tensor-data payload
+└─ binary tensor-data payload
+   ├─ ... other parameter byte ranges ...
+   └─ E byte range, 250 MiB for the two-byte example
+</code></pre>
+<p>The byte range belongs to the file on disk. The next step exposes those bytes to the running process. <a class="source-link" href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206">File mapping and sub-buffer calculation</a></p>
+<h3 id="embedding-host">01.3 · When do the actual values become available in host DDR/RAM?</h3>
+
+<p>The safetensors loader opens each file with <code>safe_open(filepath)</code>. This binding defaults to a <strong>CPU device</strong>. Native <code>SafeTensor::get()</code> maps the file through <code>device-&gt;memmapFile(path)</code>. A selected tensor is exposed as a sub-buffer over its byte range. <a class="source-link" href="../sources.html?file=safetensors_native&amp;line=95" data-source="safetensors_native" data-line="95">CPU default</a> · <a class="source-link" href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206">Native mapping</a></p>
+<pre><code class="language-text">SafetensorWeights(paths)
+├─ inspect tensor keys and remember which file holds each tensor
+└─ safe_open(filepath) → retain mapped file handle
+
+Llama weight adapter requests model.embed_tokens.weight
+└─ value.data()
+   └─ SafetensorWeights._load_tensor()
+      ├─ locate its checkpoint file
+      ├─ file_handle.get_buffer(&quot;model.embed_tokens.weight&quot;)
+      │  └─ SafeTensor.getTensorMemory(info)
+      │     └─ parentBuffer.createSubBuffer(
+      │           8 + headerLength + tensor_data_offset,
+      │           tensor_byte_size)
+      ├─ cache the Buffer in _st_weight_map
+      └─ WeightData(buffer, name, dtype, shape)
+</code></pre>
+<div class="weight-values"><p><b>The actual trained values now live in the host-addressable buffer’s backing pages.</b> A Buffer object holds the reference and tensor metadata. The numbers are accessed through its memory pointer. Mapped pages are backed by the checkpoint file and serviced through the operating system’s memory system.</p></div>
+
+<p>A memory mapping can expose the full 250 MiB address range while physical page residency changes over time. Reading or copying the matrix causes the required pages to be accessed. An adapter cast, when selected, produces a buffer with the requested numerical representation. <a class="source-link" href="../sources.html?file=weights_safetensors&amp;line=191" data-source="weights_safetensors" data-line="191">Buffer loading and caching</a> · <a class="source-link" href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33">Adapter</a></p>
+<pre><code class="language-values">checkpoint tensor byte range
+              │ file-backed mapping
+              ▼
+       HOST VIRTUAL ADDRESS p_host
+              │ maps to resident host memory pages
+              ▼
+       [ E[0,0] E[0,1] ... E[31999,4095] ]
+              ▲
+              │ Buffer / WeightData retain access to this storage
+              │
+       Python and native owners keep the buffer usable
+</code></pre>
+<p>Your term “on-device DDR in the host machine” is clearer as <strong>host RAM / system DRAM</strong> at this stage. A discrete GPU has its own device memory. Section 01.8 shows the copy between them.</p>
+<h3 id="embedding-constructor">01.4 · What does Weight.__init__ create, and why is it called?</h3>
+
+<p>The Llama graph-building code constructs its Python model with <code>Llama3(config)</code>. That constructs layers, including <code>Embedding</code>, whose constructor creates <code>self.weight</code>. The embedding declaration uses the model’s vocabulary size, hidden size, resolved dtype and device. <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Llama model construction</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=79" data-source="llama_embedding" data-line="79">Embedding constructor</a></p>
 <pre><code class="language-python">self.weight = <span class="py-call">Weight</span>(
     name <span class="py-keyword">or</span> <span class="py-string">&quot;weight&quot;</span>,
     dtype,
@@ -61,257 +201,442 @@ and then copy paste entire answer (including 1  to 6) here</pre></div><div class
     quantization_encoding=quantization_encoding,
 )
 </code></pre>
-<p>For Llama 2 7B, the embedding table’s logical shape is:</p>
-<pre><code class="language-text">E = embedding weight matrix
+<p><code>Weight.__new__</code> creates a Python declaration that can exist outside a graph context. <code>Weight.__init__</code> stores its metadata. <strong>The 250 MiB payload is supplied through the checkpoint-loading path described above.</strong> <a class="source-link" href="../sources.html?file=graph_weight&amp;line=784" data-source="graph_weight" data-line="784">Weight construction</a></p>
+<details class="embedding-declaration"><summary>Embedding class declaration · source excerpt</summary><a class="source-link" href="../sources.html?file=llama_embedding&amp;line=34" data-source="llama_embedding" data-line="34">max/python/max/nn/embedding.py <small>L34</small></a><pre class="kernel-code"><code><span class="kernel-code-line">   34  class Embedding(Module):</span>
+<span class="kernel-code-line">   35      &quot;&quot;&quot;A lookup table for embedding integer indices into dense vectors.</span>
+<span class="kernel-code-line">   36  </span>
+<span class="kernel-code-line">   37      When called, ``Embedding`` maps each integer index to a dense vector of</span>
+<span class="kernel-code-line">   38      fixed size. It accepts a :class:`~max.graph.TensorValueLike` of integer</span>
+<span class="kernel-code-line">   39      indices with shape ``(batch, ..., num_indices)`` and returns a</span>
+<span class="kernel-code-line">   40      :class:`~max.graph.TensorValue` of shape ``(batch, ..., num_indices,</span>
+<span class="kernel-code-line">   41      hidden_dim)`` containing the corresponding embedding vectors.</span>
+<span class="kernel-code-line">   42  </span>
+<span class="kernel-code-line">   43      Embedding weights are stored on the CPU but are moved to the specified</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details>
 
-                  4096 learned coordinates per token
-                 ┌──────────────────────────────────┐
-token ID     0   │ E[0,0]    E[0,1]    ... E[0,4095] │
-token ID     1   │ E[1,0]    E[1,1]    ... E[1,4095] │
-                 │                ...               │
-token ID 31999   │ E[31999,0]          ...            │
-                 └──────────────────────────────────┘
-
-E.shape = (32000, 4096)
-</code></pre>
-<p>The tokenizer maps text to integer IDs. The embedding table provides the trained vector corresponding to each ID.</p>
-<p>At construction, <code>Weight</code> describes that table using its name, shape, dtype and device. The learned numerical values are supplied separately. See <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=77" data-source="llama_embedding" data-line="77">Embedding construction</a>.</p>
-<p><strong>2. What happens during construction</strong></p>
-<p>The constructor accepts:</p>
-<pre><code class="language-python"><span class="py-call">Weight</span>(
-    name,
-    dtype,
-    shape,
-    device,
-    quantization_encoding=<span class="py-keyword">None</span>,
-    align=<span class="py-keyword">None</span>,
-    sharding_strategy=<span class="py-keyword">None</span>,
-    _placeholder=<span class="py-keyword">False</span>,
-    _has_alias=<span class="py-keyword">False</span>,
-)
-</code></pre>
-<p>Its implementation follows this sequence:</p>
-<pre><code class="language-text">Weight(...)
-├─ __new__
-│  └─ create the Python object without staging a graph value
-└─ __init__
-   ├─ retain name
-   ├─ retain dtype, shape and device
-   ├─ retain quantization encoding and alignment
-   ├─ configure optional sharding information
-   └─ retain internal flags
-</code></pre>
-<p>This allows a model’s layers and parameters to be declared before entering a graph-building context. The constructor performs no checkpoint read, numerical tensor initialization or device transfer. See <a class="source-link" href="../sources.html?file=graph_weight&amp;line=784" data-source="graph_weight" data-line="784">Weight constructor</a>.</p>
-<p>For example, an unquantized two-byte embedding table would contain:</p>
-<pre><code class="language-text">32000 × 4096                     = 131,072,000 values
-131,072,000 × 2 bytes             = 262,144,000 bytes
-                                 = 250 MiB
-</code></pre>
-<p>Declaring its shape does <strong>not</strong> allocate that 250 MiB payload. That calculation applies to FP16/BF16 storage; quantized storage has a different size.</p>
-<p><strong>3. What each constructor argument means</strong></p>
 <div class="embedding-qna-table"><table>
 <thead>
 <tr>
-<th>Argument</th>
-<th>Meaning</th>
+<th>Constructor field</th>
+<th>Meaning for E</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>name</code></td>
-<td>Identifier used to match the graph parameter with its numerical array. Initially <code>"weight"</code> here; model loading assigns its fully qualified name.</td>
+<td>Parameter identifier. Model association assigns the full name, such as <code>embed_tokens.weight</code>.</td>
 </tr>
 <tr>
 <td><code>dtype</code></td>
-<td>Declared element type, such as BF16 or FP16.</td>
+<td>Declared element type, such as BF16 in a compatible resolved configuration.</td>
 </tr>
 <tr>
 <td><code>shape</code></td>
-<td>Parameter dimensions; the embedding’s logical dimensions are <code>(32000, 4096)</code>.</td>
+<td>Logical dimensions <code>(32000,4096)</code>.</td>
 </tr>
 <tr>
 <td><code>device</code></td>
-<td>Device where the parameter is intended to be used. Recording it does not immediately transfer data.</td>
+<td>Intended execution device, such as GPU 0. The graph uses this to request placement.</td>
 </tr>
 <tr>
 <td><code>quantization_encoding</code></td>
-<td>Optional encoding information used when interpreting quantized weights. Setting this field alone does not quantize an array.</td>
+<td>Optional packed representation metadata. The encoding path determines storage and dequantization.</td>
 </tr>
 <tr>
 <td><code>align</code></td>
-<td>Required byte alignment of the supplied data.</td>
+<td>Required byte alignment for the supplied parameter pointer.</td>
 </tr>
 <tr>
 <td><code>sharding_strategy</code></td>
-<td>Optional instructions for distributing the parameter across devices.</td>
+<td>Optional distribution across devices. This example uses one device.</td>
 </tr>
 <tr>
 <td><code>_placeholder</code></td>
-<td>Internal flag carried into graph registration.</td>
+<td>Internal flag forwarded into external-constant handling.</td>
 </tr>
 <tr>
 <td><code>_has_alias</code></td>
-<td>Internal flag for aliased weights; affects assumptions about their initial device placement.</td>
+<td>Signals externally aliased storage, affecting placement and initialization-hoisting assumptions.</td>
 </tr>
 </tbody>
 </table></div>
-<p>These are parameter metadata, distinct from the checkpoint array. See <a class="source-link" href="../sources.html?file=graph_weight&amp;line=793" data-source="graph_weight" data-line="793">Weight fields and initialization</a>.</p>
-<p><strong>4. When does it become an actual graph value?</strong></p>
-<p>When graph tracing reaches the embedding layer, Python executes:</p>
-<pre><code class="language-python"><span class="py-keyword">def</span> <span class="py-call">__call__</span>(self, indices):
-    indices = <span class="py-call">TensorValue</span>(indices).<span class="py-call">to</span>(self.device)
-    weight = <span class="py-call">TensorValue</span>(self.weight).<span class="py-call">to</span>(self.device)
+<p>These fields let graph construction and compilation reason about a parameter’s interface. The model’s host buffers supply its numerical content. <a class="source-link" href="../sources.html?file=graph_weight&amp;line=784" data-source="graph_weight" data-line="784">Weight fields</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1619" data-source="graph" data-line="1619">Graph registration</a></p>
+<h3 id="embedding-bind">01.5 · Where is the host buffer associated with the model’s embedding?</h3>
 
-    result = ops.<span class="py-call">gather</span>(weight, indices, axis=<span class="py-number">0</span>)
+<p>The adapter maps checkpoint names into the Python model’s namespace. For the ordinary safetensors mapping, removing <code>model.</code> converts <code>model.embed_tokens.weight</code> into <code>embed_tokens.weight</code>. <code>model.load_state_dict()</code> checks the supplied values and retains the concrete array/buffer under that name. <a class="source-link" href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33">Adapter mapping</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=489" data-source="nn_layer" data-line="489">Association</a></p>
+<pre><code class="language-python">self._weight_values[full_weight_name] = data
+weight.name = full_weight_name
+</code></pre>
+<div class="weight-values"><p><b>The dictionary’s value is a reference to the real host array/buffer containing E.</b> Its backing memory holds the 131,072,000 numerical values. The dictionary associates a name with that storage.</p></div>
 
-    <span class="py-keyword">if</span> self.weight.quantization_encoding <span class="py-keyword">is</span> <span class="py-keyword">not</span> <span class="py-keyword">None</span>:
-        result = ops.<span class="py-call">dequantize</span>(
-            self.weight.quantization_encoding, result
-        )
-
-    <span class="py-keyword">return</span> result
+<pre><code class="language-text">checkpoint name                 model parameter name
+model.embed_tokens.weight ───► embed_tokens.weight
+                                      │
+                   ┌──────────────────┴────────────────────┐
+                   ▼                                       ▼
+          Weight declaration                     concrete host Buffer
+       shape / dtype / device                   pointer → trained values
+                   │                                       │
+            graph._weights                        module._weight_values
+                   │                                       │
+        named graph reference                      module.state_dict()
+                                                           │
+                                              GraphSpec.weights_registry()
+                                                           │
+                                             session.init_all(..., weights)
 </code></pre>
-<p><strong>At this point, those statements build graph operations.</strong> The numerical lookup runs when the compiled model executes later. See <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding.<strong>call</strong></a>.</p>
-<p>The registration chain is:</p>
-<pre><code class="language-text">GraphSpec.trace()
-└─ model trace / forward
-   └─ Embedding.__call__(symbolic_token_ids)
-      ├─ TensorValue(indices).to(device)
-      │  └─ represent input IDs and any required transfer
-      │
-      ├─ TensorValue(self.weight).to(device)
-      │  └─ Weight._mlir_value
-      │     └─ _add_weight_to_graph(...)
-      │        └─ Graph.add_weight(...)
-      │           ├─ register the named external constant
-      │           └─ represent any required device transfer
-      │
-      ├─ ops.gather(weight, indices, axis=0)
-      │  └─ add the row-lookup operation
-      │
-      └─ optional ops.dequantize(...)
-         └─ add the decoding operation
-</code></pre>
-<p><code>Graph.add_weight()</code> creates a <code>mo.constant_external</code> operation identified by the weight’s name and tensor type. The same registered <code>Weight</code> object can be reused within the graph. See <a class="source-link" href="../sources.html?file=graph_weight&amp;line=853" data-source="graph_weight" data-line="853">lazy graph registration</a> and <a class="source-link" href="../sources.html?file=graph&amp;line=1619" data-source="graph" data-line="1619">Graph.add_weight</a>.</p>
-<p>A concrete serving example:</p>
-<pre><code class="language-text">During startup / tracing:
-
-symbolic token_ids: (N,) ────────────────┐
-                                       ▼
-named external E: (32000,4096) ──────► GATHER(axis=0)
-                                       │
-                                       ▼
-                              symbolic X: (N,4096)
-</code></pre>
-<p>Here, <code>N</code> represents the number of input tokens. There need not be a real user prompt during tracing.</p>
-<p>The graph now expresses:</p>
-<pre><code class="language-text">&quot;For each input token ID, return the corresponding row of E.&quot;
-</code></pre>
-<p>It does <strong>not</strong> ask <code>Embedding.__call__</code> to open the model directory and retrieve trained vectors. Therefore, your statement is correct <strong>for graph registration</strong>, while checkpoint loading is a separate event.</p>
-<p><strong>5. Where do the learned numbers come from?</strong></p>
-<p>They come from the pretrained checkpoint, through the model’s weight loader and adapter.</p>
-<p>In this repository’s single-device Llama path, the actual startup order is:</p>
-<pre><code class="language-text">LlamaModelBase.load_graphs(session)
-│
-├─ _load_state_dict()
-│  └─ checkpoint weights → loader / adapter → state_dict
-│
-├─ create model configuration
-│
-├─ _single_device_spec(config)
-│  ├─ Llama3(config)                 [shared Llama implementation]
-│  │  └─ construct layers and Weight declarations
-│  │
-│  ├─ _load_weights(model, state_dict)
-│  │  └─ model.load_state_dict(...)
-│  │     ├─ match parameter names with checkpoint entries
-│  │     ├─ validate / convert supplied values
-│  │     ├─ _weight_values[full_weight_name] = data
-│  │     └─ weight.name = full_weight_name
-│  │
-│  └─ GraphSpec(..., weights=model.state_dict())
-│
-└─ compile_and_init_graphs(session, specs)
-   ├─ spec.trace()
-   │  └─ Embedding.__call__ → graph registration from section 4
-   │
-   ├─ session.compile_reusing_mefs(...)
-   │
-   └─ session.init_all(..., weights_registry=weights)
-      └─ initialize the executable with the supplied parameters
-</code></pre>
-<p>The source explicitly calls <code>_load_weights()</code> <strong>before</strong> tracing the graph. See <a class="source-link" href="../sources.html?file=model&amp;line=254" data-source="model" data-line="254">Llama startup</a>, <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">single-device weight association</a>, and <a class="source-link" href="../sources.html?file=spec&amp;line=236" data-source="spec" data-line="236">compile and initialization</a>.</p>
-<p>There are three related mappings:</p>
 <div class="embedding-qna-table"><table>
 <thead>
 <tr>
-<th>Location</th>
-<th>What it associates</th>
+<th>Mapping / API</th>
+<th>What its entry contains</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Module <code>_weight_values</code></td>
-<td>Parameter name → concrete array/buffer</td>
+<td><code>module._weight_values[name]</code></td>
+<td>Reference to numerical array/buffer</td>
 </tr>
 <tr>
-<td>Graph <code>_weights</code></td>
-<td>Parameter name → graph reference and declaration</td>
+<td><code>module.state_dict()</code></td>
+<td>The concrete parameter values used for initialization</td>
 </tr>
 <tr>
-<td>Engine <code>weights_registry</code></td>
-<td>Parameter name → concrete array supplied for executable initialization</td>
+<td><code>module.raw_state_dict()</code></td>
+<td>The <code>Weight</code> declarations</td>
+</tr>
+<tr>
+<td><code>graph._weights[name]</code></td>
+<td>The declaration and the original symbolic external value</td>
+</tr>
+<tr>
+<td>Native weights registry</td>
+<td>Parameter name → pointer into concrete numerical storage</td>
 </tr>
 </tbody>
 </table></div>
-<p><code>load_state_dict()</code> retains the numerical array under its parameter name. <code>state_dict()</code> returns those values for initialization. See <a class="source-link" href="../sources.html?file=nn_layer&amp;line=535" data-source="nn_layer" data-line="535">load_state_dict</a>.</p>
-<p>For an illustrative parameter name:</p>
-<pre><code class="language-text">Checkpoint numerical array E
-              │
-              ▼
-module._weight_values[&quot;embed_tokens.weight&quot;] = E
-              │
-              ▼
-weights_registry[&quot;embed_tokens.weight&quot;] = E
-              │
-              ▼
-Engine initialization binds E to the named graph parameter
-</code></pre>
-<p>The exact prefix depends on the module hierarchy and checkpoint adapter.</p>
-<p>So, <strong>“start storing values as and when needed” needs a correction:</strong> the serving startup associates the model parameters and initializes them for execution. Each request then selects the rows it needs; it does not progressively populate the trained embedding table.</p>
-<p>One separate API behavior: <code>state_dict(auto_initialize=True)</code> can initialize missing parameter values to zeros. That is a fallback in <code>state_dict()</code>, not behavior of the <code>Weight</code> constructor and not a substitute for pretrained embeddings. See <a class="source-link" href="../sources.html?file=nn_layer&amp;line=591" data-source="nn_layer" data-line="591">state_dict initialization</a>.</p>
-<p><strong>6. How embedding uses the bound weight</strong></p>
-<p>Suppose a request supplies these illustrative token IDs:</p>
-<pre><code class="language-text">token_ids = [1, 15043, 3186]
-shape     = (3,)
-</code></pre>
-<p>At execution, gather logically produces:</p>
-<pre><code class="language-text">X[0, :] = E[1, :]
-X[1, :] = E[15043, :]
-X[2, :] = E[3186, :]
+<p><code>load_state_dict()</code> also validates dtype, shape and alignment, including supported conversion/encoding handling. The normal Llama flow associates these values <strong>before graph tracing</strong>. The optional <code>state_dict(auto_initialize=True)</code> API can zero-initialize missing values when explicitly requested. Pretrained serving supplies checkpoint values through <code>_load_weights()</code>. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=591" data-source="nn_layer" data-line="591">Module dictionaries</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=489" data-source="nn_layer" data-line="489">Validation and association</a> · <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Llama ordering</a></p>
+<h3 id="embedding-graph">01.6 · When does __call__ run, and what exactly does Graph.add_weight register?</h3>
 
-X.shape = (3, 4096)
+<p><code>GraphSpec.trace()</code> invokes the model’s Python graph-building methods. Reaching the embedding layer executes its <code>__call__</code> with symbolic token IDs. This records the tensor operations the compiler will transform. <a class="source-link" href="../sources.html?file=nn_layer&amp;line=359" data-source="nn_layer" data-line="359">Module tracing</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compile/init caller</a></p>
+<pre><code class="language-python">indices = <span class="py-call">TensorValue</span>(indices).<span class="py-call">to</span>(self.device)
+weight = <span class="py-call">TensorValue</span>(self.weight).<span class="py-call">to</span>(self.device)
+result = ops.<span class="py-call">gather</span>(weight, indices, axis=<span class="py-number">0</span>)
 </code></pre>
-<p>The buffer relationship is:</p>
-<pre><code class="language-text">Initialized embedding parameter E
-shape: (32000,4096)
-┌─────────────────────────────────────┐
-│ row     1: 4096 trained coordinates │────┐
-│ row 15043: 4096 trained coordinates │──┐ │
-│ row  3186: 4096 trained coordinates │┐ │ │
-│ ... remaining vocabulary rows ...  ││ │ │
-└─────────────────────────────────────┘│ │ │
-                                      ▼ ▼ ▼
-Request output X
-┌─────────────────────────────────────┐
-│ X[0,:] ← E[1,:]                     │
-│ X[1,:] ← E[15043,:]                 │
-│ X[2,:] ← E[3186,:]                  │
-└─────────────────────────────────────┘
-shape: (3,4096)
+<p>For an encoded embedding, the following branch also records <code>ops.dequantize(...)</code>. The ordinary unquantized example follows the gather directly. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding forward</a></p>
+<pre><code class="language-text">GraphSpec.trace()
+└─ model trace → layer calls → Embedding.__call__(symbolic_ids)
+   ├─ TensorValue(indices).to(device)
+   │  └─ input reference + required input placement
+   ├─ TensorValue(self.weight)
+   │  └─ Weight._mlir_value
+   │     └─ _add_weight_to_graph(weight)
+   │        └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
+   │           ├─ resolve name and Weight identity
+   │           ├─ create external CPU tensor reference
+   │           ├─ remember declaration + original external reference
+   │           └─ represent CPU → target-device transfer
+   └─ ops.gather(weight, indices, axis=0)
+      └─ symbolic X, shape (N,4096)
 </code></pre>
-<p>A later request uses the same initialized table with different input IDs. During ordinary single-token decode, one input ID logically produces a <code>(1,4096)</code> embedding output. These are examples of the gather behavior implemented in <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding.<strong>call</strong></a>.</p>
-<p><strong>What varies per execution is the input IDs and resulting activation tensor. The trained embedding parameter remains the model’s reusable lookup table.</strong></p></div></details><details class="kernel-step" id="step-2" ><summary>02 · Emit gather</summary><p>The Python call emits gather(weight, indices, axis=0). It records a graph operation rather than immediately executing all device loads.</p><div class="kernel-effect">Visible consequence: graph result X(512,4096)</div><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124">max/python/max/nn/embedding.py <small>L124</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  124          result = ops.gather(weight, indices, axis=0)</span>
+<p>The ordinary weight path sets <code>force_initial_weight_on_host = not weight._has_alias</code>. Here <code>_has_alias</code> is false. <a class="source-link" href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938">Lazy registration</a></p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Inside <code>Graph.add_weight</code></th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Search <code>self._weights</code> by name</td>
+<td>Reusing the same <code>Weight</code> object reuses its external reference. A different object with the same registered name raises an error.</td>
+</tr>
+<tr>
+<td>Choose initial device</td>
+<td>CPU when <code>force_initial_weight_on_host</code> is true.</td>
+</tr>
+<tr>
+<td>Build <code>TensorType</code></td>
+<td>Records dtype, shape and initial placement.</td>
+</tr>
+<tr>
+<td>Emit <code>mo.constant_external</code> through the Python builder</td>
+<td>Creates a named external tensor reference with alignment and internal flags at the beginning of the graph block.</td>
+</tr>
+<tr>
+<td>Store <code>_GraphWeight(weight, weight_tensor)</code></td>
+<td>Keeps the original external reference in the graph’s mapping.</td>
+</tr>
+<tr>
+<td>Apply <code>.to(weight.device)</code> when placement differs</td>
+<td>Returns a symbolic value on the requested device and places its transfer after the external reference.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a class="source-link" href="../sources.html?file=graph&amp;line=1619" data-source="graph" data-line="1619">Complete <code>Graph.add_weight</code> implementation</a></p>
+<pre><code class="language-text">Graph after tracing, schematic
+
+external reference &quot;embed_tokens.weight&quot;   (CPU, 32000×4096)
+                       │
+                       ▼
+                transfer to GPU 0
+                       │
+                       ├──────────► E_gpu symbolic value
+                       │                   │
+current token IDs ────────────────────────► gather(axis=0)
+                                           │
+                                           ▼
+                                      X(N,4096)
+</code></pre>
+<p><strong>The actual trained values are still supplied by the host buffer and registry.</strong> The graph carries a name and type that refer to them. Calling graph <code>.to()</code> constructs a transfer operation. Identical source and target devices are a no-op. CPU↔device transfers use an always-ready chain so eligible weight setup can move into model initialization. <a class="source-link" href="../sources.html?file=graph_transfer&amp;line=69" data-source="graph_transfer" data-line="69">Transfer construction</a></p>
+<h3 id="embedding-compiler">01.7 · How do the compiler passes use this graph?</h3>
+
+<p>The compiler receives the traced graph. It knows E’s name, dimensions, dtype and placement contract. The runtime receives the external numerical values through the weights registry. The external-constant and transfer operations are explicitly excluded from the MO constant-folding candidate set. <a class="source-link" href="../sources.html?file=mo_constant_fold&amp;line=174" data-source="mo_constant_fold" data-line="174">Constant-folding rule</a> · <a class="source-link" href="../sources.html?file=mogg_mgp&amp;line=850" data-source="mogg_mgp" data-line="850">External-constant lowering</a></p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Compiler stage</th>
+<th>Work relevant to this embedding</th>
+<th>Consequence for storage/execution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MO processing</td>
+<td>Validates and simplifies tensor-level operations using their types and attributes.</td>
+<td>E remains an external parameter reference.</td>
+</tr>
+<tr>
+<td>MO → MAP, then MAP processing</td>
+<td>Lowers tensor computations into mapping/kernel forms and applies eligible simplification and fusion.</td>
+<td>The gather’s indexed reads become implementable work. Exact fusion depends on the compiled graph.</td>
+</tr>
+<tr>
+<td>MAP → MOGG, then MOGG processing</td>
+<td>Forms implementation calls, conforms operands and outlines routines.</td>
+<td>Establishes kernel interfaces for the selected target.</td>
+</tr>
+<tr>
+<td>MOGG → MGP for E</td>
+<td>Computes payload byte size, carries name/alignment/flags and emits an external-buffer lookup.</td>
+<td>Compiled code will obtain the host pointer from the registry when initialized.</td>
+</tr>
+<tr>
+<td>MOGG → MGP for the transfer</td>
+<td>Creates destination storage and emits host-to-device transfer and lifetime dependencies.</td>
+<td>Compiled code contains allocation/copy operations for E.</td>
+</tr>
+<tr>
+<td><code>ExecInvariantCodeMotionPass</code></td>
+<td>Analyzes execution-input dependencies, mutation and cacheable results. Moves eligible stable setup into INIT.</td>
+<td>Ordinary immutable E setup is reusable. Gathering depends on current token IDs and stays in EXECUTE.</td>
+</tr>
+<tr>
+<td>Buffer reuse, dynamic memory planning, deferred allocation</td>
+<td>Plan storage and allocation lifetimes after invariant-code motion.</td>
+<td>Persistent E and request activations follow their respective lifetimes.</td>
+</tr>
+<tr>
+<td>JIT and executable construction</td>
+<td>Produce callable code and executable INIT/EXECUTE plans.</td>
+<td>Runtime can invoke setup and later execute inference.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a class="source-link" href="../sources.html?file=compiler&amp;line=574" data-source="compiler" data-line="574">Compiler pipeline order</a> · <a class="source-link" href="../sources.html?file=compiler&amp;line=382" data-source="compiler" data-line="382">MGP pass order</a> · <a class="source-link" href="../sources.html?file=mogg_mgp&amp;line=1086" data-source="mogg_mgp" data-line="1086">Transfer lowering</a></p>
+<p>The external-constant lowering computes the byte count from the tensor type. It emits the operation that will later call <code>weights_registry_lookup_mojo_string</code>. That runtime lookup retrieves the supplied pointer, checks alignment, and wraps it with <code>TensorBufferRef::createWithNonTrackedMemory(...)</code>. This wrapper references the existing payload. <a class="source-link" href="../sources.html?file=mogg_mgp&amp;line=850" data-source="mogg_mgp" data-line="850">Lowering</a> · <a class="source-link" href="../sources.html?file=mgp_cpu_primitives&amp;line=127" data-source="mgp_cpu_primitives" data-line="127">Runtime registry lookup</a></p>
+<pre><code class="language-text">Before invariant-code motion, schematic
+  external lookup → allocate E_gpu → H→D copy → gather(current IDs)
+
+After eligible setup is moved, schematic
+  INIT
+    external lookup → allocate E_gpu → H→D copy
+                                │
+                                └─ retained buffer / readiness state
+                                               │
+  EXECUTE, once per selected model batch        ▼
+    current IDs ────────────────────────────► gather → X
+</code></pre>
+<p>The pass rejects external constants marked <code>hasAlias</code>, and tracks operations whose values depend on execution arguments or effects that must occur per call. This page’s ordinary immutable E follows the initialization route. The diagrams express the source-backed transformation, and the final instructions and fusion choices depend on compilation. <a class="source-link" href="../sources.html?file=exec_invariant&amp;line=201" data-source="exec_invariant" data-line="201">Hoisting conditions</a></p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>When</th>
+<th>Why the Python method is called</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Embedding.__init__</code> / <code>Weight.__init__</code></td>
+<td>The Python model constructor declares layers and parameters before tracing.</td>
+</tr>
+<tr>
+<td><code>Embedding.__call__</code> during tracing</td>
+<td>Python records E’s graph reference, placement and gather operation.</td>
+</tr>
+<tr>
+<td>Compiler passes</td>
+<td>Consume the resulting IR and produce executable setup and computation.</td>
+</tr>
+<tr>
+<td>Compiled INIT / EXECUTE</td>
+<td>Run the generated runtime and kernel code using bound numerical buffers.</td>
+</tr>
+</tbody>
+</table></div>
+<p>This is the relationship between your <code>__init__</code> / <code>__call__</code> question and the passes. Python construction supplies the declaration, Python tracing supplies IR, compilation prepares the executable, and initialization supplies the device-resident numerical parameter. <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316">Model construction</a> · <a class="source-link" href="../sources.html?file=nn_layer&amp;line=359" data-source="nn_layer" data-line="359">Tracing contract</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Compilation and initialization</a></p>
+<h3 id="embedding-gpu">01.8 · Exactly where is E transferred from host RAM to GPU memory?</h3>
+
+<p><strong>The serving call is <code>session.init_all(compiled, weights_registry=weights)</code>.</strong> It initializes the compiled graph after tracing and compilation. Native <code>loadAll()</code> constructs the pointer registry, then <code>load()</code> calls <code>runtimeContext-&gt;initModel(...)</code>. Model setup invokes the compiled INIT function. <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Python initialization call</a> · <a class="source-link" href="../sources.html?file=session_native&amp;line=276" data-source="session_native" data-line="276">Native session</a> · <a class="source-link" href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185">INIT invocation</a></p>
+<pre><code class="language-text">compile_and_init_graphs(session, specs)
+├─ spec.trace()                         → Python builds graph
+├─ session.compile_reusing_mefs(...)    → compiled artifact
+└─ session.init_all(compiled, weights_registry=weights)
+   └─ native InferenceSession::loadAll(...)
+      ├─ buildWeightsFromDict(...)
+      │  └─ &quot;embed_tokens.weight&quot; → p_host + retained owner
+      └─ InferenceSession::load(...)
+         └─ runtimeContext-&gt;initModel(model, registry)
+            └─ AsyncRT CPU worker → createExecutableModel(...)
+               └─ Model::setup(...)
+                  └─ initFn-&gt;invoke(initArgs, cpuDevice)
+                     ├─ look up E_host in the registry
+                     ├─ allocate device buffer for E
+                     ├─ enqueue E_host → E_device copy
+                     └─ retain setup outputs for later EXECUTE calls
+</code></pre>
+<p><a class="source-link" href="../sources.html?file=session_native&amp;line=216" data-source="session_native" data-line="216">Registry ownership</a> · <a class="source-link" href="../sources.html?file=engine_context&amp;line=289" data-source="engine_context" data-line="289">AsyncRT initialization task</a> · <a class="source-link" href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185">Model setup</a></p>
+<p>The copy is represented at several levels. These are successive representations of the same host-to-device work.</p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Point</th>
+<th>Source operation</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Graph construction</td>
+<td><code>Graph.add_weight</code> → graph <code>.to(device)</code></td>
+<td>Records the transfer requirement.</td>
+</tr>
+<tr>
+<td>Compiler lowering</td>
+<td><code>lower(MO::TransferOp)</code> → <code>createOutputStorage</code> and <code>bufferTransferFromHost</code></td>
+<td>Emits destination-storage and copy operations.</td>
+</tr>
+<tr>
+<td>MGP operation</td>
+<td><code>BufferHostToDeviceOp</code> / <code>mgp.buffer.host_to_device</code></td>
+<td>Describes a copy from the host buffer into the GPU buffer.</td>
+</tr>
+<tr>
+<td>Runtime allocation</td>
+<td><code>mgp_buffer_alloc</code> → <code>dev_context.enqueue_create_buffer</code></td>
+<td>Obtains device storage through the driver/allocator. Allocation planning can affect the surrounding storage operations.</td>
+</tr>
+<tr>
+<td>Runtime copy</td>
+<td><code>mgp_buffer_host_to_device</code> → <code>dev_ctx.enqueue_copy</code></td>
+<td>Enqueues the byte transfer into the allocated destination.</td>
+</tr>
+<tr>
+<td>Native binding</td>
+<td><code>AsyncRT_DeviceContext_HtoD_async</code> → <code>enqueueCopyToDevice</code></td>
+<td>Forwards source pointer and destination buffer to its device context.</td>
+</tr>
+<tr>
+<td>CUDA backend</td>
+<td><code>CUDADeviceContext::enqueueCopyToDevice</code> → <code>cuMemcpyHtoDAsync_v2(dst, src, byteSize, stream_)</code></td>
+<td>Submits the actual host-to-GPU copy on the CUDA stream.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a class="source-link" href="../sources.html?file=mogg_mgp&amp;line=1086" data-source="mogg_mgp" data-line="1086">Transfer lowering</a> · <a class="source-link" href="../sources.html?file=mgp_buffer_builder&amp;line=148" data-source="mgp_buffer_builder" data-line="148">MGP copy construction</a> · <a class="source-link" href="../sources.html?file=mgp_device_ops&amp;line=248" data-source="mgp_device_ops" data-line="248">Operation emission</a> · <a class="source-link" href="../sources.html?file=reg_primitives&amp;line=745" data-source="reg_primitives" data-line="745">Allocation primitive</a> · <a class="source-link" href="../sources.html?file=reg_primitives&amp;line=1165" data-source="reg_primitives" data-line="1165">Copy primitive</a> · <a class="source-link" href="../sources.html?file=device_bindings&amp;line=423" data-source="device_bindings" data-line="423">Native binding</a> · <a class="source-link" href="../sources.html?file=cuda&amp;line=1907" data-source="cuda" data-line="1907">CUDA driver call</a></p>
+<div class="weight-values"><p><b>At the runtime copy, the source is p_host pointing to actual E values in host memory. The destination is p_gpu pointing to GPU storage. Once the transfer completes, E_device contains the trained table that the GPU gather reads.</b> For the unquantized two-byte example, the logical table payload is 250 MiB.</p></div>
+
+<pre><code class="language-values">INIT for a discrete CUDA GPU
+
+HOST RAM                            GPU MEMORY
+p_host                              p_gpu
+┌────────────────────────┐          ┌────────────────────────┐
+│ trained E values       │  H→D     │ destination E storage  │
+│ 32000 × 4096 × 2 bytes │ ───────► │ 32000 × 4096 × 2 bytes │
+└────────────────────────┘          └────────────────────────┘
+          │                                    │
+          └── keep source alive through copy ──┘
+                                               │ completion / stream order
+                                               ▼
+                                     retained E_device
+                                               │
+                                     gather(current IDs)
+</code></pre>
+<p><strong>Enqueueing and completing the copy are separate events.</strong> <code>bufferTransferFromHost()</code> emits a synchronization dependency and extends the source buffer’s lifetime through that dependency. Work on the same device context uses stream ordering. The native session awaits model initialization, and model execution carries the retained readiness state and buffers. These dependencies govern safe consumption and lifetime. <a class="source-link" href="../sources.html?file=mgp_buffer_builder&amp;line=148" data-source="mgp_buffer_builder" data-line="148">Copy lifetime and ordering</a> · <a class="source-link" href="../sources.html?file=session_native&amp;line=276" data-source="session_native" data-line="276">Session initialization wait</a> · <a class="source-link" href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185">Retained INIT outputs</a></p>
+<p>The CUDA function above is source evidence for the copy boundary. The diagrams describe the code path for this configuration, without a recorded GPU timeline or measured transfer duration.</p>
+<h3 id="embedding-reuse">01.9 · What happens on the first request, decode, and later requests?</h3>
+
+<p>The initialized E buffer is a model resource. Each execution supplies its own token IDs and produces an activation tensor. The gather reads the selected rows. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding operation</a></p>
+<pre><code class="language-text">Retained GPU E                       Request IDs
+(32000,4096)                         [1, 15043, 3186]
+       │                                      │
+       └──────────────────┬───────────────────┘
+                          ▼
+                      gather(axis=0)
+                          │
+                          ▼
+                   X has shape (3,4096)
+                   X[0,:] = E[1,:]
+                   X[1,:] = E[15043,:]
+                   X[2,:] = E[3186,:]
+</code></pre>
+<p>For a contiguous, row-major two-byte E, a channel read has the address below. This calculation illustrates how a row lookup accesses the retained numerical payload.</p>
+<pre><code class="language-text">address(E[token_id, j]) = p_gpu + 2 × (token_id × 4096 + j)
+
+One selected row       = 4096 × 2 bytes       = 8 KiB
+512-token prefill X    = 512 × 4096 × 2 bytes = 4 MiB
+One-token decode X    =   1 × 4096 × 2 bytes = 8 KiB
+Complete E            = 32000 × 4096 × 2     = 250 MiB
+</code></pre>
+<p>These are tensor payload sizes for the two-byte example. A compiled implementation may use fusion or different temporary storage. Quantized layouts have their own packed payload and scale data. <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110">Embedding and dequantization branch</a></p>
+<div class="embedding-qna-table"><table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Lifetime in this path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Checkpoint file on disk</td>
+<td>Persists in the model directory/cache until removed.</td>
+</tr>
+<tr>
+<td>Host mapping or converted host E</td>
+<td>Kept alive by loading/state/registry owners as required. Native DLPack wrappers retain shared ownership. Read-only NumPy input uses a borrowed pointer whose producer must stay alive.</td>
+</tr>
+<tr>
+<td>GPU E</td>
+<td>Retained by the initialized executable for repeated inference.</td>
+</tr>
+<tr>
+<td>Token IDs and X</td>
+<td>Belong to the current model execution and its downstream work.</td>
+</tr>
+</tbody>
+</table></div>
+<p>After initialization, this checkout provides an opt-in <code>MODULAR_MAX_RELEASE_HOST_WEIGHTS=1</code> path that releases host references and file mappings for supported GPU models. Its default path retains them. CPU execution uses host weights in place. Thus host storage can coexist with the GPU copy throughout serving. <a class="source-link" href="../sources.html?file=pipeline_model_base&amp;line=701" data-source="pipeline_model_base" data-line="701">Host-release implementation</a> · <a class="source-link" href="../sources.html?file=session_native&amp;line=216" data-source="session_native" data-line="216">Native ownership</a></p>
+<p>The full startup order connects the questions above.</p>
+<pre><code class="language-text">1. Resolve/download checkpoint files                    → disk paths
+2. Open weights and load/convert the Llama state dict   → E_host
+3. Construct Llama3 → Embedding → Weight                → declarations
+4. _load_weights → model.load_state_dict                → name ↔ E_host
+5. GraphSpec.trace → Embedding.__call__ → add_weight     → tensor graph
+6. session.compile_reusing_mefs                         → compiled artifact
+7. session.init_all → compiled INIT                     → retained E_device
+8. Scheduled prefill/decode → compiled EXECUTE          → selected rows in X
+</code></pre>
+<p><a class="source-link" href="../sources.html?file=pipeline&amp;line=310" data-source="pipeline" data-line="310">Pipeline weight loading</a> · <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255">Llama startup order</a> · <a class="source-link" href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253">Graph compilation and initialization</a></p></div></details><details class="kernel-step" id="step-2" ><summary>02 · Emit gather</summary><p>The Python call emits gather(weight, indices, axis=0). It records a graph operation rather than immediately executing all device loads.</p><div class="kernel-effect">Visible consequence: graph result X(512,4096)</div><div class="source-refs"><a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124">max/python/max/nn/embedding.py <small>L124</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">  124          result = ops.gather(weight, indices, axis=0)</span>
 <span class="kernel-code-line">  125          if self.weight.quantization_encoding is not None:</span>
 <span class="kernel-code-line">  126              result = ops.dequantize(self.weight.quantization_encoding, result)</span>
 <span class="kernel-code-line">  127          return result</span>
@@ -347,7 +672,7 @@ shape: (3,4096)
 <span class="kernel-code-line">  131      &quot;&quot;&quot;A lookup table for embedding integer indices into dense vectors.</span>
 <span class="kernel-code-line">  132  </span>
 <span class="kernel-code-line">  133      This layer works like :class:`Embedding` except the embedding table is</span>
-<span class="kernel-code-line">  134      sharded on the vocabulary dimension across all devices. When called,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details></section><script type="application/json" id="kernel-data">{"id": "embedding", "number": 2, "title": "Embedding: IDs select weight rows", "inputs": [["IDs", "({T},)", "current call"], ["E", "(32000,4096)", "retained model weight"]], "output": ["X", "({T},4096)", "current activation"], "equation": "X[t,j] = E[IDs[t],j]; MACs = 0; row-major address = (ID×4096+j)×element_bytes", "events": [{"title": "Resolve embedding weight", "detail": "Embedding receives a Weight/TensorValue table and the current indices. The model constructs this table once; its data remains available across calls.", "work": "retained E + current IDs", "file": "llama_embedding", "line": 34, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=34\" data-source=\"llama_embedding\" data-line=\"34\">max/python/max/nn/embedding.py <small>L34<\/small><\/a>"}, {"title": "Emit gather", "detail": "The Python call emits gather(weight, indices, axis=0). It records a graph operation rather than immediately executing all device loads.", "work": "graph result X({T},4096)", "file": "llama_embedding", "line": 124, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=124\" data-source=\"llama_embedding\" data-line=\"124\">max/python/max/nn/embedding.py <small>L124<\/small><\/a>"}, {"title": "Bind the registered implementation", "detail": "The mo.gather registration bridges graph tensor arguments to the numerical gather machinery.", "work": "indexed input/output tensor contracts", "file": "reg_gather_scatter", "line": 2038, "link": "<a class=\"source-link\" href=\"../sources.html?file=reg_gather_scatter&amp;line=2038\" data-source=\"reg_gather_scatter\" data-line=\"2038\">max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo <small>L2038<\/small><\/a>"}, {"title": "Read and write selected channels", "detail": "The numerical gather maps output coordinates to selected embedding coordinates, dispatching through elementwise CPU/GPU mapping.", "work": "X receives E[ID,j]; no channel reduction", "file": "llama_gather", "line": 436, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_gather&amp;line=436\" data-source=\"llama_gather\" data-line=\"436\">max/kernels/src/nn/gather_scatter.mojo <small>L436<\/small><\/a>"}, {"title": "Handle encoded embeddings explicitly", "detail": "The Python branch adds dequantization only when the embedding weight has an encoding. Packed payload size and scales belong to that encoding, not to the ordinary table.", "work": "unquantized X or explicitly dequantized X", "file": "llama_embedding", "line": 125, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=125\" data-source=\"llama_embedding\" data-line=\"125\">max/python/max/nn/embedding.py <small>L125<\/small><\/a>"}]}</script><section id="invariants"><h2>Precision, fusion and invariants</h2><p>At two-byte E elements the table is 32000×4096×2 = 250 MiB. X is 4 MiB for T=512, 8 KiB for T=1. These are analytical payloads, excluding layouts/scales. The originally supplied INT4/HVX example is not this MAX unquantized route.</p></section><section><h2>Continue with the connected operation</h2><p><a href="gather.html">Gather: output coordinate → indexed input coordinate</a> · <a href="elementwise.html">Elementwise: scalar/SIMD arithmetic + tensor mapping</a></p><p><a href="../architecture_math.html?stage=embedding">Animate 01 · Embedding math</a></p></section><details class="kernel-runtime"><summary>Where this fits: P1 → graph/compiler → runtime/driver</summary><pre>
+<span class="kernel-code-line">  134      sharded on the vocabulary dimension across all devices. When called,</span></code></pre><small>Exact excerpt, not a full definition. Select the file link for the complete unchanged source, search and held windows.</small></details></section><script type="application/json" id="kernel-data">{"id": "embedding", "number": 2, "title": "Embedding: IDs select weight rows", "inputs": [["IDs", "({T},)", "current call"], ["E", "(32000,4096)", "retained model weight"]], "output": ["X", "({T},4096)", "current activation"], "equation": "X[t,j] = E[IDs[t],j]; MACs = 0; row-major address = (ID×4096+j)×element_bytes", "events": [{"title": "Resolve embedding weight", "detail": "Startup loads trained values from checkpoint storage into host buffers, declares and traces the parameter, then initializes the compiled model and its device copy. Inference reuses E with current token IDs.", "work": "checkpoint → host buffer → retained device E", "file": "llama_embedding", "line": 34, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=34\" data-source=\"llama_embedding\" data-line=\"34\">max/python/max/nn/embedding.py <small>L34<\/small><\/a>"}, {"title": "Emit gather", "detail": "The Python call emits gather(weight, indices, axis=0). It records a graph operation rather than immediately executing all device loads.", "work": "graph result X({T},4096)", "file": "llama_embedding", "line": 124, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=124\" data-source=\"llama_embedding\" data-line=\"124\">max/python/max/nn/embedding.py <small>L124<\/small><\/a>"}, {"title": "Bind the registered implementation", "detail": "The mo.gather registration bridges graph tensor arguments to the numerical gather machinery.", "work": "indexed input/output tensor contracts", "file": "reg_gather_scatter", "line": 2038, "link": "<a class=\"source-link\" href=\"../sources.html?file=reg_gather_scatter&amp;line=2038\" data-source=\"reg_gather_scatter\" data-line=\"2038\">max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo <small>L2038<\/small><\/a>"}, {"title": "Read and write selected channels", "detail": "The numerical gather maps output coordinates to selected embedding coordinates, dispatching through elementwise CPU/GPU mapping.", "work": "X receives E[ID,j]; no channel reduction", "file": "llama_gather", "line": 436, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_gather&amp;line=436\" data-source=\"llama_gather\" data-line=\"436\">max/kernels/src/nn/gather_scatter.mojo <small>L436<\/small><\/a>"}, {"title": "Handle encoded embeddings explicitly", "detail": "The Python branch adds dequantization only when the embedding weight has an encoding. Packed payload size and scales belong to that encoding, not to the ordinary table.", "work": "unquantized X or explicitly dequantized X", "file": "llama_embedding", "line": 125, "link": "<a class=\"source-link\" href=\"../sources.html?file=llama_embedding&amp;line=125\" data-source=\"llama_embedding\" data-line=\"125\">max/python/max/nn/embedding.py <small>L125<\/small><\/a>"}]}</script><section id="invariants"><h2>Precision, fusion and invariants</h2><p>At two-byte E elements the table is 32000×4096×2 = 250 MiB. X is 4 MiB for T=512, 8 KiB for T=1. These are analytical payloads, excluding layouts/scales. The originally supplied INT4/HVX example is not this MAX unquantized route.</p></section><section><h2>Continue with the connected operation</h2><p><a href="gather.html">Gather: output coordinate → indexed input coordinate</a> · <a href="elementwise.html">Elementwise: scalar/SIMD arithmetic + tensor mapping</a></p><p><a href="../architecture_math.html?stage=embedding">Animate 01 · Embedding math</a></p></section><details class="kernel-runtime"><summary>Where this fits: P1 → graph/compiler → runtime/driver</summary><pre>
 P1: prepared reusable Mojo definitions; no request tensors
    ↓ graph names resolve to registered implementations
 G1: Python graph + named model weights / symbolic tensors

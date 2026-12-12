@@ -92,7 +92,7 @@ OPS['embedding'] = lesson('Embedding: IDs select weight rows',
  ('X','({T},4096)','current activation'),
  'X[t,j] = E[IDs[t],j]; MACs = 0; row-major address = (ID×4096+j)×element_bytes',
  'IDs[t] ── index ──► E[row=IDs[t], 0…4095]\n                        │ indexed reads\n                        ▼\n                    X[t,0…4095]',[
- step('Resolve embedding weight','Embedding receives a Weight/TensorValue table and the current indices. The model constructs this table once; its data remains available across calls.','llama_embedding','class Embedding(','retained E + current IDs'),
+ step('Resolve embedding weight','Startup loads trained values from checkpoint storage into host buffers, declares and traces the parameter, then initializes the compiled model and its device copy. Inference reuses E with current token IDs.','llama_embedding','class Embedding(','checkpoint → host buffer → retained device E'),
  step('Emit gather','The Python call emits gather(weight, indices, axis=0). It records a graph operation rather than immediately executing all device loads.','llama_embedding','result = ops.gather(weight, indices, axis=0)','graph result X({T},4096)'),
  step('Bind the registered implementation','The mo.gather registration bridges graph tensor arguments to the numerical gather machinery.','reg_gather_scatter','@extensibility.register("mo.gather")','indexed input/output tensor contracts'),
  step('Read and write selected channels','The numerical gather maps output coordinates to selected embedding coordinates, dispatching through elementwise CPU/GPU mapping.','llama_gather','def gather[','X receives E[ID,j]; no channel reduction'),

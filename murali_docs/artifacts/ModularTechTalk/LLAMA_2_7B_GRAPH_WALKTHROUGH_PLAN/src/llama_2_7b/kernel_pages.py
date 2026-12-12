@@ -93,12 +93,13 @@ def trace(sources, key, lesson, md):
         link, spec = source(sources, event)
         events.append(dict(title=event['title'], detail=event['detail'], work=event['work'],
                            file=event['alias'], line=spec['line'], link=link))
-        transcript += (f'<details class="kernel-step" id="step-{i+1}" {"open" if i==0 else ""}><summary>{i+1:02d} · {E(event["title"])}</summary>'
-                       f'<p>{E(event["detail"])}</p><div class="kernel-effect">Visible consequence: {E(values(event["work"]))}</div>'
-                       f'<div class="source-refs">{link}</div>{snippet(sources,event,spec)}</details>')
         if key == 'embedding' and i == 0:
             from embedding_qna import cell
-            transcript += cell(sources, md)
+            transcript += cell(sources, md, link + snippet(sources, event, spec))
+        else:
+            transcript += (f'<details class="kernel-step" id="step-{i+1}" {"open" if i==0 else ""}><summary>{i+1:02d} · {E(event["title"])}</summary>'
+                           f'<p>{E(event["detail"])}</p><div class="kernel-effect">Visible consequence: {E(values(event["work"]))}</div>'
+                           f'<div class="source-refs">{link}</div>{snippet(sources,event,spec)}</details>')
     transcript += '</section>'
     number = list(OPS).index(key) + 1
     payload = dict(id=key, number=number, title=lesson['title'], inputs=lesson['inputs'], output=lesson['output'],
