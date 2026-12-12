@@ -23,6 +23,7 @@ PATHS = {
     "adapter": "max/python/max/pipelines/architectures/llama3/weight_adapters.py",
     "batch": "max/python/max/pipelines/architectures/llama3/batch_processor.py",
     "pipeline": "max/python/max/pipelines/lib/pipeline_variants/text_generation.py",
+    "pipeline_utils": "max/python/max/pipelines/lib/utils.py",
     "response_utils": "max/python/max/pipelines/lib/pipeline_variants/utils.py",
     "scheduler": "max/python/max/serve/scheduler/text_generation_scheduler.py",
     "batch_constructor": "max/python/max/serve/scheduler/batch_constructor/text_batch_constructor.py",

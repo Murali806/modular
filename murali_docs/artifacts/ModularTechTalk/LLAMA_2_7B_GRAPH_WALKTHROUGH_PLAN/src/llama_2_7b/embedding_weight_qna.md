@@ -111,24 +111,115 @@ The byte range belongs to the file on disk. The next step exposes those bytes to
 
 <h3 id="embedding-host">01.3 · When do the actual values become available in host DDR/RAM?</h3>
 
+**Who calls these functions? Is it called from `TextGenerationPipeline.__init__(...)`?**
+
+**Yes. Both happen while `TextGenerationPipeline.__init__(...)` is running.** It creates the checkpoint reader first, then the Llama pipeline model’s constructor triggers access to the individual tensors. [Pipeline startup source](source:pipeline-startup)
+
+The relevant constructor call contains these arguments, with other arguments omitted here.
+
+```python
+self._pipeline_model = pipeline_model(
+    # Other configuration arguments...
+    weights=load_weights(weight_paths),
+    adapter=weight_adapters.get(weights_format(weight_paths)),
+)
+```
+
+Python evaluates `load_weights(weight_paths)` **before entering `pipeline_model(...)`**. For this Llama path, `pipeline_model` is `Llama3Model`, and the safetensors adapter is `convert_safetensor_state_dict`. [Architecture registration](source:arch-adapter)
+
+**The first part creates the checkpoint reader and retains the file mappings.**
+
+```text
+TextGenerationPipeline.__init__(...)
+│
+├─ weight_paths = model_config.resolved_weight_paths()
+│
+├─ evaluate weights=load_weights(weight_paths)
+│  └─ load_weights(paths)
+│     └─ format is safetensors
+│        └─ SafetensorWeights(paths)
+│           └─ SafetensorWeights.__init__(...)
+│              ├─ inspect tensor keys in each file
+│              ├─ remember tensor name → file index
+│              └─ safe_open(filepath)
+│                 └─ retain mapped file handles
+│
+└─ enter Llama3Model(..., weights=that_reader, adapter=...)
+```
+
+The returned `SafetensorWeights` object provides access to the named checkpoint tensors. Its constructor builds the file/key bookkeeping and retains the opened files. [Format selection](source:weights-format-select) · [Reader constructor](source:safetensors-load)
+
+**The second part accesses tensor data while constructing the Llama pipeline model.**
+
+```text
+Llama3Model.__init__(...)
+└─ LlamaModelBase.__init__(...)
+   ├─ parent initialization
+   │  ├─ self.weights = supplied SafetensorWeights reader
+   │  └─ self.adapter = supplied Llama adapter
+   │
+   └─ self.load_model(session)
+      └─ self.load_graphs(session)
+         └─ self._load_state_dict()
+            └─ parent _load_state_dict()
+               └─ parse_state_dict_from_weights(...)
+                  ├─ dict(weights.items())
+                  │  └─ named SafetensorWeights views
+                  │
+                  └─ convert_safetensor_state_dict(...)
+                     └─ _convert_safetensor_with_model_config(...)
+                        └─ for each checkpoint parameter
+                           └─ value.data()
+                              └─ SafetensorWeights.data()
+                                 └─ self._load_tensor()
+                                    ├─ locate tensor's file
+                                    ├─ get_buffer(self.name)
+                                    ├─ cache the Buffer
+                                    └─ return the Buffer
+```
+
+`LlamaModelBase.__init__` explicitly calls `self.load_model(session)`. `load_graphs()` then calls `_load_state_dict()` before constructing and compiling the graph. [Llama constructor and loading](source:llama-init) · [State-dictionary loading](source:pipeline-state-parser) · [State-dictionary parser](source:parse-weights)
+
+For the embedding entry, the adapter’s loop reaches the following situation.
+
+```text
+safetensor_name = "model.embed_tokens.weight"
+
+value
+└─ a SafetensorWeights view for this particular tensor
+   ├─ name = "model.embed_tokens.weight"
+   └─ shares the original reader's file handles and buffer cache
+
+max_name = "embed_tokens.weight"
+
+new_state_dict[max_name] = value.data()
+                           │
+                           └─ WeightData
+                              ├─ data  → host Buffer containing/accessing E
+                              ├─ dtype → checkpoint element type
+                              └─ shape → (32000,4096)
+```
+
+The adapter iterates over the checkpoint parameters, including E, and calls `value.data()` for each entry. The named views share the original file handles. [Adapter loop](source:adapter-loop) · [Named views](source:safetensors-items)
+
+Therefore, **the immediate caller of `_load_tensor()` is `SafetensorWeights.data()`**. Its upstream caller is the Llama weight adapter, reached through the model constructor inside `TextGenerationPipeline.__init__`. At this point E is available through the host buffer. The GPU transfer follows later during compiled-model initialization. [Immediate caller](source:safetensors-data-call) · [Later initialization](source:compile-init)
+
+<h4>The host memory view returned by the loader</h4>
+
 The safetensors loader opens each file with `safe_open(filepath)`. This binding defaults to a **CPU device**. Native `SafeTensor::get()` maps the file through `device->memmapFile(path)`. A selected tensor is exposed as a sub-buffer over its byte range. [CPU default](source:safetensors-native) · [Native mapping](source:mapped-storage)
 
 ```text
-SafetensorWeights(paths)
-├─ inspect tensor keys and remember which file holds each tensor
-└─ safe_open(filepath) → retain mapped file handle
-
-Llama weight adapter requests model.embed_tokens.weight
-└─ value.data()
-   └─ SafetensorWeights._load_tensor()
-      ├─ locate its checkpoint file
-      ├─ file_handle.get_buffer("model.embed_tokens.weight")
-      │  └─ SafeTensor.getTensorMemory(info)
-      │     └─ parentBuffer.createSubBuffer(
-      │           8 + headerLength + tensor_data_offset,
-      │           tensor_byte_size)
-      ├─ cache the Buffer in _st_weight_map
-      └─ WeightData(buffer, name, dtype, shape)
+SafetensorWeights.data()
+├─ tensor = self._load_tensor()
+│  ├─ locate the checkpoint file for model.embed_tokens.weight
+│  ├─ file_handle.get_buffer("model.embed_tokens.weight")
+│  │  └─ SafeTensor.getTensorMemory(info)
+│  │     └─ parentBuffer.createSubBuffer(
+│  │           8 + headerLength + tensor_data_offset,
+│  │           tensor_byte_size)
+│  ├─ cache the Buffer in _st_weight_map
+│  └─ return the Buffer
+└─ return WeightData(tensor, name, dtype, shape)
 ```
 
 <div class="weight-values"><p><b>The actual trained values now live in the host-addressable buffer’s backing pages.</b> A Buffer object holds the reference and tensor metadata. The numbers are accessed through its memory pointer. Mapped pages are backed by the checkpoint file and serviced through the operating system’s memory system.</p></div>
