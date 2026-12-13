@@ -1,0 +1,31 @@
+/* Shared offline search. Paint ranges without changing lesson/code markup. */
+::highlight(llama-find-0){background:#ffe18c;color:#16212a}
+::highlight(llama-find-1){background:#b7eccb;color:#16212a}
+::highlight(llama-find-2){background:#bfddff;color:#16212a}
+::highlight(llama-find-3){background:#f8c7e2;color:#16212a}
+::highlight(llama-find-4){background:#ddceff;color:#16212a}
+::highlight(llama-find-5){background:#afe9e9;color:#16212a}
+::highlight(llama-find-6){background:#ffcfad;color:#16212a}
+::highlight(llama-find-7){background:#dde99f;color:#16212a}
+::highlight(llama-find-current){background:#ffb347;color:#16212a;text-decoration:underline}
+.multi-find-widget{position:fixed;right:1rem;bottom:1rem;z-index:1500;font:14px/1.5 system-ui,sans-serif;color:#18252d}
+.multi-find-widget [hidden]{display:none!important}
+#multi-find-toggle{box-shadow:0 2px 12px #18252d30;border:2px solid #245b97;font-weight:650}
+.multi-find-panel{position:absolute;right:0;bottom:calc(100% + .65rem);width:360px;max-width:calc(100vw - 2rem);max-height:calc(100dvh - 6rem);overflow:auto;overscroll-behavior:contain;background:white;border:1px solid #aebbc3;border-radius:9px;padding:1rem;box-shadow:0 5px 25px #18252d35}
+.multi-find-panel header{display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin-bottom:.65rem}
+.multi-find-panel h2{font:700 1.1rem/1.3 system-ui,sans-serif;margin:0}
+.multi-find-panel p{margin:.55rem 0;font-size:.82rem;color:#4d606b}
+.multi-find-panel details{margin:.6rem 0 0;border:0}
+.multi-find-panel summary{padding:0;font-size:.82rem}
+.multi-find-panel label{display:block;margin:.5rem 0}
+.multi-find-panel textarea{display:block;width:100%;min-height:5rem;max-height:30vh;resize:vertical;font:14px/1.5 ui-monospace,monospace;border:1px solid #9baeb9;border-radius:4px;padding:.5rem;color:#18252d;background:#fff}
+.multi-find-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0}
+.multi-find-terms{display:flex;flex-wrap:wrap;gap:.35rem;margin:.6rem 0}
+.multi-find-terms button{background:var(--find-color);color:#16212a;overflow-wrap:anywhere;max-width:100%;font-size:.82rem;border-color:#82929b}
+#multi-find-status{display:block;font-variant-numeric:tabular-nums}
+#multi-find-note{color:#854100}
+@media(max-width:600px){.multi-find-widget{right:.6rem;bottom:.6rem}.multi-find-panel{max-width:calc(100vw - 1.2rem);padding:.8rem}}
+@media print{
+ .multi-find-widget{display:none!important}
+ ::highlight(llama-find-0),::highlight(llama-find-1),::highlight(llama-find-2),::highlight(llama-find-3),::highlight(llama-find-4),::highlight(llama-find-5),::highlight(llama-find-6),::highlight(llama-find-7),::highlight(llama-find-current){background:transparent;color:inherit;text-decoration:none}
+}

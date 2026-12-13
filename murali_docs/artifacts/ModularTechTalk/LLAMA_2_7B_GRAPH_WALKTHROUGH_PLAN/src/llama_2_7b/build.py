@@ -75,7 +75,7 @@ def call_tree(c, sources):
 
 def header(title, subtitle, current, nav):
     opts = ''.join(f'<option value="{c["slug"]}.html" {"selected" if c["slug"] == current else ""}>{i:02d} · {html.escape(c["title"])}</option>' for i,c in enumerate(nav))
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{html.escape(title)} · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"></head><body>
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{html.escape(title)} · Llama 2 7B</title><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="windows.css"><link rel="stylesheet" href="multi_find.css"><script src="multi_find.js" defer></script></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson">{opts}</select></label><a href="coverage.html">Coverage</a><a href="sources.html">Source explorer</a><a href="../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
 <main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>{html.escape(title)}</h1><p class="subtitle">{html.escape(subtitle)}</p>'''
 
@@ -192,7 +192,7 @@ def build():
     from kernel_pages import build_pages as build_kernel_guides
     build_kernel_guides(CHAPTERS, sources, OUT, header, footer, md)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
-    for name in ('reader.css','reader.js','model.js','labs.js','README.md','startup.css','startup_navigation.js') + ASSETS + QNA_ASSETS:
+    for name in ('reader.css','reader.js','model.js','labs.js','README.md','startup.css','startup_navigation.js','multi_find.css','multi_find.js') + ASSETS + QNA_ASSETS:
         shutil.copyfile(HERE/name,OUT/name)
     for ext in ('js','css'):
         # Reuse the accepted card implementation without duplicating authoring code.
