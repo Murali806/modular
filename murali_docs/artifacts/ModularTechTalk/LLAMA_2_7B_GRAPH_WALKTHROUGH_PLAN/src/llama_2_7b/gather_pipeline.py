@@ -1,5 +1,6 @@
 """Render the embedding gather's source-linked compilation and execution tree."""
 import html
+import json
 import re
 from pathlib import Path
 
@@ -79,3 +80,40 @@ def build_page(sources, md):
     body = body.replace('<table>', '<div class="embedding-qna-table"><table>')
     body = body.replace('</table>', '</table></div>')
     return '<article class="embedding-qna-body" id="gather-pipeline">' + body + '</article>'
+
+
+def embedded_cell():
+    """Read the guide inside step 02, with a portable standalone fallback."""
+    return '''<div class="kernel-reference"><details class="embedding-qna" id="embedding-gather-cell">
+<summary>02.1 · Deep gather call tree · startup → compiler → execution</summary>
+<p class="embedding-qna-body"><a href="gather_pipeline.html#deep-call-tree">Open the complete guide in a separate page ↗</a></p>
+<div id="embedding-gather-content"></div>
+<noscript><p class="embedding-qna-body">Use the link above to read the complete guide without JavaScript.</p></noscript>
+<script src="gather_pipeline_content.js"></script>
+</details></div>'''
+
+
+def embedded_script(body):
+    """Share the rendered body without enlarging embedding.html or using fetch."""
+    content = json.dumps(body, ensure_ascii=False).replace('</', '<\\/')
+    return '''/* Generated from gather_pipeline.md; keep edits in the authoring source. */
+(function () {
+  'use strict';
+  const host = document.getElementById('embedding-gather-content');
+  if (!host) return;
+  host.innerHTML = ''' + content + ''';
+  function revealFragment() {
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+    const target = document.getElementById(id);
+    const cell = host.closest('details');
+    if (!target || (target !== cell && !host.contains(target))) return;
+    for (let node = target; node; node = node.parentElement) {
+      if (node.tagName === 'DETAILS') node.open = true;
+    }
+    requestAnimationFrame(() => target.scrollIntoView({block: 'start'}));
+  }
+  revealFragment();
+  window.addEventListener('hashchange', revealFragment);
+})();
+'''

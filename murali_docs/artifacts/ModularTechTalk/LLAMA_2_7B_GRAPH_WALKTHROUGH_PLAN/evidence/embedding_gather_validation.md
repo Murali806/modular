@@ -52,3 +52,33 @@ overload. It includes RMO/MO, MAP, MOGG, MGP, generated Mojo, LIT/KGEN,
 LLVM/PTX/cubin, MEF initialization, and the source ancestry of the AsyncRT/CUDA
 execution path. Stage syntax is explicitly schematic; specialization, fusion,
 inlining and launch geometry require a concrete compilation to observe.
+
+## Nested cell update — 2026-12-13
+
+Documentation base: `999b93f3e5`. The model context and pinned implementation
+revision above are unchanged. `CPU-RUN`: local documentation generation and
+offline headless Chromium; no model execution.
+
+```bash
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/build.py
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify.py
+NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /tmp/verify-embedded-gather.cjs
+git diff --check
+```
+
+- Added the expandable `02.1` cell as the final content of `02 · Emit gather`,
+  after its existing source excerpt. The rendered article is identical to the
+  standalone guide and appears directly in the embedding document.
+- The generated local script shares the article without a network fetch or
+  iframe. The standalone link remains usable with JavaScript disabled.
+- Offline browser checks passed for all 60 source targets, unique DOM IDs,
+  open/close interaction, nested fragment navigation, and the standalone
+  fallback. The original five-step animation and decode switch passed.
+- No page overflow at 1440, 768, 390 or 320 px; no page exceptions or failed
+  resource requests. Print PDF generated; nested-cell screenshot inspected.
+- Full documentation verification passed: 295 complete sources, 7,388 local
+  links, 783 generated files, all below 100 KiB.
+- `embedding.html`: 97,238 bytes; unchanged standalone guide: 49,636 bytes;
+  shared content script: 44,907 bytes.
+- The browser check script, screenshot, PDF and JSON report are temporary
+  inspection artifacts in `/tmp`.
