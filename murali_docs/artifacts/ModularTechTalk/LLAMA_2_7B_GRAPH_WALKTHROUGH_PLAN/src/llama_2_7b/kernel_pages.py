@@ -97,9 +97,11 @@ def trace(sources, key, lesson, md):
             from embedding_qna import cell
             transcript += cell(sources, md, link + snippet(sources, event, spec))
         else:
+            companion = ('<p><a href="gather_pipeline.html#deep-call-tree">Deep call tree: pipeline startup → graph insertion → P1 kernel → compiler stages → MEF → execution</a></p>'
+                         if key == 'embedding' and i == 1 else '')
             transcript += (f'<details class="kernel-step" id="step-{i+1}" {"open" if i==0 else ""}><summary>{i+1:02d} · {E(event["title"])}</summary>'
                            f'<p>{E(event["detail"])}</p><div class="kernel-effect">Visible consequence: {E(values(event["work"]))}</div>'
-                           f'<div class="source-refs">{link}</div>{snippet(sources,event,spec)}</details>')
+                           f'<div class="source-refs">{link}</div>{companion}{snippet(sources,event,spec)}</details>')
     transcript += '</section>'
     number = list(OPS).index(key) + 1
     payload = dict(id=key, number=number, title=lesson['title'], inputs=lesson['inputs'], output=lesson['output'],
@@ -230,4 +232,10 @@ def build_pages(nav,sources,out,header,footer,md):
     from kernel_reference import mojo_reader, plan_reader
     (folder/'read_mojo.html').write_text(page_shell(header,footer,nav,'Read a Mojo kernel without getting lost','Contract → parameters → views → participants → arithmetic → synchronization → output',mojo_reader(sources)))
     (folder/'plan.html').write_text(page_shell(header,footer,nav,'Kernel guide research and design','Source-grounded page plan and teaching decisions',plan_reader(sources)))
+    from gather_pipeline import build_page as gather_page, STYLES as gather_styles
+    page = page_shell(header,footer,nav,'Embedding gather: startup → compiler → execution',
+                      'One source-linked call tree · graph IR and packaged Mojo · actual Llama geometry',
+                      gather_page(sources,md))
+    page = page.replace('</head>', '<style>'+gather_styles+'</style></head>')
+    (folder/'gather_pipeline.html').write_text(page)
     for name in ASSETS:shutil.copyfile(HERE/name,folder/name)
