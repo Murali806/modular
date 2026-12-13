@@ -168,7 +168,13 @@ def main():
     for key, lesson in KERNEL_OPS.items():
         path = OUT/'kernels'/(key+'.html')
         text = path.read_text()
-        assert {'contract', 'implementation', 'invariants', 'kernel-trace', 'kernel-data'} <= pages[path.resolve()].ids
+        ids = pages[path.resolve()].ids
+        assert {'contract', 'implementation', 'invariants'} <= ids
+        if key == 'embedding':
+            assert {'embedding-call-stack', 'embedding-gather-cell'} <= ids
+            assert not {'kernel-trace', 'kernel-data'} & ids
+        else:
+            assert {'kernel-trace', 'kernel-data'} <= ids
         for event in lesson['steps']:
             spec = resolve(sources,event['alias'],event['needle'],event['occurrence'])
             assert snippet(sources,event,spec) in text, (key,'source excerpt changed')

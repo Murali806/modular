@@ -7,7 +7,7 @@ import shutil
 from catalog import HERE, REVISION, resolve
 from kernel_lessons import OPS, STAGES
 
-ASSETS = ('kernel_trace.js', 'kernel_trace.css')
+ASSETS = ('kernel_trace.js', 'kernel_trace.css', 'embedding_reader.js')
 E = html.escape
 
 
@@ -89,6 +89,9 @@ def contract_table(lesson):
 def trace(sources, key, lesson, md):
     events = []
     transcript = '<section id="implementation"><h2>Read the implementation in source order</h2>'
+    if key == 'embedding':
+        from embedding_call_stack import cell as combined_cell
+        transcript += combined_cell()
     for i, event in enumerate(lesson['steps']):
         link, spec = source(sources, event)
         events.append(dict(title=event['title'], detail=event['detail'], work=event['work'],
@@ -105,6 +108,8 @@ def trace(sources, key, lesson, md):
                            f'<p>{E(event["detail"])}</p><div class="kernel-effect">Visible consequence: {E(values(event["work"]))}</div>'
                            f'<div class="source-refs">{link}</div>{snippet(sources,event,spec)}{companion}</details>')
     transcript += '</section>'
+    if key == 'embedding':
+        return transcript
     number = list(OPS).index(key) + 1
     payload = dict(id=key, number=number, title=lesson['title'], inputs=lesson['inputs'], output=lesson['output'],
                    equation=lesson['equation'], events=events)
@@ -208,7 +213,8 @@ def build_pages(nav,sources,out,header,footer,md):
         if key == 'embedding':
             from embedding_qna import STYLES
             page=page.replace('</head>', '<style>'+STYLES+'</style></head>')
-        page=page.replace('</body>','<script src="kernel_trace.js"></script></body>')
+        controller = 'embedding_reader.js' if key == 'embedding' else 'kernel_trace.js'
+        page=page.replace('</body>',f'<script src="{controller}"></script></body>')
         (folder/(key+'.html')).write_text(page)
     for i,s in enumerate(STAGES):
         body=model_strip(s['id'])+f'<section id="stage"><h2>{E(s["shape"])}</h2><p>{E(s["context"])}</p><div class="kernel-equation">{E(s["equation"])}</div></section>'
@@ -242,4 +248,11 @@ def build_pages(nav,sources,out,header,footer,md):
     page = page.replace('</head>', '<style>'+gather_styles+'</style></head>')
     (folder/'gather_pipeline.html').write_text(page)
     (folder/'gather_pipeline_content.js').write_text(embedded_script(gather_body))
+    from embedding_call_stack import build_body as combined_body
+    combined = combined_body(md)
+    page = page_shell(header,footer,nav,'0.0 · Full combined embedding call stack',
+                      'All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections',combined)
+    page = page.replace('</head>', '<style>'+gather_styles+'</style></head>')
+    (folder/'embedding_call_stack.html').write_text(page)
+    (folder/'embedding_call_stack_content.js').write_text(embedded_script(combined,'embedding-call-stack-content'))
     for name in ASSETS:shutil.copyfile(HERE/name,folder/name)

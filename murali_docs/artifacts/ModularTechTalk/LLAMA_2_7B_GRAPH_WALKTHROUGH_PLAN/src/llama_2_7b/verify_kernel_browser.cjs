@@ -12,6 +12,62 @@ async function fit(page){
   const size=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
   assert.ok(size.scroll<=size.width+1,JSON.stringify({url:page.url(),...size}));
 }
+async function checkEmbedding(page,nojs){
+  await page.emulateMedia({media:'screen'});
+  await page.goto(url('kernels/embedding.html'));await fit(page);
+  assert.equal(await page.locator('#kernel-trace,#kernel-data').count(),0);
+  assert.equal(await page.evaluate(()=>typeof window.KernelTrace),'undefined');
+  assert.equal(await page.locator('#implementation > details').first().getAttribute('id'),'embedding-call-stack');
+  assert.equal(await page.locator('#implementation > .kernel-step').count(),5);
+  const tree=fs.readFileSync(path.join(__dirname,'embedding_call_stack.md'),'utf8').match(/```text\n([\s\S]*?)\n```/)[1];
+  const expected=tree.replace(/\[\[([0-9.]+)\]\]/g,'[$1]')+'\n';
+  assert.equal(await page.locator('#embedding-call-stack-body pre code').textContent(),expected);
+  const targets=await page.locator('#embedding-call-stack-body a').evaluateAll(nodes=>[...new Set(nodes.map(n=>new URL(n.href).hash))]);
+  assert.equal(targets.length,15);
+  for(const hash of targets){
+    await page.locator('#implementation details:not(#embedding-call-stack)').evaluateAll(nodes=>nodes.forEach(n=>n.open=false));
+    await page.locator(`#embedding-call-stack-body a[href="embedding.html${hash}"]`).first().click();
+    assert.ok(await page.locator(hash).isVisible(),hash);
+    assert.ok(await page.locator(hash).evaluate(n=>{
+      for(let p=n;p;p=p.parentElement)if(p.tagName==='DETAILS'&&!p.open)return false;
+      return true;
+    }),hash);
+  }
+  const standalone=await page.context().newPage();
+  await standalone.goto(url('kernels/embedding_call_stack.html'));
+  assert.equal(await page.locator('#embedding-call-stack-body').innerHTML(),await standalone.locator('#embedding-call-stack-body').innerHTML());
+  await standalone.close();
+  const ids=await page.locator('[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
+  assert.equal(new Set(ids).size,ids.length);
+  await page.goto(url('kernels/embedding.html#deep-call-tree'));
+  assert.ok(await page.locator('#deep-call-tree').isVisible());
+  assert.equal(await page.locator('#step-2').evaluate(n=>n.open),true);
+  assert.equal(await page.locator('#embedding-gather-cell').evaluate(n=>n.open),true);
+  const ref=page.locator('#gather-pipeline a[data-source="graph_gather"]').first();
+  const line=await ref.getAttribute('data-line');
+  await ref.click();
+  await page.waitForFunction(line=>document.querySelector('#source-body .target')?.dataset.line===line,line);
+  assert.equal(await page.locator('#source-body').getAttribute('data-file'),'graph_gather');
+  await page.locator('#source-card [data-window-close]').click();
+  await page.goto(url('kernels/embedding.html#embedding-graph'));
+  assert.ok(await page.locator('#embedding-graph').isVisible());
+  for(const width of [1440,768,390,320]){
+    await page.setViewportSize({width,height:1000});await fit(page);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(url('kernels/embedding.html#embedding-call-stack'));
+  await page.screenshot({path:path.join(artifacts,'llama-embedding-combined.png')});
+  await page.emulateMedia({media:'print'});
+  assert.ok(await page.locator('#embedding-call-stack-body pre').isVisible());
+  if(nojs){
+    await nojs.goto(url('kernels/embedding.html'));
+    await nojs.locator('#embedding-call-stack a[href="embedding_call_stack.html"]').click();
+    assert.equal(await nojs.locator('#embedding-call-stack-body pre code').textContent(),expected);
+    await fit(nojs);
+  }
+  await page.emulateMedia({media:'screen'});
+  results.push('Embedding has no animation; 0.0 preserves the complete authored tree, all 15 section destinations open enclosing cells, source links/deep links work, and mobile/print/no-JavaScript fallback pass.');
+}
 async function checkTokenizer(page,nojs){
   await page.emulateMedia({media:'screen'});
   await page.goto(url('kernels/tokenizer.html'));await page.waitForFunction(()=>window.KernelTrace);await fit(page);
@@ -73,6 +129,14 @@ async function checkTokenizer(page,nojs){
   try{
     const ctx=await browser.newContext({offline:true,viewport:{width:1440,height:1000}}),page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url()))network.push(r.url());});
+    if(process.argv.includes('--embedding-only')){
+      const plain=await browser.newContext({offline:true,javaScriptEnabled:false,viewport:{width:390,height:844}}),nojs=await plain.newPage();
+      await checkEmbedding(page,nojs);
+      assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
+      const report={result:'PASS',pages:2,sectionTargets:15,results,errors,network,chromium:browser.version()};
+      fs.writeFileSync(path.join(artifacts,'llama-embedding-combined-browser.json'),JSON.stringify(report,null,2)+'\n');
+      console.log(JSON.stringify(report,null,2));return;
+    }
     if(process.argv.includes('--tokenizer-only')){
       const plain=await browser.newContext({offline:true,javaScriptEnabled:false,viewport:{width:390,height:844}}),nojs=await plain.newPage();
       await checkTokenizer(page,nojs);
@@ -98,6 +162,10 @@ async function checkTokenizer(page,nojs){
     results.push('Every original stage row and operation is linked; actual parent → stage → implementation clicks work.');
     let states=0,sourceFiles=0;
     for(const [key,op]of Object.entries(manifest.operations)){
+      if(key==='embedding'){
+        const plain=await browser.newContext({offline:true,javaScriptEnabled:false,viewport:{width:390,height:844}});
+        await checkEmbedding(page,await plain.newPage());await plain.close();sourceFiles++;continue;
+      }
       await page.goto(url('kernels/'+op.page));await page.waitForFunction(()=>window.KernelTrace);await fit(page);
       const original=await page.locator('#kernel-data').textContent(),data=JSON.parse(original);
       assert.equal(data.events.length,op.steps.length);assert.equal(await page.locator('#implementation .kernel-step').count(),op.steps.length);

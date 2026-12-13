@@ -93,27 +93,14 @@ def embedded_cell():
 </details></div>'''
 
 
-def embedded_script(body):
+def embedded_script(body, host_id='embedding-gather-content'):
     """Share the rendered body without enlarging embedding.html or using fetch."""
     content = json.dumps(body, ensure_ascii=False).replace('</', '<\\/')
-    return '''/* Generated from gather_pipeline.md; keep edits in the authoring source. */
+    return '''/* Generated shared article; keep edits in the authoring sources. */
 (function () {
   'use strict';
-  const host = document.getElementById('embedding-gather-content');
+  const host = document.getElementById(''' + json.dumps(host_id) + ''');
   if (!host) return;
   host.innerHTML = ''' + content + ''';
-  function revealFragment() {
-    let id;
-    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
-    const target = document.getElementById(id);
-    const cell = host.closest('details');
-    if (!target || (target !== cell && !host.contains(target))) return;
-    for (let node = target; node; node = node.parentElement) {
-      if (node.tagName === 'DETAILS') node.open = true;
-    }
-    requestAnimationFrame(() => target.scrollIntoView({block: 'start'}));
-  }
-  revealFragment();
-  window.addEventListener('hashchange', revealFragment);
 })();
 '''
