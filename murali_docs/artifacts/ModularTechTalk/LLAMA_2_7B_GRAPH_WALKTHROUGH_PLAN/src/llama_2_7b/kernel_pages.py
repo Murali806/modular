@@ -194,6 +194,9 @@ def build_pages(nav,sources,out,header,footer,md):
         used=[s for s in STAGES if any(op==key for _,op in s['operations'])]
         body='<p class="kernel-summary">'+E(l['purpose'])+'</p>'
         body+='<div class="kernel-used"><b>Used at:</b> '+' · '.join(f'<a href="stage_{s["id"]}.html">{E(s["title"])}</a>' for s in used)+'</div>'
+        if key == 'gather':
+            from gather_file_walkthrough import cell as gather_file_cell
+            body+=gather_file_cell(sources,md)
         body+='<details><summary>Locate this operation in the full model</summary>'+model_strip()+'</details>'
         if key == 'tokenizer':
             from tokenizer_trees import call_trees
@@ -213,6 +216,9 @@ def build_pages(nav,sources,out,header,footer,md):
         if key == 'embedding':
             from embedding_qna import STYLES
             page=page.replace('</head>', '<style>'+STYLES+'</style></head>')
+        if key == 'gather':
+            from gather_file_walkthrough import STYLES as gather_file_styles
+            page=page.replace('</head>', '<style>'+gather_file_styles+'</style></head>')
         controller = 'embedding_reader.js' if key == 'embedding' else 'kernel_trace.js'
         page=page.replace('</body>',f'<script src="{controller}"></script></body>')
         (folder/(key+'.html')).write_text(page)

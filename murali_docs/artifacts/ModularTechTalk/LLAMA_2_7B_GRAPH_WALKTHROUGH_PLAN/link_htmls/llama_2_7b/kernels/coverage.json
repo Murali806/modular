@@ -435,10 +435,16 @@
           "line": 2038
         },
         {
-          "alias": "llama_gather",
-          "needle": "def gather[",
+          "alias": "reg_gather_scatter",
+          "needle": "        def input_fn[",
           "occurrence": 1,
-          "line": 436
+          "line": 2054
+        },
+        {
+          "alias": "llama_gather",
+          "needle": "        has_prefetch=False,",
+          "occurrence": 1,
+          "line": 813
         },
         {
           "alias": "llama_gather",
@@ -451,12 +457,6 @@
           "needle": "def gather_elementwise_fn_wrapper[",
           "occurrence": 1,
           "line": 600
-        },
-        {
-          "alias": "llama_gather",
-          "needle": "def prefetch_fn(",
-          "occurrence": 1,
-          "line": 472
         }
       ]
     },
