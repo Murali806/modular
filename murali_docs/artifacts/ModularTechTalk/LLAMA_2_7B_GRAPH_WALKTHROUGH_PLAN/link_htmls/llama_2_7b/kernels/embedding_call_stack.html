@@ -1,373 +1,347 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>0.0 · Full combined embedding call stack · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><style>
-.embedding-qna{background:#e9edef;border-color:#bfcbd0}
-.embedding-qna>summary{background:#e9edef}
-.embedding-qna-body{padding:0 1.2rem 1.2rem;min-width:0}
-.embedding-qna-body{font-size:1rem;line-height:1.65}
-.embedding-qna-body>p{max-width:1100px}
-.embedding-qna-body strong{color:inherit}
-.embedding-qna-body h3{border-top:1px solid #bfcbd0;padding-top:1.3rem;margin-top:2rem;scroll-margin-top:5rem}
-.embedding-scope{font-size:.9rem;color:#465963}
-.embedding-qna-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.2rem 0}
-.embedding-qna-nav a{padding:.3rem .65rem;border:1px solid #bfcbd0;border-radius:6px;background:#f2f5f6}
-.embedding-qna-body .weight-values{color:#096649;border-left:4px solid #096649;padding:.5rem 1rem;margin:1rem 0;background:#f2f5f6}
-.embedding-qna-body .weight-values p{margin:.4rem 0}
-.embedding-qna-body pre code.language-values{color:#096649}
-.embedding-qna-body pre{background:#f2f5f6;color:#18252d;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%}
-.embedding-qna-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
-.embedding-qna-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit}
-.embedding-qna-table{max-width:100%;overflow-x:auto}
-.embedding-qna-table table{display:table;min-width:640px;background:#fff}
-.embedding-qna-body .py-keyword{color:#6c49a5}
-.embedding-qna-body .py-string{color:#096649}
-.embedding-qna-body .py-number{color:#9b5016}
-.embedding-qna-body .py-call{color:#245b97}
-.embedding-qna-body .py-comment{color:#4d606b}
-@media(max-width:650px){.embedding-qna-body{padding:0 .8rem .8rem}.embedding-qna-body pre{font-size:12px}}
-@media print{.embedding-qna>*{display:block}.embedding-qna::details-content{display:block;content-visibility:visible}.embedding-qna-table{overflow:visible}.embedding-qna-table table{min-width:0}.embedding-qna-body pre{white-space:pre-wrap;print-color-adjust:exact}.weight-values{print-color-adjust:exact}}
-</style></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>0.0 · Full combined embedding call stack · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
-<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>0.0 · Full combined embedding call stack</h1><p class="subtitle">All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="embedding-qna-body" id="embedding-call-stack-body"><p class="embedding-scope"><b>SOURCE</b> · Combined from 01.1–01.9, 02 / 02.1 and 03–05. One-device Llama 2 7B geometry through the shared Llama3 implementation; safetensors, ordinary unquantized E, CUDA backend. BF16 is an illustrative compatible dtype; serving must pass the revision’s encoding checks. This tree joins build, startup, compiler and execution phases. Compiled helper names show source ancestry; optimization can inline them. IR, generated-code and assembly examples are schematic, not captured dumps or standalone compilable programs.</p>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>0.0 · Full combined embedding call stack</h1><p class="subtitle">All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="embedding-qna-body" id="embedding-call-stack-body" data-section-titles="01=Resolve embedding weight|01.1=Vocabulary and trained E|01.2=Checkpoint files and download|01.3=Host values and loader callers|01.4=Weight construction and fields|01.5=Module construction and buffer association|01.6=Symbolic inputs and graph recording|01.7=Compiler passes and weight lifetime|01.8=Exact host-to-GPU transfer|01.9=Execution, reuse and ownership|02=Emit gather|02.1=Gather compiler and execution detail|03=Registered implementation|04=Read and write selected channels|05=Encoded embedding branch"><p class="embedding-scope"><b>SOURCE</b> · Combined from 01.1–01.9, 02 / 02.1 and 03–05. One-device Llama 2 7B geometry through the shared Llama3 implementation; safetensors, ordinary unquantized E, CUDA backend. BF16 is an illustrative compatible dtype; serving must pass the revision’s encoding checks. This tree joins build, startup, compiler and execution phases. Compiled helper names show source ancestry; optimization can inline them. IR, generated-code and assembly examples are schematic, not captured dumps or standalone compilable programs.</p>
 
-<p><strong>Read from top to bottom.</strong> The numbered links open the matching section below, including any enclosing cells. Short notes identify what each branch produces. E is the retained <strong>[32000,4096]</strong> trained table; IDs are the current <strong>[N]</strong> token input; X is the resulting <strong>[N,4096]</strong> activation. <a href="embedding.html#embedding-vocabulary" title="01.1 · Vocabulary and trained E">[01.1]</a></p>
-<p><strong>Source navigation:</strong> Select the linked text at any leaf to open its source file at the exact line; hover to see the path and line. Numbered links open the detailed explanations. Schematic IR, assembly, arithmetic and memory examples link to their source basis, not a captured dump or measurement.</p>
+<p><strong>Read from top to bottom.</strong> The numbered links open the matching section below, including any enclosing cells. Short notes identify what each branch produces. E is the retained <strong>[32000,4096]</strong> trained table; IDs are the current <strong>[N]</strong> token input; X is the resulting <strong>[N,4096]</strong> activation. <a href="embedding.html#embedding-vocabulary">[01.1]</a></p>
+<p><strong>Source navigation:</strong> Select the bold blue text at any parent call or leaf to open its source file at the exact line; hover to see the path and line. Numbered links open the detailed explanations. Schematic IR, assembly, arithmetic and memory examples link to their source basis, not a captured dump or measurement.</p>
 <p><strong>Annotation key:</strong> <code>IN</code> = values a call receives; <code>OUT</code> = returned result; <code>SET</code> = stored state or writes; <code>DO</code> = purpose; <code>WATCH</code> = a variable or distinction to follow in the source. Constructors use <code>SET</code> because <code>__init__</code> returns <code>None</code>. Compiler notes describe IR effects; runtime notes describe actual buffers and work. Signatures remain abbreviated.</p>
 <pre><code class="language-text">LLAMA EMBEDDING — full combined call stack
 │
-├─ 0 · OBJECTS / VALUES USED THROUGHOUT THE TREE <a href="embedding.html#embedding-vocabulary" title="01.1 · Vocabulary and trained E">[01.1]</a>
+├─ <a href="../sources.html?file=llama_embedding&line=79">0 · OBJECTS / VALUES USED THROUGHOUT THE TREE</a> <a href="embedding.html#embedding-vocabulary">[01.1]</a>
 │  WATCH: N = total active tokens in this batch; D = 4096; B = number of requests.
 │  WATCH: single_model = Python Llama3 module; pipeline-model self.model = initialized engine Model.
 │  WATCH: TensorValue = graph reference; Buffer = concrete storage; E_host/p_gpu are teaching labels.
 │  WATCH: ctx in a Mojo kernel = DeviceContext; it is different from a request TextContext.
-│  ├─ tokenizer vocabulary + policies
-│  │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=597">text pieces / special-token rules → integer IDs; tokenizer owns text→ID mapping</a>
-│  ├─ trained embedding E
-│  │  ├─ <a href="../sources.html?file=llama_embedding&amp;line=102">named dense tensor; row ID joins the tokenizer ID to its learned vector</a>
-│  │  ├─ <a href="../sources.html?file=llama_embedding&amp;line=79">32000 rows × 4096 learned coordinates = 131,072,000 actual numbers</a>
-│  │  └─ <a href="../sources.html?file=llama_embedding&amp;line=79">two bytes/value → 262,144,000 bytes = 250 MiB complete payload</a>
-│  ├─ <a href="../sources.html?file=graph_weight&amp;line=784">Weight declaration → name, shape, dtype, placement and encoding metadata</a>
-│  └─ concrete host/device buffer → pointer + ownership for the numerical payload
-│     └─ <a href="../sources.html?file=graph_gather&amp;line=24">one ID selects one complete row; no vocabulary-sized one-hot matrix multiply</a>
+│  ├─ <a href="../sources.html?file=kernel_tokenizer&line=597">tokenizer vocabulary + policies</a>
+│  │  └─ <a href="../sources.html?file=kernel_tokenizer&line=597">text pieces / special-token rules → integer IDs; tokenizer owns text→ID mapping</a>
+│  ├─ <a href="../sources.html?file=llama_embedding&line=102">trained embedding E</a>
+│  │  ├─ <a href="../sources.html?file=llama_embedding&line=102">named dense tensor; row ID joins the tokenizer ID to its learned vector</a>
+│  │  ├─ <a href="../sources.html?file=llama_embedding&line=79">32000 rows × 4096 learned coordinates = 131,072,000 actual numbers</a>
+│  │  └─ <a href="../sources.html?file=llama_embedding&line=79">two bytes/value → 262,144,000 bytes = 250 MiB complete payload</a>
+│  ├─ <a href="../sources.html?file=graph_weight&line=784">Weight declaration → name, shape, dtype, placement and encoding metadata</a>
+│  └─ <a href="../sources.html?file=safetensors_native&line=67">concrete host/device buffer → pointer + ownership for the numerical payload</a>
+│     └─ <a href="../sources.html?file=graph_gather&line=24">one ID selects one complete row; no vocabulary-sized one-hot matrix multiply</a>
 │
-├─ A · BUILD / INSTALL: prepare reusable Mojo implementation packages
-│  └─ //max/python/max/_entrypoints:pipelines
-│     └─ mojo_deps = PROD_MOJOPKGS                         → P1 package set <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│        ├─ //max:builtin_kernels
-│        │  └─ mojo_library(..., deps=[..., //max:nn, ...])
+├─ <a href="../sources.html?file=build&line=118">A · BUILD / INSTALL: prepare reusable Mojo implementation packages</a>
+│  └─ <a href="../sources.html?file=build&line=118">//max/python/max/_entrypoints:pipelines</a>
+│     └─ <a href="../sources.html?file=build&line=118">mojo_deps = PROD_MOJOPKGS                         → P1 package set</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│        ├─ <a href="../sources.html?file=pkg_builtin_kernels_build&line=7">//max:builtin_kernels</a>
+│        │  └─ <a href="../sources.html?file=pkg_builtin_kernels_build&line=7">mojo_library(..., deps=[..., //max:nn, ...])</a>
 │        │     IN: package sources + dependency labels; SET: build target with imports needed by its definitions.
-│        │     └─ precompile → builtin_kernels.mojoc
+│        │     └─ <a href="../sources.html?file=mojo_library_rule&line=57">precompile → builtin_kernels.mojoc</a>
 │        │        OUT: reusable compiled package definitions; model-specific specialization happens in branch C.
-│        │        └─ graph_compiler/builtin_kernels/gather_scatter.mojo
-│        │           └─ @extensibility.register(&quot;mo.gather&quot;)
+│        │        └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">graph_compiler/builtin_kernels/gather_scatter.mojo</a>
+│        │           └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">@extensibility.register("mo.gather")</a>
 │        │              SET: graph operation name → Gather implementation contract; registration supplies compiler lookup.
-│        │              └─ Gather.execute(...)           → graph-name wrapper <a href="embedding.html#step-3" title="03 · Registered implementation">[03]</a>
-│        │                 └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2038">signature, abbreviated: execute[target,_trace_name,axis](</a>
+│        │              └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">Gather.execute(...)           → graph-name wrapper</a> <a href="embedding.html#step-3">[03]</a>
+│        │                 └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">signature, abbreviated: execute[target,_trace_name,axis](</a>
 │        │                      output,input,indices,ctx) → output argument comes first
-│        ├─ //max:nn → nn.mojoc
-│        │  └─ <a href="../sources.html?file=llama_gather&amp;line=829">nn/gather_scatter.mojo                     → numerical helpers</a> <a href="embedding.html#step-4" title="04 · Read and write selected channels">[04]</a>
-│        └─ MojoRegistry::resolveBinaryPackagePath(...)
+│        ├─ <a href="../sources.html?file=pkg_nn_build&line=14">//max:nn → nn.mojoc</a>
+│        │  └─ <a href="../sources.html?file=llama_gather&line=829">nn/gather_scatter.mojo                     → numerical helpers</a> <a href="embedding.html#step-4">[04]</a>
+│        └─ <a href="../sources.html?file=mojo_registry&line=258">MojoRegistry::resolveBinaryPackagePath(...)</a>
 │           IN: requested package + configured search paths; OUT: resolved binary-package path or an error.
-│           └─ find .mojoc definitions on import paths    → available for compilation <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│              └─ <a href="../sources.html?file=mojo_registry&amp;line=258">P1 supplies reusable code/types/registration; it carries no request IDs</a>
+│           └─ <a href="../sources.html?file=mojo_registry&line=258">find .mojoc definitions on import paths    → available for compilation</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│              └─ <a href="../sources.html?file=mojo_registry&line=258">P1 supplies reusable code/types/registration; it carries no request IDs</a>
 │                 → Python creates the RMO/MO model graph; P1 supplies implementation definitions
 │                 → those two inputs meet at kernel resolution and generated Mojo compilation
 │
-├─ B · PYTHON STARTUP: TextGenerationPipeline.__init__(...)
+├─ <a href="../sources.html?file=pipeline&line=208">B · PYTHON STARTUP: TextGenerationPipeline.__init__(...)</a>
 │  IN: pipeline_config, pipeline_model class, weight_adapters, tokenizer, memory_plan.
 │  SET: serving objects; WATCH: model_config here is pipeline_config.model (MAXModelConfig).
-│  ├─ <a href="../sources.html?file=engine&amp;line=664">InferenceSession(...)                              → compiler/runtime session</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
+│  ├─ <a href="../sources.html?file=engine&line=664">InferenceSession(...)                              → compiler/runtime session</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
 │  │  IN: runtime devices + optional MEF import/export settings; SET: self.session.
 │  │  DO: own the compiler/runtime context used to compile, initialize and execute models.
 │  │
-│  ├─ weight_paths = model_config.resolved_weight_paths()
+│  ├─ <a href="../sources.html?file=model_config&line=1563">weight_paths = model_config.resolved_weight_paths()</a>
 │  │  IN: selected checkpoint filenames/repository/revision; OUT: list[Path] to local weight files.
 │  │  WATCH: weight_paths are filenames; the actual tensor bytes are exposed by the loader below.
-│  │  ├─ <a href="../sources.html?file=model_config&amp;line=1563">local model directory → its checkpoint paths</a>
-│  │  └─ online repository → download_weight_files(...)
+│  │  ├─ <a href="../sources.html?file=model_config&line=1563">local model directory → its checkpoint paths</a>
+│  │  └─ <a href="../sources.html?file=hf&line=239">online repository → download_weight_files(...)</a>
 │  │     IN: huggingface_model_id, filenames, revision, force_download; OUT: cached/downloaded local paths.
-│  │     ├─ <a href="../sources.html?file=hf&amp;line=239">existing paths / all selected files cached → reuse local paths</a>
-│  │     └─ cache miss → hf_hub_download(...)
+│  │     ├─ <a href="../sources.html?file=hf&line=239">existing paths / all selected files cached → reuse local paths</a>
+│  │     └─ <a href="../sources.html?file=hf&line=226">cache miss → hf_hub_download(...)</a>
 │  │        OUT: path for one requested file; the caller collects those paths before opening the weights.
-│  │        └─ checkpoint shards on SSD/HDD/filesystem   → serialized E values <a href="embedding.html#embedding-disk" title="01.2 · Checkpoint files and download">[01.2]</a>
-│  │           └─ model.embed_tokens.weight entry
-│  │              └─ dtype + [32000,4096] + byte offsets → locates E in a shard <a href="embedding.html#embedding-disk" title="01.2 · Checkpoint files and download">[01.2]</a>
-│  │                 └─ illustrative shard: model-00001-of-00002.safetensors
-│  │                    ├─ <a href="../sources.html?file=safetensors_storage&amp;line=110">metadata header: tensor names, dtype, shape, data_offsets</a>
-│  │                    └─ <a href="../sources.html?file=safetensors_storage&amp;line=230">binary payload: E byte range + other parameter byte ranges</a>
+│  │        └─ <a href="../sources.html?file=weights_safetensors&line=114">checkpoint shards on SSD/HDD/filesystem   → serialized E values</a> <a href="embedding.html#embedding-disk">[01.2]</a>
+│  │           └─ <a href="../sources.html?file=weights_safetensors&line=208">model.embed_tokens.weight entry</a>
+│  │              └─ <a href="../sources.html?file=safetensors_storage&line=110">dtype + [32000,4096] + byte offsets → locates E in a shard</a> <a href="embedding.html#embedding-disk">[01.2]</a>
+│  │                 └─ <a href="../sources.html?file=safetensors_storage&line=110">illustrative shard: model-00001-of-00002.safetensors</a>
+│  │                    ├─ <a href="../sources.html?file=safetensors_storage&line=110">metadata header: tensor names, dtype, shape, data_offsets</a>
+│  │                    └─ <a href="../sources.html?file=safetensors_storage&line=230">binary payload: E byte range + other parameter byte ranges</a>
 │  │                       → actual filenames/shard count depend on selected checkpoint
 │  │
-│  │  Download/storage rules <a href="embedding.html#embedding-disk" title="01.2 · Checkpoint files and download">[01.2]</a>
-│  │  ├─ <a href="../sources.html?file=weights_load&amp;line=105">this loader supports .safetensors and .gguf; this tree follows safetensors</a>
-│  │  ├─ <a href="../sources.html?file=weights_load&amp;line=105">an HF repository may also have .bin files; that does not make them supported here</a>
-│  │  └─ <a href="../sources.html?file=hf&amp;line=239">selected downloads complete before opening; existing cache avoids repeat download</a>
+│  │  Download/storage rules <a href="embedding.html#embedding-disk">[01.2]</a>
+│  │  ├─ <a href="../sources.html?file=weights_load&line=105">this loader supports .safetensors and .gguf; this tree follows safetensors</a>
+│  │  ├─ <a href="../sources.html?file=weights_load&line=105">an HF repository may also have .bin files; that does not make them supported here</a>
+│  │  └─ <a href="../sources.html?file=hf&line=239">selected downloads complete before opening; existing cache avoids repeat download</a>
 │  │
-│  ├─ evaluate weights=load_weights(weight_paths)         [before pipeline_model(...)]
+│  ├─ <a href="../sources.html?file=weights_load&line=24">evaluate weights=load_weights(weight_paths)         [before pipeline_model(...)]</a>
 │  │  IN: nonempty, existing paths; OUT: Weights reader selected by format.
 │  │  DO: create the checkpoint-access object; pipeline_model receives that object as weights.
-│  │  └─ weights_format(paths) → safetensors branch
-│  │     └─ SafetensorWeights(paths) → SafetensorWeights.__init__(...)
+│  │  └─ <a href="../sources.html?file=weights_load&line=105">weights_format(paths) → safetensors branch</a>
+│  │     └─ <a href="../sources.html?file=weights_safetensors&line=114">SafetensorWeights(paths) → SafetensorWeights.__init__(...)</a>
 │  │        SET: _filepaths, _tensors_to_file_idx, _st_file_handles and initially empty _st_weight_map.
 │  │        WATCH: tensor-name → shard-index lookup and mapped-handle cache are separate from tensor-buffer cache.
-│  │        ├─ <a href="../sources.html?file=weights_safetensors&amp;line=136">inspect tensor keys; retain name → file index</a>
-│  │        └─ safe_open(filepath), CPU default
+│  │        ├─ <a href="../sources.html?file=weights_safetensors&line=136">inspect tensor keys; retain name → file index</a>
+│  │        └─ <a href="../sources.html?file=safetensors_native&line=95">safe_open(filepath), CPU default</a>
 │  │           IN: one shard path; OUT: SafeTensor handle that exposes keys/metadata and named buffer access.
-│  │           └─ SafeTensor::get → device-&gt;memmapFile(path)
+│  │           └─ <a href="../sources.html?file=safetensors_storage&line=206">SafeTensor::get → device-&gt;memmapFile(path)</a>
 │  │              DO: obtain backing file storage, parse the header, and retain metadata plus parentBuffer.
-│  │              └─ retain mapped file handles          → host-addressable file storage <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
-│  │                 ├─ <a href="../sources.html?file=safetensors_storage&amp;line=206">OS page cache may already contain the checkpoint&#x27;s pages</a>
-│  │                 ├─ <a href="../sources.html?file=safetensors_storage&amp;line=206">mapping exposes a virtual-address range; pages become resident as needed</a>
-│  │                 └─ <a href="../sources.html?file=safetensors_storage&amp;line=206">reading/copying accesses those pages; mapping is not the GPU transfer</a>
+│  │              └─ <a href="../sources.html?file=weights_safetensors&line=145">retain mapped file handles          → host-addressable file storage</a> <a href="embedding.html#embedding-host">[01.3]</a>
+│  │                 ├─ <a href="../sources.html?file=safetensors_storage&line=206">OS page cache may already contain the checkpoint's pages</a>
+│  │                 ├─ <a href="../sources.html?file=safetensors_storage&line=206">mapping exposes a virtual-address range; pages become resident as needed</a>
+│  │                 └─ <a href="../sources.html?file=safetensors_storage&line=206">reading/copying accesses those pages; mapping is not the GPU transfer</a>
 │  │
-│  │  Retained reader / handle lookup <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
+│  │  Retained reader / handle lookup <a href="embedding.html#embedding-host">[01.3]</a>
 │  │  weights: SafetensorWeights
 │  │  │
-│  │  ├─ _tensors_to_file_idx[&quot;model.embed_tokens.weight&quot;]
-│  │  │  └─ <a href="../sources.html?file=weights_safetensors&amp;line=208">identifies the shard index</a>
+│  │  ├─ <a href="../sources.html?file=weights_safetensors&line=136">_tensors_to_file_idx["model.embed_tokens.weight"]</a>
+│  │  │  └─ <a href="../sources.html?file=weights_safetensors&line=208">identifies the shard index</a>
 │  │  │
-│  │  ├─ _filepaths[shard index]
-│  │  │  └─ <a href="../sources.html?file=weights_safetensors&amp;line=208">identifies the checkpoint file</a>
+│  │  ├─ <a href="../sources.html?file=weights_safetensors&line=208">_filepaths[shard index]</a>
+│  │  │  └─ <a href="../sources.html?file=weights_safetensors&line=208">identifies the checkpoint file</a>
 │  │  │
-│  │  ├─ _st_file_handles[filepath]
-│  │  │  └─ SafeTensor handle                  ← access the retained object here
-│  │  │     └─ get_buffer(&quot;model.embed_tokens.weight&quot;)
-│  │  │        └─ <a href="../sources.html?file=safetensors_native&amp;line=67">E_host: Buffer               ← access the actual tensor data here</a>
+│  │  ├─ <a href="../sources.html?file=weights_safetensors&line=145">_st_file_handles[filepath]</a>
+│  │  │  └─ <a href="../sources.html?file=safetensors_native&line=95">SafeTensor handle                  ← access the retained object here</a>
+│  │  │     └─ <a href="../sources.html?file=safetensors_native&line=67">get_buffer("model.embed_tokens.weight")</a>
+│  │  │        └─ <a href="../sources.html?file=safetensors_native&line=67">E_host: Buffer               ← access the actual tensor data here</a>
 │  │  │
-│  │  └─ _st_weight_map[&quot;model.embed_tokens.weight&quot;]
-│  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=211">_load_tensor() caches that Buffer for subsequent tensor reads</a>
-│  │  WATCH: object lookup map; _st_weight_map starts empty and the adapter&#x27;s value.data() fills it below.
-│  │  WATCH: this Buffer exposes the host values; transfer into GPU E happens later. <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a>
+│  │  └─ <a href="../sources.html?file=weights_safetensors&line=211">_st_weight_map["model.embed_tokens.weight"]</a>
+│  │     └─ <a href="../sources.html?file=weights_safetensors&line=211">_load_tensor() caches that Buffer for subsequent tensor reads</a>
+│  │  WATCH: object lookup map; _st_weight_map starts empty and the adapter's value.data() fills it below.
+│  │  WATCH: this Buffer exposes the host values; transfer into GPU E happens later. <a href="embedding.html#embedding-gpu">[01.8]</a>
 │  │
-│  ├─ evaluate adapter=weight_adapters.get(weights_format(weight_paths))
+│  ├─ <a href="../sources.html?file=pipeline&line=311">evaluate adapter=weight_adapters.get(weights_format(weight_paths))</a>
 │  │  OUT: format-specific name/dtype converter; .get can return None when no adapter is registered.
-│  │  └─ <a href="../sources.html?file=arch&amp;line=41">Llama safetensors route selects convert_safetensor_state_dict</a> <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
+│  │  └─ <a href="../sources.html?file=arch&line=41">Llama safetensors route selects convert_safetensor_state_dict</a> <a href="embedding.html#embedding-host">[01.3]</a>
 │  │
-│  └─ pipeline_model(..., weights=reader, adapter=...)
+│  └─ <a href="../sources.html?file=pipeline&line=305">pipeline_model(..., weights=reader, adapter=...)</a>
 │     IN: session, devices, reader, adapter, KV settings and memory plan; OUT: self._pipeline_model.
 │     WATCH: return_logits is ALL for echo, otherwise LAST_TOKEN; it controls whole-model outputs.
-│     └─ Llama3Model.__init__ → LlamaModelBase.__init__
+│     └─ <a href="../sources.html?file=model&line=153">Llama3Model.__init__ → LlamaModelBase.__init__</a>
 │        SET: pipeline-model state and self.model from load_model(session); this wraps the serving model.
 │        WATCH: the Python Llama3 graph-building object is constructed later as single_model.
-│        ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=573">parent retains self.weights and self.adapter</a>
-│        └─ self.load_model(session)
+│        ├─ <a href="../sources.html?file=pipeline_model_base&line=573">parent retains self.weights and self.adapter</a>
+│        └─ <a href="../sources.html?file=model&line=234">self.load_model(session)</a>
 │           OUT: initialized decoder engine Model, selected from load_graphs(session)[GraphRole.DECODER].
-│           └─ self.load_graphs(session)
+│           └─ <a href="../sources.html?file=model&line=255">self.load_graphs(session)</a>
 │              DO: orchestrate checkpoint adaptation, graph construction, compile/init and batch-processor wiring.
 │              OUT: role → engine Model mapping; SET: self.compiled_modules retains compiled callables.
 │              │
-│              ├─ self._load_state_dict()
+│              ├─ <a href="../sources.html?file=model&line=284">self._load_state_dict()</a>
 │              │  OUT/SET: adapted parameter mapping returned and retained as pipeline-model self.state_dict.
-│              │  └─ PipelineModelWithKVCache._load_state_dict()
-│              │     └─ parse_state_dict_from_weights(...)
+│              │  └─ <a href="../sources.html?file=pipeline_model_base&line=1092">PipelineModelWithKVCache._load_state_dict()</a>
+│              │     └─ <a href="../sources.html?file=pipeline_utils&line=138">parse_state_dict_from_weights(...)</a>
 │              │        IN: reader + adapter + configuration; OUT: dict[str, WeightData].
 │              │        DO: invoke the adapter with named reader views; without one, call .data() for every named weight.
-│              │        ├─ <a href="../sources.html?file=weights_safetensors&amp;line=153">dict(weights.items())         → named views sharing file handles</a>
+│              │        ├─ <a href="../sources.html?file=weights_safetensors&line=153">dict(weights.items())         → named views sharing file handles</a>
 │              │        │  WATCH: each value is a named Weights view; iterating names does not itself call value.data().
-│              │        └─ convert_safetensor_state_dict(...)
-│              │           └─ _convert_safetensor_with_model_config(...)
+│              │        └─ <a href="../sources.html?file=adapter&line=115">convert_safetensor_state_dict(...)</a>
+│              │           └─ <a href="../sources.html?file=adapter&line=39">_convert_safetensor_with_model_config(...)</a>
 │              │              IN: checkpoint-name → reader-view mapping + HF/model settings; OUT: new_state_dict.
 │              │              WATCH: safetensor_name is the old key; max_name is its model-facing key; cast_from/cast_to guide conversion.
-│              │              └─ for each checkpoint parameter, including E
-│              │                 ├─ <a href="../sources.html?file=adapter&amp;line=33">model.embed_tokens.weight → embed_tokens.weight</a> <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
-│              │                 ├─ value.data() → SafetensorWeights.data()
+│              │              └─ <a href="../sources.html?file=adapter&line=57">for each checkpoint parameter, including E</a>
+│              │                 ├─ <a href="../sources.html?file=adapter&line=33">model.embed_tokens.weight → embed_tokens.weight</a> <a href="embedding.html#embedding-bind">[01.5]</a>
+│              │                 ├─ <a href="../sources.html?file=weights_safetensors&line=214">value.data() → SafetensorWeights.data()</a>
 │              │                 │  IN: named view (self.name selects E); OUT: WeightData wrapping its Buffer and tensor metadata.
-│              │                 │  ├─ self._load_tensor()
+│              │                 │  ├─ <a href="../sources.html?file=weights_safetensors&line=191">self._load_tensor()</a>
 │              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate/open this tensor through its retained shard handle.
 │              │                 │  │  OUT: concrete Buffer; WATCH: self.name, filepath and tensor. A repeated lookup reuses the cached object.
-│              │                 │  │  ├─ <a href="../sources.html?file=weights_safetensors&amp;line=208">locate tensor&#x27;s file</a>
-│              │                 │  │  ├─ file_handle.get_buffer(self.name)
-│              │                 │  │  │  IN: tensor name; OUT: shaped/dtyped Buffer view over that tensor&#x27;s byte range in the mapped shard.
-│              │                 │  │  │  └─ SafeTensor.getTensorMemory(info)
+│              │                 │  │  ├─ <a href="../sources.html?file=weights_safetensors&line=208">locate tensor's file</a>
+│              │                 │  │  ├─ <a href="../sources.html?file=safetensors_native&line=67">file_handle.get_buffer(self.name)</a>
+│              │                 │  │  │  IN: tensor name; OUT: shaped/dtyped Buffer view over that tensor's byte range in the mapped shard.
+│              │                 │  │  │  └─ <a href="../sources.html?file=safetensors_storage&line=230">SafeTensor.getTensorMemory(info)</a>
 │              │                 │  │  │     IN: TensorInfo offsets and byte size; OUT: sub-buffer retaining the corresponding parent storage.
 │              │                 │  │  │     WATCH: offsets are relative to payload start; 8 + headerLength skips the file header.
-│              │                 │  │  │     └─ <a href="../sources.html?file=safetensors_storage&amp;line=230">parentBuffer.createSubBuffer(</a>
+│              │                 │  │  │     └─ <a href="../sources.html?file=safetensors_storage&line=230">parentBuffer.createSubBuffer(</a>
 │              │                 │  │  │          8 + headerLength + data_offset,
 │              │                 │  │  │          tensor_byte_size)
-│              │                 │  │  └─ <a href="../sources.html?file=weights_safetensors&amp;line=211">cache Buffer in _st_weight_map; return Buffer</a>
-│              │                 │  └─ WeightData(Buffer, name, dtype, shape)
+│              │                 │  │  └─ <a href="../sources.html?file=weights_safetensors&line=211">cache Buffer in _st_weight_map; return Buffer</a>
+│              │                 │  └─ <a href="../sources.html?file=weights_safetensors&line=217">WeightData(Buffer, name, dtype, shape)</a>
 │              │                 │     WATCH: .data holds the numerical Buffer; .dtype/.shape describe how to interpret its elements.
-│              │                 │     └─ host pointer → actual trained E values <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
-│              │                 │        ├─ <a href="../sources.html?file=weights_safetensors&amp;line=214">immediate _load_tensor caller is SafetensorWeights.data()</a>
-│              │                 │        ├─ <a href="../sources.html?file=adapter&amp;line=57">upstream caller is the adapter inside pipeline-model startup</a>
-│              │                 │        ├─ <a href="../sources.html?file=safetensors_storage&amp;line=230">Buffer object retains access; its backing pages hold numbers</a>
-│              │                 │        └─ <a href="../sources.html?file=safetensors_storage&amp;line=206">full mapped address range need not be resident all at once</a>
-│              │                 ├─ optional adapter dtype conversion → host buffer
+│              │                 │     └─ <a href="../sources.html?file=safetensors_storage&line=230">host pointer → actual trained E values</a> <a href="embedding.html#embedding-host">[01.3]</a>
+│              │                 │        ├─ <a href="../sources.html?file=weights_safetensors&line=214">immediate _load_tensor caller is SafetensorWeights.data()</a>
+│              │                 │        ├─ <a href="../sources.html?file=adapter&line=57">upstream caller is the adapter inside pipeline-model startup</a>
+│              │                 │        ├─ <a href="../sources.html?file=safetensors_storage&line=230">Buffer object retains access; its backing pages hold numbers</a>
+│              │                 │        └─ <a href="../sources.html?file=safetensors_storage&line=206">full mapped address range need not be resident all at once</a>
+│              │                 ├─ <a href="../sources.html?file=adapter&line=80">optional adapter dtype conversion → host buffer</a>
 │              │                 │  WATCH: WeightData.astype(...) may change the representation before binding; use the resolved dtype.
-│              │                 │  └─ <a href="../sources.html?file=adapter&amp;line=80">conversion can allocate additional host storage</a>
-│              │                 └─ new_state_dict[&quot;embed_tokens.weight&quot;] = WeightData
+│              │                 │  └─ <a href="../sources.html?file=adapter&line=80">conversion can allocate additional host storage</a>
+│              │                 └─ <a href="../sources.html?file=adapter&line=57">new_state_dict["embed_tokens.weight"] = WeightData</a>
 │              │                    WATCH: the dictionary key is the model lookup name; the wrapped checkpoint name can still be original.
-│              │                    └─ <a href="../sources.html?file=model&amp;line=284">retained as self.state_dict</a> <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
+│              │                    └─ <a href="../sources.html?file=model&line=284">retained as self.state_dict</a> <a href="embedding.html#embedding-bind">[01.5]</a>
 │              │
-│              ├─ <a href="../sources.html?file=model&amp;line=228">model_config = self._create_model_config(state_dict)</a>
+│              ├─ <a href="../sources.html?file=model&line=228">model_config = self._create_model_config(state_dict)</a>
 │              │  IN: load context + checkpoint metadata; OUT: finalized architecture settings (Llama3Config here).
 │              │  WATCH: this model_config differs from the serving MAXModelConfig in TextGenerationPipeline.
-│              ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=1173">self._init_distributed_runtime(session, model_config)</a>
+│              ├─ <a href="../sources.html?file=pipeline_model_base&line=1173">self._init_distributed_runtime(session, model_config)</a>
 │              │  DO: shared distributed-runtime hook; the inherited implementation does nothing for this Llama route.
 │              │
-│              ├─ specs = self.graph_specs(model_config)
+│              ├─ <a href="../sources.html?file=model&line=287">specs = self.graph_specs(model_config)</a>
 │              │  IN: finalized architecture config; OUT: {GraphRole.DECODER: GraphSpec}.
 │              │  DO: select data-parallel, tensor-parallel or the single-device branch followed here.
-│              │  └─ self._single_device_spec(model_config)
+│              │  └─ <a href="../sources.html?file=model&line=316">self._single_device_spec(model_config)</a>
 │              │     OUT: GraphSpec combining a constructed module, bound input types and its concrete weight registry.
-│              │     ├─ single_model = Llama3(model_config)
-│              │     │  └─ Llama3.__init__(config)         [embedding construction branch]
+│              │     ├─ <a href="../sources.html?file=llama&line=92">single_model = Llama3(model_config)</a>
+│              │     │  └─ <a href="../sources.html?file=llama&line=92">Llama3.__init__(config)         [embedding construction branch]</a>
 │              │     │     IN: model dimensions/dtype/devices and architecture policies; SET: Python layers and weight declarations.
-│              │     │     WATCH: config.vocab_size=32000 and config.hidden_size=4096 determine E&#x27;s two axes.
-│              │     │     ├─ resolve embedding dtype / encoding / device
-│              │     │     │  └─ vocab=32000, width=4096, encoding=None here <a href="embedding.html#embedding-constructor" title="01.4 · Weight construction and fields">[01.4]</a>
-│              │     │     │     ├─ <a href="../sources.html?file=llama&amp;line=205">dtype starts as config.dtype; device is config.devices[0]</a>
-│              │     │     │     ├─ <a href="../sources.html?file=llama&amp;line=148">GPTQ alternative chooses BF16 embedding with no embedding encoding</a>
-│              │     │     │     └─ <a href="../sources.html?file=llama&amp;line=210">configured embedding_output_dtype override applies afterward</a>
-│              │     │     ├─ embedding_layer = Embedding(...)
-│              │     │     │  └─ Embedding.__init__(32000,4096,dtype,device,...)
+│              │     │     WATCH: config.vocab_size=32000 and config.hidden_size=4096 determine E's two axes.
+│              │     │     ├─ <a href="../sources.html?file=llama&line=205">resolve embedding dtype / encoding / device</a>
+│              │     │     │  └─ <a href="../sources.html?file=llama_embedding&line=79">vocab=32000, width=4096, encoding=None here</a> <a href="embedding.html#embedding-constructor">[01.4]</a>
+│              │     │     │     ├─ <a href="../sources.html?file=llama&line=205">dtype starts as config.dtype; device is config.devices[0]</a>
+│              │     │     │     ├─ <a href="../sources.html?file=llama&line=148">GPTQ alternative chooses BF16 embedding with no embedding encoding</a>
+│              │     │     │     └─ <a href="../sources.html?file=llama&line=210">configured embedding_output_dtype override applies afterward</a>
+│              │     │     ├─ <a href="../sources.html?file=llama_embedding&line=102">embedding_layer = Embedding(...)</a>
+│              │     │     │  └─ <a href="../sources.html?file=llama_embedding&line=79">Embedding.__init__(32000,4096,dtype,device,...)</a>
 │              │     │     │     IN: vocab_size, hidden_dim, dtype, DeviceRef, optional encoding/name; SET: self.device and self.weight.
-│              │     │     │     ├─ Module.__init__()
+│              │     │     │     ├─ <a href="../sources.html?file=nn_layer&line=177">Module.__init__()</a>
 │              │     │     │     │  WATCH: _sublayers tracks child modules; _layer_weights tracks declarations owned by this layer.
 │              │     │     │     │  WATCH: _weight_values retains concrete arrays; _shared_weights tracks shared declarations.
-│              │     │     │     │  └─ <a href="../sources.html?file=nn_layer&amp;line=177">create _sublayers, _layer_weights,</a>
+│              │     │     │     │  └─ <a href="../sources.html?file=nn_layer&line=177">create _sublayers, _layer_weights,</a>
 │              │     │     │     │     _weight_values and _shared_weights registries
-│              │     │     │     ├─ <a href="../sources.html?file=llama_embedding&amp;line=101">self.device = device</a>
-│              │     │     │     └─ self.weight = Weight(&quot;weight&quot;, dtype, ...)
-│              │     │     │        ├─ <a href="../sources.html?file=graph_weight&amp;line=784">Weight.__new__()   → declaration outside a graph</a>
+│              │     │     │     ├─ <a href="../sources.html?file=llama_embedding&line=101">self.device = device</a>
+│              │     │     │     └─ <a href="../sources.html?file=llama_embedding&line=102">self.weight = Weight("weight", dtype, ...)</a>
+│              │     │     │        ├─ <a href="../sources.html?file=graph_weight&line=784">Weight.__new__()   → declaration outside a graph</a>
 │              │     │     │        │  DO: create a declaration outside an active Graph; __init__ then records its metadata.
-│              │     │     │        ├─ Weight.__init__()  → name/dtype/shape/device/flags <a href="embedding.html#embedding-constructor" title="01.4 · Weight construction and fields">[01.4]</a>
-│              │     │     │        │  SET: the fields listed below; __init__ returns None and establishes the declaration&#x27;s contract.
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=805">name: &quot;weight&quot; initially; full name assigned by model association</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=806">dtype: declared representation; shape: (32000,4096)</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=808">device: intended placement; constructor does not copy E to GPU</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=809">quantization_encoding: optional packed representation metadata</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=810">align: required pointer byte alignment</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=811">sharding_strategy: optional distribution; one device here</a>
-│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&amp;line=817">_placeholder: forwarded into external-constant handling</a>
-│              │     │     │        │  └─ <a href="../sources.html?file=graph_weight&amp;line=818">_has_alias: externally aliased storage affects placement/hoisting</a>
+│              │     │     │        ├─ <a href="../sources.html?file=graph_weight&line=795">Weight.__init__()  → name/dtype/shape/device/flags</a> <a href="embedding.html#embedding-constructor">[01.4]</a>
+│              │     │     │        │  SET: the fields listed below; __init__ returns None and establishes the declaration's contract.
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=805">name: "weight" initially; full name assigned by model association</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=806">dtype: declared representation; shape: (32000,4096)</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=808">device: intended placement; constructor does not copy E to GPU</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=809">quantization_encoding: optional packed representation metadata</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=810">align: required pointer byte alignment</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=811">sharding_strategy: optional distribution; one device here</a>
+│              │     │     │        │  ├─ <a href="../sources.html?file=graph_weight&line=817">_placeholder: forwarded into external-constant handling</a>
+│              │     │     │        │  └─ <a href="../sources.html?file=graph_weight&line=818">_has_alias: externally aliased storage affects placement/hoisting</a>
 │              │     │     │        │     → declaration only; checkpoint buffers supply all E values
-│              │     │     │        └─ Module.__setattr__(&quot;weight&quot;, declaration)
+│              │     │     │        └─ <a href="../sources.html?file=nn_layer&line=187">Module.__setattr__("weight", declaration)</a>
 │              │     │     │           IN: attribute name + Weight object; SET: attribute and layer registry used by named-weight traversal.
-│              │     │     │           └─ <a href="../sources.html?file=nn_layer&amp;line=187">_layer_weights[&quot;weight&quot;] = declaration</a> <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
-│              │     │     └─ Transformer.__init__(..., embedding=embedding_layer)
+│              │     │     │           └─ <a href="../sources.html?file=nn_layer&line=187">_layer_weights["weight"] = declaration</a> <a href="embedding.html#embedding-bind">[01.5]</a>
+│              │     │     └─ <a href="../sources.html?file=transformer&line=575">Transformer.__init__(..., embedding=embedding_layer)</a>
 │              │     │        IN: constructed embedding and other model components; SET: transformer ownership of those layers.
-│              │     │        ├─ <a href="../sources.html?file=nn_layer&amp;line=177">Module.__init__()        → model registries</a>
-│              │     │        └─ self.embed_tokens = embedding
-│              │     │           └─ Module.__setattr__(&quot;embed_tokens&quot;, embedding)
+│              │     │        ├─ <a href="../sources.html?file=nn_layer&line=177">Module.__init__()        → model registries</a>
+│              │     │        └─ <a href="../sources.html?file=transformer&line=597">self.embed_tokens = embedding</a>
+│              │     │           └─ <a href="../sources.html?file=nn_layer&line=187">Module.__setattr__("embed_tokens", embedding)</a>
 │              │     │              SET: parent→child association; this path supplies the embed_tokens prefix during name traversal.
-│              │     │              └─ _sublayers[&quot;embed_tokens&quot;] = embedding
-│              │     │                 → registered child + its Weight declaration <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
-│              │     │                 └─ <a href="../sources.html?file=transformer&amp;line=597">single_model.embed_tokens.weight accesses the same declaration</a>
-│              │     │                    → _sublayers[&quot;embed_tokens&quot;] + _layer_weights[&quot;weight&quot;]
+│              │     │              └─ <a href="../sources.html?file=nn_layer&line=187">_sublayers["embed_tokens"] = embedding</a>
+│              │     │                 → registered child + its Weight declaration <a href="embedding.html#embedding-bind">[01.5]</a>
+│              │     │                 └─ <a href="../sources.html?file=transformer&line=597">single_model.embed_tokens.weight accesses the same declaration</a>
+│              │     │                    → _sublayers["embed_tokens"] + _layer_weights["weight"]
 │              │     │                    → root _weight_values is still empty before _load_weights
 │              │     │
-│              │     ├─ _load_weights(single_model, self.state_dict)
+│              │     ├─ <a href="../sources.html?file=model&line=121">_load_weights(single_model, self.state_dict)</a>
 │              │     │  IN: Python module + adapted checkpoint mapping; SET: module parameter values through load_state_dict.
 │              │     │  WATCH: override_quantization_encoding=True, weight_alignment=1, strict=False in this helper.
-│              │     │  └─ single_model.load_state_dict(state_dict, ...)
+│              │     │  └─ <a href="../sources.html?file=nn_layer&line=489">single_model.load_state_dict(state_dict, ...)</a>
 │              │     │     DO: match declared full names to supplied arrays, validate each matched value, then retain it.
 │              │     │     WATCH: strict=False relaxes missing/unused-key errors; supplied values still undergo validation.
-│              │     │     ├─ self._iter_named_weights() → traverse child / weight registries
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=702">self._iter_named_weights() → traverse child / weight registries</a>
 │              │     │     │  OUT: iterator of (full_name, Weight declaration, owning Module); hierarchical paths must be unique.
-│              │     │     │  └─ <a href="../sources.html?file=nn_layer&amp;line=702">yields (&quot;embed_tokens.weight&quot;, declaration, embedding_layer)</a>
-│              │     │     ├─ <a href="../sources.html?file=nn_layer&amp;line=535">full_weight_name = &quot;embed_tokens.weight&quot;</a>
-│              │     │     ├─ <a href="../sources.html?file=nn_layer&amp;line=536">data = state_dict[full_weight_name]</a>
-│              │     │     ├─ <a href="../sources.html?file=nn_layer&amp;line=763">_array_from_weight_loader(...).data → E_host</a>
+│              │     │     │  └─ <a href="../sources.html?file=nn_layer&line=702">yields ("embed_tokens.weight", declaration, embedding_layer)</a>
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=535">full_weight_name = "embed_tokens.weight"</a>
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=536">data = state_dict[full_weight_name]</a>
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=763">_array_from_weight_loader(...).data → E_host</a>
 │              │     │     │  IN: Weight declaration + WeightData; OUT: validated loader data whose .data is the concrete array.
-│              │     │     ├─ <a href="../sources.html?file=nn_layer&amp;line=864">validate dtype, shape and alignment</a>
-│              │     │     ├─ self._weight_values[full_weight_name] = data
-│              │     │     │  └─ HOST VALUES ASSOCIATED HERE <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
-│              │     │     │     └─ <a href="../sources.html?file=nn_layer&amp;line=556">self is the root single_model; data is the actual host Buffer</a>
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=864">validate dtype, shape and alignment</a>
+│              │     │     ├─ <a href="../sources.html?file=nn_layer&line=556">self._weight_values[full_weight_name] = data</a>
+│              │     │     │  └─ <a href="../sources.html?file=nn_layer&line=556">HOST VALUES ASSOCIATED HERE</a> <a href="embedding.html#embedding-bind">[01.5]</a>
+│              │     │     │     └─ <a href="../sources.html?file=nn_layer&line=556">self is the root single_model; data is the actual host Buffer</a>
 │              │     │     │        → dictionary retains the buffer reference, not 131 million Python scalars
-│              │     │     └─ weight.name = full_weight_name → declaration&#x27;s full name
-│              │     │        ├─ <a href="../sources.html?file=nn_layer&amp;line=591">module.state_dict() → concrete parameter values for initialization</a>
+│              │     │     └─ <a href="../sources.html?file=nn_layer&line=557">weight.name = full_weight_name → declaration's full name</a>
+│              │     │        ├─ <a href="../sources.html?file=nn_layer&line=591">module.state_dict() → concrete parameter values for initialization</a>
 │              │     │        │  OUT: dict[str, DLPackArray]; here the loaded Buffer values are carried forward by reference.
-│              │     │        ├─ <a href="../sources.html?file=nn_layer&amp;line=630">module.raw_state_dict() → Weight declarations</a>
+│              │     │        ├─ <a href="../sources.html?file=nn_layer&line=630">module.raw_state_dict() → Weight declarations</a>
 │              │     │        │  OUT: dict[str, Weight]; useful when inspecting names/shapes/placement before numerical execution.
-│              │     │        └─ <a href="../sources.html?file=nn_layer&amp;line=623">state_dict(auto_initialize=True) can zero missing values if requested</a>
+│              │     │        └─ <a href="../sources.html?file=nn_layer&line=623">state_dict(auto_initialize=True) can zero missing values if requested</a>
 │              │     │           → this pretrained path supplies checkpoint values via _load_weights
 │              │     │
-│              │     ├─ Llama3.input_types → input_tree → ragged-batch input types
-│              │     │  WATCH: the actual spec calls input_tree(self.kv_params) and binds that tree&#x27;s input types.
+│              │     ├─ <a href="../sources.html?file=llama&line=246">Llama3.input_types → input_tree → ragged-batch input types</a>
+│              │     │  WATCH: the actual spec calls input_tree(self.kv_params) and binds that tree's input types.
 │              │     │  IN/OUT contract: tokens, input_row_offsets, return_n_logits, then flattened KV inputs (one device).
-│              │     │  └─ tokens: int64[&quot;total_seq_len&quot;] on target device
-│              │     │     → symbolic input type; current token values arrive later <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
-│              │     │     ├─ <a href="../sources.html?file=batch_types&amp;line=567">rank=1, dtype=int64, device known; N=total active tokens in selected batch</a>
-│              │     │     ├─ symbolic contents are separate from a symbolic dimension
-│              │     │     │  └─ <a href="../sources.html?file=batch_types&amp;line=567">even fixed shape [512] would receive its actual IDs only at execution</a>
-│              │     │     └─ <a href="../sources.html?file=llama&amp;line=246">row offsets and KV inputs accompany the packed token tensor</a>
-│              │     └─ GraphSpec(single_model, input_types, weights=single_model.state_dict())
-│              │        WATCH: spec.module=single_model, spec.name=&quot;llama3&quot;, spec.input_types=bound tree, spec.weights=buffers.
+│              │     │  └─ <a href="../sources.html?file=batch_types&line=567">tokens: int64["total_seq_len"] on target device</a>
+│              │     │     → symbolic input type; current token values arrive later <a href="embedding.html#embedding-graph">[01.6]</a>
+│              │     │     ├─ <a href="../sources.html?file=batch_types&line=567">rank=1, dtype=int64, device known; N=total active tokens in selected batch</a>
+│              │     │     ├─ <a href="../sources.html?file=batch_types&line=567">symbolic contents are separate from a symbolic dimension</a>
+│              │     │     │  └─ <a href="../sources.html?file=batch_types&line=567">even fixed shape [512] would receive its actual IDs only at execution</a>
+│              │     │     └─ <a href="../sources.html?file=llama&line=246">row offsets and KV inputs accompany the packed token tensor</a>
+│              │     └─ <a href="../sources.html?file=spec&line=78">GraphSpec(single_model, input_types, weights=single_model.state_dict())</a>
+│              │        WATCH: spec.module=single_model, spec.name="llama3", spec.input_types=bound tree, spec.weights=buffers.
 │              │        DO: bundle what trace and init need; creating this spec does not itself run inference.
-│              │        └─ <a href="../sources.html?file=spec&amp;line=135">GraphSpec.weights_registry() → supplies named concrete buffers for init</a> <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
+│              │        └─ <a href="../sources.html?file=spec&line=135">GraphSpec.weights_registry() → supplies named concrete buffers for init</a> <a href="embedding.html#embedding-bind">[01.5]</a>
 │              │           OUT: explicitly supplied spec.weights, or module.state_dict() when no explicit registry is set.
 │              │
-│              └─ compile_and_init_graphs(session, specs)
+│              └─ <a href="../sources.html?file=spec&line=183">compile_and_init_graphs(session, specs)</a>
 │                 IN: role→GraphSpec mapping; OUT: role→CompiledCallable mapping, with initialized .engine_model.
 │                 WATCH: traced_graph is IR; compiled is a CompiledModel; weights is the merged name→array registry.
 │                 │
-│                 ├─ B1 · TRACE: spec.trace()
+│                 ├─ <a href="../sources.html?file=spec&line=114">B1 · TRACE: spec.trace()</a>
 │                 │  OUT: Graph; tracing runs Python graph-building calls against typed placeholder arguments.
-│                 │  └─ GraphSpec.trace → single_model.trace(...) → Llama3.trace(...)
+│                 │  └─ <a href="../sources.html?file=spec&line=114">GraphSpec.trace → single_model.trace(...) → Llama3.trace(...)</a>
 │                 │     IN: flattened input-type tree + graph name/extensions; OUT: graph returned by the Llama trace override.
-│                 │     ├─ <a href="../sources.html?file=llama&amp;line=301">define forward(tokens, row_offsets, return_n_logits, *kv_inputs)</a>
+│                 │     ├─ <a href="../sources.html?file=llama&line=301">define forward(tokens, row_offsets, return_n_logits, *kv_inputs)</a>
 │                 │     │  WATCH: actual parameter name is input_row_offsets; all arguments here are graph Value wrappers.
-│                 │     │  OUT: DecoderOutputs; return_n_logits controls the model&#x27;s requested logit rows, not E&#x27;s vocabulary size.
-│                 │     └─ Graph(name, forward, input_types=...)
+│                 │     │  OUT: DecoderOutputs; return_n_logits controls the model's requested logit rows, not E's vocabulary size.
+│                 │     └─ <a href="../sources.html?file=graph&line=922">Graph(name, forward, input_types=...)</a>
 │                 │        IN: name, callable, tensor/buffer types; DO: create graph arguments and invoke forward to capture ops.
-│                 │        ├─ create typed graph arguments / kernel declarations
-│                 │        │  └─ Graph.inputs wraps IR arguments as Value objects
+│                 │        ├─ <a href="../sources.html?file=graph&line=935">create typed graph arguments / kernel declarations</a>
+│                 │        │  └─ <a href="../sources.html?file=graph&line=935">Graph.inputs wraps IR arguments as Value objects</a>
 │                 │        │     OUT: typed argument wrappers in input order; .tensor accesses a tensor-typed symbolic argument.
-│                 │        │     └─ <a href="../sources.html?file=graph&amp;line=935">tokens.tensor is a TensorValue referencing that input, with no ID array</a>
-│                 │        ├─ with graph active: forward(*graph.inputs)
-│                 │        │  ├─ <a href="../sources.html?file=llama&amp;line=308">reconstruct the KV input collection</a>
-│                 │        │  │  DO: unflatten kv_inputs with self.kv_params; WATCH: kv_collections[0] is this device&#x27;s KV bundle.
-│                 │        │  └─ self(tokens.tensor, kv_collection, ...)
-│                 │        │     └─ Transformer.__call__(tokens, ...)
+│                 │        │     └─ <a href="../sources.html?file=graph&line=935">tokens.tensor is a TensorValue referencing that input, with no ID array</a>
+│                 │        ├─ <a href="../sources.html?file=graph&line=922">with graph active: forward(*graph.inputs)</a>
+│                 │        │  ├─ <a href="../sources.html?file=llama&line=308">reconstruct the KV input collection</a>
+│                 │        │  │  DO: unflatten kv_inputs with self.kv_params; WATCH: kv_collections[0] is this device's KV bundle.
+│                 │        │  └─ <a href="../sources.html?file=llama&line=301">self(tokens.tensor, kv_collection, ...)</a>
+│                 │        │     └─ <a href="../sources.html?file=transformer&line=665">Transformer.__call__(tokens, ...)</a>
 │                 │        │        IN: symbolic tokens + KV bundle + logit/row-offset controls; OUT: whole-decoder symbolic outputs.
 │                 │        │        WATCH: h is the evolving hidden activation; immediately after embedding it has shape [N,4096].
-│                 │        │        ├─ h = self.embed_tokens(tokens)
-│                 │        │        │  └─ Embedding.__call__(indices=%tokens) <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
+│                 │        │        ├─ <a href="../sources.html?file=transformer&line=665">h = self.embed_tokens(tokens)</a>
+│                 │        │        │  └─ <a href="../sources.html?file=llama_embedding&line=110">Embedding.__call__(indices=%tokens)</a> <a href="embedding.html#embedding-graph">[01.6]</a>
 │                 │        │        │     IN: TensorValueLike indices [N]; OUT: result, a TensorValue [N,4096] on self.device.
 │                 │        │        │     DO: record lookup operations during trace; the same Python object supplies its Weight declaration.
-│                 │        │        │     ├─ TensorValue(indices).to(device)
+│                 │        │        │     ├─ <a href="../sources.html?file=llama_embedding&line=122">TensorValue(indices).to(device)</a>
 │                 │        │        │     │  DO: normalize the graph-value wrapper and ensure its placement; this is graph construction.
-│                 │        │        │     │  └─ <a href="../sources.html?file=graph_transfer&amp;line=69">reuse already-device graph input</a>
-│                 │        │        │     ├─ TensorValue(self.weight)
+│                 │        │        │     │  └─ <a href="../sources.html?file=graph_transfer&line=69">reuse already-device graph input</a>
+│                 │        │        │     ├─ <a href="../sources.html?file=graph_weight&line=938">TensorValue(self.weight)</a>
 │                 │        │        │     │  DO: ask the declaration for its graph value; this triggers lazy registration in the active Graph.
-│                 │        │        │     │  └─ Weight._mlir_value → _add_weight_to_graph(weight)
+│                 │        │        │     │  └─ <a href="../sources.html?file=graph_weight&line=938">Weight._mlir_value → _add_weight_to_graph(weight)</a>
 │                 │        │        │     │     WATCH: Graph.current must exist; helper returns Graph.add_weight(...), property exposes its IR value.
-│                 │        │        │     │     └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
+│                 │        │        │     │     └─ <a href="../sources.html?file=graph&line=1619">Graph.add_weight(weight, force_initial_weight_on_host=True)</a>
 │                 │        │        │     │        IN: declaration + initial-placement policy; OUT: TensorValue referencing E at the requested device.
 │                 │        │        │     │        SET: graph._weights entry and external/transfer IR; the supplied trained buffer is bound during INIT.
 │                 │        │        │     │        │  force_initial_weight_on_host = not weight._has_alias
 │                 │        │        │     │        │  → ordinary non-aliased E starts as an external CPU value
-│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&amp;line=1643">same name + same object → reuse reference</a>
-│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&amp;line=1644">same name + different object → error</a>
-│                 │        │        │     │        └─ first registration
-│                 │        │        │     │           ├─ <a href="../sources.html?file=graph&amp;line=1666">CPU TensorType(dtype,[32000,4096])</a>
-│                 │        │        │     │           ├─ mo.constant_external(name,align,flags)
-│                 │        │        │     │           │  └─ <a href="../sources.html?file=graph&amp;line=1679">insert at graph-block start; alignment defaults to dtype</a>
-│                 │        │        │     │           ├─ graph._weights[name] = _GraphWeight(...)
+│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&line=1643">same name + same object → reuse reference</a>
+│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&line=1644">same name + different object → error</a>
+│                 │        │        │     │        └─ <a href="../sources.html?file=graph&line=1619">first registration</a>
+│                 │        │        │     │           ├─ <a href="../sources.html?file=graph&line=1666">CPU TensorType(dtype,[32000,4096])</a>
+│                 │        │        │     │           ├─ <a href="../sources.html?file=graph&line=1673">mo.constant_external(name,align,flags)</a>
+│                 │        │        │     │           │  └─ <a href="../sources.html?file=graph&line=1679">insert at graph-block start; alignment defaults to dtype</a>
+│                 │        │        │     │           ├─ <a href="../sources.html?file=graph&line=1692">graph._weights[name] = _GraphWeight(...)</a>
 │                 │        │        │     │           │  WATCH: .weight is the declaration; .value keeps its original external reference (CPU in this route).
-│                 │        │        │     │           │  └─ <a href="../sources.html?file=graph&amp;line=1692">retain declaration + original external reference</a>
-│                 │        │        │     │           └─ .to(weight.device) → record H→D transfer
-│                 │        │        │     │              → external reference + placement <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
-│                 │        │        │     │              ├─ <a href="../sources.html?file=graph&amp;line=1694">transfer placed after external reference</a>
-│                 │        │        │     │              ├─ <a href="../sources.html?file=graph_transfer&amp;line=69">same source/target device → reuse value</a>
-│                 │        │        │     │              └─ <a href="../sources.html?file=graph_transfer&amp;line=79">CPU↔device uses an always-ready chain</a>
+│                 │        │        │     │           │  └─ <a href="../sources.html?file=graph&line=1692">retain declaration + original external reference</a>
+│                 │        │        │     │           └─ <a href="../sources.html?file=graph&line=1694">.to(weight.device) → record H→D transfer</a>
+│                 │        │        │     │              → external reference + placement <a href="embedding.html#embedding-graph">[01.6]</a>
+│                 │        │        │     │              ├─ <a href="../sources.html?file=graph&line=1694">transfer placed after external reference</a>
+│                 │        │        │     │              ├─ <a href="../sources.html?file=graph_transfer&line=69">same source/target device → reuse value</a>
+│                 │        │        │     │              └─ <a href="../sources.html?file=graph_transfer&line=79">CPU↔device uses an always-ready chain</a>
 │                 │        │        │     │                 → eligible setup can move into INIT; no copy occurs now
-│                 │        │        │     ├─ <a href="../sources.html?file=llama_embedding&amp;line=110">weight.to(device) → already placed; no extra transfer</a>
-│                 │        │        │     ├─ ops.gather(weight, indices, axis=0)
-│                 │        │        │     │  └─ gather.py:gather(...) <a href="embedding.html#step-2" title="02 · Emit gather">[02]</a>
+│                 │        │        │     ├─ <a href="../sources.html?file=llama_embedding&line=110">weight.to(device) → already placed; no extra transfer</a>
+│                 │        │        │     ├─ <a href="../sources.html?file=llama_embedding&line=124">ops.gather(weight, indices, axis=0)</a>
+│                 │        │        │     │  └─ <a href="../sources.html?file=graph_gather&line=24">gather.py:gather(...)</a> <a href="embedding.html#step-2">[02]</a>
 │                 │        │        │     │     IN: symbolic input=E[32000,4096], indices=IDs[N], axis=0; OUT: symbolic X[N,4096].
 │                 │        │        │     │     WATCH: output_shape = input.shape[:axis] + indices.shape + input.shape[axis+1:].
-│                 │        │        │     │     ├─ <a href="../sources.html?file=graph_gather&amp;line=24">validate axis / common device</a>
-│                 │        │        │     │     ├─ <a href="../sources.html?file=graph_gather&amp;line=74">infer [] + [N] + [4096] → [N,4096]</a>
-│                 │        │        │     │     └─ Graph.current._add_op_generated(rmo.MoGatherOp,...)
+│                 │        │        │     │     ├─ <a href="../sources.html?file=graph_gather&line=24">validate axis / common device</a>
+│                 │        │        │     │     ├─ <a href="../sources.html?file=graph_gather&line=74">infer [] + [N] + [4096] → [N,4096]</a>
+│                 │        │        │     │     └─ <a href="../sources.html?file=graph&line=1246">Graph.current._add_op_generated(rmo.MoGatherOp,...)</a>
 │                 │        │        │     │        IN: op class + typed operands/result/attributes; OUT: list[Value], whose [0].tensor is X.
 │                 │        │        │     │        SET: one operation in _current_block; verifier failures report the offending op and arguments.
-│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&amp;line=1257">OpBuilder(active_block.end) → construct operation</a>
+│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&line=1257">OpBuilder(active_block.end) → construct operation</a>
 │                 │        │        │     │        │  WATCH: insertion point decides operation order; constructor operands become use-def links in IR.
-│                 │        │        │     │        ├─ <a href="../sources.html?file=graph_gather&amp;line=76">operands E/IDs; axis=0; typed result</a>
-│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&amp;line=1189">verify operation</a>
-│                 │        │        │     │        └─ [0].tensor → symbolic %X; INSERTED HERE <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │        │        │     │           └─ one tensor-level gather encodes all X[t,j]=E[IDs[t],j]
+│                 │        │        │     │        ├─ <a href="../sources.html?file=graph_gather&line=76">operands E/IDs; axis=0; typed result</a>
+│                 │        │        │     │        ├─ <a href="../sources.html?file=graph&line=1189">verify operation</a>
+│                 │        │        │     │        └─ <a href="../sources.html?file=graph_gather&line=76">[0].tensor → symbolic %X; INSERTED HERE</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │        │        │     │           └─ <a href="../sources.html?file=graph_gather&line=76">one tensor-level gather encodes all X[t,j]=E[IDs[t],j]</a>
 │                 │        │        │     │              → dimensions/types/references recorded; rows not read yet
-│                 │        │        │     │              └─ <a href="../sources.html?file=graph_gather&amp;line=76">exact Python insertion arguments</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>:
+│                 │        │        │     │              └─ <a href="../sources.html?file=graph_gather&line=76">exact Python insertion arguments</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>:
 │                 │        │        │     │                   return Graph.current._add_op_generated(
 │                 │        │        │     │                       rmo.MoGatherOp,
 │                 │        │        │     │                       result=TensorType(input.dtype, output_shape, input.device),
@@ -377,110 +351,110 @@
 │                 │        │        │     │                       output_param_decls=kgen.ParamDeclArrayAttr([]),
 │                 │        │        │     │                   )[0].tensor
 │                 │        │        │     │
-│                 │        │        │     │  gather.py documentation example [reading note] <a href="embedding.html#step-2" title="02 · Emit gather">[02]</a>
-│                 │        │        │     │  ├─ literal x=[[1,2],[3,4],[5,6]] and indices=[0,2]
-│                 │        │        │     │  │  └─ <a href="../sources.html?file=graph_gather&amp;line=35">ops.constant(...) for both → fixed result [[1,2],[5,6]]</a>
-│                 │        │        │     │  ├─ <a href="../sources.html?file=graph_gather&amp;line=35">DeviceRef.CPU() makes that standalone example runnable</a>
-│                 │        │        │     │  └─ <a href="../sources.html?file=graph_gather&amp;line=35">those lines are a docstring; Llama does not execute them</a>
+│                 │        │        │     │  gather.py documentation example [reading note] <a href="embedding.html#step-2">[02]</a>
+│                 │        │        │     │  ├─ <a href="../sources.html?file=graph_gather&line=35">literal x=[[1,2],[3,4],[5,6]] and indices=[0,2]</a>
+│                 │        │        │     │  │  └─ <a href="../sources.html?file=graph_gather&line=35">ops.constant(...) for both → fixed result [[1,2],[5,6]]</a>
+│                 │        │        │     │  ├─ <a href="../sources.html?file=graph_gather&line=35">DeviceRef.CPU() makes that standalone example runnable</a>
+│                 │        │        │     │  └─ <a href="../sources.html?file=graph_gather&line=35">those lines are a docstring; Llama does not execute them</a>
 │                 │        │        │     │     → Llama E is a named external weight; IDs are a runtime input
-│                 │        │        │     └─ if weight.quantization_encoding is not None
-│                 │        │        │        └─ <a href="../sources.html?file=llama_embedding&amp;line=126">ops.dequantize(...) → optional graph branch</a>
+│                 │        │        │     └─ <a href="../sources.html?file=llama_embedding&line=126">if weight.quantization_encoding is not None</a>
+│                 │        │        │        └─ <a href="../sources.html?file=llama_embedding&line=126">ops.dequantize(...) → optional graph branch</a>
 │                 │        │        │           IN: encoding + gathered encoded result; OUT: decoded symbolic values for downstream layers.
-│                 │        │        │           [skipped in this unquantized route] <a href="embedding.html#step-5" title="05 · Encoded embedding branch">[05]</a>
-│                 │        │        └─ <a href="../sources.html?file=transformer&amp;line=670">_process_hidden_states(h=%X, ...) → rest of transformer</a>
+│                 │        │        │           [skipped in this unquantized route] <a href="embedding.html#step-5">[05]</a>
+│                 │        │        └─ <a href="../sources.html?file=transformer&line=670">_process_hidden_states(h=%X, ...) → rest of transformer</a>
 │                 │        │           DO: continue the decoder layers/head path; X is an internal activation consumed by later graph ops.
-│                 │        └─ register graph outputs      → complete typed computation graph <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
-│                 │           ├─ <a href="../sources.html?file=graph&amp;line=1694">schematic graph: external E_cpu → transfer → E_gpu</a>
+│                 │        └─ <a href="../sources.html?file=graph&line=1396">register graph outputs      → complete typed computation graph</a> <a href="embedding.html#embedding-graph">[01.6]</a>
+│                 │           ├─ <a href="../sources.html?file=graph&line=1694">schematic graph: external E_cpu → transfer → E_gpu</a>
 │                 │           │                                            │
 │                 │           │                          %tokens ────────► gather → %X
-│                 │           └─ <a href="../sources.html?file=gather_rmo_test&amp;line=3">RMO frontend form, schematic</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
+│                 │           └─ <a href="../sources.html?file=gather_rmo_test&line=3">RMO frontend form, schematic</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
 │                 │                %X = rmo.mo.gather(%E_gpu,%ids) [axis = 0]
 │                 │                  : (!mo.tensor&lt;[32000,4096],bf16&gt;, !mo.tensor&lt;[N],si64&gt;)
 │                 │                    -&gt; !mo.tensor&lt;[N,4096],bf16&gt;
 │                 │
-│                 ├─ C · COMPILE: session.compile_reusing_mefs(traced_graph)
+│                 ├─ <a href="../sources.html?file=engine&line=897">C · COMPILE: session.compile_reusing_mefs(traced_graph)</a>
 │                 │  IN: Graph and extension settings; OUT: CompiledModel containing/referencing the compiled artifact.
 │                 │  WATCH: compiled is not the initialized engine Model; weights_registry is supplied in branch D.
-│                 │  ├─ <a href="../sources.html?file=engine&amp;line=897">compatible cached artifact → reuse; otherwise compile below</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │  └─ InferenceSession.compile → compile_async
+│                 │  ├─ <a href="../sources.html?file=engine&line=897">compatible cached artifact → reuse; otherwise compile below</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │  └─ <a href="../sources.html?file=engine&line=969">InferenceSession.compile → compile_async</a>
 │                 │     DO: compile_async starts work and returns a CompiledModel handle; compile waits and propagates errors.
-│                 │     └─ _compile_module → self._impl.compile(MLIR capsule,...)
+│                 │     └─ <a href="../sources.html?file=engine&line=1276">_compile_module → self._impl.compile(MLIR capsule,...)</a>
 │                 │        IN: module.mlir_module._CAPIPtr + extensions/options; OUT: asynchronous CompiledModels handle.
 │                 │        WATCH: _COMPILATION_LOCK remains held until the completion callback releases it.
-│                 │        └─ native InferenceSession::compile
+│                 │        └─ <a href="../sources.html?file=session_native&line=655">native InferenceSession::compile</a>
 │                 │           DO: translate Python binding inputs into a compiler request for the session runtime context.
-│                 │           └─ Engine::Context::compileModel
+│                 │           └─ <a href="../sources.html?file=engine_context&line=226">Engine::Context::compileModel</a>
 │                 │              IN: CompilationRequest; OUT: AsyncValueRef&lt;CompiledModels&gt;, populated by CPU worker compilation.
-│                 │              └─ enqueue work → compileModelSync → CompiledModels::create
-│                 │                 └─ format frontend → MOFContext::compileToBinary
+│                 │              └─ <a href="../sources.html?file=engine_context&line=270">enqueue work → compileModelSync → CompiledModels::create</a>
+│                 │                 └─ <a href="../sources.html?file=frontend&line=377">format frontend → MOFContext::compileToBinary</a>
 │                 │                    DO: process the selected frontend representation into serialized compiled-model bytes or an error.
-│                 │                    └─ runGCPipeline   → transform traced graph <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
+│                 │                    └─ <a href="../sources.html?file=compiler&line=638">runGCPipeline   → transform traced graph</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
 │                 │                       IN: ModuleOp + GCPipelineOptions; SET: transformed IR; OUT: pass-manager success/failure.
 │                 │                       WATCH: build*Pipeline functions below append passes to pm; pm.run(moduleOp) executes those passes.
 │                 │                       │  Python compile waits for the async compilation result
 │                 │                       │  → passes consume IR; they do not rerun Embedding.__init__/__call__
-│                 │                       ├─ buildMoPipeline
+│                 │                       ├─ <a href="../sources.html?file=compiler&line=219">buildMoPipeline</a>
 │                 │                       │  DO: schedule package/kernel verification and frontend legalization/shape simplification for MO.
-│                 │                       │  ├─ <a href="../sources.html?file=compiler&amp;line=228">seeded declarations OR ImportPackages/VerifyKernels</a>
-│                 │                       │  ├─ <a href="../sources.html?file=compiler&amp;line=239">LegalizeRMOOps: RMO → MO</a>
-│                 │                       │  └─ shape processing / canonicalization / eligible folds
-│                 │                       │     → external E + transfer survive constant-fold filtering <a href="embedding.html#embedding-compiler" title="01.7 · Compiler passes and weight lifetime">[01.7]</a>
-│                 │                       │     └─ <a href="../sources.html?file=graph_gather&amp;line=76">MO form, schematic: %X = mo.gather(%E_gpu,%ids) [axis=0] : ...</a>
+│                 │                       │  ├─ <a href="../sources.html?file=compiler&line=228">seeded declarations OR ImportPackages/VerifyKernels</a>
+│                 │                       │  ├─ <a href="../sources.html?file=compiler&line=239">LegalizeRMOOps: RMO → MO</a>
+│                 │                       │  └─ <a href="../sources.html?file=compiler&line=219">shape processing / canonicalization / eligible folds</a>
+│                 │                       │     → external E + transfer survive constant-fold filtering <a href="embedding.html#embedding-compiler">[01.7]</a>
+│                 │                       │     └─ <a href="../sources.html?file=graph_gather&line=76">MO form, schematic: %X = mo.gather(%E_gpu,%ids) [axis=0] : ...</a>
 │                 │                       │        → same indexed row-selection rule; output [N,4096]
-│                 │                       ├─ MOToMAP: lowerOp(...)
+│                 │                       ├─ <a href="../sources.html?file=mo_map&line=705">MOToMAP: lowerOp(...)</a>
 │                 │                       │  IN: MO Operation + MojoRegistry; OUT: replacement operation/failure for the selected lowering.
 │                 │                       │  WATCH: adaptor describes the selected kernel; mapping matches graph operands/results to its signature.
-│                 │                       │  ├─ getMojoKernelAdaptor → resolve &quot;mo.gather&quot;
+│                 │                       │  ├─ <a href="../sources.html?file=mo_map&line=707">getMojoKernelAdaptor → resolve "mo.gather"</a>
 │                 │                       │  │  OUT: declaration adaptor exposing executeFunction and operand types from the registered implementation.
-│                 │                       │  │  └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2038">P1 Gather.execute implementation</a> <a href="embedding.html#step-3" title="03 · Registered implementation">[03]</a>
-│                 │                       │  ├─ <a href="../sources.html?file=mo_map&amp;line=705">mapMOOpToKernelImplementation(...)</a>
+│                 │                       │  │  └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">P1 Gather.execute implementation</a> <a href="embedding.html#step-3">[03]</a>
+│                 │                       │  ├─ <a href="../sources.html?file=mo_map&line=705">mapMOOpToKernelImplementation(...)</a>
 │                 │                       │  │  OUT: operand/result mapping used to build load/store interfaces in the correct argument positions.
-│                 │                       │  └─ lowerToOpaque → map.iter.opaque / map.call.opaque
+│                 │                       │  └─ <a href="../sources.html?file=mo_map&line=135">lowerToOpaque → map.iter.opaque / map.call.opaque</a>
 │                 │                       │     DO: wrap this non-elementwise operator in a fusible iteration region around an opaque kernel call.
-│                 │                       │     → E/ID readers + X writer closures <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                       │     └─ <a href="../sources.html?file=gather_map_test&amp;line=4">MAP form, schematic:</a>
+│                 │                       │     → E/ID readers + X writer closures <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                       │     └─ <a href="../sources.html?file=gather_map_test&line=4">MAP form, schematic:</a>
 │                 │                       │          %X = map.iter.opaque inputs(%E,%ids) outputs(%out) {
 │                 │                       │            %readE   = map.iter.prologue { map.load ... }
 │                 │                       │            %readIDs = map.iter.prologue { map.load ... }
 │                 │                       │            %writeX  = map.iter.epilogue { map.store ... }
 │                 │                       │            map.call.opaque @...Gather[axis=0:index]
 │                 │                       │              inputs(%readE,%readIDs) outputs(%writeX)
-│                 │                       │              kernelName = &quot;mo.gather&quot;
+│                 │                       │              kernelName = "mo.gather"
 │                 │                       │          }
 │                 │                       │          → fused tensor interfaces describe loads/stores
-│                 │                       ├─ buildMapPipeline → FuseKernels / outline bodies
+│                 │                       ├─ <a href="../sources.html?file=compiler&line=338">buildMapPipeline → FuseKernels / outline bodies</a>
 │                 │                       │  DO: schedule fusion and outlining; follow use-def edges to see which intermediate stores remain.
-│                 │                       │  └─ <a href="../sources.html?file=compiler&amp;line=338">eligible fusion → materialization/launches may change</a> <a href="embedding.html#embedding-compiler" title="01.7 · Compiler passes and weight lifetime">[01.7]</a>
-│                 │                       ├─ MAPToMOGG → mogg.routine / mogg.call.opaque
+│                 │                       │  └─ <a href="../sources.html?file=compiler&line=338">eligible fusion → materialization/launches may change</a> <a href="embedding.html#embedding-compiler">[01.7]</a>
+│                 │                       ├─ <a href="../sources.html?file=map_mogg&line=19">MAPToMOGG → mogg.routine / mogg.call.opaque</a>
 │                 │                       │  DO: express tensor interfaces as routines using pointers, runtime dimensions and reconstructed views.
-│                 │                       │  └─ pointers + dimensions + device context
-│                 │                       │     └─ <a href="../sources.html?file=map_mogg&amp;line=19">MOGG form, schematic:</a>
+│                 │                       │  └─ <a href="../sources.html?file=map_mogg&line=19">pointers + dimensions + device context</a>
+│                 │                       │     └─ <a href="../sources.html?file=map_mogg&line=19">MOGG form, schematic:</a>
 │                 │                       │          mogg.routine ... (%pE,%pIDs,%pX,%N,%ctx) {
 │                 │                       │            %shape = mogg.shape.create ...
 │                 │                       │            %view = mogg.tensor.create ...
 │                 │                       │            mogg.call.opaque @...Gather ...
 │                 │                       │          }
 │                 │                       │          → known 32000/4096, dynamic N, reconstructed views
-│                 │                       ├─ buildMoggPipeline → ConformCallOperands / OutlineRoutines
+│                 │                       ├─ <a href="../sources.html?file=compiler&line=370">buildMoggPipeline → ConformCallOperands / OutlineRoutines</a>
 │                 │                       │  DO: conform arguments to the chosen signature and isolate routines that code generation will emit.
-│                 │                       │  └─ <a href="../sources.html?file=compiler&amp;line=370">define the selected implementation interface</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                       ├─ MOGGToMGP
+│                 │                       │  └─ <a href="../sources.html?file=compiler&line=370">define the selected implementation interface</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                       ├─ <a href="../sources.html?file=mogg_mgp&line=118">MOGGToMGP</a>
 │                 │                       │  DO: turn tensor storage and routine execution into runtime buffers, dependencies and model regions.
-│                 │                       │  ├─ lower(MO::ConstantExternalOp)
+│                 │                       │  ├─ <a href="../sources.html?file=mogg_mgp&line=850">lower(MO::ConstantExternalOp)</a>
 │                 │                       │  │  IN: tensor metadata + weight name; SET: runtime lookup of external bytes using that exact name.
-│                 │                       │  │  └─ <a href="../sources.html?file=mogg_mgp&amp;line=850">byte size + name/alignment/flags → external-buffer lookup</a>
-│                 │                       │  ├─ lower(MO::TransferOp)
+│                 │                       │  │  └─ <a href="../sources.html?file=mogg_mgp&line=850">byte size + name/alignment/flags → external-buffer lookup</a>
+│                 │                       │  ├─ <a href="../sources.html?file=mogg_mgp&line=1086">lower(MO::TransferOp)</a>
 │                 │                       │  │  IN: value and destination placement; SET: storage/copy operations plus the required ordering.
-│                 │                       │  │  └─ createOutputStorage → bufferTransferFromHost
+│                 │                       │  │  └─ <a href="../sources.html?file=mgp_buffer_builder&line=148">createOutputStorage → bufferTransferFromHost</a>
 │                 │                       │  │     WATCH: destination storage holds E_device; dependency retains E_host until the copy can finish.
-│                 │                       │  │     → device allocation / copy / source-lifetime dependency <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a>
-│                 │                       │  │     └─ mgp.buffer.host_to_device / BufferHostToDeviceOp
-│                 │                       │  │        └─ <a href="../sources.html?file=mgp_device_ops&amp;line=248">emitMojo builds the runtime copy call</a>
-│                 │                       │  └─ RoutineOp::lowerToAsync
+│                 │                       │  │     → device allocation / copy / source-lifetime dependency <a href="embedding.html#embedding-gpu">[01.8]</a>
+│                 │                       │  │     └─ <a href="../sources.html?file=mgp_device_ops&line=248">mgp.buffer.host_to_device / BufferHostToDeviceOp</a>
+│                 │                       │  │        └─ <a href="../sources.html?file=mgp_device_ops&line=248">emitMojo builds the runtime copy call</a>
+│                 │                       │  └─ <a href="../sources.html?file=gather_mogg_ops&line=728">RoutineOp::lowerToAsync</a>
 │                 │                       │     DO: unpack runtime operands for the routine and publish output buffers/readiness through AsyncValues.
-│                 │                       │     └─ buffers + output storage + readiness chains
-│                 │                       │        → asynchronous routine / outlined call <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                       │        └─ <a href="../sources.html?file=gather_mgp_test&amp;line=1">mixed MGP/MOGG form, schematic:</a>
+│                 │                       │     └─ <a href="../sources.html?file=gather_mogg_ops&line=728">buffers + output storage + readiness chains</a>
+│                 │                       │        → asynchronous routine / outlined call <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                       │        └─ <a href="../sources.html?file=gather_mgp_test&line=1">mixed MGP/MOGG form, schematic:</a>
 │                 │                       │             mgp.model @llama3 ... init (...) { ... }
 │                 │                       │             execute (...,%ids:!mgp.buffer,...) {
 │                 │                       │               %X = mgp.buffer.alloc ...   // if materialized
@@ -492,240 +466,240 @@
 │                 │                       │               }
 │                 │                       │             }
 │                 │                       │             → MGP storage/execution + MOGG stub code until emission
-│                 │                       ├─ buildMgpPipeline
+│                 │                       ├─ <a href="../sources.html?file=compiler&line=382">buildMgpPipeline</a>
 │                 │                       │  DO: schedule lifetime, storage, primitive and code-generation transformations on the execution plan.
-│                 │                       │  ├─ ExecInvariantCodeMotionPass
+│                 │                       │  ├─ <a href="../sources.html?file=exec_invariant&line=201">ExecInvariantCodeMotionPass</a>
 │                 │                       │  │  WATCH: values depending only on immutable setup can be retained from INIT; request IDs vary per EXECUTE.
 │                 │                       │  │  DO: move eligible work while preserving dependencies and alias/effect rules.
-│                 │                       │  │  ├─ <a href="../sources.html?file=exec_invariant&amp;line=201">eligible immutable E setup → INIT</a>
-│                 │                       │  │  └─ gather(current IDs) → EXECUTE
-│                 │                       │  │     [hasAlias/effects/dependencies constrain hoisting] <a href="embedding.html#embedding-compiler" title="01.7 · Compiler passes and weight lifetime">[01.7]</a>
-│                 │                       │  │     ├─ <a href="../sources.html?file=exec_invariant&amp;line=201">before: lookup → allocate E_gpu → H→D → gather(current IDs)</a>
-│                 │                       │  │     └─ <a href="../sources.html?file=exec_invariant&amp;line=201">after: INIT lookup/allocation/copy → retained E/readiness</a>
+│                 │                       │  │  ├─ <a href="../sources.html?file=exec_invariant&line=201">eligible immutable E setup → INIT</a>
+│                 │                       │  │  └─ <a href="../sources.html?file=exec_invariant&line=201">gather(current IDs) → EXECUTE</a>
+│                 │                       │  │     [hasAlias/effects/dependencies constrain hoisting] <a href="embedding.html#embedding-compiler">[01.7]</a>
+│                 │                       │  │     ├─ <a href="../sources.html?file=exec_invariant&line=201">before: lookup → allocate E_gpu → H→D → gather(current IDs)</a>
+│                 │                       │  │     └─ <a href="../sources.html?file=exec_invariant&line=201">after: INIT lookup/allocation/copy → retained E/readiness</a>
 │                 │                       │  │                EXECUTE current IDs + retained E → gather
-│                 │                       │  ├─ <a href="../sources.html?file=compiler&amp;line=394">buffer reuse → memory planning → deferred allocation</a>
-│                 │                       │  ├─ <a href="../sources.html?file=compiler&amp;line=414">LowerPrimitives / routine outlining / ABI preparation</a>
-│                 │                       │  └─ EmitMojo → CallOpaqueOp::emitMojo
+│                 │                       │  ├─ <a href="../sources.html?file=compiler&line=394">buffer reuse → memory planning → deferred allocation</a>
+│                 │                       │  ├─ <a href="../sources.html?file=compiler&line=414">LowerPrimitives / routine outlining / ABI preparation</a>
+│                 │                       │  └─ <a href="../sources.html?file=gather_mogg_ops&line=1886">EmitMojo → CallOpaqueOp::emitMojo</a>
 │                 │                       │     IN: selected opaque-call declaration and conformed operands; SET: generated Mojo call text.
 │                 │                       │     WATCH: target/axis specialize the implementation; runtime arguments provide views and DeviceContext.
-│                 │                       │     └─ generated Gather.execute[target=&quot;gpu&quot;,axis=0,...]
-│                 │                       │        → references P1 definitions; CUDA selected by context <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                       │        └─ <a href="../sources.html?file=gather_mogg_ops&amp;line=1886">call syntax, schematic; parameters abbreviated:</a>
-│                 │                       │             Gather.execute[target=&quot;gpu&quot;,_trace_name=...,axis=0](
+│                 │                       │     └─ <a href="../sources.html?file=gather_mogg_ops&line=1886">generated Gather.execute[target="gpu",axis=0,...]</a>
+│                 │                       │        → references P1 definitions; CUDA selected by context <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                       │        └─ <a href="../sources.html?file=gather_mogg_ops&line=1886">call syntax, schematic; parameters abbreviated:</a>
+│                 │                       │             Gather.execute[target="gpu",_trace_name=...,axis=0](
 │                 │                       │                 X_output_view,E_input_view,IDs_input_view,ctx)
-│                 │                       ├─ JitCompileKernels::compileMojoToBinary
+│                 │                       ├─ <a href="../sources.html?file=jit&line=530">JitCompileKernels::compileMojoToBinary</a>
 │                 │                       │  IN: module with emitted code + kernelLibraryPaths; SET: compiled code resources for the model.
 │                 │                       │  WATCH: targetInfo and compilation options determine which host/device implementations are built.
-│                 │                       │  ├─ parse emitted Mojo + imported definitions → LIT
-│                 │                       │  │  └─ <a href="../sources.html?file=jit&amp;line=530">parsed program / definitions; model graph and P1 code meet</a>
-│                 │                       │  ├─ runGenerateLibraryPipeline → KGEN
-│                 │                       │  │  DO: lower parsed library definitions into the compiler&#x27;s generative representation.
-│                 │                       │  │  └─ <a href="../sources.html?file=jit&amp;line=425">generative definitions / compile-time parameters</a>
-│                 │                       │  ├─ cache miss → runElaborationPipeline
+│                 │                       │  ├─ <a href="../sources.html?file=jit&line=530">parse emitted Mojo + imported definitions → LIT</a>
+│                 │                       │  │  └─ <a href="../sources.html?file=jit&line=530">parsed program / definitions; model graph and P1 code meet</a>
+│                 │                       │  ├─ <a href="../sources.html?file=jit&line=425">runGenerateLibraryPipeline → KGEN</a>
+│                 │                       │  │  DO: lower parsed library definitions into the compiler's generative representation.
+│                 │                       │  │  └─ <a href="../sources.html?file=jit&line=425">generative definitions / compile-time parameters</a>
+│                 │                       │  ├─ <a href="../sources.html?file=jit&line=440">cache miss → runElaborationPipeline</a>
 │                 │                       │  │  DO: resolve compile-time parameters into specialized callable bodies before machine-code lowering.
-│                 │                       │  │  └─ specialize dtype/rank/target/closures/known dimensions
-│                 │                       │  │     ├─ <a href="../sources.html?file=jit&amp;line=440">produce host launcher + GPU kernel bodies</a>
-│                 │                       │  │     └─ <a href="../sources.html?file=llama_gather&amp;line=600">elaborated computation, semantic pseudocode:</a>
+│                 │                       │  │  └─ <a href="../sources.html?file=jit&line=440">specialize dtype/rank/target/closures/known dimensions</a>
+│                 │                       │  │     ├─ <a href="../sources.html?file=jit&line=440">produce host launcher + GPU kernel bodies</a>
+│                 │                       │  │     └─ <a href="../sources.html?file=llama_gather&line=600">elaborated computation, semantic pseudocode:</a>
 │                 │                       │  │          row = load_i64(IDs,t)
 │                 │                       │  │          value_vector = E.load(row,j...j+W-1)
 │                 │                       │  │          X.store(t,j...j+W-1,value_vector)
 │                 │                       │  │          → N dynamic; implementation selects vector width W
-│                 │                       │  └─ ObjectCompiler.emitArchive
+│                 │                       │  └─ <a href="../sources.html?file=object_compiler&line=1023">ObjectCompiler.emitArchive</a>
 │                 │                       │     IN: lowered Mojo module/options; OUT: archive BufferRef holding compiled code, or an error.
-│                 │                       │     └─ KGEN/POP → LLVM dialect → LLVM IR
-│                 │                       │        ├─ <a href="../sources.html?file=object_compiler&amp;line=1023">host object code → runtime/launch glue</a>
-│                 │                       │        └─ CUDA PTX → cubin → device instructions <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                       │           ├─ <a href="../sources.html?file=llvm_pipeline&amp;line=26">scalar LLVM equivalent, schematic BF16 bit copy:</a>
+│                 │                       │     └─ <a href="../sources.html?file=llvm_pipeline&line=26">KGEN/POP → LLVM dialect → LLVM IR</a>
+│                 │                       │        ├─ <a href="../sources.html?file=object_compiler&line=1023">host object code → runtime/launch glue</a>
+│                 │                       │        └─ <a href="../sources.html?file=nvptx&line=152">CUDA PTX → cubin → device instructions</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                       │           ├─ <a href="../sources.html?file=llvm_pipeline&line=26">scalar LLVM equivalent, schematic BF16 bit copy:</a>
 │                 │                       │           │    %row = load i64, ptr %id_addr
 │                 │                       │           │    %base = mul i64 %row, 4096
 │                 │                       │           │    %off = add i64 %base, %j
 │                 │                       │           │    %src = getelementptr i16, ptr %E, i64 %off
 │                 │                       │           │    %v = load i16, ptr %src
 │                 │                       │           │    store i16 %v, ptr %dst
-│                 │                       │           └─ <a href="../sources.html?file=nvptx&amp;line=152">scalar PTX equivalent, schematic:</a>
+│                 │                       │           └─ <a href="../sources.html?file=nvptx&line=152">scalar PTX equivalent, schematic:</a>
 │                 │                       │                ld.global.u64 row, [id_addr];
 │                 │                       │                ... address arithmetic / thread bounds ...
 │                 │                       │                ld.global.b16 value, [E_addr];
 │                 │                       │                st.global.b16 [X_addr], value;
 │                 │                       │                → actual code may vectorize loads/stores
 │                 │                       │                → integer address work; no floating-point contraction
-│                 │                       └─ convertMGPToMEF → translateMLIRToMEF
+│                 │                       └─ <a href="../sources.html?file=compiler&line=692">convertMGPToMEF → translateMLIRToMEF</a>
 │                 │                          IN: compiled MGP model/module; OUT: serialized MEF bytes used to construct the compiled artifact.
 │                 │                          WATCH: external E is represented by lookup metadata; the weight registry supplies its trained values.
-│                 │                          └─ INIT/EXECUTE plans + dependencies + code resources
-│                 │                             → compiled whole-model artifact <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                 │                             ├─ <a href="../sources.html?file=compiler&amp;line=696">device-specific primitive names prepared for serialization</a>
-│                 │                             └─ <a href="../sources.html?file=compiler&amp;line=692">invokables, operands, results, readiness, attributes, resources</a>
+│                 │                          └─ <a href="../sources.html?file=compiler&line=692">INIT/EXECUTE plans + dependencies + code resources</a>
+│                 │                             → compiled whole-model artifact <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                 │                             ├─ <a href="../sources.html?file=compiler&line=696">device-specific primitive names prepared for serialization</a>
+│                 │                             └─ <a href="../sources.html?file=compiler&line=692">invokables, operands, results, readiness, attributes, resources</a>
 │                 │                                → MEF is a binary model representation, not a single .mojo file
 │                 │
-│                 └─ D · INITIALIZE: session.init_all(compiled, weights_registry=weights)
+│                 └─ <a href="../sources.html?file=engine&line=1160">D · INITIALIZE: session.init_all(compiled, weights_registry=weights)</a>
 │                    IN: CompiledModel + name→DLPackArray mapping; OUT: graph-name→initialized engine Model mapping.
 │                    DO: validate expected weight names/placement and contiguity before native model initialization.
-│                    └─ native InferenceSession::loadAll(...)
+│                    └─ <a href="../sources.html?file=session_native&line=290">native InferenceSession::loadAll(...)</a>
 │                       IN: compiled-model handle + Python weight dictionary; OUT: one ModelHandle per model in MEF order.
 │                       WATCH: handles share the weight registry and DLPack owners, while each retains its loaded model.
-│                       ├─ buildWeightsFromDict(...)
+│                       ├─ <a href="../sources.html?file=session_native&line=216">buildWeightsFromDict(...)</a>
 │                       │  OUT: (WeightsRegistryRef, shared managed-tensor owners); names map to existing numerical pointers.
 │                       │  WATCH: weightNames/weightPtrs establish the lookup; DLPack wrappers keep producer storage alive.
-│                       │  └─ &quot;embed_tokens.weight&quot; → p_host + retained owner <a href="embedding.html#embedding-bind" title="01.5 · Module construction and buffer association">[01.5]</a>
-│                       │     ├─ <a href="../sources.html?file=session_native&amp;line=216">native DLPack wrappers retain shared ownership</a>
-│                       │     └─ <a href="../sources.html?file=session_native&amp;line=216">read-only NumPy path borrows a pointer; producer must remain alive</a>
-│                       └─ InferenceSession::load(...)
+│                       │  └─ <a href="../sources.html?file=session_native&line=216">"embed_tokens.weight" → p_host + retained owner</a> <a href="embedding.html#embedding-bind">[01.5]</a>
+│                       │     ├─ <a href="../sources.html?file=session_native&line=216">native DLPack wrappers retain shared ownership</a>
+│                       │     └─ <a href="../sources.html?file=session_native&line=216">read-only NumPy path borrows a pointer; producer must remain alive</a>
+│                       └─ <a href="../sources.html?file=session_native&line=276">InferenceSession::load(...)</a>
 │                          DO: call initModel and await initialization with the Python GIL released; return its model handle.
-│                          └─ runtimeContext-&gt;initModel(model, registry)
+│                          └─ <a href="../sources.html?file=engine_context&line=289">runtimeContext-&gt;initModel(model, registry)</a>
 │                             IN: compiled M::Model + registry; OUT: AsyncValue holding the created ExecutableModel or failure.
 │                             DO: schedule setup on an AsyncRT CPU worker with the required runtime thread-local context.
-│                             └─ AsyncRT CPU worker → createExecutableModel(...)
+│                             └─ <a href="../sources.html?file=engine_context&line=80">AsyncRT CPU worker → createExecutableModel(...)</a>
 │                                DO: combine loaded code/model description with setup state to create an executable runtime instance.
-│                                ├─ <a href="../sources.html?file=host_loader&amp;line=85">load code resources / resolve compiled symbols</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│                                └─ Model::setup → initFn-&gt;invoke(initArgs,cpuDevice)
+│                                ├─ <a href="../sources.html?file=host_loader&line=85">load code resources / resolve compiled symbols</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│                                └─ <a href="../sources.html?file=mef&line=185">Model::setup → initFn-&gt;invoke(initArgs,cpuDevice)</a>
 │                                   WATCH: initArgs carries the registry and mapped device contexts; results hold initialized runtime state.
 │                                   SET: retained chain, model context and extraArgs needed by subsequent EXECUTE invocations.
-│                                   ├─ mgp_buffer_constant_external_cpu
+│                                   ├─ <a href="../sources.html?file=mgp_cpu_primitives&line=127">mgp_buffer_constant_external_cpu</a>
 │                                   │  IN: registered name, byte size/alignment and registry; OUT: runtime buffer wrapper for E_host.
-│                                   │  └─ weights_registry_lookup_mojo_string
-│                                   │     IN: exact name &quot;embed_tokens.weight&quot;; OUT: previously registered pointer used by the buffer wrapper.
-│                                   │     └─ pointer + alignment check → TensorBufferRef wrapper
-│                                   │        → references existing E_host values <a href="embedding.html#embedding-compiler" title="01.7 · Compiler passes and weight lifetime">[01.7]</a>
-│                                   │        └─ <a href="../sources.html?file=mgp_cpu_primitives&amp;line=127">TensorBufferRef::createWithNonTrackedMemory(...)</a>
+│                                   │  └─ <a href="../sources.html?file=mgp_cpu_primitives&line=142">weights_registry_lookup_mojo_string</a>
+│                                   │     IN: exact name "embed_tokens.weight"; OUT: previously registered pointer used by the buffer wrapper.
+│                                   │     └─ <a href="../sources.html?file=mgp_cpu_primitives&line=163">pointer + alignment check → TensorBufferRef wrapper</a>
+│                                   │        → references existing E_host values <a href="embedding.html#embedding-compiler">[01.7]</a>
+│                                   │        └─ <a href="../sources.html?file=mgp_cpu_primitives&line=127">TensorBufferRef::createWithNonTrackedMemory(...)</a>
 │                                   │           → wraps existing numerical storage instead of inventing values
-│                                   ├─ mgp_buffer_alloc → dev_context.enqueue_create_buffer
+│                                   ├─ <a href="../sources.html?file=reg_primitives&line=745">mgp_buffer_alloc → dev_context.enqueue_create_buffer</a>
 │                                   │  IN: allocation size and device context; OUT: owned device-buffer storage used as the copy destination.
-│                                   │  └─ <a href="../sources.html?file=reg_primitives&amp;line=745">device allocation → destination p_gpu for E</a> <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a>
-│                                   ├─ mgp_buffer_host_to_device → dev_ctx.enqueue_copy
+│                                   │  └─ <a href="../sources.html?file=reg_primitives&line=745">device allocation → destination p_gpu for E</a> <a href="embedding.html#embedding-gpu">[01.8]</a>
+│                                   ├─ <a href="../sources.html?file=reg_primitives&line=1165">mgp_buffer_host_to_device → dev_ctx.enqueue_copy</a>
 │                                   │  IN: destination device buffer + source host address; SET: enqueue the transfer on the device context.
-│                                   │  └─ AsyncRT_DeviceContext_HtoD_async
+│                                   │  └─ <a href="../sources.html?file=device_bindings&line=423">AsyncRT_DeviceContext_HtoD_async</a>
 │                                   │     DO: bridge the Mojo runtime call into Driver::DeviceContext and report enqueue errors.
-│                                   │     └─ CUDADeviceContext::enqueueCopyToDevice
+│                                   │     └─ <a href="../sources.html?file=cuda&line=1907">CUDADeviceContext::enqueueCopyToDevice</a>
 │                                   │        IN: dst, src, byteSize; DO: select CUDA context and submit the copy using its stream_.
-│                                   │        └─ cuMemcpyHtoDAsync_v2(dst,src,byteSize,stream_)
+│                                   │        └─ <a href="../sources.html?file=cuda&line=1914">cuMemcpyHtoDAsync_v2(dst,src,byteSize,stream_)</a>
 │                                   │           OUT: CUDA submission status; completion is established through the runtime/stream dependencies below.
-│                                   │           → ACTUAL E HOST→GPU COPY ENQUEUED <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a>
-│                                   │           ├─ <a href="../sources.html?file=cuda&amp;line=1907">src = p_host: host RAM/system DRAM, commonly DDR</a>
-│                                   │           ├─ <a href="../sources.html?file=cuda&amp;line=1907">dst = p_gpu: discrete-GPU VRAM, typically HBM/GDDR</a>
-│                                   │           └─ <a href="../sources.html?file=llama_embedding&amp;line=79">two-byte E payload: 32000×4096×2 = 262,144,000 bytes</a>
-│                                   └─ retain setup outputs + readiness state
-│                                      └─ source alive through copy; stream/dependencies order use
-│                                         → E_device reused by later model executions <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a> <a href="embedding.html#embedding-reuse" title="01.9 · Execution, reuse and ownership">[01.9]</a>
-│                                         ├─ <a href="../sources.html?file=mgp_buffer_builder&amp;line=148">bufferTransferFromHost adds synchronization/lifetime dependency</a>
-│                                         ├─ <a href="../sources.html?file=session_native&amp;line=276">native session awaits model initialization</a>
-│                                         ├─ <a href="../sources.html?file=cuda&amp;line=1907">enqueue return alone does not mean the GPU copy completed</a>
-│                                         └─ <a href="../sources.html?file=mef&amp;line=185">after completion, E_device contains the actual trained numbers</a>
+│                                   │           → ACTUAL E HOST→GPU COPY ENQUEUED <a href="embedding.html#embedding-gpu">[01.8]</a>
+│                                   │           ├─ <a href="../sources.html?file=cuda&line=1907">src = p_host: host RAM/system DRAM, commonly DDR</a>
+│                                   │           ├─ <a href="../sources.html?file=cuda&line=1907">dst = p_gpu: discrete-GPU VRAM, typically HBM/GDDR</a>
+│                                   │           └─ <a href="../sources.html?file=llama_embedding&line=79">two-byte E payload: 32000×4096×2 = 262,144,000 bytes</a>
+│                                   └─ <a href="../sources.html?file=mef&line=185">retain setup outputs + readiness state</a>
+│                                      └─ <a href="../sources.html?file=mgp_buffer_builder&line=148">source alive through copy; stream/dependencies order use</a>
+│                                         → E_device reused by later model executions <a href="embedding.html#embedding-gpu">[01.8]</a> <a href="embedding.html#embedding-reuse">[01.9]</a>
+│                                         ├─ <a href="../sources.html?file=mgp_buffer_builder&line=148">bufferTransferFromHost adds synchronization/lifetime dependency</a>
+│                                         ├─ <a href="../sources.html?file=session_native&line=276">native session awaits model initialization</a>
+│                                         ├─ <a href="../sources.html?file=cuda&line=1907">enqueue return alone does not mean the GPU copy completed</a>
+│                                         └─ <a href="../sources.html?file=mef&line=185">after completion, E_device contains the actual trained numbers</a>
 │
-├─ E · EXECUTE: a request becomes part of a scheduled batch
-│  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=597">prompt text → tokenizer → actual IDs               → IDs select trained E rows</a> <a href="embedding.html#embedding-vocabulary" title="01.1 · Vocabulary and trained E">[01.1]</a>
-│  ├─ _stage_ragged_token_inputs(...)
+├─ <a href="../sources.html?file=model&line=201">E · EXECUTE: a request becomes part of a scheduled batch</a>
+│  ├─ <a href="../sources.html?file=kernel_tokenizer&line=597">prompt text → tokenizer → actual IDs               → IDs select trained E rows</a> <a href="embedding.html#embedding-vocabulary">[01.1]</a>
+│  ├─ <a href="../sources.html?file=batch&line=56">_stage_ragged_token_inputs(...)</a>
 │  │  IN: context_batch; WATCH: total_seq_len=sum(active_length), batch_size=len(context_batch).
 │  │  OUT: (device_tokens:int64[N], device_row_offsets:uint32[B+1], host_row_offsets:uint32[B+1]).
 │  │  EXAMPLE: active lengths [3,2] → N=5 and offsets [0,3,5]; E is shared by all five token lookups.
-│  │  └─ <a href="../sources.html?file=batch&amp;line=56">pack actual int64 IDs / row offsets → device token inputs; KV inputs accompany call</a> <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
-│  └─ LlamaModelBase.execute(model_inputs)
+│  │  └─ <a href="../sources.html?file=batch&line=56">pack actual int64 IDs / row offsets → device token inputs; KV inputs accompany call</a> <a href="embedding.html#embedding-graph">[01.6]</a>
+│  └─ <a href="../sources.html?file=model&line=201">LlamaModelBase.execute(model_inputs)</a>
 │     IN: Llama3Inputs holding current buffers/KV state; OUT: ModelOutputs from batch_processor.process_outputs.
-│     └─ self.model.execute(*model_inputs.buffers)
+│     └─ <a href="../sources.html?file=model&line=201">self.model.execute(*model_inputs.buffers)</a>
 │        WATCH: argument order = tokens, input_row_offsets, return_n_logits, *signal_buffers, then KV leaves.
 │        WATCH: signal_buffers is empty for this one-device route; KV leaves follow the declared input-tree order.
 │        OUT: whole-model output buffers; the internal embedding activation is consumed inside this invocation.
-│        └─ ModelHandle::executePreparedDeviceTensors
+│        └─ <a href="../sources.html?file=session_native&line=521">ModelHandle::executePreparedDeviceTensors</a>
 │           IN: runtimeCtx + prepared inputValues; OUT: Python Buffer wrappers from the driver execution results.
-│           └─ executeFromDriver → ExecutableModel::execute
+│           └─ <a href="../sources.html?file=execution&line=193">executeFromDriver → ExecutableModel::execute</a>
 │              DO: assemble passedArgs = retained chain/context/registry/extraArgs + current input AsyncValues.
 │              OUT (ExecutableModel::execute): result AsyncValues; dependencies govern when their values are ready.
-│              └─ EXECUTE invokable → MEFExecutor::execute
+│              └─ <a href="../sources.html?file=invokable&line=417">EXECUTE invokable → MEFExecutor::execute</a>
 │                 IN: invokable plan, arguments and result-register indices; SET: scheduling and result AsyncValues.
 │                 WATCH: numOperandsNotReady gates a primitive; resultRegIndex identifies the graph output registers.
-│                 ├─ <a href="../sources.html?file=invokable&amp;line=417">AsyncValue dependencies → ready work</a>
+│                 ├─ <a href="../sources.html?file=invokable&line=417">AsyncValue dependencies → ready work</a>
 │                 │  WATCH: each dependency can resolve to a value or an error; readiness is also propagated to consumers.
-│                 └─ mgp_generic_execute
+│                 └─ <a href="../sources.html?file=primitive&line=176">mgp_generic_execute</a>
 │                    IN: operands, outResults and compiled-function attributes; SET: execute or queue the chosen host entry.
 │                    WATCH: aSlot selects kernel state; bModuleIndex/cFunctionIndex select kernelPtr; eIsAsync guides scheduling.
-│                    ├─ <a href="../sources.html?file=primitive&amp;line=176">select compiled function pointer; inline or enqueue by task policy</a>
-│                    └─ compiled host stub                [source ancestry below] <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
+│                    ├─ <a href="../sources.html?file=primitive&line=176">select compiled function pointer; inline or enqueue by task policy</a>
+│                    └─ <a href="../sources.html?file=primitive&line=176">compiled host stub                [source ancestry below]</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
 │                       │  specialization/inlining can combine helper frames in the binary
-│                       └─ Gather.execute(...)
+│                       └─ <a href="../sources.html?file=reg_gather_scatter&line=2038">Gather.execute(...)</a>
 │                          IN: output=X view, input=E view, indices=IDs view, ctx; SET: values through the output interface.
-│                          WATCH: target=&quot;gpu&quot;, axis=0 and dtype/rank information specialize this output-first entry point.
-│                          ├─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2054">input_fn → E load closure</a>
+│                          WATCH: target="gpu", axis=0 and dtype/rank information specialize this output-first entry point.
+│                          ├─ <a href="../sources.html?file=reg_gather_scatter&line=2054">input_fn → E load closure</a>
 │                          │  IN: coordinates + width/alignment parameters; OUT: SIMD vector of embedding values.
-│                          ├─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2062">indices_fn → ID load closure</a>
+│                          ├─ <a href="../sources.html?file=reg_gather_scatter&line=2062">indices_fn → ID load closure</a>
 │                          │  IN: token coordinate + width; OUT: SIMD of integer IDs; the lookup body requests width=1.
-│                          ├─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2068">output_fn → X store closure</a>
-│                          │  IN: output coordinate + value vector; SET: store through X&#x27;s fused output interface.
-│                          └─ nn.gather_scatter.gather(...) <a href="embedding.html#step-3" title="03 · Registered implementation">[03]</a>
+│                          ├─ <a href="../sources.html?file=reg_gather_scatter&line=2068">output_fn → X store closure</a>
+│                          │  IN: output coordinate + value vector; SET: store through X's fused output interface.
+│                          └─ <a href="../sources.html?file=llama_gather&line=813">nn.gather_scatter.gather(...)</a> <a href="embedding.html#step-3">[03]</a>
 │                             IN: Axis(axis,input.rank), three shapes, reader/writer closures and context; DO: enter shared gather body.
-│                             └─ closure overload → _gather_impl(has_prefetch=False)
+│                             └─ <a href="../sources.html?file=llama_gather&line=829">closure overload → _gather_impl(has_prefetch=False)</a>
 │                                WATCH: input_shape=[32000,4096], indices_shape=[N], output_shape=[N,4096].
 │                                DO: guard shapes, skip empty inputs and select vector width; writes occur through output_fn.
 │                                WATCH: target_simd_width selects lanes for the target; has_prefetch=False skips the prefetch callback.
 │                                │  registered wrapper uses this overload
 │                                │  → separate TileTensor overload has a prefetch path; not used here
-│                                ├─ <a href="../sources.html?file=llama_gather&amp;line=861">check shape / choose SIMD width</a>
-│                                ├─ <a href="../sources.html?file=llama_gather&amp;line=920">axis 0, rank 2 → non-last-axis path</a>
-│                                └─ max.algorithm.elementwise
+│                                ├─ <a href="../sources.html?file=llama_gather&line=861">check shape / choose SIMD width</a>
+│                                ├─ <a href="../sources.html?file=llama_gather&line=920">axis 0, rank 2 → non-last-axis path</a>
+│                                └─ <a href="../sources.html?file=llama_functional&line=125">max.algorithm.elementwise</a>
 │                                   IN: gather body closure + Coord(output_shape) + context; DO: cover all output coordinates.
 │                                   WATCH: simd_width applies along contiguous channels; it is different from D=4096 or GPU thread count.
-│                                   └─ _elementwise_impl[target=&quot;gpu&quot;]
+│                                   └─ <a href="../sources.html?file=llama_functional&line=238">_elementwise_impl[target="gpu"]</a>
 │                                      DO: dispatch the common elementwise interface to the GPU implementation selected by target.
-│                                      └─ _elementwise_impl_gpu → scheduling variant
+│                                      └─ <a href="../sources.html?file=llama_elementwise_gpu&line=828">_elementwise_impl_gpu → scheduling variant</a>
 │                                         IN: func closure, shape=[N,4096], ctx; DO: choose launch geometry and per-thread coordinate work.
 │                                         WATCH: shape and target hardware determine work partitioning; one token is not necessarily one thread.
-│                                         └─ ctx.enqueue_function(kernel,...)
+│                                         └─ <a href="../sources.html?file=llama_device_context&line=5076">ctx.enqueue_function(kernel,...)</a>
 │                                            IN: specialized kernel and captured arguments; SET: marshal arguments and enqueue the device launch.
-│                                            └─ AsyncRT_DeviceContext_enqueueFunctionDirect
+│                                            └─ <a href="../sources.html?file=device_bindings&line=542">AsyncRT_DeviceContext_enqueueFunctionDirect</a>
 │                                               IN: function, grid/block dimensions, sharedMemBytes, args/argSizes and ctx; OUT: enqueue status.
-│                                               └─ CUDA enqueueFunctionExecDirect
+│                                               └─ <a href="../sources.html?file=cuda&line=2296">CUDA enqueueFunctionExecDirect</a>
 │                                                  DO: submit the resolved device function and launch configuration through the CUDA context/stream.
-│                                                  └─ cuLaunchKernelEx(...) <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
+│                                                  └─ <a href="../sources.html?file=cuda&line=1610">cuLaunchKernelEx(...)</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a>
 │                                                     IN: CUDA launch configuration + function + argument pointers; OUT: submission status.
 │                                                     WATCH: launch dimensions schedule work; the captured E/IDs/X views determine tensor addresses.
-│                                                     └─ GPU WORK [asynchronous device boundary]
-│                                                        └─ gather_elementwise_fn_wrapper
+│                                                     └─ <a href="../sources.html?file=llama_gather&line=600">GPU WORK [asynchronous device boundary]</a>
+│                                                        └─ <a href="../sources.html?file=llama_gather&line=600">gather_elementwise_fn_wrapper</a>
 │                                                           IN: output coords plus captured shapes/closures/axis; SET: one SIMD slice through output_fn.
 │                                                           WATCH: indices_index=(t); data_index=IDs[t]; data_indices=(row,j); data is the loaded value vector.
 │                                                           WATCH: generic gather normalizes negative indices; valid Llama token IDs here are 0 through 31999.
 │                                                           WATCH: error_index_ptr records CPU failures; GPU bounds validation uses a safe-build assertion.
-│                                                           ├─ <a href="../sources.html?file=llama_gather&amp;line=600">output coordinate (t,j)</a>
-│                                                           ├─ <a href="../sources.html?file=llama_gather&amp;line=697">row = IDs[t]</a>
-│                                                           ├─ <a href="../sources.html?file=llama_gather&amp;line=700">input coordinate (row,j)</a>
-│                                                           ├─ <a href="../sources.html?file=llama_gather&amp;line=743">load E[row,j...]</a>
-│                                                           └─ <a href="../sources.html?file=llama_gather&amp;line=746">store X[t,j...]</a> <a href="embedding.html#step-4" title="04 · Read and write selected channels">[04]</a>
+│                                                           ├─ <a href="../sources.html?file=llama_gather&line=600">output coordinate (t,j)</a>
+│                                                           ├─ <a href="../sources.html?file=llama_gather&line=697">row = IDs[t]</a>
+│                                                           ├─ <a href="../sources.html?file=llama_gather&line=700">input coordinate (row,j)</a>
+│                                                           ├─ <a href="../sources.html?file=llama_gather&line=743">load E[row,j...]</a>
+│                                                           └─ <a href="../sources.html?file=llama_gather&line=746">store X[t,j...]</a> <a href="embedding.html#step-4">[04]</a>
 │                                                              → X[t,j] = E[IDs[t],j]
 │                                                              → subsequent model operations
-│                                                              → optional recorded dequantization if encoded <a href="embedding.html#step-5" title="05 · Encoded embedding branch">[05]</a>
+│                                                              → optional recorded dequantization if encoded <a href="embedding.html#step-5">[05]</a>
 │                                                              → full decoder eventually returns configured outputs
 │                                                                 (for example logits), not only embedding X
 │
-│  Execution readiness <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a>
-│  ├─ <a href="../sources.html?file=invokable&amp;line=417">GraphRT/AsyncRT dependencies govern host work becoming runnable</a>
-│  ├─ <a href="../sources.html?file=cuda&amp;line=1364">GPU stream ordering/synchronization governs device completion</a>
-│  └─ <a href="../sources.html?file=cuda&amp;line=1610">host launcher returning from enqueue does not prove the GPU kernel finished</a>
+│  Execution readiness <a href="embedding.html#embedding-gather-cell">[02.1]</a>
+│  ├─ <a href="../sources.html?file=invokable&line=417">GraphRT/AsyncRT dependencies govern host work becoming runnable</a>
+│  ├─ <a href="../sources.html?file=cuda&line=1364">GPU stream ordering/synchronization governs device completion</a>
+│  └─ <a href="../sources.html?file=cuda&line=1610">host launcher returning from enqueue does not prove the GPU kernel finished</a>
 │
-└─ F · REUSE / LIFETIME                                  [resource summary across calls]
-   ├─ <a href="../sources.html?file=hf&amp;line=239">checkpoint file persists in model directory / cache</a> <a href="embedding.html#embedding-disk" title="01.2 · Checkpoint files and download">[01.2]</a>
-   ├─ E_host: loader/state/registry owners retain actual host storage
-   │  └─ optional _maybe_release_host_weights() after initialization
+└─ <a href="../sources.html?file=pipeline_model_base&line=701">F · REUSE / LIFETIME                                  [resource summary across calls]</a>
+   ├─ <a href="../sources.html?file=hf&line=239">checkpoint file persists in model directory / cache</a> <a href="embedding.html#embedding-disk">[01.2]</a>
+   ├─ <a href="../sources.html?file=pipeline_model_base&line=701">E_host: loader/state/registry owners retain actual host storage</a>
+   │  └─ <a href="../sources.html?file=pipeline_model_base&line=701">optional _maybe_release_host_weights() after initialization</a>
    │     IN: initialized models; SET: optional model registry release, cleared host mappings and reader close.
    │     WATCH: other live owners can retain buffers; dropping a Python reference does not itself guarantee deallocation.
-   │     └─ MODULAR_MAX_RELEASE_HOST_WEIGHTS=1 path; default retains host references <a href="embedding.html#embedding-reuse" title="01.9 · Execution, reuse and ownership">[01.9]</a>
-   │        ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=701">supported GPU-model opt-in can release mappings / host references</a>
-   │        ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=701">default host storage can coexist with retained GPU copy throughout serving</a>
-   │        └─ <a href="../sources.html?file=mgp_cpu_primitives&amp;line=127">CPU execution uses host weights in place</a>
-   ├─ <a href="../sources.html?file=mef&amp;line=185">E_device [32000,4096] retained by initialized model → same trained table each call</a> <a href="embedding.html#embedding-reuse" title="01.9 · Execution, reuse and ownership">[01.9]</a>
-   ├─ <a href="../sources.html?file=llama_gather&amp;line=600">invocation A: IDs=[1,15043,3186] → X rows E[1,:],E[15043,:],E[3186,:]</a>
-   ├─ invocation B: IDs=[29901] → X row E[29901,:]        → fresh IDs/activation, reused model <a href="embedding.html#embedding-graph" title="01.6 · Symbolic inputs and graph recording">[01.6]</a>
-   │  ├─ <a href="../sources.html?file=llama&amp;line=246">same compiled dynamic-input graph, subject to input/serving limits</a>
-   │  ├─ <a href="../sources.html?file=model&amp;line=201">new token contents do not rerun Python embedding construction/tracing</a>
-   │  └─ <a href="../sources.html?file=mef&amp;line=363">IDs and X belong to current execution and its downstream work</a>
-   └─ two-byte, contiguous row-major illustration
-      ├─ <a href="../sources.html?file=llama_gather&amp;line=700">address(E[id,j]) = p_gpu + 2 × (id × 4096 + j)</a>
-      ├─ <a href="../sources.html?file=llama_embedding&amp;line=79">full E = 250 MiB; each selected row = 8 KiB</a>
-      ├─ <a href="../sources.html?file=graph_gather&amp;line=74">N=512 prefill X = 4 MiB; N=1 decode X = 8 KiB   → logical payloads</a> <a href="embedding.html#embedding-reuse" title="01.9 · Execution, reuse and ownership">[01.9]</a>
-      ├─ <a href="../sources.html?file=batch_types&amp;line=567">int64 ID buffer: 512×8=4096 bytes prefill; 1×8=8 bytes single-request decode</a>
-      ├─ <a href="../sources.html?file=llama_gather&amp;line=743">gather contraction MACs = 0; work is coordinate/address calculation + indexed reads/writes</a>
-      ├─ <a href="../sources.html?file=compiler&amp;line=338">fusion can change materialized X / temporary storage and launch count</a>
-      ├─ <a href="../sources.html?file=llama_gather&amp;line=861">caching/vectorization affect traffic; these sizes are not measured bandwidth or timings</a>
-      └─ <a href="../sources.html?file=llama_embedding&amp;line=126">encoded layouts use their own packed payload/scales; two-byte table arithmetic does not apply</a>
+   │     └─ <a href="../sources.html?file=pipeline_model_base&line=701">MODULAR_MAX_RELEASE_HOST_WEIGHTS=1 path; default retains host references</a> <a href="embedding.html#embedding-reuse">[01.9]</a>
+   │        ├─ <a href="../sources.html?file=pipeline_model_base&line=701">supported GPU-model opt-in can release mappings / host references</a>
+   │        ├─ <a href="../sources.html?file=pipeline_model_base&line=701">default host storage can coexist with retained GPU copy throughout serving</a>
+   │        └─ <a href="../sources.html?file=mgp_cpu_primitives&line=127">CPU execution uses host weights in place</a>
+   ├─ <a href="../sources.html?file=mef&line=185">E_device [32000,4096] retained by initialized model → same trained table each call</a> <a href="embedding.html#embedding-reuse">[01.9]</a>
+   ├─ <a href="../sources.html?file=llama_gather&line=600">invocation A: IDs=[1,15043,3186] → X rows E[1,:],E[15043,:],E[3186,:]</a>
+   ├─ <a href="../sources.html?file=mef&line=363">invocation B: IDs=[29901] → X row E[29901,:]        → fresh IDs/activation, reused model</a> <a href="embedding.html#embedding-graph">[01.6]</a>
+   │  ├─ <a href="../sources.html?file=llama&line=246">same compiled dynamic-input graph, subject to input/serving limits</a>
+   │  ├─ <a href="../sources.html?file=model&line=201">new token contents do not rerun Python embedding construction/tracing</a>
+   │  └─ <a href="../sources.html?file=mef&line=363">IDs and X belong to current execution and its downstream work</a>
+   └─ <a href="../sources.html?file=llama_gather&line=700">two-byte, contiguous row-major illustration</a>
+      ├─ <a href="../sources.html?file=llama_gather&line=700">address(E[id,j]) = p_gpu + 2 × (id × 4096 + j)</a>
+      ├─ <a href="../sources.html?file=llama_embedding&line=79">full E = 250 MiB; each selected row = 8 KiB</a>
+      ├─ <a href="../sources.html?file=graph_gather&line=74">N=512 prefill X = 4 MiB; N=1 decode X = 8 KiB   → logical payloads</a> <a href="embedding.html#embedding-reuse">[01.9]</a>
+      ├─ <a href="../sources.html?file=batch_types&line=567">int64 ID buffer: 512×8=4096 bytes prefill; 1×8=8 bytes single-request decode</a>
+      ├─ <a href="../sources.html?file=llama_gather&line=743">gather contraction MACs = 0; work is coordinate/address calculation + indexed reads/writes</a>
+      ├─ <a href="../sources.html?file=compiler&line=338">fusion can change materialized X / temporary storage and launch count</a>
+      ├─ <a href="../sources.html?file=llama_gather&line=861">caching/vectorization affect traffic; these sizes are not measured bandwidth or timings</a>
+      └─ <a href="../sources.html?file=llama_embedding&line=126">encoded layouts use their own packed payload/scales; two-byte table arithmetic does not apply</a>
 </code></pre>
-<p>The constructor, graph trace, compilation, INIT and repeated EXECUTE branches run at different points in the lifecycle. Numbered links lead to the original explanations and exact source references for these same branches. <a href="embedding.html#step-1" title="01 · Resolve embedding weight">[01]</a> <a href="embedding.html#embedding-gather-cell" title="02.1 · Gather compiler and execution detail">[02.1]</a></p></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<p>The constructor, graph trace, compilation, INIT and repeated EXECUTE branches run at different points in the lifecycle. Numbered links lead to the original explanations and exact source references for these same branches. <a href="embedding.html#step-1">[01]</a> <a href="embedding.html#embedding-gather-cell">[02.1]</a></p></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
 <aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
 <aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
 <script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

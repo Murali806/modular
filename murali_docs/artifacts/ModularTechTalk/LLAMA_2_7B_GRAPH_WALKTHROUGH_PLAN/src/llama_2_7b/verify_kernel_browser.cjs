@@ -36,19 +36,38 @@ async function checkEmbedding(page,nojs){
   const standalone=await page.context().newPage();
   await standalone.goto(url('kernels/embedding_call_stack.html'));
   assert.equal(await page.locator('#embedding-call-stack-body').innerHTML(),await standalone.locator('#embedding-call-stack-body').innerHTML());
-  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),170);
+  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),362);
   await standalone.close();
-  const leafLinks=page.locator('#embedding-call-stack-body a[data-source]');
-  const leafTargets=await leafLinks.evaluateAll(nodes=>nodes.map(n=>{
+  const sourceLinks=page.locator('#embedding-call-stack-body a[data-source]');
+  const sourceTargets=await sourceLinks.evaluateAll(nodes=>nodes.map(n=>{
     const q=new URL(n.href).searchParams;
     return {file:q.get('file'),line:q.get('line'),dataset:{file:n.dataset.source,line:n.dataset.line},title:n.title};
   }));
-  assert.equal(leafTargets.length,170);
-  for(let i=0;i<leafTargets.length;i++){
-    const target=leafTargets[i];
+  assert.equal(sourceTargets.length,362);
+  const styles=await page.locator('#embedding-call-stack-body a').evaluateAll(nodes=>nodes.map(n=>{
+    const s=getComputedStyle(n);return {color:s.color,weight:s.fontWeight};
+  }));
+  assert.ok(styles.every(s=>s.color==='rgb(6, 69, 173)'&&s.weight==='700'));
+  for(const [text,file,line] of [
+    ['B · PYTHON STARTUP: TextGenerationPipeline.__init__','pipeline','208'],
+    ['Graph.add_weight(weight, force_initial_weight_on_host=True)','graph','1619'],
+    ['JitCompileKernels::compileMojoToBinary','jit','530'],
+    ['Model::setup → initFn->invoke','mef','185'],
+    ['ctx.enqueue_function(kernel,...)','llama_device_context','5076'],
+  ]){
+    const root=sourceLinks.filter({hasText:text}).first();
+    assert.equal(await root.getAttribute('data-source'),file);
+    assert.equal(await root.getAttribute('data-line'),line);
+  }
+  const hoveredRoot=sourceLinks.filter({hasText:'TextGenerationPipeline.__init__'}).first();
+  await hoveredRoot.hover();
+  assert.deepEqual(await hoveredRoot.evaluate(n=>({color:getComputedStyle(n).color,weight:getComputedStyle(n).fontWeight})),
+    {color:'rgb(6, 69, 173)',weight:'700'});
+  for(let i=0;i<sourceTargets.length;i++){
+    const target=sourceTargets[i];
     assert.deepEqual(target.dataset,{file:target.file,line:target.line});
     assert.ok(target.title.endsWith(':'+target.line));
-    await leafLinks.nth(i).click();
+    await sourceLinks.nth(i).click();
     await page.waitForFunction(t=>{
       const body=document.querySelector('#source-body');
       return body?.dataset.file===t.file&&body.querySelector('.target')?.dataset.line===t.line;
@@ -81,11 +100,15 @@ async function checkEmbedding(page,nojs){
     await nojs.goto(url('kernels/embedding.html'));
     await nojs.locator('#embedding-call-stack a[href="embedding_call_stack.html"]').click();
     assert.equal(await nojs.locator('#embedding-call-stack-body pre code').textContent(),expected);
-    assert.equal(await nojs.locator('#embedding-call-stack-body a[href*="sources.html?"]').count(),170);
+    const plainLinks=nojs.locator('#embedding-call-stack-body a[href*="sources.html?"]');
+    assert.equal(await plainLinks.count(),362);
+    assert.ok(await plainLinks.evaluateAll(nodes=>nodes.every(n=>{
+      const s=getComputedStyle(n);return s.color==='rgb(6, 69, 173)'&&s.fontWeight==='700';
+    })));
     await fit(nojs);
   }
   await page.emulateMedia({media:'screen'});
-  results.push('Embedding 0.0 preserves the complete authored tree; all 170 leaf source links open the exact source line, all 15 section destinations open enclosing cells, and mobile/print/no-JavaScript fallback pass.');
+  results.push('Embedding 0.0 preserves the complete authored tree; all 362 source links (192 parent nodes and 170 leaves) open the exact line, links are bold blue, all 15 section destinations open enclosing cells, and mobile/print/no-JavaScript fallback pass.');
 }
 async function checkTokenizer(page,nojs){
   await page.emulateMedia({media:'screen'});

@@ -11,6 +11,14 @@ for(const a of document.querySelectorAll('#embedding-call-stack-body a[href*="so
   a.dataset.source=alias;a.dataset.line=line;a.classList.add('source-link');
   a.title=window.LLAMA_SOURCES[alias].path+':'+line;
 }
+const embeddingTree=document.getElementById('embedding-call-stack-body');
+if(embeddingTree){
+  const titles=new Map(embeddingTree.dataset.sectionTitles.split('|').map(row=>row.split('=')));
+  for(const a of embeddingTree.querySelectorAll('a[href^="embedding.html#"]')){
+    const number=a.textContent.slice(1,-1);
+    if(titles.has(number))a.title=number+' · '+titles.get(number);
+  }
+}
 const sourceCache=new Map(),sourcePromises=new Map();
 function loadSource(alias){if(sourceCache.has(alias))return Promise.resolve(sourceCache.get(alias));if(sourcePromises.has(alias))return sourcePromises.get(alias);const spec=window.LLAMA_SOURCES[alias];if(!spec)return Promise.reject(new Error('Unknown local source '+alias));const promise=Promise.all(spec.chunks.map((path,i)=>new Promise((resolve,reject)=>{const key=alias+':'+i;if(window.LLAMA_CHUNKS?.[key]!==undefined){resolve();return;}const script=document.createElement('script');script.src=new URL(path,sourceBase).href;script.onload=resolve;script.onerror=()=>reject(new Error('Missing offline source: '+path));document.head.append(script);}))).then(()=>{const text=spec.chunks.map((_,i)=>window.LLAMA_CHUNKS[alias+':'+i]).join('');sourceCache.set(alias,text);return text;});sourcePromises.set(alias,promise);return promise;}
 let sourceSerial=0;

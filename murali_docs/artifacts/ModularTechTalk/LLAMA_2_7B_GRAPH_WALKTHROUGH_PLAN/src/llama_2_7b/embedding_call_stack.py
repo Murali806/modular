@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from catalog import resolve
-from embedding_call_stack_sources import LEAF_SOURCES, REFERENCES
+from embedding_call_stack_sources import LEAF_SOURCES, PARENT_SOURCES, REFERENCES
 
 
 SECTIONS = {
@@ -43,24 +43,39 @@ def leaf_source_specs(text, sources):
     return lines, refs
 
 
+def node_source_specs(text, sources):
+    """Resolve both parent call sites and leaves, preserving their tree order."""
+    lines, leaves = leaf_source_specs(text, sources)
+    nodes = [(i, match) for i, line in enumerate(lines)
+             if (match := re.search(r'[├└]─ (.+)', line))]
+    parents = {match[1] for i, match in nodes if i not in leaves}
+    assert parents == set(PARENT_SOURCES), ('parent source coverage', parents ^ set(PARENT_SOURCES))
+    refs = {}
+    for i, match in nodes:
+        if i in leaves:
+            refs[i] = leaves[i]
+        else:
+            alias, needle, *occurrence = REFERENCES[PARENT_SOURCES[match[1]]]
+            refs[i] = resolve(sources, alias, needle, *(occurrence or [1]))
+    return lines, refs
+
+
 def build_body(sources, md):
-    """Keep the unchanged tree text with source links on every leaf and section links."""
+    """Keep the unchanged tree text with source links on all parent and leaf nodes."""
     text = Path(__file__).with_suffix('.md').read_text()
     markers = set(re.findall(r'\[\[([0-9.]+)\]\]', text))
     assert markers == set(SECTIONS), ('combined embedding coverage', markers)
 
     def link(match):
         number = match[1]
-        fragment, title = SECTIONS[number]
-        return (f'<a href="embedding.html#{fragment}" '
-                f'title="{html.escape(number + " · " + title, quote=True)}">'
-                f'[{number}]</a>')
+        fragment, _ = SECTIONS[number]
+        return f'<a href="embedding.html#{fragment}">[{number}]</a>'
 
-    lines, refs = leaf_source_specs(text, sources)
+    lines, refs = node_source_specs(text, sources)
     rendered = []
     for i, line in enumerate(lines):
         if i not in refs:
-            rendered.append(html.escape(line))
+            rendered.append(html.escape(line, quote=False))
             continue
         match = re.search(r'[├└]─ (.+)', line)
         prefix, label = line[:match.start(1)], match[1]
@@ -70,15 +85,23 @@ def build_body(sources, md):
         source_text = label[:end].rstrip()
         remainder = label[len(source_text):]
         ref = refs[i]
-        rendered.append(html.escape(prefix)
-                        + f'<a href="../sources.html?file={ref["file"]}&amp;line={ref["line"]}">'
-                        + html.escape(source_text) + '</a>' + html.escape(remainder))
+        # The catalog aliases contain only letters, digits and underscores;
+        # &line= is not an HTML character reference. Compact native hrefs keep
+        # every node linked without exceeding the file-size limit.
+        rendered.append(html.escape(prefix, quote=False)
+                        + f'<a href="../sources.html?file={ref["file"]}&line={ref["line"]}">'
+                        + html.escape(source_text, quote=False) + '</a>'
+                        + html.escape(remainder, quote=False))
     body = md(text)
     body = re.sub(r'<pre><code class="language-text">[\s\S]*?</code></pre>',
                   lambda _: '<pre><code class="language-text">'
                   + '\n'.join(rendered) + '\n</code></pre>', body, count=1)
     body = re.sub(r'\[\[([0-9.]+)\]\]', link, body)
-    return '<article class="embedding-qna-body" id="embedding-call-stack-body">' + body + '</article>'
+    # Store section tooltip names once; the reader restores them on both pages.
+    titles = '|'.join(number + '=' + title for number, (_, title) in SECTIONS.items())
+    return ('<article class="embedding-qna-body" id="embedding-call-stack-body" '
+            + 'data-section-titles="' + html.escape(titles, quote=True) + '">'
+            + body + '</article>')
 
 
 def cell():

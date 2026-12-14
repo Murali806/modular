@@ -252,7 +252,7 @@ def build_pages(nav,sources,out,header,footer,md):
     combined = combined_body(sources,md)
     page = page_shell(header,footer,nav,'0.0 · Full combined embedding call stack',
                       'All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections',combined)
-    page = page.replace('</head>', '<style>'+gather_styles+'</style></head>')
+    # The combined article's scoped styles live in the shared kernel stylesheet.
     (folder/'embedding_call_stack.html').write_text(page)
     (folder/'embedding_call_stack_content.js').write_text(embedded_script(combined,'embedding-call-stack-content'))
     for name in ASSETS:shutil.copyfile(HERE/name,folder/name)
