@@ -1,5 +1,6 @@
 """Combine the embedding explanations into one linked, portable call tree."""
 import html
+import json
 import re
 from pathlib import Path
 
@@ -114,4 +115,27 @@ def cell():
 <div id="embedding-call-stack-content"></div>
 <noscript><p class="embedding-qna-body">Use the link above to read the complete combined tree without JavaScript.</p></noscript>
 <script src="embedding_call_stack_content.js"></script>
+<script src="embedding_call_stack_compile_content.js"></script>
 </details>'''
+
+
+def split_body(body):
+    """Keep one visible tree while storing startup and compiler text separately.
+
+    Both static halves are readable without JavaScript. The shared continuation
+    appends complete rendered lines before the reader initializes source links.
+    """
+    match = re.search(r'<pre><code class="language-text">([\s\S]*?)</code></pre>', body)
+    lines = match[1].splitlines(keepends=True)
+    pivot = next(i for i, line in enumerate(lines) if 'C · COMPILE:' in line)
+    first, rest = ''.join(lines[:pivot]), ''.join(lines[pivot:])
+    prefix, suffix = body[:match.start(1)], body[match.end(1):]
+    payload = json.dumps(rest, ensure_ascii=False).replace('</', '<\\/')
+    script = '''/* Generated continuation; keep edits in embedding_call_stack.md. */
+(function () {
+  'use strict';
+  const code = document.querySelector('#embedding-call-stack-body pre code');
+  if (code) code.insertAdjacentHTML('beforeend', ''' + payload + ''');
+})();
+'''
+    return prefix + first + suffix, prefix + rest + suffix, script

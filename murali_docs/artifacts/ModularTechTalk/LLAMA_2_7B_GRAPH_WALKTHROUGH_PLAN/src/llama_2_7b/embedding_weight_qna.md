@@ -593,6 +593,8 @@ Both invocations can use the same compiled dynamic-input graph when the input an
 
 <h3 id="embedding-compiler">01.7 · How do the compiler passes use this graph?</h3>
 
+For full input/output examples, follow **buildMapPipeline** onward in the [combined call tree, section 0.0](embedding.html#embedding-call-stack). It distinguishes eligible MAP arithmetic fusion from later runtime sequence fusion, shows why the ordinary embedding's residual use matters, and tracks a conditional fused writer through storage planning, code generation and execution.
+
 The compiler receives the traced graph. It knows E’s name, dimensions, dtype and placement contract. The runtime receives the external numerical values through the weights registry. The external-constant and transfer operations are explicitly excluded from the MO constant-folding candidate set. [Constant-folding rule](source:constant-fold) · [External-constant lowering](source:external-lower)
 
 | Compiler stage | Work relevant to this embedding | Consequence for storage/execution |

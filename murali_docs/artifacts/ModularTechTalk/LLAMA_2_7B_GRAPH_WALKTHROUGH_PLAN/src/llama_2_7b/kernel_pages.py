@@ -248,11 +248,21 @@ def build_pages(nav,sources,out,header,footer,md):
     page = page.replace('</head>', '<style>'+gather_styles+'</style></head>')
     (folder/'gather_pipeline.html').write_text(page)
     (folder/'gather_pipeline_content.js').write_text(embedded_script(gather_body))
-    from embedding_call_stack import build_body as combined_body
+    from embedding_call_stack import build_body as combined_body, split_body
     combined = combined_body(sources,md)
+    startup, continuation, continuation_script = split_body(combined)
+    followup = ('<script src="embedding_call_stack_compile_content.js"></script>'
+                '<noscript><p><a href="embedding_call_stack_compile.html">'
+                'Continue the tree: compilation → initialization → execution → reuse ↗'
+                '</a></p></noscript>')
     page = page_shell(header,footer,nav,'0.0 · Full combined embedding call stack',
-                      'All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections',combined)
+                      'All explanations from 01.1–01.9 and 02–05 · links return to the detailed sections',startup + followup)
     # The combined article's scoped styles live in the shared kernel stylesheet.
     (folder/'embedding_call_stack.html').write_text(page)
-    (folder/'embedding_call_stack_content.js').write_text(embedded_script(combined,'embedding-call-stack-content'))
+    (folder/'embedding_call_stack_content.js').write_text(embedded_script(startup,'embedding-call-stack-content'))
+    (folder/'embedding_call_stack_compile_content.js').write_text(continuation_script)
+    page = page_shell(header,footer,nav,'0.0 · Embedding tree continuation: compiler → execution',
+                      'Portable second half · all source links work without JavaScript',
+                      '<p><a href="embedding_call_stack.html">← Startup half / full combined tree</a></p>' + continuation)
+    (folder/'embedding_call_stack_compile.html').write_text(page)
     for name in ASSETS:shutil.copyfile(HERE/name,folder/name)

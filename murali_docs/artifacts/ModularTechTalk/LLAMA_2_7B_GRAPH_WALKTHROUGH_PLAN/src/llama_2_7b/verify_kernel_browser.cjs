@@ -36,14 +36,14 @@ async function checkEmbedding(page,nojs){
   const standalone=await page.context().newPage();
   await standalone.goto(url('kernels/embedding_call_stack.html'));
   assert.equal(await page.locator('#embedding-call-stack-body').innerHTML(),await standalone.locator('#embedding-call-stack-body').innerHTML());
-  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),362);
+  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),371);
   await standalone.close();
   const sourceLinks=page.locator('#embedding-call-stack-body a[data-source]');
   const sourceTargets=await sourceLinks.evaluateAll(nodes=>nodes.map(n=>{
     const q=new URL(n.href).searchParams;
     return {file:q.get('file'),line:q.get('line'),dataset:{file:n.dataset.source,line:n.dataset.line},title:n.title};
   }));
-  assert.equal(sourceTargets.length,362);
+  assert.equal(sourceTargets.length,371);
   const styles=await page.locator('#embedding-call-stack-body a').evaluateAll(nodes=>nodes.map(n=>{
     const s=getComputedStyle(n);return {color:s.color,weight:s.fontWeight};
   }));
@@ -99,16 +99,22 @@ async function checkEmbedding(page,nojs){
   if(nojs){
     await nojs.goto(url('kernels/embedding.html'));
     await nojs.locator('#embedding-call-stack a[href="embedding_call_stack.html"]').click();
-    assert.equal(await nojs.locator('#embedding-call-stack-body pre code').textContent(),expected);
-    const plainLinks=nojs.locator('#embedding-call-stack-body a[href*="sources.html?"]');
-    assert.equal(await plainLinks.count(),362);
-    assert.ok(await plainLinks.evaluateAll(nodes=>nodes.every(n=>{
-      const s=getComputedStyle(n);return s.color==='rgb(6, 69, 173)'&&s.fontWeight==='700';
-    })));
-    await fit(nojs);
+    let text='',count=0;
+    for(let part=0;part<2;part++){
+      text+=await nojs.locator('#embedding-call-stack-body pre code').textContent();
+      const plainLinks=nojs.locator('#embedding-call-stack-body a[href*="sources.html?"]');
+      count+=await plainLinks.count();
+      assert.ok(await plainLinks.evaluateAll(nodes=>nodes.every(n=>{
+        const s=getComputedStyle(n);return s.color==='rgb(6, 69, 173)'&&s.fontWeight==='700';
+      })));
+      await fit(nojs);
+      if(!part)await nojs.locator('noscript a[href="embedding_call_stack_compile.html"]').click();
+    }
+    assert.equal(text,expected);
+    assert.equal(count,371);
   }
   await page.emulateMedia({media:'screen'});
-  results.push('Embedding 0.0 preserves the complete authored tree; all 362 source links (192 parent nodes and 170 leaves) open the exact line, links are bold blue, all 15 section destinations open enclosing cells, and mobile/print/no-JavaScript fallback pass.');
+  results.push('Embedding 0.0 preserves the complete authored tree across shared content files; all 371 source links (192 parent nodes and 179 leaves) open the exact line, links are bold blue, all 15 section destinations open enclosing cells, and mobile/print/two-part no-JavaScript fallback pass.');
 }
 async function checkTokenizer(page,nojs){
   await page.emulateMedia({media:'screen'});

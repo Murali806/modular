@@ -85,6 +85,17 @@ REFERENCES = dict(GATHER_REFERENCES, **{'session-constructor': ('engine', '    d
  'gather-store': ('llama_gather', '    output_fn[simd_width, element_alignment](coords, data)')})
 
 REFERENCES['cuda-stream-sync'] = ('cuda', 'ErrorOrSuccess CUDADeviceStream::synchronize()')
+REFERENCES.update({
+    'fusion-rounds': ('fusion', '    fusePm.addPass(createFuseElementwise());'),
+    'embedding-consumers': ('transformer', '            self.input_layernorm(x),'),
+    'prologue-example': ('fusion_prologue_test', 'mo.graph @add_gather('),
+    'epilogue-rules': ('fusion_output', 'findFusibleEdge(IterOpaqueOp dst,'),
+    'residual-fusion-example': ('fusion_epilogue_test', 'mo.graph @matmul_add('),
+    'fusion-store-target': ('compiler', 'MAP::createAllocateAccumulatingBuffers()'),
+    'fusion-unfused-overload': ('conform', 'static bool selectUnfusedExecute('),
+    'fusion-sequence': ('fusion_sequence', 'static inline bool areCompatibleForFusion('),
+    'fusion-outline-merge': ('compiler', 'MOGG::createOutlineAsyncRoutines()'),
+})
 
 LEAF_SOURCES = {'text pieces / special-token rules → integer IDs; tokenizer owns text→ID mapping': 'tokenizer',
  'named dense tensor; row ID joins the tokenizer ID to its learned vector': 'embedding-weight-declaration',
@@ -190,6 +201,15 @@ LEAF_SOURCES = {'text pieces / special-token rules → integer IDs; tokenizer ow
  'mapMOOpToKernelImplementation(...)': 'map-dispatch',
  'MAP form, schematic:': 'map-syntax',
  'eligible fusion → materialization/launches may change [[01.7]]': 'map-fusion',
+ 'FuseKernels → ordered rounds until no MAP iterator is eliminated': 'fusion-rounds',
+ 'ordinary embedding: X = gather(E, IDs); X feeds RMSNorm and the residual': 'embedding-consumers',
+ 'prologue fusion example → compute an input expression only at gathered coordinates': 'prologue-example',
+ 'epilogue fusion example → gather then scale by 2': 'epilogue-rules',
+ 'epilogue example in a later layer → output projection plus residual add': 'residual-fusion-example',
+ 'AllocateAccumulatingBuffers → OutlineStructuredKernelBodies': 'fusion-store-target',
+ 'selectUnfusedExecute → only an advertised overload with pass-through outputs': 'fusion-unfused-overload',
+ 'SequenceFusion → group compatible asynchronous routines': 'fusion-sequence',
+ 'OutlineAsyncRoutines → MergeIdenticalFuncs': 'fusion-outline-merge',
  'MOGG form, schematic:': 'map-mogg',
  'define the selected implementation interface [[02.1]]': 'mogg-passes',
  'byte size + name/alignment/flags → external-buffer lookup': 'external-lower',

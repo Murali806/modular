@@ -429,10 +429,57 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │          }
 │                 │                       │          → fused tensor interfaces describe loads/stores
 │                 │                       ├─ buildMapPipeline → FuseKernels / outline bodies
-│                 │                       │  DO: schedule fusion and outlining; follow use-def edges to see which intermediate stores remain.
+│                 │                       │  FUSION: YES, this stage schedules tensor-computation fusion; an eligible edge must still pass its legality checks.
+│                 │                       │  IN: MAP iterators with reads, arithmetic, stores and use-def edges; OUT: legally combined iterators + surviving outputs.
+│                 │                       │  EVIDENCE: SOURCE proves the passes/contracts; TEST below means checked-in test expectations, not a test run here.
+│                 │                       │  WATCH: examples use full Llama dimensions; displayed coordinates are illustrative values, not checkpoint samples.
+│                 │                       │  ├─ FuseKernels → ordered rounds until no MAP iterator is eliminated
+│                 │                       │  │  ORDER: elementwise → views → prologue → reductions → epilogue → reshape epilogue → horizontal; then CSE.
+│                 │                       │  │  OUT: numKernelsFused counts removed MAP iterators; it does not measure CUDA launches or imply one launch per iterator.
+│                 │                       │  ├─ ordinary embedding: X = gather(E, IDs); X feeds RMSNorm and the residual
+│                 │                       │  │  IN: E[32000,4096], IDs[N]; OUT: X[N,4096], with N=512 prefill or N=1 single-request decode.
+│                 │                       │  │  FLOW: X → RMSNorm(X) → attention → attn_out; X also → X + attn_out.
+│                 │                       │  │  FUSION HERE: no adjacent embedding scale when embedding_multiplier=1.0; unquantized E has no dequantize branch.
+│                 │                       │  │  WATCH: FusedInputTensor/FusedOutputTensor names express capability; plain load/store closures are valid without any fusion.
+│                 │                       │  │  RMSNorm reduces across 4096 channels; it is not a same-coordinate pointwise consumer of gather.
+│                 │                       │  │  Gather's two live uses also fail the sole-use output-fusion check; these rules do not fold this edge into RMSNorm.
+│                 │                       │  │  X must remain available for its residual use. A target-specific final allocation/launch count still needs a compile dump.
+│                 │                       │  ├─ prologue fusion example → compute an input expression only at gathered coordinates
+│                 │                       │  │  TEST mechanism: @add_gather moves Add into Gather's data prologue; @no_fuse_multi_use keeps a shared producer.
+│                 │                       │  │  ILLUSTRATION: A,B[32000,4096], IDs[512] → Z[512,4096]; this extra A+B is not in ordinary Llama embedding.
+│                 │                       │  │  BEFORE: C=A+B [32000,4096] is stored; Z[t,j]=C[IDs[t],j] reads that intermediate.
+│                 │                       │  │  AFTER: readC(r,j)=A[r,j]+B[r,j]; Gather calls readC(IDs[t],j), then stores Z[t,j].
+│                 │                       │  │  VALUES: IDs[0]=15043; A[15043,0:3]=[.25,-.5,1.5]; B[15043,0:3]=[.75,.5,-.5].
+│                 │                       │  │          Z[0,0:3]=[1,0,1] both ways; the whole output remains [512,4096].
+│                 │                       │  │  STORAGE: no full C buffer if this sole-use edge fuses; A/B and final Z still exist. Repeated IDs can repeat arithmetic.
+│                 │                       │  ├─ epilogue fusion example → gather then scale by 2
+│                 │                       │  │  CONDITIONAL: illustrate embedding_multiplier=2.0; ordinary Llama's default 1.0 does not emit this multiply.
+│                 │                       │  │  IN: E[32000,4096], IDs[512], scalar 2; OUT: Y[512,4096]. Assume X has only the scale consumer.
+│                 │                       │  │  BEFORE: gather stores X[t,j]=E[IDs[t],j]; separate multiply reads X[t,j] and stores Y[t,j]=2*X[t,j].
+│                 │                       │  │  AFTER: Gather computes v=E[IDs[t],j]; its output epilogue performs store Y[t,j]=2*v directly.
+│                 │                       │  │  VALUES: E[15043,0:3]=[.25,-.5,1.5] → Y[0,0:3]=[.5,-1,3]; token row selection is unchanged.
+│                 │                       │  │  LEGALITY: fusible output contract, sole-use result, same block/device, valid index relation and effects; preserve dtype/casts.
+│                 │                       │  │  STORAGE: eliminate X's 4 MiB BF16 buffer and its write+read boundary (8 MiB logical traffic at N=512).
+│                 │                       │  │           At N=1: X is 8 KiB, boundary traffic 16 KiB. Final Y storage remains; these are not measured DRAM savings.
+│                 │                       │  │  NEXT: use this conditional scale example to follow the later compiler stages; plain Llama continues to store X.
+│                 │                       │  ├─ epilogue example in a later layer → output projection plus residual add
+│                 │                       │  │  IN: A[512,4096], W_O[4096,4096], R[512,4096]; OUT: H=A*W_O.T+R [512,4096].
+│                 │                       │  │  BEFORE: matmul stores P; add reloads P and R to store H. AFTER: epilogue stores H[t,j]=acc[t,j]+R[t,j].
+│                 │                       │  │  VALUES: one completed dot product acc[t,j]=5 and R[t,j]=-1 → H[t,j]=4 in either form.
+│                 │                       │  │  TEST: @matmul_add checks this mechanism with 8x8 tensors; Llama-size applicability remains conditional on its chosen kernel.
+│                 │                       │  │  FUSION: can remove P's separate buffer/pointwise pass; R and H remain, and mixed precision may still require accumulation storage.
+│                 │                       │  ├─ AllocateAccumulatingBuffers → OutlineStructuredKernelBodies
+│                 │                       │  │  IN: fused regions; OUT: explicit final-store targets, needed accumulation buffers and callable structured bodies.
+│                 │                       │  │  EXAMPLE: scale epilogue receives pY plus scalar 2; pX is unnecessary if no surviving use needs X.
+│                 │                       │  │  WATCH: outlining creates a callable boundary; it is not an additional arithmetic fusion or a guaranteed new GPU launch.
 │                 │                       │  └─ eligible fusion → materialization/launches may change [[01.7]]
+│                 │                       │     VERIFY: compare mo-to-map with map-pre-mogg; inspect fusionInfo, loads/stores, external uses and surviving iterators.
+│                 │                       │     Then inspect mogg-to-mgp / mgp for buffers and host routines; a device trace is needed for measured launch counts.
 │                 │                       ├─ MAPToMOGG → mogg.routine / mogg.call.opaque
 │                 │                       │  DO: express tensor interfaces as routines using pointers, runtime dimensions and reconstructed views.
+│                 │                       │  FUSION: carry forward MAP's chosen reader/writer expressions; this conversion is not another FuseKernels round.
+│                 │                       │  IN (scale example): E/IDs readers + writer(v,t,j)=store Y[t,j],2*v; OUT: pointer/shape/closure-based routine.
+│                 │                       │  EXAMPLE: pE,pIDs,pY,N,ctx with captured 2; no pX argument for an eliminated X. N is still runtime data.
 │                 │                       │  └─ pointers + dimensions + device context
 │                 │                       │     └─ MOGG form, schematic:
 │                 │                       │          mogg.routine ... (%pE,%pIDs,%pX,%N,%ctx) {
@@ -443,9 +490,19 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │          → known 32000/4096, dynamic N, reconstructed views
 │                 │                       ├─ buildMoggPipeline → ConformCallOperands / OutlineRoutines
 │                 │                       │  DO: conform arguments to the chosen signature and isolate routines that code generation will emit.
+│                 │                       │  IN: candidate routine + registered execute contract; OUT: correctly typed/ordered operands and outlined callable.
+│                 │                       │  EXAMPLE: output=Y epilogue, input=E reader, indices=IDs reader, ctx; dtype/rank/axis are checked or specialized.
+│                 │                       │  FUSION: conformance preserves real epilogue work; outlining packages it into a function without computing any request values.
+│                 │                       │  ├─ selectUnfusedExecute → only an advertised overload with pass-through outputs
+│                 │                       │  │  CHECK: supportsUnfusedExecute, no epilogue fusion, one-use pass-through outputs and no recomputed value.
+│                 │                       │  │  EXAMPLE: writer(v)=store X,v may become plain output X when that overload exists; writer(v)=store Y,2*v must survive.
+│                 │                       │  │  WATCH: the shown Gather declares fused reader/writer interfaces; do not assume that it advertises a plain-output overload.
 │                 │                       │  └─ define the selected implementation interface [[02.1]]
 │                 │                       ├─ MOGGToMGP
 │                 │                       │  DO: turn tensor storage and routine execution into runtime buffers, dependencies and model regions.
+│                 │                       │  IN: typed routine + tensor values; OUT: model INIT/EXECUTE regions, Buffer handles and readiness dependencies.
+│                 │                       │  EXAMPLE: plain gather needs X[N,4096]; fused-scale example needs Y[N,4096], with no separate X allocation.
+│                 │                       │  FUSION: storage follows surviving results; async-region construction preserves computation already selected by MAP.
 │                 │                       │  ├─ lower(MO::ConstantExternalOp)
 │                 │                       │  │  IN: tensor metadata + weight name; SET: runtime lookup of external bytes using that exact name.
 │                 │                       │  │  └─ byte size + name/alignment/flags → external-buffer lookup
@@ -484,10 +541,29 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  │     └─ after: INIT lookup/allocation/copy → retained E/readiness
 │                 │                       │  │                EXECUTE current IDs + retained E → gather
 │                 │                       │  ├─ buffer reuse → memory planning → deferred allocation
+│                 │                       │  │  IN: surviving buffers and last-use/dependency information; OUT: legal storage slots, sizes and allocation positions.
+│                 │                       │  │  EXAMPLE: BF16 X or Y needs N*4096*2 bytes (4 MiB at N=512); immutable E remains 250 MiB.
+│                 │                       │  │  FUSION: reusing a dead scratch allocation is storage reuse, not merging its arithmetic with another kernel.
+│                 │                       │  │  WATCH: the residual still needs X in the plain path; a slot cannot be reused before all required consumers finish.
 │                 │                       │  ├─ LowerPrimitives / routine outlining / ABI preparation
+│                 │                       │  │  IN: runtime allocation/copy/execute operations; OUT: callable primitive implementations and explicit buffer/chain arguments.
+│                 │                       │  │  EXAMPLE: allocation for Y yields its pointer/handle; gather's routine waits for E/IDs and a valid output destination.
+│                 │                       │  ├─ SequenceFusion → group compatible asynchronous routines
+│                 │                       │  │  FUSION: YES, later runtime-routine fusion; it combines eligible host work/dependencies, not automatically tensor arithmetic.
+│                 │                       │  │  IN: AsyncRoutine regions + fusion/duplication flags + device contexts; OUT: topologically ordered combined regions.
+│                 │                       │  │  SCHEMATIC BEFORE: R1(N) produces size metadata → R2(metadata,pE,pIDs,pY,ctx) invokes the launcher.
+│                 │                       │  │            AFTER: one compatible routine computes metadata then invokes that same launcher; outward results remain available.
+│                 │                       │  │  CHECK: canFuseIntoOther, canBeFusedInto, compatible used contexts and duplication policy; expensive parallel work is constrained.
+│                 │                       │  │  WATCH: fewer AsyncRT invokables does not prove fewer GPU launches or removal of X/Y; inspect the routine's actual contents.
+│                 │                       │  ├─ OutlineAsyncRoutines → MergeIdenticalFuncs
+│                 │                       │  │  IN: grouped regions; OUT: callable stubs; identical bodies can share a symbol after argument/slot normalization.
+│                 │                       │  │  EXAMPLE: equivalent layer stubs share code but still receive different pointers and run for each required layer invocation.
+│                 │                       │  │  FUSION: this is outlining/code deduplication; it does not collapse all 32 layers into one mathematical layer.
 │                 │                       │  └─ EmitMojo → CallOpaqueOp::emitMojo
 │                 │                       │     IN: selected opaque-call declaration and conformed operands; SET: generated Mojo call text.
 │                 │                       │     WATCH: target/axis specialize the implementation; runtime arguments provide views and DeviceContext.
+│                 │                       │     EXAMPLE: plain writer stores X=v; fused-scale writer stores Y=2*v. Emitted closure code carries the selected expression.
+│                 │                       │     FUSION: output code represents the chosen fusion; emission itself does not infer new gather/normalization fusion.
 │                 │                       │     └─ generated Gather.execute[target="gpu",axis=0,...]
 │                 │                       │        → references P1 definitions; CUDA selected by context [[02.1]]
 │                 │                       │        └─ call syntax, schematic; parameters abbreviated:
@@ -496,6 +572,7 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       ├─ JitCompileKernels::compileMojoToBinary
 │                 │                       │  IN: module with emitted code + kernelLibraryPaths; SET: compiled code resources for the model.
 │                 │                       │  WATCH: targetInfo and compilation options determine which host/device implementations are built.
+│                 │                       │  EXAMPLE: compilation receives reader/writer code and dtype/layout parameters, not today's token IDs or embedding row values.
 │                 │                       │  ├─ parse emitted Mojo + imported definitions → LIT
 │                 │                       │  │  └─ parsed program / definitions; model graph and P1 code meet
 │                 │                       │  ├─ runGenerateLibraryPipeline → KGEN
@@ -503,6 +580,9 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  │  └─ generative definitions / compile-time parameters
 │                 │                       │  ├─ cache miss → runElaborationPipeline
 │                 │                       │  │  DO: resolve compile-time parameters into specialized callable bodies before machine-code lowering.
+│                 │                       │  │  IN: generic Gather + chosen closures/target/BF16/rank/axis; OUT: specialized host launcher and device computations.
+│                 │                       │  │  FUSION: closure inlining can expose v=E[IDs[t],j]; store Y[t,j],2*v in the same body for the scale example.
+│                 │                       │  │  Plain gather remains a load/store; inlining helper calls is not a new graph-level fusion decision.
 │                 │                       │  │  └─ specialize dtype/rank/target/closures/known dimensions
 │                 │                       │  │     ├─ produce host launcher + GPU kernel bodies
 │                 │                       │  │     └─ elaborated computation, semantic pseudocode:
@@ -512,6 +592,8 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  │          → N dynamic; implementation selects vector width W
 │                 │                       │  └─ ObjectCompiler.emitArchive
 │                 │                       │     IN: lowered Mojo module/options; OUT: archive BufferRef holding compiled code, or an error.
+│                 │                       │     EXAMPLE: plain code performs indexed loads/stores; fused-scale code also performs the selected multiply before Y's store.
+│                 │                       │     WATCH: backend vectorization/instruction optimization can change code shape; preserve the declared dtype/cast semantics.
 │                 │                       │     └─ KGEN/POP → LLVM dialect → LLVM IR
 │                 │                       │        ├─ host object code → runtime/launch glue
 │                 │                       │        └─ CUDA PTX → cubin → device instructions [[02.1]]
@@ -532,6 +614,8 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       └─ convertMGPToMEF → translateMLIRToMEF
 │                 │                          IN: compiled MGP model/module; OUT: serialized MEF bytes used to construct the compiled artifact.
 │                 │                          WATCH: external E is represented by lookup metadata; the weight registry supplies its trained values.
+│                 │                          FUSION: serialization records the optimized plan/code; it does not introduce another tensor-fusion pass.
+│                 │                          EXAMPLE: the scale case records its Y output/owners and compiled writer; an eliminated X has no standalone buffer/producer.
 │                 │                          └─ INIT/EXECUTE plans + dependencies + code resources
 │                 │                             → compiled whole-model artifact [[02.1]]
 │                 │                             ├─ device-specific primitive names prepared for serialization
@@ -541,6 +625,7 @@ LLAMA EMBEDDING — full combined call stack
 │                 └─ D · INITIALIZE: session.init_all(compiled, weights_registry=weights)
 │                    IN: CompiledModel + name→DLPackArray mapping; OUT: graph-name→initialized engine Model mapping.
 │                    DO: validate expected weight names/placement and contiguity before native model initialization.
+│                    FUSION: execute the compiled INIT plan; no new fusion choice. E is bound/transferred, while request-dependent gather stays in EXECUTE.
 │                    └─ native InferenceSession::loadAll(...)
 │                       IN: compiled-model handle + Python weight dictionary; OUT: one ModelHandle per model in MEF order.
 │                       WATCH: handles share the weight registry and DLPack owners, while each retains its loaded model.
@@ -593,6 +678,7 @@ LLAMA EMBEDDING — full combined call stack
 │                                         └─ after completion, E_device contains the actual trained numbers
 │
 ├─ E · EXECUTE: a request becomes part of a scheduled batch
+│  FUSION: run the already-compiled readers/writers and runtime plan; AsyncRT readiness and CUDA submission do not rerun MAP fusion.
 │  ├─ prompt text → tokenizer → actual IDs               → IDs select trained E rows [[01.1]]
 │  ├─ _stage_ragged_token_inputs(...)
 │  │  IN: context_batch; WATCH: total_seq_len=sum(active_length), batch_size=len(context_batch).
@@ -626,10 +712,12 @@ LLAMA EMBEDDING — full combined call stack
 │                          WATCH: target="gpu", axis=0 and dtype/rank information specialize this output-first entry point.
 │                          ├─ input_fn → E load closure
 │                          │  IN: coordinates + width/alignment parameters; OUT: SIMD vector of embedding values.
+│                          │  PROLOGUE EXAMPLE: a fused A+B reader returns A[row,j]+B[row,j]; plain Llama returns E[row,j].
 │                          ├─ indices_fn → ID load closure
 │                          │  IN: token coordinate + width; OUT: SIMD of integer IDs; the lookup body requests width=1.
 │                          ├─ output_fn → X store closure
 │                          │  IN: output coordinate + value vector; SET: store through X's fused output interface.
+│                          │  EPILOGUE EXAMPLE: scale case receives [.25,-.5,1.5] and writes [.5,-1,3] to Y; plain path stores the original vector to X.
 │                          └─ nn.gather_scatter.gather(...) [[03]]
 │                             IN: Axis(axis,input.rank), three shapes, reader/writer closures and context; DO: enter shared gather body.
 │                             └─ closure overload → _gather_impl(has_prefetch=False)
@@ -657,6 +745,7 @@ LLAMA EMBEDDING — full combined call stack
 │                                                  └─ cuLaunchKernelEx(...) [[02.1]]
 │                                                     IN: CUDA launch configuration + function + argument pointers; OUT: submission status.
 │                                                     WATCH: launch dimensions schedule work; the captured E/IDs/X views determine tensor addresses.
+│                                                     FUSION: the driver launches the supplied compiled function; a CUDA graph launch can contain multiple kernels.
 │                                                     └─ GPU WORK [asynchronous device boundary]
 │                                                        └─ gather_elementwise_fn_wrapper
 │                                                           IN: output coords plus captured shapes/closures/axis; SET: one SIMD slice through output_fn.

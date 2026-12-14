@@ -161,6 +161,8 @@ RMO/MO graph operation                    packaged Gather.execute definition
 │              │  ├─ C3 · buildMapPipeline(...) <a class="source-link" href="../sources.html?file=compiler&amp;line=338" data-source="compiler" data-line="338" title="GraphCompiler/lib/GraphCompiler.cpp:338">[map-fusion]</a>
 │              │  │  └─ FuseKernels → eligible load/store fusion → outline bodies
 │              │  │     [surrounding ops may fuse; one MO op ≠ proven one launch]
+│              │  │     [plain Llama: embedding output feeds RMSNorm and residual; no default embedding scale]
+│              │  │     [conditional example: gather then scale → multiply in output writer; final scaled tensor still stored]
 │              │  │
 │              │  ├─ C4 · MAPToMOGG <a class="source-link" href="../sources.html?file=map_mogg&amp;line=19" data-source="map_mogg" data-line="19" title="GraphCompiler/lib/Conversion/MAPToMOGG/MAPToMOGG.cpp:19">[map-mogg]</a>
 │              │  │  ├─ map.iter.opaque → mogg.routine
@@ -198,6 +200,7 @@ RMO/MO graph operation                    packaged Gather.execute definition
 │              │  │  │  [gather depends on current IDs → remains in EXECUTE]
 │              │  │  ├─ buffer reuse → memory planning → deferred allocation
 │              │  │  ├─ LowerPrimitives / routine outlining / ABI preparation
+│              │  │  ├─ SequenceFusion → compatible host routines grouped; GPU arithmetic/launches need separate inspection
 │              │  │  └─ EmitMojo → CallOpaqueOp::emitMojo <a class="source-link" href="../sources.html?file=gather_mogg_ops&amp;line=1886" data-source="gather_mogg_ops" data-line="1886" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp:1886">[emit-gather]</a>
 │              │  │     GENERATED MOJO CALL — schematic, params abbreviated
 │              │  │       Gather.execute[
@@ -298,6 +301,7 @@ RMO/MO graph operation                    packaged Gather.execute definition
 </code></pre>
 <h2 id="insertion">The exact point where the gather enters the graph</h2>
 
+<p>The <a href="embedding.html#embedding-call-stack">full combined tree in section 0.0</a> includes worked prologue, gather-plus-scale and projection-plus-residual examples, then follows their inputs, outputs, storage and fusion status through every later compiler stage. The scale example is conditional; ordinary Llama uses the unscaled embedding.</p>
 <p>This is the call from <code>max/python/max/graph/ops/gather.py</code>. <code>Graph.current</code> is the graph already active inside the startup trace. <code>input</code> is E’s graph value; <code>indices</code> is the token input’s graph value. <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">[gather-build]</a></p>
 <pre><code class="language-python"><span class="py-keyword">return</span> Graph.current.<span class="py-call">_add_op_generated</span>(
     rmo.MoGatherOp,

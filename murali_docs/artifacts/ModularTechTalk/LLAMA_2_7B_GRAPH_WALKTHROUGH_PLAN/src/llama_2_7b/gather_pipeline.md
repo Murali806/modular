@@ -138,6 +138,8 @@ LLAMA EMBEDDING GATHER — prepare → trace → compile → initialize → exec
 │              │  ├─ C3 · buildMapPipeline(...) [[map-fusion]]
 │              │  │  └─ FuseKernels → eligible load/store fusion → outline bodies
 │              │  │     [surrounding ops may fuse; one MO op ≠ proven one launch]
+│              │  │     [plain Llama: embedding output feeds RMSNorm and residual; no default embedding scale]
+│              │  │     [conditional example: gather then scale → multiply in output writer; final scaled tensor still stored]
 │              │  │
 │              │  ├─ C4 · MAPToMOGG [[map-mogg]]
 │              │  │  ├─ map.iter.opaque → mogg.routine
@@ -175,6 +177,7 @@ LLAMA EMBEDDING GATHER — prepare → trace → compile → initialize → exec
 │              │  │  │  [gather depends on current IDs → remains in EXECUTE]
 │              │  │  ├─ buffer reuse → memory planning → deferred allocation
 │              │  │  ├─ LowerPrimitives / routine outlining / ABI preparation
+│              │  │  ├─ SequenceFusion → compatible host routines grouped; GPU arithmetic/launches need separate inspection
 │              │  │  └─ EmitMojo → CallOpaqueOp::emitMojo [[emit-gather]]
 │              │  │     GENERATED MOJO CALL — schematic, params abbreviated
 │              │  │       Gather.execute[
@@ -275,6 +278,8 @@ LLAMA EMBEDDING GATHER — prepare → trace → compile → initialize → exec
 ```
 
 <h2 id="insertion">The exact point where the gather enters the graph</h2>
+
+The [full combined tree in section 0.0](embedding.html#embedding-call-stack) includes worked prologue, gather-plus-scale and projection-plus-residual examples, then follows their inputs, outputs, storage and fusion status through every later compiler stage. The scale example is conditional; ordinary Llama uses the unscaled embedding.
 
 This is the call from `max/python/max/graph/ops/gather.py`. `Graph.current` is the graph already active inside the startup trace. `input` is E’s graph value; `indices` is the token input’s graph value. [[gather-build]]
 
