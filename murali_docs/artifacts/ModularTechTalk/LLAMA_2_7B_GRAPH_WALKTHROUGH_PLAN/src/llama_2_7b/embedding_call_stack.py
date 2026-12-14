@@ -3,6 +3,9 @@ import html
 import re
 from pathlib import Path
 
+from catalog import resolve
+from embedding_call_stack_sources import LEAF_SOURCES, REFERENCES
+
 
 SECTIONS = {
     '01': ('step-1', 'Resolve embedding weight'),
@@ -23,8 +26,25 @@ SECTIONS = {
 }
 
 
-def build_body(md):
-    """Keep the complete tree in a single code block with section links."""
+def leaf_source_specs(text, sources):
+    """Resolve reviewed anchors for every structural leaf; fail on coverage drift."""
+    tree = re.search(r'```text\n([\s\S]*?)\n```', text)[1]
+    lines = tree.splitlines()
+    nodes = [(i, match) for i, line in enumerate(lines)
+             if (match := re.search(r'[├└]─ (.+)', line))]
+    leaves = [(i, match) for n, (i, match) in enumerate(nodes)
+              if n + 1 == len(nodes) or nodes[n + 1][1].start() <= match.start()]
+    labels = {match[1] for _, match in leaves}
+    assert labels == set(LEAF_SOURCES), ('leaf source coverage', labels ^ set(LEAF_SOURCES))
+    refs = {}
+    for i, match in leaves:
+        alias, needle, *occurrence = REFERENCES[LEAF_SOURCES[match[1]]]
+        refs[i] = resolve(sources, alias, needle, *(occurrence or [1]))
+    return lines, refs
+
+
+def build_body(sources, md):
+    """Keep the unchanged tree text with source links on every leaf and section links."""
     text = Path(__file__).with_suffix('.md').read_text()
     markers = set(re.findall(r'\[\[([0-9.]+)\]\]', text))
     assert markers == set(SECTIONS), ('combined embedding coverage', markers)
@@ -36,7 +56,28 @@ def build_body(md):
                 f'title="{html.escape(number + " · " + title, quote=True)}">'
                 f'[{number}]</a>')
 
-    body = re.sub(r'\[\[([0-9.]+)\]\]', link, md(text))
+    lines, refs = leaf_source_specs(text, sources)
+    rendered = []
+    for i, line in enumerate(lines):
+        if i not in refs:
+            rendered.append(html.escape(line))
+            continue
+        match = re.search(r'[├└]─ (.+)', line)
+        prefix, label = line[:match.start(1)], match[1]
+        # Keep numbered section links outside the source anchor: no nested anchors.
+        marker = re.search(r'\[\[([0-9.]+)\]\]', label)
+        end = marker.start() if marker else len(label)
+        source_text = label[:end].rstrip()
+        remainder = label[len(source_text):]
+        ref = refs[i]
+        rendered.append(html.escape(prefix)
+                        + f'<a href="../sources.html?file={ref["file"]}&amp;line={ref["line"]}">'
+                        + html.escape(source_text) + '</a>' + html.escape(remainder))
+    body = md(text)
+    body = re.sub(r'<pre><code class="language-text">[\s\S]*?</code></pre>',
+                  lambda _: '<pre><code class="language-text">'
+                  + '\n'.join(rendered) + '\n</code></pre>', body, count=1)
+    body = re.sub(r'\[\[([0-9.]+)\]\]', link, body)
     return '<article class="embedding-qna-body" id="embedding-call-stack-body">' + body + '</article>'
 
 

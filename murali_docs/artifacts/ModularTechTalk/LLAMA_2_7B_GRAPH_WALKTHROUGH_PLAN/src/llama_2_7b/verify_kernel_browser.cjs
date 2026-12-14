@@ -22,7 +22,7 @@ async function checkEmbedding(page,nojs){
   const tree=fs.readFileSync(path.join(__dirname,'embedding_call_stack.md'),'utf8').match(/```text\n([\s\S]*?)\n```/)[1];
   const expected=tree.replace(/\[\[([0-9.]+)\]\]/g,'[$1]')+'\n';
   assert.equal(await page.locator('#embedding-call-stack-body pre code').textContent(),expected);
-  const targets=await page.locator('#embedding-call-stack-body a').evaluateAll(nodes=>[...new Set(nodes.map(n=>new URL(n.href).hash))]);
+  const targets=await page.locator('#embedding-call-stack-body a[href^="embedding.html#"]').evaluateAll(nodes=>[...new Set(nodes.map(n=>new URL(n.href).hash))]);
   assert.equal(targets.length,15);
   for(const hash of targets){
     await page.locator('#implementation details:not(#embedding-call-stack)').evaluateAll(nodes=>nodes.forEach(n=>n.open=false));
@@ -36,7 +36,25 @@ async function checkEmbedding(page,nojs){
   const standalone=await page.context().newPage();
   await standalone.goto(url('kernels/embedding_call_stack.html'));
   assert.equal(await page.locator('#embedding-call-stack-body').innerHTML(),await standalone.locator('#embedding-call-stack-body').innerHTML());
+  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),170);
   await standalone.close();
+  const leafLinks=page.locator('#embedding-call-stack-body a[data-source]');
+  const leafTargets=await leafLinks.evaluateAll(nodes=>nodes.map(n=>{
+    const q=new URL(n.href).searchParams;
+    return {file:q.get('file'),line:q.get('line'),dataset:{file:n.dataset.source,line:n.dataset.line},title:n.title};
+  }));
+  assert.equal(leafTargets.length,170);
+  for(let i=0;i<leafTargets.length;i++){
+    const target=leafTargets[i];
+    assert.deepEqual(target.dataset,{file:target.file,line:target.line});
+    assert.ok(target.title.endsWith(':'+target.line));
+    await leafLinks.nth(i).click();
+    await page.waitForFunction(t=>{
+      const body=document.querySelector('#source-body');
+      return body?.dataset.file===t.file&&body.querySelector('.target')?.dataset.line===t.line;
+    },target);
+    await page.locator('#source-card [data-window-close]').click();
+  }
   const ids=await page.locator('[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
   assert.equal(new Set(ids).size,ids.length);
   await page.goto(url('kernels/embedding.html#deep-call-tree'));
@@ -63,10 +81,11 @@ async function checkEmbedding(page,nojs){
     await nojs.goto(url('kernels/embedding.html'));
     await nojs.locator('#embedding-call-stack a[href="embedding_call_stack.html"]').click();
     assert.equal(await nojs.locator('#embedding-call-stack-body pre code').textContent(),expected);
+    assert.equal(await nojs.locator('#embedding-call-stack-body a[href*="sources.html?"]').count(),170);
     await fit(nojs);
   }
   await page.emulateMedia({media:'screen'});
-  results.push('Embedding has no animation; 0.0 preserves the complete authored tree, all 15 section destinations open enclosing cells, source links/deep links work, and mobile/print/no-JavaScript fallback pass.');
+  results.push('Embedding 0.0 preserves the complete authored tree; all 170 leaf source links open the exact source line, all 15 section destinations open enclosing cells, and mobile/print/no-JavaScript fallback pass.');
 }
 async function checkTokenizer(page,nojs){
   await page.emulateMedia({media:'screen'});

@@ -110,6 +110,16 @@ def main():
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
     pages = {p.resolve(): Page(p) for p in OUT.rglob('*.html')}
+    from embedding_call_stack import leaf_source_specs
+    _, embedding_leaf_refs = leaf_source_specs(
+        (HERE/'embedding_call_stack.md').read_text(), sources)
+    embedding_source_links = [href for tag, attr, href in
+                             pages[(OUT/'kernels/embedding_call_stack.html').resolve()].links
+                             if tag == 'a' and attr == 'href' and href.startswith('../sources.html?')]
+    assert len(embedding_source_links) == len(embedding_leaf_refs) == 170
+    expected_leaf_links = [f'../sources.html?file={ref["file"]}&line={ref["line"]}'
+                           for ref in embedding_leaf_refs.values()]
+    assert embedding_source_links == expected_leaf_links, 'embedding leaf source order/targets'
     startup_page = (OUT/'build_startup.html').read_text()
     assert all(f'id="q{i}"' in startup_page for i in range(1,16))
     assert startup_page.count('class="tree-symbol tree-explanation"') == len(TREE_DETAILS['build_startup'])
@@ -293,6 +303,7 @@ def main():
     assert not any(p.suffix in {'.png', '.pdf', '.mef', '.bin', '.safetensors'} for p in files)
     report = dict(lessons=len(CHAPTERS), routes=len(CHAPTERS)+sum(len(c['scenarios']) for c in CHAPTERS),
                   states=states, author_anchors=anchors, rendered_source_links=inline_refs,
+                  embedding_leaf_source_links=len(embedding_leaf_refs),
                   local_links=links, complete_sources=len(sources), provenance=provenance,
                   kernel_stage_pages=13, kernel_operation_pages=28, kernel_source_steps=kernel_steps,
                   llama_mapped_files=len(focused['files']),

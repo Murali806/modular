@@ -3,6 +3,14 @@ const $=s=>document.querySelector(s),escape=s=>String(s).replace(/[&<>"']/g,c=>(
 const colors=['#096649','#245b97','#a52262','#6c49a5','#9b5016','#08737d','#586976'];
 const jump=$('#chapter-select');if(jump)jump.addEventListener('change',()=>location.href=jump.value);
 const sourceBase=new URL('.',document.currentScript.src).href;
+// Compact ordinary hrefs keep the complete embedding tree below 100 KiB.
+// Native links work without scripts; metadata enables the existing source card.
+for(const a of document.querySelectorAll('#embedding-call-stack-body a[href*="sources.html?"]')){
+  const query=new URL(a.href).searchParams,alias=query.get('file'),line=query.get('line');
+  if(!window.LLAMA_SOURCES[alias]||!/^\d+$/.test(line))continue;
+  a.dataset.source=alias;a.dataset.line=line;a.classList.add('source-link');
+  a.title=window.LLAMA_SOURCES[alias].path+':'+line;
+}
 const sourceCache=new Map(),sourcePromises=new Map();
 function loadSource(alias){if(sourceCache.has(alias))return Promise.resolve(sourceCache.get(alias));if(sourcePromises.has(alias))return sourcePromises.get(alias);const spec=window.LLAMA_SOURCES[alias];if(!spec)return Promise.reject(new Error('Unknown local source '+alias));const promise=Promise.all(spec.chunks.map((path,i)=>new Promise((resolve,reject)=>{const key=alias+':'+i;if(window.LLAMA_CHUNKS?.[key]!==undefined){resolve();return;}const script=document.createElement('script');script.src=new URL(path,sourceBase).href;script.onload=resolve;script.onerror=()=>reject(new Error('Missing offline source: '+path));document.head.append(script);}))).then(()=>{const text=spec.chunks.map((_,i)=>window.LLAMA_CHUNKS[alias+':'+i]).join('');sourceCache.set(alias,text);return text;});sourcePromises.set(alias,promise);return promise;}
 let sourceSerial=0;

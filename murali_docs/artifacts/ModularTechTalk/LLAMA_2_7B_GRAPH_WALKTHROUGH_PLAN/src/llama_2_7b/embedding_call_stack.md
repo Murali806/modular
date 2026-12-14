@@ -2,6 +2,8 @@
 
 **Read from top to bottom.** The numbered links open the matching section below, including any enclosing cells. Short notes identify what each branch produces. E is the retained **[32000,4096]** trained table; IDs are the current **[N]** token input; X is the resulting **[N,4096]** activation. [[01.1]]
 
+**Source navigation:** Select the linked text at any leaf to open its source file at the exact line; hover to see the path and line. Numbered links open the detailed explanations. Schematic IR, assembly, arithmetic and memory examples link to their source basis, not a captured dump or measurement.
+
 **Annotation key:** `IN` = values a call receives; `OUT` = returned result; `SET` = stored state or writes; `DO` = purpose; `WATCH` = a variable or distinction to follow in the source. Constructors use `SET` because `__init__` returns `None`. Compiler notes describe IR effects; runtime notes describe actual buffers and work. Signatures remain abbreviated.
 
 ```text
