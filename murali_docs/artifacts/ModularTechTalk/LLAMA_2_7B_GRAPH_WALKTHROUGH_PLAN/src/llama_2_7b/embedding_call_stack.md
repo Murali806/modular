@@ -2,10 +2,16 @@
 
 **Read from top to bottom.** The numbered links open the matching section below, including any enclosing cells. Short notes identify what each branch produces. E is the retained **[32000,4096]** trained table; IDs are the current **[N]** token input; X is the resulting **[N,4096]** activation. [[01.1]]
 
+**Annotation key:** `IN` = values a call receives; `OUT` = returned result; `SET` = stored state or writes; `DO` = purpose; `WATCH` = a variable or distinction to follow in the source. Constructors use `SET` because `__init__` returns `None`. Compiler notes describe IR effects; runtime notes describe actual buffers and work. Signatures remain abbreviated.
+
 ```text
 LLAMA EMBEDDING — full combined call stack
 │
 ├─ 0 · OBJECTS / VALUES USED THROUGHOUT THE TREE [[01.1]]
+│  WATCH: N = total active tokens in this batch; D = 4096; B = number of requests.
+│  WATCH: single_model = Python Llama3 module; pipeline-model self.model = initialized engine Model.
+│  WATCH: TensorValue = graph reference; Buffer = concrete storage; E_host/p_gpu are teaching labels.
+│  WATCH: ctx in a Mojo kernel = DeviceContext; it is different from a request TextContext.
 │  ├─ tokenizer vocabulary + policies
 │  │  └─ text pieces / special-token rules → integer IDs; tokenizer owns text→ID mapping
 │  ├─ trained embedding E
@@ -21,28 +27,40 @@ LLAMA EMBEDDING — full combined call stack
 │     └─ mojo_deps = PROD_MOJOPKGS                         → P1 package set [[02.1]]
 │        ├─ //max:builtin_kernels
 │        │  └─ mojo_library(..., deps=[..., //max:nn, ...])
+│        │     IN: package sources + dependency labels; SET: build target with imports needed by its definitions.
 │        │     └─ precompile → builtin_kernels.mojoc
+│        │        OUT: reusable compiled package definitions; model-specific specialization happens in branch C.
 │        │        └─ graph_compiler/builtin_kernels/gather_scatter.mojo
 │        │           └─ @extensibility.register("mo.gather")
+│        │              SET: graph operation name → Gather implementation contract; registration supplies compiler lookup.
 │        │              └─ Gather.execute(...)           → graph-name wrapper [[03]]
 │        │                 └─ signature, abbreviated: execute[target,_trace_name,axis](
 │        │                      output,input,indices,ctx) → output argument comes first
 │        ├─ //max:nn → nn.mojoc
 │        │  └─ nn/gather_scatter.mojo                     → numerical helpers [[04]]
 │        └─ MojoRegistry::resolveBinaryPackagePath(...)
+│           IN: requested package + configured search paths; OUT: resolved binary-package path or an error.
 │           └─ find .mojoc definitions on import paths    → available for compilation [[02.1]]
 │              └─ P1 supplies reusable code/types/registration; it carries no request IDs
 │                 → Python creates the RMO/MO model graph; P1 supplies implementation definitions
 │                 → those two inputs meet at kernel resolution and generated Mojo compilation
 │
 ├─ B · PYTHON STARTUP: TextGenerationPipeline.__init__(...)
+│  IN: pipeline_config, pipeline_model class, weight_adapters, tokenizer, memory_plan.
+│  SET: serving objects; WATCH: model_config here is pipeline_config.model (MAXModelConfig).
 │  ├─ InferenceSession(...)                              → compiler/runtime session [[02.1]]
+│  │  IN: runtime devices + optional MEF import/export settings; SET: self.session.
+│  │  DO: own the compiler/runtime context used to compile, initialize and execute models.
 │  │
 │  ├─ weight_paths = model_config.resolved_weight_paths()
+│  │  IN: selected checkpoint filenames/repository/revision; OUT: list[Path] to local weight files.
+│  │  WATCH: weight_paths are filenames; the actual tensor bytes are exposed by the loader below.
 │  │  ├─ local model directory → its checkpoint paths
 │  │  └─ online repository → download_weight_files(...)
+│  │     IN: huggingface_model_id, filenames, revision, force_download; OUT: cached/downloaded local paths.
 │  │     ├─ existing paths / all selected files cached → reuse local paths
 │  │     └─ cache miss → hf_hub_download(...)
+│  │        OUT: path for one requested file; the caller collects those paths before opening the weights.
 │  │        └─ checkpoint shards on SSD/HDD/filesystem   → serialized E values [[01.2]]
 │  │           └─ model.embed_tokens.weight entry
 │  │              └─ dtype + [32000,4096] + byte offsets → locates E in a shard [[01.2]]
@@ -57,60 +75,97 @@ LLAMA EMBEDDING — full combined call stack
 │  │  └─ selected downloads complete before opening; existing cache avoids repeat download
 │  │
 │  ├─ evaluate weights=load_weights(weight_paths)         [before pipeline_model(...)]
+│  │  IN: nonempty, existing paths; OUT: Weights reader selected by format.
+│  │  DO: create the checkpoint-access object; pipeline_model receives that object as weights.
 │  │  └─ weights_format(paths) → safetensors branch
 │  │     └─ SafetensorWeights(paths) → SafetensorWeights.__init__(...)
+│  │        SET: _filepaths, _tensors_to_file_idx, _st_file_handles and initially empty _st_weight_map.
+│  │        WATCH: tensor-name → shard-index lookup and mapped-handle cache are separate from tensor-buffer cache.
 │  │        ├─ inspect tensor keys; retain name → file index
 │  │        └─ safe_open(filepath), CPU default
+│  │           IN: one shard path; OUT: SafeTensor handle that exposes keys/metadata and named buffer access.
 │  │           └─ SafeTensor::get → device->memmapFile(path)
+│  │              DO: obtain backing file storage, parse the header, and retain metadata plus parentBuffer.
 │  │              └─ retain mapped file handles          → host-addressable file storage [[01.3]]
 │  │                 ├─ OS page cache may already contain the checkpoint's pages
 │  │                 ├─ mapping exposes a virtual-address range; pages become resident as needed
 │  │                 └─ reading/copying accesses those pages; mapping is not the GPU transfer
 │  │
 │  ├─ evaluate adapter=weight_adapters.get(weights_format(weight_paths))
+│  │  OUT: format-specific name/dtype converter; .get can return None when no adapter is registered.
 │  │  └─ Llama safetensors route selects convert_safetensor_state_dict [[01.3]]
 │  │
 │  └─ pipeline_model(..., weights=reader, adapter=...)
+│     IN: session, devices, reader, adapter, KV settings and memory plan; OUT: self._pipeline_model.
+│     WATCH: return_logits is ALL for echo, otherwise LAST_TOKEN; it controls whole-model outputs.
 │     └─ Llama3Model.__init__ → LlamaModelBase.__init__
+│        SET: pipeline-model state and self.model from load_model(session); this wraps the serving model.
+│        WATCH: the Python Llama3 graph-building object is constructed later as single_model.
 │        ├─ parent retains self.weights and self.adapter
 │        └─ self.load_model(session)
+│           OUT: initialized decoder engine Model, selected from load_graphs(session)[GraphRole.DECODER].
 │           └─ self.load_graphs(session)
+│              DO: orchestrate checkpoint adaptation, graph construction, compile/init and batch-processor wiring.
+│              OUT: role → engine Model mapping; SET: self.compiled_modules retains compiled callables.
 │              │
 │              ├─ self._load_state_dict()
+│              │  OUT/SET: adapted parameter mapping returned and retained as pipeline-model self.state_dict.
 │              │  └─ PipelineModelWithKVCache._load_state_dict()
 │              │     └─ parse_state_dict_from_weights(...)
+│              │        IN: reader + adapter + configuration; OUT: dict[str, WeightData].
+│              │        DO: invoke the adapter with named reader views; without one, call .data() for every named weight.
 │              │        ├─ dict(weights.items())         → named views sharing file handles
+│              │        │  WATCH: each value is a named Weights view; iterating names does not itself call value.data().
 │              │        └─ convert_safetensor_state_dict(...)
 │              │           └─ _convert_safetensor_with_model_config(...)
+│              │              IN: checkpoint-name → reader-view mapping + HF/model settings; OUT: new_state_dict.
+│              │              WATCH: safetensor_name is the old key; max_name is its model-facing key; cast_from/cast_to guide conversion.
 │              │              └─ for each checkpoint parameter, including E
 │              │                 ├─ model.embed_tokens.weight → embed_tokens.weight [[01.5]]
 │              │                 ├─ value.data() → SafetensorWeights.data()
+│              │                 │  IN: named view (self.name selects E); OUT: WeightData wrapping its Buffer and tensor metadata.
 │              │                 │  ├─ self._load_tensor()
+│              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate/open this tensor through its retained shard handle.
+│              │                 │  │  OUT: concrete Buffer; WATCH: self.name, filepath and tensor. A repeated lookup reuses the cached object.
 │              │                 │  │  ├─ locate tensor's file
 │              │                 │  │  ├─ file_handle.get_buffer(self.name)
+│              │                 │  │  │  IN: tensor name; OUT: shaped/dtyped Buffer view over that tensor's byte range in the mapped shard.
 │              │                 │  │  │  └─ SafeTensor.getTensorMemory(info)
+│              │                 │  │  │     IN: TensorInfo offsets and byte size; OUT: sub-buffer retaining the corresponding parent storage.
+│              │                 │  │  │     WATCH: offsets are relative to payload start; 8 + headerLength skips the file header.
 │              │                 │  │  │     └─ parentBuffer.createSubBuffer(
 │              │                 │  │  │          8 + headerLength + data_offset,
 │              │                 │  │  │          tensor_byte_size)
 │              │                 │  │  └─ cache Buffer in _st_weight_map; return Buffer
 │              │                 │  └─ WeightData(Buffer, name, dtype, shape)
+│              │                 │     WATCH: .data holds the numerical Buffer; .dtype/.shape describe how to interpret its elements.
 │              │                 │     └─ host pointer → actual trained E values [[01.3]]
 │              │                 │        ├─ immediate _load_tensor caller is SafetensorWeights.data()
 │              │                 │        ├─ upstream caller is the adapter inside pipeline-model startup
 │              │                 │        ├─ Buffer object retains access; its backing pages hold numbers
 │              │                 │        └─ full mapped address range need not be resident all at once
 │              │                 ├─ optional adapter dtype conversion → host buffer
+│              │                 │  WATCH: WeightData.astype(...) may change the representation before binding; use the resolved dtype.
 │              │                 │  └─ conversion can allocate additional host storage
 │              │                 └─ new_state_dict["embed_tokens.weight"] = WeightData
+│              │                    WATCH: the dictionary key is the model lookup name; the wrapped checkpoint name can still be original.
 │              │                    └─ retained as self.state_dict [[01.5]]
 │              │
 │              ├─ model_config = self._create_model_config(state_dict)
+│              │  IN: load context + checkpoint metadata; OUT: finalized architecture settings (Llama3Config here).
+│              │  WATCH: this model_config differs from the serving MAXModelConfig in TextGenerationPipeline.
 │              ├─ self._init_distributed_runtime(session, model_config)
+│              │  DO: shared distributed-runtime hook; the inherited implementation does nothing for this Llama route.
 │              │
 │              ├─ specs = self.graph_specs(model_config)
+│              │  IN: finalized architecture config; OUT: {GraphRole.DECODER: GraphSpec}.
+│              │  DO: select data-parallel, tensor-parallel or the single-device branch followed here.
 │              │  └─ self._single_device_spec(model_config)
+│              │     OUT: GraphSpec combining a constructed module, bound input types and its concrete weight registry.
 │              │     ├─ single_model = Llama3(model_config)
 │              │     │  └─ Llama3.__init__(config)         [embedding construction branch]
+│              │     │     IN: model dimensions/dtype/devices and architecture policies; SET: Python layers and weight declarations.
+│              │     │     WATCH: config.vocab_size=32000 and config.hidden_size=4096 determine E's two axes.
 │              │     │     ├─ resolve embedding dtype / encoding / device
 │              │     │     │  └─ vocab=32000, width=4096, encoding=None here [[01.4]]
 │              │     │     │     ├─ dtype starts as config.dtype; device is config.devices[0]
@@ -118,13 +173,18 @@ LLAMA EMBEDDING — full combined call stack
 │              │     │     │     └─ configured embedding_output_dtype override applies afterward
 │              │     │     ├─ embedding_layer = Embedding(...)
 │              │     │     │  └─ Embedding.__init__(32000,4096,dtype,device,...)
+│              │     │     │     IN: vocab_size, hidden_dim, dtype, DeviceRef, optional encoding/name; SET: self.device and self.weight.
 │              │     │     │     ├─ Module.__init__()
+│              │     │     │     │  WATCH: _sublayers tracks child modules; _layer_weights tracks declarations owned by this layer.
+│              │     │     │     │  WATCH: _weight_values retains concrete arrays; _shared_weights tracks shared declarations.
 │              │     │     │     │  └─ create _sublayers, _layer_weights,
 │              │     │     │     │     _weight_values and _shared_weights registries
 │              │     │     │     ├─ self.device = device
 │              │     │     │     └─ self.weight = Weight("weight", dtype, ...)
 │              │     │     │        ├─ Weight.__new__()   → declaration outside a graph
+│              │     │     │        │  DO: create a declaration outside an active Graph; __init__ then records its metadata.
 │              │     │     │        ├─ Weight.__init__()  → name/dtype/shape/device/flags [[01.4]]
+│              │     │     │        │  SET: the fields listed below; __init__ returns None and establishes the declaration's contract.
 │              │     │     │        │  ├─ name: "weight" initially; full name assigned by model association
 │              │     │     │        │  ├─ dtype: declared representation; shape: (32000,4096)
 │              │     │     │        │  ├─ device: intended placement; constructor does not copy E to GPU
@@ -135,11 +195,14 @@ LLAMA EMBEDDING — full combined call stack
 │              │     │     │        │  └─ _has_alias: externally aliased storage affects placement/hoisting
 │              │     │     │        │     → declaration only; checkpoint buffers supply all E values
 │              │     │     │        └─ Module.__setattr__("weight", declaration)
+│              │     │     │           IN: attribute name + Weight object; SET: attribute and layer registry used by named-weight traversal.
 │              │     │     │           └─ _layer_weights["weight"] = declaration [[01.5]]
 │              │     │     └─ Transformer.__init__(..., embedding=embedding_layer)
+│              │     │        IN: constructed embedding and other model components; SET: transformer ownership of those layers.
 │              │     │        ├─ Module.__init__()        → model registries
 │              │     │        └─ self.embed_tokens = embedding
 │              │     │           └─ Module.__setattr__("embed_tokens", embedding)
+│              │     │              SET: parent→child association; this path supplies the embed_tokens prefix during name traversal.
 │              │     │              └─ _sublayers["embed_tokens"] = embedding
 │              │     │                 → registered child + its Weight declaration [[01.5]]
 │              │     │                 └─ single_model.embed_tokens.weight accesses the same declaration
@@ -147,12 +210,18 @@ LLAMA EMBEDDING — full combined call stack
 │              │     │                    → root _weight_values is still empty before _load_weights
 │              │     │
 │              │     ├─ _load_weights(single_model, self.state_dict)
+│              │     │  IN: Python module + adapted checkpoint mapping; SET: module parameter values through load_state_dict.
+│              │     │  WATCH: override_quantization_encoding=True, weight_alignment=1, strict=False in this helper.
 │              │     │  └─ single_model.load_state_dict(state_dict, ...)
+│              │     │     DO: match declared full names to supplied arrays, validate each matched value, then retain it.
+│              │     │     WATCH: strict=False relaxes missing/unused-key errors; supplied values still undergo validation.
 │              │     │     ├─ self._iter_named_weights() → traverse child / weight registries
+│              │     │     │  OUT: iterator of (full_name, Weight declaration, owning Module); hierarchical paths must be unique.
 │              │     │     │  └─ yields ("embed_tokens.weight", declaration, embedding_layer)
 │              │     │     ├─ full_weight_name = "embed_tokens.weight"
 │              │     │     ├─ data = state_dict[full_weight_name]
 │              │     │     ├─ _array_from_weight_loader(...).data → E_host
+│              │     │     │  IN: Weight declaration + WeightData; OUT: validated loader data whose .data is the concrete array.
 │              │     │     ├─ validate dtype, shape and alignment
 │              │     │     ├─ self._weight_values[full_weight_name] = data
 │              │     │     │  └─ HOST VALUES ASSOCIATED HERE [[01.5]]
@@ -160,11 +229,15 @@ LLAMA EMBEDDING — full combined call stack
 │              │     │     │        → dictionary retains the buffer reference, not 131 million Python scalars
 │              │     │     └─ weight.name = full_weight_name → declaration's full name
 │              │     │        ├─ module.state_dict() → concrete parameter values for initialization
+│              │     │        │  OUT: dict[str, DLPackArray]; here the loaded Buffer values are carried forward by reference.
 │              │     │        ├─ module.raw_state_dict() → Weight declarations
+│              │     │        │  OUT: dict[str, Weight]; useful when inspecting names/shapes/placement before numerical execution.
 │              │     │        └─ state_dict(auto_initialize=True) can zero missing values if requested
 │              │     │           → this pretrained path supplies checkpoint values via _load_weights
 │              │     │
 │              │     ├─ Llama3.input_types → input_tree → ragged-batch input types
+│              │     │  WATCH: the actual spec calls input_tree(self.kv_params) and binds that tree's input types.
+│              │     │  IN/OUT contract: tokens, input_row_offsets, return_n_logits, then flattened KV inputs (one device).
 │              │     │  └─ tokens: int64["total_seq_len"] on target device
 │              │     │     → symbolic input type; current token values arrive later [[01.6]]
 │              │     │     ├─ rank=1, dtype=int64, device known; N=total active tokens in selected batch
@@ -172,28 +245,49 @@ LLAMA EMBEDDING — full combined call stack
 │              │     │     │  └─ even fixed shape [512] would receive its actual IDs only at execution
 │              │     │     └─ row offsets and KV inputs accompany the packed token tensor
 │              │     └─ GraphSpec(single_model, input_types, weights=single_model.state_dict())
+│              │        WATCH: spec.module=single_model, spec.name="llama3", spec.input_types=bound tree, spec.weights=buffers.
+│              │        DO: bundle what trace and init need; creating this spec does not itself run inference.
 │              │        └─ GraphSpec.weights_registry() → supplies named concrete buffers for init [[01.5]]
+│              │           OUT: explicitly supplied spec.weights, or module.state_dict() when no explicit registry is set.
 │              │
 │              └─ compile_and_init_graphs(session, specs)
+│                 IN: role→GraphSpec mapping; OUT: role→CompiledCallable mapping, with initialized .engine_model.
+│                 WATCH: traced_graph is IR; compiled is a CompiledModel; weights is the merged name→array registry.
 │                 │
 │                 ├─ B1 · TRACE: spec.trace()
+│                 │  OUT: Graph; tracing runs Python graph-building calls against typed placeholder arguments.
 │                 │  └─ GraphSpec.trace → single_model.trace(...) → Llama3.trace(...)
+│                 │     IN: flattened input-type tree + graph name/extensions; OUT: graph returned by the Llama trace override.
 │                 │     ├─ define forward(tokens, row_offsets, return_n_logits, *kv_inputs)
+│                 │     │  WATCH: actual parameter name is input_row_offsets; all arguments here are graph Value wrappers.
+│                 │     │  OUT: DecoderOutputs; return_n_logits controls the model's requested logit rows, not E's vocabulary size.
 │                 │     └─ Graph(name, forward, input_types=...)
+│                 │        IN: name, callable, tensor/buffer types; DO: create graph arguments and invoke forward to capture ops.
 │                 │        ├─ create typed graph arguments / kernel declarations
 │                 │        │  └─ Graph.inputs wraps IR arguments as Value objects
+│                 │        │     OUT: typed argument wrappers in input order; .tensor accesses a tensor-typed symbolic argument.
 │                 │        │     └─ tokens.tensor is a TensorValue referencing that input, with no ID array
 │                 │        ├─ with graph active: forward(*graph.inputs)
 │                 │        │  ├─ reconstruct the KV input collection
+│                 │        │  │  DO: unflatten kv_inputs with self.kv_params; WATCH: kv_collections[0] is this device's KV bundle.
 │                 │        │  └─ self(tokens.tensor, kv_collection, ...)
 │                 │        │     └─ Transformer.__call__(tokens, ...)
+│                 │        │        IN: symbolic tokens + KV bundle + logit/row-offset controls; OUT: whole-decoder symbolic outputs.
+│                 │        │        WATCH: h is the evolving hidden activation; immediately after embedding it has shape [N,4096].
 │                 │        │        ├─ h = self.embed_tokens(tokens)
 │                 │        │        │  └─ Embedding.__call__(indices=%tokens) [[01.6]]
+│                 │        │        │     IN: TensorValueLike indices [N]; OUT: result, a TensorValue [N,4096] on self.device.
+│                 │        │        │     DO: record lookup operations during trace; the same Python object supplies its Weight declaration.
 │                 │        │        │     ├─ TensorValue(indices).to(device)
+│                 │        │        │     │  DO: normalize the graph-value wrapper and ensure its placement; this is graph construction.
 │                 │        │        │     │  └─ reuse already-device graph input
 │                 │        │        │     ├─ TensorValue(self.weight)
+│                 │        │        │     │  DO: ask the declaration for its graph value; this triggers lazy registration in the active Graph.
 │                 │        │        │     │  └─ Weight._mlir_value → _add_weight_to_graph(weight)
+│                 │        │        │     │     WATCH: Graph.current must exist; helper returns Graph.add_weight(...), property exposes its IR value.
 │                 │        │        │     │     └─ Graph.add_weight(weight, force_initial_weight_on_host=True)
+│                 │        │        │     │        IN: declaration + initial-placement policy; OUT: TensorValue referencing E at the requested device.
+│                 │        │        │     │        SET: graph._weights entry and external/transfer IR; the supplied trained buffer is bound during INIT.
 │                 │        │        │     │        │  force_initial_weight_on_host = not weight._has_alias
 │                 │        │        │     │        │  → ordinary non-aliased E starts as an external CPU value
 │                 │        │        │     │        ├─ same name + same object → reuse reference
@@ -203,6 +297,7 @@ LLAMA EMBEDDING — full combined call stack
 │                 │        │        │     │           ├─ mo.constant_external(name,align,flags)
 │                 │        │        │     │           │  └─ insert at graph-block start; alignment defaults to dtype
 │                 │        │        │     │           ├─ graph._weights[name] = _GraphWeight(...)
+│                 │        │        │     │           │  WATCH: .weight is the declaration; .value keeps its original external reference (CPU in this route).
 │                 │        │        │     │           │  └─ retain declaration + original external reference
 │                 │        │        │     │           └─ .to(weight.device) → record H→D transfer
 │                 │        │        │     │              → external reference + placement [[01.6]]
@@ -213,10 +308,15 @@ LLAMA EMBEDDING — full combined call stack
 │                 │        │        │     ├─ weight.to(device) → already placed; no extra transfer
 │                 │        │        │     ├─ ops.gather(weight, indices, axis=0)
 │                 │        │        │     │  └─ gather.py:gather(...) [[02]]
+│                 │        │        │     │     IN: symbolic input=E[32000,4096], indices=IDs[N], axis=0; OUT: symbolic X[N,4096].
+│                 │        │        │     │     WATCH: output_shape = input.shape[:axis] + indices.shape + input.shape[axis+1:].
 │                 │        │        │     │     ├─ validate axis / common device
 │                 │        │        │     │     ├─ infer [] + [N] + [4096] → [N,4096]
 │                 │        │        │     │     └─ Graph.current._add_op_generated(rmo.MoGatherOp,...)
+│                 │        │        │     │        IN: op class + typed operands/result/attributes; OUT: list[Value], whose [0].tensor is X.
+│                 │        │        │     │        SET: one operation in _current_block; verifier failures report the offending op and arguments.
 │                 │        │        │     │        ├─ OpBuilder(active_block.end) → construct operation
+│                 │        │        │     │        │  WATCH: insertion point decides operation order; constructor operands become use-def links in IR.
 │                 │        │        │     │        ├─ operands E/IDs; axis=0; typed result
 │                 │        │        │     │        ├─ verify operation
 │                 │        │        │     │        └─ [0].tensor → symbolic %X; INSERTED HERE [[02.1]]
@@ -240,8 +340,10 @@ LLAMA EMBEDDING — full combined call stack
 │                 │        │        │     │     → Llama E is a named external weight; IDs are a runtime input
 │                 │        │        │     └─ if weight.quantization_encoding is not None
 │                 │        │        │        └─ ops.dequantize(...) → optional graph branch
+│                 │        │        │           IN: encoding + gathered encoded result; OUT: decoded symbolic values for downstream layers.
 │                 │        │        │           [skipped in this unquantized route] [[05]]
 │                 │        │        └─ _process_hidden_states(h=%X, ...) → rest of transformer
+│                 │        │           DO: continue the decoder layers/head path; X is an internal activation consumed by later graph ops.
 │                 │        └─ register graph outputs      → complete typed computation graph [[01.6]]
 │                 │           ├─ schematic graph: external E_cpu → transfer → E_gpu
 │                 │           │                                            │
@@ -252,17 +354,28 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                    -> !mo.tensor<[N,4096],bf16>
 │                 │
 │                 ├─ C · COMPILE: session.compile_reusing_mefs(traced_graph)
+│                 │  IN: Graph and extension settings; OUT: CompiledModel containing/referencing the compiled artifact.
+│                 │  WATCH: compiled is not the initialized engine Model; weights_registry is supplied in branch D.
 │                 │  ├─ compatible cached artifact → reuse; otherwise compile below [[02.1]]
 │                 │  └─ InferenceSession.compile → compile_async
+│                 │     DO: compile_async starts work and returns a CompiledModel handle; compile waits and propagates errors.
 │                 │     └─ _compile_module → self._impl.compile(MLIR capsule,...)
+│                 │        IN: module.mlir_module._CAPIPtr + extensions/options; OUT: asynchronous CompiledModels handle.
+│                 │        WATCH: _COMPILATION_LOCK remains held until the completion callback releases it.
 │                 │        └─ native InferenceSession::compile
+│                 │           DO: translate Python binding inputs into a compiler request for the session runtime context.
 │                 │           └─ Engine::Context::compileModel
+│                 │              IN: CompilationRequest; OUT: AsyncValueRef<CompiledModels>, populated by CPU worker compilation.
 │                 │              └─ enqueue work → compileModelSync → CompiledModels::create
 │                 │                 └─ format frontend → MOFContext::compileToBinary
+│                 │                    DO: process the selected frontend representation into serialized compiled-model bytes or an error.
 │                 │                    └─ runGCPipeline   → transform traced graph [[02.1]]
+│                 │                       IN: ModuleOp + GCPipelineOptions; SET: transformed IR; OUT: pass-manager success/failure.
+│                 │                       WATCH: build*Pipeline functions below append passes to pm; pm.run(moduleOp) executes those passes.
 │                 │                       │  Python compile waits for the async compilation result
 │                 │                       │  → passes consume IR; they do not rerun Embedding.__init__/__call__
 │                 │                       ├─ buildMoPipeline
+│                 │                       │  DO: schedule package/kernel verification and frontend legalization/shape simplification for MO.
 │                 │                       │  ├─ seeded declarations OR ImportPackages/VerifyKernels
 │                 │                       │  ├─ LegalizeRMOOps: RMO → MO
 │                 │                       │  └─ shape processing / canonicalization / eligible folds
@@ -270,10 +383,15 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │     └─ MO form, schematic: %X = mo.gather(%E_gpu,%ids) [axis=0] : ...
 │                 │                       │        → same indexed row-selection rule; output [N,4096]
 │                 │                       ├─ MOToMAP: lowerOp(...)
+│                 │                       │  IN: MO Operation + MojoRegistry; OUT: replacement operation/failure for the selected lowering.
+│                 │                       │  WATCH: adaptor describes the selected kernel; mapping matches graph operands/results to its signature.
 │                 │                       │  ├─ getMojoKernelAdaptor → resolve "mo.gather"
+│                 │                       │  │  OUT: declaration adaptor exposing executeFunction and operand types from the registered implementation.
 │                 │                       │  │  └─ P1 Gather.execute implementation [[03]]
 │                 │                       │  ├─ mapMOOpToKernelImplementation(...)
+│                 │                       │  │  OUT: operand/result mapping used to build load/store interfaces in the correct argument positions.
 │                 │                       │  └─ lowerToOpaque → map.iter.opaque / map.call.opaque
+│                 │                       │     DO: wrap this non-elementwise operator in a fusible iteration region around an opaque kernel call.
 │                 │                       │     → E/ID readers + X writer closures [[02.1]]
 │                 │                       │     └─ MAP form, schematic:
 │                 │                       │          %X = map.iter.opaque inputs(%E,%ids) outputs(%out) {
@@ -286,8 +404,10 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │          }
 │                 │                       │          → fused tensor interfaces describe loads/stores
 │                 │                       ├─ buildMapPipeline → FuseKernels / outline bodies
+│                 │                       │  DO: schedule fusion and outlining; follow use-def edges to see which intermediate stores remain.
 │                 │                       │  └─ eligible fusion → materialization/launches may change [[01.7]]
 │                 │                       ├─ MAPToMOGG → mogg.routine / mogg.call.opaque
+│                 │                       │  DO: express tensor interfaces as routines using pointers, runtime dimensions and reconstructed views.
 │                 │                       │  └─ pointers + dimensions + device context
 │                 │                       │     └─ MOGG form, schematic:
 │                 │                       │          mogg.routine ... (%pE,%pIDs,%pX,%N,%ctx) {
@@ -297,16 +417,22 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │          }
 │                 │                       │          → known 32000/4096, dynamic N, reconstructed views
 │                 │                       ├─ buildMoggPipeline → ConformCallOperands / OutlineRoutines
+│                 │                       │  DO: conform arguments to the chosen signature and isolate routines that code generation will emit.
 │                 │                       │  └─ define the selected implementation interface [[02.1]]
 │                 │                       ├─ MOGGToMGP
+│                 │                       │  DO: turn tensor storage and routine execution into runtime buffers, dependencies and model regions.
 │                 │                       │  ├─ lower(MO::ConstantExternalOp)
+│                 │                       │  │  IN: tensor metadata + weight name; SET: runtime lookup of external bytes using that exact name.
 │                 │                       │  │  └─ byte size + name/alignment/flags → external-buffer lookup
 │                 │                       │  ├─ lower(MO::TransferOp)
+│                 │                       │  │  IN: value and destination placement; SET: storage/copy operations plus the required ordering.
 │                 │                       │  │  └─ createOutputStorage → bufferTransferFromHost
+│                 │                       │  │     WATCH: destination storage holds E_device; dependency retains E_host until the copy can finish.
 │                 │                       │  │     → device allocation / copy / source-lifetime dependency [[01.8]]
 │                 │                       │  │     └─ mgp.buffer.host_to_device / BufferHostToDeviceOp
 │                 │                       │  │        └─ emitMojo builds the runtime copy call
 │                 │                       │  └─ RoutineOp::lowerToAsync
+│                 │                       │     DO: unpack runtime operands for the routine and publish output buffers/readiness through AsyncValues.
 │                 │                       │     └─ buffers + output storage + readiness chains
 │                 │                       │        → asynchronous routine / outlined call [[02.1]]
 │                 │                       │        └─ mixed MGP/MOGG form, schematic:
@@ -322,7 +448,10 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │             }
 │                 │                       │             → MGP storage/execution + MOGG stub code until emission
 │                 │                       ├─ buildMgpPipeline
+│                 │                       │  DO: schedule lifetime, storage, primitive and code-generation transformations on the execution plan.
 │                 │                       │  ├─ ExecInvariantCodeMotionPass
+│                 │                       │  │  WATCH: values depending only on immutable setup can be retained from INIT; request IDs vary per EXECUTE.
+│                 │                       │  │  DO: move eligible work while preserving dependencies and alias/effect rules.
 │                 │                       │  │  ├─ eligible immutable E setup → INIT
 │                 │                       │  │  └─ gather(current IDs) → EXECUTE
 │                 │                       │  │     [hasAlias/effects/dependencies constrain hoisting] [[01.7]]
@@ -332,17 +461,23 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  ├─ buffer reuse → memory planning → deferred allocation
 │                 │                       │  ├─ LowerPrimitives / routine outlining / ABI preparation
 │                 │                       │  └─ EmitMojo → CallOpaqueOp::emitMojo
+│                 │                       │     IN: selected opaque-call declaration and conformed operands; SET: generated Mojo call text.
+│                 │                       │     WATCH: target/axis specialize the implementation; runtime arguments provide views and DeviceContext.
 │                 │                       │     └─ generated Gather.execute[target="gpu",axis=0,...]
 │                 │                       │        → references P1 definitions; CUDA selected by context [[02.1]]
 │                 │                       │        └─ call syntax, schematic; parameters abbreviated:
 │                 │                       │             Gather.execute[target="gpu",_trace_name=...,axis=0](
 │                 │                       │                 X_output_view,E_input_view,IDs_input_view,ctx)
 │                 │                       ├─ JitCompileKernels::compileMojoToBinary
+│                 │                       │  IN: module with emitted code + kernelLibraryPaths; SET: compiled code resources for the model.
+│                 │                       │  WATCH: targetInfo and compilation options determine which host/device implementations are built.
 │                 │                       │  ├─ parse emitted Mojo + imported definitions → LIT
 │                 │                       │  │  └─ parsed program / definitions; model graph and P1 code meet
 │                 │                       │  ├─ runGenerateLibraryPipeline → KGEN
+│                 │                       │  │  DO: lower parsed library definitions into the compiler's generative representation.
 │                 │                       │  │  └─ generative definitions / compile-time parameters
 │                 │                       │  ├─ cache miss → runElaborationPipeline
+│                 │                       │  │  DO: resolve compile-time parameters into specialized callable bodies before machine-code lowering.
 │                 │                       │  │  └─ specialize dtype/rank/target/closures/known dimensions
 │                 │                       │  │     ├─ produce host launcher + GPU kernel bodies
 │                 │                       │  │     └─ elaborated computation, semantic pseudocode:
@@ -351,6 +486,7 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  │          X.store(t,j...j+W-1,value_vector)
 │                 │                       │  │          → N dynamic; implementation selects vector width W
 │                 │                       │  └─ ObjectCompiler.emitArchive
+│                 │                       │     IN: lowered Mojo module/options; OUT: archive BufferRef holding compiled code, or an error.
 │                 │                       │     └─ KGEN/POP → LLVM dialect → LLVM IR
 │                 │                       │        ├─ host object code → runtime/launch glue
 │                 │                       │        └─ CUDA PTX → cubin → device instructions [[02.1]]
@@ -369,6 +505,8 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │                → actual code may vectorize loads/stores
 │                 │                       │                → integer address work; no floating-point contraction
 │                 │                       └─ convertMGPToMEF → translateMLIRToMEF
+│                 │                          IN: compiled MGP model/module; OUT: serialized MEF bytes used to construct the compiled artifact.
+│                 │                          WATCH: external E is represented by lookup metadata; the weight registry supplies its trained values.
 │                 │                          └─ INIT/EXECUTE plans + dependencies + code resources
 │                 │                             → compiled whole-model artifact [[02.1]]
 │                 │                             ├─ device-specific primitive names prepared for serialization
@@ -376,28 +514,47 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                                → MEF is a binary model representation, not a single .mojo file
 │                 │
 │                 └─ D · INITIALIZE: session.init_all(compiled, weights_registry=weights)
+│                    IN: CompiledModel + name→DLPackArray mapping; OUT: graph-name→initialized engine Model mapping.
+│                    DO: validate expected weight names/placement and contiguity before native model initialization.
 │                    └─ native InferenceSession::loadAll(...)
+│                       IN: compiled-model handle + Python weight dictionary; OUT: one ModelHandle per model in MEF order.
+│                       WATCH: handles share the weight registry and DLPack owners, while each retains its loaded model.
 │                       ├─ buildWeightsFromDict(...)
+│                       │  OUT: (WeightsRegistryRef, shared managed-tensor owners); names map to existing numerical pointers.
+│                       │  WATCH: weightNames/weightPtrs establish the lookup; DLPack wrappers keep producer storage alive.
 │                       │  └─ "embed_tokens.weight" → p_host + retained owner [[01.5]]
 │                       │     ├─ native DLPack wrappers retain shared ownership
 │                       │     └─ read-only NumPy path borrows a pointer; producer must remain alive
 │                       └─ InferenceSession::load(...)
+│                          DO: call initModel and await initialization with the Python GIL released; return its model handle.
 │                          └─ runtimeContext->initModel(model, registry)
+│                             IN: compiled M::Model + registry; OUT: AsyncValue holding the created ExecutableModel or failure.
+│                             DO: schedule setup on an AsyncRT CPU worker with the required runtime thread-local context.
 │                             └─ AsyncRT CPU worker → createExecutableModel(...)
+│                                DO: combine loaded code/model description with setup state to create an executable runtime instance.
 │                                ├─ load code resources / resolve compiled symbols [[02.1]]
 │                                └─ Model::setup → initFn->invoke(initArgs,cpuDevice)
+│                                   WATCH: initArgs carries the registry and mapped device contexts; results hold initialized runtime state.
+│                                   SET: retained chain, model context and extraArgs needed by subsequent EXECUTE invocations.
 │                                   ├─ mgp_buffer_constant_external_cpu
+│                                   │  IN: registered name, byte size/alignment and registry; OUT: runtime buffer wrapper for E_host.
 │                                   │  └─ weights_registry_lookup_mojo_string
+│                                   │     IN: exact name "embed_tokens.weight"; OUT: previously registered pointer used by the buffer wrapper.
 │                                   │     └─ pointer + alignment check → TensorBufferRef wrapper
 │                                   │        → references existing E_host values [[01.7]]
 │                                   │        └─ TensorBufferRef::createWithNonTrackedMemory(...)
 │                                   │           → wraps existing numerical storage instead of inventing values
 │                                   ├─ mgp_buffer_alloc → dev_context.enqueue_create_buffer
+│                                   │  IN: allocation size and device context; OUT: owned device-buffer storage used as the copy destination.
 │                                   │  └─ device allocation → destination p_gpu for E [[01.8]]
 │                                   ├─ mgp_buffer_host_to_device → dev_ctx.enqueue_copy
+│                                   │  IN: destination device buffer + source host address; SET: enqueue the transfer on the device context.
 │                                   │  └─ AsyncRT_DeviceContext_HtoD_async
+│                                   │     DO: bridge the Mojo runtime call into Driver::DeviceContext and report enqueue errors.
 │                                   │     └─ CUDADeviceContext::enqueueCopyToDevice
+│                                   │        IN: dst, src, byteSize; DO: select CUDA context and submit the copy using its stream_.
 │                                   │        └─ cuMemcpyHtoDAsync_v2(dst,src,byteSize,stream_)
+│                                   │           OUT: CUDA submission status; completion is established through the runtime/stream dependencies below.
 │                                   │           → ACTUAL E HOST→GPU COPY ENQUEUED [[01.8]]
 │                                   │           ├─ src = p_host: host RAM/system DRAM, commonly DDR
 │                                   │           ├─ dst = p_gpu: discrete-GPU VRAM, typically HBM/GDDR
@@ -413,36 +570,74 @@ LLAMA EMBEDDING — full combined call stack
 ├─ E · EXECUTE: a request becomes part of a scheduled batch
 │  ├─ prompt text → tokenizer → actual IDs               → IDs select trained E rows [[01.1]]
 │  ├─ _stage_ragged_token_inputs(...)
+│  │  IN: context_batch; WATCH: total_seq_len=sum(active_length), batch_size=len(context_batch).
+│  │  OUT: (device_tokens:int64[N], device_row_offsets:uint32[B+1], host_row_offsets:uint32[B+1]).
+│  │  EXAMPLE: active lengths [3,2] → N=5 and offsets [0,3,5]; E is shared by all five token lookups.
 │  │  └─ pack actual int64 IDs / row offsets → device token inputs; KV inputs accompany call [[01.6]]
 │  └─ LlamaModelBase.execute(model_inputs)
+│     IN: Llama3Inputs holding current buffers/KV state; OUT: ModelOutputs from batch_processor.process_outputs.
 │     └─ self.model.execute(*model_inputs.buffers)
+│        WATCH: argument order = tokens, input_row_offsets, return_n_logits, *signal_buffers, then KV leaves.
+│        WATCH: signal_buffers is empty for this one-device route; KV leaves follow the declared input-tree order.
+│        OUT: whole-model output buffers; the internal embedding activation is consumed inside this invocation.
 │        └─ ModelHandle::executePreparedDeviceTensors
+│           IN: runtimeCtx + prepared inputValues; OUT: Python Buffer wrappers from the driver execution results.
 │           └─ executeFromDriver → ExecutableModel::execute
+│              DO: assemble passedArgs = retained chain/context/registry/extraArgs + current input AsyncValues.
+│              OUT (ExecutableModel::execute): result AsyncValues; dependencies govern when their values are ready.
 │              └─ EXECUTE invokable → MEFExecutor::execute
+│                 IN: invokable plan, arguments and result-register indices; SET: scheduling and result AsyncValues.
+│                 WATCH: numOperandsNotReady gates a primitive; resultRegIndex identifies the graph output registers.
 │                 ├─ AsyncValue dependencies → ready work
+│                 │  WATCH: each dependency can resolve to a value or an error; readiness is also propagated to consumers.
 │                 └─ mgp_generic_execute
+│                    IN: operands, outResults and compiled-function attributes; SET: execute or queue the chosen host entry.
+│                    WATCH: aSlot selects kernel state; bModuleIndex/cFunctionIndex select kernelPtr; eIsAsync guides scheduling.
 │                    ├─ select compiled function pointer; inline or enqueue by task policy
 │                    └─ compiled host stub                [source ancestry below] [[02.1]]
 │                       │  specialization/inlining can combine helper frames in the binary
 │                       └─ Gather.execute(...)
+│                          IN: output=X view, input=E view, indices=IDs view, ctx; SET: values through the output interface.
+│                          WATCH: target="gpu", axis=0 and dtype/rank information specialize this output-first entry point.
 │                          ├─ input_fn → E load closure
+│                          │  IN: coordinates + width/alignment parameters; OUT: SIMD vector of embedding values.
 │                          ├─ indices_fn → ID load closure
+│                          │  IN: token coordinate + width; OUT: SIMD of integer IDs; the lookup body requests width=1.
 │                          ├─ output_fn → X store closure
+│                          │  IN: output coordinate + value vector; SET: store through X's fused output interface.
 │                          └─ nn.gather_scatter.gather(...) [[03]]
+│                             IN: Axis(axis,input.rank), three shapes, reader/writer closures and context; DO: enter shared gather body.
 │                             └─ closure overload → _gather_impl(has_prefetch=False)
+│                                WATCH: input_shape=[32000,4096], indices_shape=[N], output_shape=[N,4096].
+│                                DO: guard shapes, skip empty inputs and select vector width; writes occur through output_fn.
+│                                WATCH: target_simd_width selects lanes for the target; has_prefetch=False skips the prefetch callback.
 │                                │  registered wrapper uses this overload
 │                                │  → separate TileTensor overload has a prefetch path; not used here
 │                                ├─ check shape / choose SIMD width
 │                                ├─ axis 0, rank 2 → non-last-axis path
 │                                └─ max.algorithm.elementwise
+│                                   IN: gather body closure + Coord(output_shape) + context; DO: cover all output coordinates.
+│                                   WATCH: simd_width applies along contiguous channels; it is different from D=4096 or GPU thread count.
 │                                   └─ _elementwise_impl[target="gpu"]
+│                                      DO: dispatch the common elementwise interface to the GPU implementation selected by target.
 │                                      └─ _elementwise_impl_gpu → scheduling variant
+│                                         IN: func closure, shape=[N,4096], ctx; DO: choose launch geometry and per-thread coordinate work.
+│                                         WATCH: shape and target hardware determine work partitioning; one token is not necessarily one thread.
 │                                         └─ ctx.enqueue_function(kernel,...)
+│                                            IN: specialized kernel and captured arguments; SET: marshal arguments and enqueue the device launch.
 │                                            └─ AsyncRT_DeviceContext_enqueueFunctionDirect
+│                                               IN: function, grid/block dimensions, sharedMemBytes, args/argSizes and ctx; OUT: enqueue status.
 │                                               └─ CUDA enqueueFunctionExecDirect
+│                                                  DO: submit the resolved device function and launch configuration through the CUDA context/stream.
 │                                                  └─ cuLaunchKernelEx(...) [[02.1]]
+│                                                     IN: CUDA launch configuration + function + argument pointers; OUT: submission status.
+│                                                     WATCH: launch dimensions schedule work; the captured E/IDs/X views determine tensor addresses.
 │                                                     └─ GPU WORK [asynchronous device boundary]
 │                                                        └─ gather_elementwise_fn_wrapper
+│                                                           IN: output coords plus captured shapes/closures/axis; SET: one SIMD slice through output_fn.
+│                                                           WATCH: indices_index=(t); data_index=IDs[t]; data_indices=(row,j); data is the loaded value vector.
+│                                                           WATCH: generic gather normalizes negative indices; valid Llama token IDs here are 0 through 31999.
+│                                                           WATCH: error_index_ptr records CPU failures; GPU bounds validation uses a safe-build assertion.
 │                                                           ├─ output coordinate (t,j)
 │                                                           ├─ row = IDs[t]
 │                                                           ├─ input coordinate (row,j)
@@ -463,6 +658,8 @@ LLAMA EMBEDDING — full combined call stack
    ├─ checkpoint file persists in model directory / cache [[01.2]]
    ├─ E_host: loader/state/registry owners retain actual host storage
    │  └─ optional _maybe_release_host_weights() after initialization
+   │     IN: initialized models; SET: optional model registry release, cleared host mappings and reader close.
+   │     WATCH: other live owners can retain buffers; dropping a Python reference does not itself guarantee deallocation.
    │     └─ MODULAR_MAX_RELEASE_HOST_WEIGHTS=1 path; default retains host references [[01.9]]
    │        ├─ supported GPU-model opt-in can release mappings / host references
    │        ├─ default host storage can coexist with retained GPU copy throughout serving
