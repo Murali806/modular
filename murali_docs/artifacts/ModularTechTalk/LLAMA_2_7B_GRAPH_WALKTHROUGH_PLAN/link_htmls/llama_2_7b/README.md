@@ -5,22 +5,6 @@ with the course map, follow the source-linked call tree, and use **Step** to
 inspect each object or buffer change. **Play** starts only when requested.
 **Back**, **Reset**, the event slider and alternative routes are deterministic.
 
-**Find words** (bottom right) highlights up to eight words or phrases, one per
-line, in separate colors. Use **Next**, **Previous**, or a term's count button
-to visit matches; matching collapsed sections open automatically. **Match
-case** is optional. Closing the panel retains colors; **Clear** removes them.
-The search includes model-diagram labels and currently loaded source windows,
-and updates as their text changes. It searches this page, including closed
-details, not other pages or source lines that have not been loaded. Code,
-ASCII spacing and links stay
-intact. It works offline using the browser's CSS Custom Highlight API; an
-unsupported browser shows a message. Search terms are not saved between pages.
-
-For an external extension on `file://` pages, open `chrome://extensions` or
-`edge://extensions`, select the extension's **Details**, enable **Allow access
-to file URLs**, and reload the document. A web page cannot enable this setting
-for you. The built-in control works without that extension permission.
-
 The 26 lessons cover construction, all 32 decoder layers, paged attention and
 KV addressing, compiler transformations through machine-code artifacts,
 initialization, AsyncRT, the driver, sampling and lifetime. `coverage.html`

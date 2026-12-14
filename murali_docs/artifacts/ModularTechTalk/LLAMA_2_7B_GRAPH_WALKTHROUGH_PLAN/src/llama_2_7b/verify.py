@@ -110,12 +110,6 @@ def main():
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
     pages = {p.resolve(): Page(p) for p in OUT.rglob('*.html')}
-    for path, page in pages.items():
-        for asset in ('multi_find.js', 'multi_find.css'):
-            assert any((path.parent / urlsplit(url).path).resolve() == (OUT / asset).resolve()
-                       for _, _, url in page.links), (path, 'missing shared search', asset)
-    for asset in ('multi_find.js', 'multi_find.css'):
-        assert (OUT / asset).read_bytes() == (HERE / asset).read_bytes(), asset
     startup_page = (OUT/'build_startup.html').read_text()
     assert all(f'id="q{i}"' in startup_page for i in range(1,16))
     assert startup_page.count('class="tree-symbol tree-explanation"') == len(TREE_DETAILS['build_startup'])
