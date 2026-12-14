@@ -9,5 +9,6 @@ main{max-width:none;overflow-wrap:anywhere}main>*{min-width:0}.kernel-summary{fo
 #embedding-call-stack-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
 #embedding-call-stack-body a,#embedding-call-stack-body a:visited,#embedding-call-stack-body a:hover,#embedding-call-stack-body a:focus{color:#0645ad;font-weight:700}
 #embedding-call-stack-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none}
+#embedding-call-stack-body .embedding-step-label{color:var(--pink);font-weight:700}
 @media(max-width:650px){#embedding-call-stack-body{padding:0 .8rem .8rem}#embedding-call-stack-body pre{font-size:12px}}
 @media print{#embedding-call-stack-body pre{white-space:pre-wrap;print-color-adjust:exact}}

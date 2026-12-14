@@ -97,6 +97,8 @@ def build_body(sources, md):
                   lambda _: '<pre><code class="language-text">'
                   + '\n'.join(rendered) + '\n</code></pre>', body, count=1)
     body = re.sub(r'\[\[([0-9.]+)\]\]', link, body)
+    body = re.sub(r'\bStep[12]\*',
+                  r'<span class="embedding-step-label">\g<0></span>', body)
     # Store section tooltip names once; the reader restores them on both pages.
     titles = '|'.join(number + '=' + title for number, (_, title) in SECTIONS.items())
     return ('<article class="embedding-qna-body" id="embedding-call-stack-body" '

@@ -37,3 +37,16 @@ git diff --check
 - PASS: no browser errors or network requests.
 - Sizes: standalone tree 101,309 bytes; shared article script 98,616 bytes.
 - Preserved unrelated untracked `codex_repair.sh`.
+
+## Marker color follow-up — 2026-12-14
+
+- Documentation base: `5c9daa59ed`; pinned implementation and model unchanged.
+- Wrap only the seven `Step1*` / `Step2*` labels, including cross-references,
+  with a scoped span using the shared pink `#a52262` and bold text.
+- Re-ran all four verification commands above: PASS.
+- CPU-RUN: offline Chromium computed-style checks confirm all seven labels
+  are `rgb(165, 34, 98)` in both pages, including the hovered parent link;
+  surrounding source-link text remains blue `rgb(6, 69, 173)`.
+- All 362 source links and 15 section destinations still pass browser checks.
+- Sizes: standalone tree 101,603 bytes; shared article script 98,931 bytes.
+  All 786 generated files remain below 100 KiB.
