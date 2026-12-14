@@ -91,6 +91,25 @@ LLAMA EMBEDDING — full combined call stack
 │  │                 ├─ mapping exposes a virtual-address range; pages become resident as needed
 │  │                 └─ reading/copying accesses those pages; mapping is not the GPU transfer
 │  │
+│  │  Retained reader / handle lookup [[01.3]]
+│  │  weights: SafetensorWeights
+│  │  │
+│  │  ├─ _tensors_to_file_idx["model.embed_tokens.weight"]
+│  │  │  └─ identifies the shard index
+│  │  │
+│  │  ├─ _filepaths[shard index]
+│  │  │  └─ identifies the checkpoint file
+│  │  │
+│  │  ├─ _st_file_handles[filepath]
+│  │  │  └─ SafeTensor handle                  ← access the retained object here
+│  │  │     └─ get_buffer("model.embed_tokens.weight")
+│  │  │        └─ E_host: Buffer               ← access the actual tensor data here
+│  │  │
+│  │  └─ _st_weight_map["model.embed_tokens.weight"]
+│  │     └─ _load_tensor() caches that Buffer for subsequent tensor reads
+│  │  WATCH: object lookup map; _st_weight_map starts empty and the adapter's value.data() fills it below.
+│  │  WATCH: this Buffer exposes the host values; transfer into GPU E happens later. [[01.8]]
+│  │
 │  ├─ evaluate adapter=weight_adapters.get(weights_format(weight_paths))
 │  │  OUT: format-specific name/dtype converter; .get can return None when no adapter is registered.
 │  │  └─ Llama safetensors route selects convert_safetensor_state_dict [[01.3]]

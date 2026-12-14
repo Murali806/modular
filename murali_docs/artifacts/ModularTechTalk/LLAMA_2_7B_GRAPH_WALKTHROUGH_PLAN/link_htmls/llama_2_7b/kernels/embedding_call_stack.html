@@ -116,6 +116,25 @@
 │  │                 ├─ mapping exposes a virtual-address range; pages become resident as needed
 │  │                 └─ reading/copying accesses those pages; mapping is not the GPU transfer
 │  │
+│  │  Retained reader / handle lookup <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
+│  │  weights: SafetensorWeights
+│  │  │
+│  │  ├─ _tensors_to_file_idx[&quot;model.embed_tokens.weight&quot;]
+│  │  │  └─ identifies the shard index
+│  │  │
+│  │  ├─ _filepaths[shard index]
+│  │  │  └─ identifies the checkpoint file
+│  │  │
+│  │  ├─ _st_file_handles[filepath]
+│  │  │  └─ SafeTensor handle                  ← access the retained object here
+│  │  │     └─ get_buffer(&quot;model.embed_tokens.weight&quot;)
+│  │  │        └─ E_host: Buffer               ← access the actual tensor data here
+│  │  │
+│  │  └─ _st_weight_map[&quot;model.embed_tokens.weight&quot;]
+│  │     └─ _load_tensor() caches that Buffer for subsequent tensor reads
+│  │  WATCH: object lookup map; _st_weight_map starts empty and the adapter's value.data() fills it below.
+│  │  WATCH: this Buffer exposes the host values; transfer into GPU E happens later. <a href="embedding.html#embedding-gpu" title="01.8 · Exact host-to-GPU transfer">[01.8]</a>
+│  │
 │  ├─ evaluate adapter=weight_adapters.get(weights_format(weight_paths))
 │  │  OUT: format-specific name/dtype converter; .get can return None when no adapter is registered.
 │  │  └─ Llama safetensors route selects convert_safetensor_state_dict <a href="embedding.html#embedding-host" title="01.3 · Host values and loader callers">[01.3]</a>
