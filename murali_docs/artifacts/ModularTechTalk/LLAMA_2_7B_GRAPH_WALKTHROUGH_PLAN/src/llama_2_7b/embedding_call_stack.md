@@ -86,7 +86,7 @@ LLAMA EMBEDDING — full combined call stack
 │  │        ├─ inspect tensor keys; retain name → file index
 │  │        └─ safe_open(filepath), CPU default
 │  │           IN: one shard path; OUT: SafeTensor handle that exposes keys/metadata and named buffer access.
-│  │           └─ SafeTensor::get → device->memmapFile(path)
+│  │           └─ SafeTensor::get → device->memmapFile(path) [Step1* · map whole shard]
 │  │              DO: obtain backing file storage, parse the header, and retain metadata plus parentBuffer.
 │  │              └─ retain mapped file handles          → host-addressable file storage [[01.3]]
 │  │                 ├─ OS page cache may already contain the checkpoint's pages
@@ -145,8 +145,8 @@ LLAMA EMBEDDING — full combined call stack
 │              │                 ├─ model.embed_tokens.weight → embed_tokens.weight [[01.5]]
 │              │                 ├─ value.data() → SafetensorWeights.data()
 │              │                 │  IN: named view (self.name selects E); OUT: WeightData wrapping its Buffer and tensor metadata.
-│              │                 │  ├─ self._load_tensor()
-│              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate/open this tensor through its retained shard handle.
+│              │                 │  ├─ self._load_tensor() [Step2* · reuse Step1* mapping]
+│              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate the tensor through its retained shard handle from Step1*.
 │              │                 │  │  OUT: concrete Buffer; WATCH: self.name, filepath and tensor. A repeated lookup reuses the cached object.
 │              │                 │  │  ├─ locate tensor's file
 │              │                 │  │  ├─ file_handle.get_buffer(self.name)
@@ -170,6 +170,10 @@ LLAMA EMBEDDING — full combined call stack
 │              │                 │  └─ conversion can allocate additional host storage
 │              │                 └─ new_state_dict["embed_tokens.weight"] = WeightData
 │              │                    WATCH: the dictionary key is the model lookup name; the wrapped checkpoint name can still be original.
+│              │                    Step2* recap: Locate the tensor in its already-open shard, create a Buffer view over its bytes, and cache that view.
+│              │                    NOTE: sub-buffer / Buffer view = the same mapped tensor slice here, before optional adapter dtype conversion.
+│              │                    NOTE: retains slice address, byte size and parent mapping from Step1*; the Python Buffer adds shape/dtype.
+│              │                    NOTE: shares existing trained bytes; Step2* creates no second mmap or tensor-payload copy.
 │              │                    └─ retained as self.state_dict [[01.5]]
 │              │
 │              ├─ model_config = self._create_model_config(state_dict)

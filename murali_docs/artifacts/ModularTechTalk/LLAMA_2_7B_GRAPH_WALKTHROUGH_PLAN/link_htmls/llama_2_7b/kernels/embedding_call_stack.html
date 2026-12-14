@@ -84,7 +84,7 @@
 │  │        ├─ <a href="../sources.html?file=weights_safetensors&line=136">inspect tensor keys; retain name → file index</a>
 │  │        └─ <a href="../sources.html?file=safetensors_native&line=95">safe_open(filepath), CPU default</a>
 │  │           IN: one shard path; OUT: SafeTensor handle that exposes keys/metadata and named buffer access.
-│  │           └─ <a href="../sources.html?file=safetensors_storage&line=206">SafeTensor::get → device-&gt;memmapFile(path)</a>
+│  │           └─ <a href="../sources.html?file=safetensors_storage&line=206">SafeTensor::get → device-&gt;memmapFile(path) [Step1* · map whole shard]</a>
 │  │              DO: obtain backing file storage, parse the header, and retain metadata plus parentBuffer.
 │  │              └─ <a href="../sources.html?file=weights_safetensors&line=145">retain mapped file handles          → host-addressable file storage</a> <a href="embedding.html#embedding-host">[01.3]</a>
 │  │                 ├─ <a href="../sources.html?file=safetensors_storage&line=206">OS page cache may already contain the checkpoint's pages</a>
@@ -143,8 +143,8 @@
 │              │                 ├─ <a href="../sources.html?file=adapter&line=33">model.embed_tokens.weight → embed_tokens.weight</a> <a href="embedding.html#embedding-bind">[01.5]</a>
 │              │                 ├─ <a href="../sources.html?file=weights_safetensors&line=214">value.data() → SafetensorWeights.data()</a>
 │              │                 │  IN: named view (self.name selects E); OUT: WeightData wrapping its Buffer and tensor metadata.
-│              │                 │  ├─ <a href="../sources.html?file=weights_safetensors&line=191">self._load_tensor()</a>
-│              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate/open this tensor through its retained shard handle.
+│              │                 │  ├─ <a href="../sources.html?file=weights_safetensors&line=191">self._load_tensor() [Step2* · reuse Step1* mapping]</a>
+│              │                 │  │  DO: reuse _st_weight_map[self._prefix], or locate the tensor through its retained shard handle from Step1*.
 │              │                 │  │  OUT: concrete Buffer; WATCH: self.name, filepath and tensor. A repeated lookup reuses the cached object.
 │              │                 │  │  ├─ <a href="../sources.html?file=weights_safetensors&line=208">locate tensor's file</a>
 │              │                 │  │  ├─ <a href="../sources.html?file=safetensors_native&line=67">file_handle.get_buffer(self.name)</a>
@@ -168,6 +168,10 @@
 │              │                 │  └─ <a href="../sources.html?file=adapter&line=80">conversion can allocate additional host storage</a>
 │              │                 └─ <a href="../sources.html?file=adapter&line=57">new_state_dict["embed_tokens.weight"] = WeightData</a>
 │              │                    WATCH: the dictionary key is the model lookup name; the wrapped checkpoint name can still be original.
+│              │                    Step2* recap: Locate the tensor in its already-open shard, create a Buffer view over its bytes, and cache that view.
+│              │                    NOTE: sub-buffer / Buffer view = the same mapped tensor slice here, before optional adapter dtype conversion.
+│              │                    NOTE: retains slice address, byte size and parent mapping from Step1*; the Python Buffer adds shape/dtype.
+│              │                    NOTE: shares existing trained bytes; Step2* creates no second mmap or tensor-payload copy.
 │              │                    └─ <a href="../sources.html?file=model&line=284">retained as self.state_dict</a> <a href="embedding.html#embedding-bind">[01.5]</a>
 │              │
 │              ├─ <a href="../sources.html?file=model&line=228">model_config = self._create_model_config(state_dict)</a>
