@@ -36,14 +36,14 @@ async function checkEmbedding(page,nojs){
   const standalone=await page.context().newPage();
   await standalone.goto(url('kernels/embedding_call_stack.html'));
   assert.equal(await page.locator('#embedding-call-stack-body').innerHTML(),await standalone.locator('#embedding-call-stack-body').innerHTML());
-  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),371);
+  assert.equal(await standalone.locator('#embedding-call-stack-body a[data-source]').count(),385);
   await standalone.close();
   const sourceLinks=page.locator('#embedding-call-stack-body a[data-source]');
   const sourceTargets=await sourceLinks.evaluateAll(nodes=>nodes.map(n=>{
     const q=new URL(n.href).searchParams;
     return {file:q.get('file'),line:q.get('line'),dataset:{file:n.dataset.source,line:n.dataset.line},title:n.title};
   }));
-  assert.equal(sourceTargets.length,371);
+  assert.equal(sourceTargets.length,385);
   const styles=await page.locator('#embedding-call-stack-body a').evaluateAll(nodes=>nodes.map(n=>{
     const s=getComputedStyle(n);return {color:s.color,weight:s.fontWeight};
   }));
@@ -111,10 +111,10 @@ async function checkEmbedding(page,nojs){
       if(!part)await nojs.locator('noscript a[href="embedding_call_stack_compile.html"]').click();
     }
     assert.equal(text,expected);
-    assert.equal(count,371);
+    assert.equal(count,385);
   }
   await page.emulateMedia({media:'screen'});
-  results.push('Embedding 0.0 preserves the complete authored tree across shared content files; all 371 source links (192 parent nodes and 179 leaves) open the exact line, links are bold blue, all 15 section destinations open enclosing cells, and mobile/print/two-part no-JavaScript fallback pass.');
+  results.push('Embedding 0.0 preserves the complete authored tree across shared content files; all 385 source links (200 parent nodes and 185 leaves) open the exact line, links are bold blue, all 15 section destinations open enclosing cells, and mobile/print/two-part no-JavaScript fallback pass.');
 }
 async function checkTokenizer(page,nojs){
   await page.emulateMedia({media:'screen'});

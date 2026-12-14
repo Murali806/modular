@@ -119,8 +119,8 @@ def main():
                              for filename in ('embedding_call_stack.html', 'embedding_call_stack_compile.html')
                              for tag, attr, href in pages[(OUT/'kernels'/filename).resolve()].links
                              if tag == 'a' and attr == 'href' and href.startswith('../sources.html?')]
-    assert len(embedding_leaf_refs) == 179
-    assert len(embedding_source_links) == len(embedding_node_refs) == 371
+    assert len(embedding_leaf_refs) == 185
+    assert len(embedding_source_links) == len(embedding_node_refs) == 385
     expected_node_links = [f'../sources.html?file={ref["file"]}&line={ref["line"]}'
                            for ref in embedding_node_refs.values()]
     assert embedding_source_links == expected_node_links, 'embedding node source order/targets'

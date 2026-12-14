@@ -513,6 +513,42 @@ LLAMA EMBEDDING — full combined call stack
 │                 │                       │  │     → device allocation / copy / source-lifetime dependency [[01.8]]
 │                 │                       │  │     └─ mgp.buffer.host_to_device / BufferHostToDeviceOp
 │                 │                       │  │        └─ emitMojo builds the runtime copy call
+│                 │                       │  │           PHASES: lowering → code emission → later runtime execution (SOURCE; no measured GPU trace).
+│                 │                       │  │           SAME TRANSFER: the earlier weight_tensor.to(weight.device) becomes these operations; no second E copy is added here.
+│                 │                       │  │           ├─ 2 · LOWER: MO transfer → MGP buffer/copy/dependency operations
+│                 │                       │  │           │  IN: E_host tensor value + target GPU placement; OUT: instructions describing E_device storage and readiness.
+│                 │                       │  │           │  DO: generate the allocation/copy/dependency IR now; actual trained bytes do not move during lowering.
+│                 │                       │  │           │  ├─ createOutputStorage(...)
+│                 │                       │  │           │  │  DO: describe separate destination storage for the complete embedding table; this is not another host mmap view.
+│                 │                       │  │           │  └─ bufferTransferFromHost(...)
+│                 │                       │  │           │     ├─ BufferHostToDeviceOp::create(...)
+│                 │                       │  │           │     │  IN: hostBuffer=E_host, otherBuffer=E_device, deviceContext=target GPU; OUT: copyChain.
+│                 │                       │  │           │     └─ SyncOp + ExtendLifetimeOp retain E_host until completion
+│                 │                       │  │           │        WATCH: syncChain guards source lifetime; return copyChain so same-context work can enqueue in stream order.
+│                 │                       │  │           │        WHY: an enqueued transfer may still read the mapped host bytes; their owner must remain alive.
+│                 │                       │  │           ├─ 3 · EMIT: BufferHostToDeviceOp::emitMojo(...)
+│                 │                       │  │           │  IN: the MGP copy operation; DO: resolve its registered primitive and generate its callable implementation reference.
+│                 │                       │  │           │  └─ state.builder.call(...) → generated mgp_buffer_host_to_device call
+│                 │                       │  │           │     ARGS: host buffer + destination buffer + device context; device labels become specialization parameters.
+│                 │                       │  │           │     OUT: generated runtime-call code. emitMojo writes that code; it does not execute the transfer now.
+│                 │                       │  │           └─ 4 · RUN: execute generated initialization code
+│                 │                       │  │              WHEN: after compilation/loading; ExecInvariantCodeMotionPass can place eligible immutable E setup in INIT.
+│                 │                       │  │              READ: preview of D · INITIALIZE below; these runtime calls do not execute inside emitMojo.
+│                 │                       │  │              ├─ mgp_buffer_alloc → allocate destination E_device
+│                 │                       │  │              │  IN: table byte size + GPU context; OUT: owned GPU storage, ready to receive the trained values.
+│                 │                       │  │              ├─ mgp_buffer_host_to_device(host_buf, dev_buf, dev_ctx)
+│                 │                       │  │              │  IN: source E_host pointer + destination E_device buffer; DO: submit the actual byte copy.
+│                 │                       │  │              │  └─ dev_ctx.enqueue_copy(...) → AsyncRT_DeviceContext_HtoD_async(...)
+│                 │                       │  │              │     DO: bridge the Mojo call to the driver's device context and propagate enqueue errors.
+│                 │                       │  │              │     └─ CUDADeviceContext::enqueueCopyToDevice(dst, src, byteSize)
+│                 │                       │  │              │        └─ cuMemcpyHtoDAsync_v2(dst, src, byteSize, stream_)
+│                 │                       │  │              │           src=p_host (host DRAM); dst=p_gpu (GPU memory); stream_=this device context's CUDA stream.
+│                 │                       │  │              │           EXAMPLE: whole unsharded FP16/BF16 E[32000,4096] → 32000*4096*2 = 262,144,000 bytes = 250 MiB.
+│                 │                       │  │              │           OUT: copy submission status; success alone does not establish GPU completion.
+│                 │                       │  │              └─ completion dependency → source lifetime; retained E_device → later gather
+│                 │                       │  │                 E_host remains valid until the copy completes; same-context stream ordering protects subsequent use.
+│                 │                       │  │                 For eligible INIT setup, later requests reuse E_device and gather current IDs; no full-table copy per token.
+│                 │                       │  │                 EXAMPLE IDs=[1,42,100] → X[3,4096] reads those three GPU rows. See transfer/reuse detail [[01.8]] [[01.9]]
 │                 │                       │  └─ RoutineOp::lowerToAsync
 │                 │                       │     DO: unpack runtime operands for the routine and publish output buffers/readiness through AsyncValues.
 │                 │                       │     └─ buffers + output storage + readiness chains
