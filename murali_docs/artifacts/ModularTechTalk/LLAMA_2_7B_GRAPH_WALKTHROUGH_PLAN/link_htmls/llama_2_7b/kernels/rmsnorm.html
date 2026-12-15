@@ -1,4 +1,18 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>RMSNorm: reduce squares → inverse RMS → gamma scale · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>RMSNorm: reduce squares → inverse RMS → gamma scale · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><style>
+#rmsnorm-call-stack{background:#e9edef;border-color:#bfcbd0}
+#rmsnorm-call-stack>summary{background:#e9edef}
+#rmsnorm-call-stack-body{padding:0 1.2rem 1.2rem;min-width:0;line-height:1.65}
+#rmsnorm-call-stack-body>p{max-width:1100px}
+#rmsnorm-call-stack-body pre{background:#f2f5f6;color:#18252d;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%}
+#rmsnorm-call-stack-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
+#rmsnorm-call-stack-body a,#rmsnorm-call-stack-body a:visited{color:#0645ad;font-weight:700}
+#rmsnorm-call-stack-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:700}
+#rmsnorm-call-stack-body .rmsnorm-phase{scroll-margin-top:5rem}
+.rmsnorm-stack-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.rmsnorm-stack-nav a{padding:.25rem .6rem;border:1px solid #bfcbd0;border-radius:5px;background:#f2f5f6}
+@media(max-width:650px){#rmsnorm-call-stack-body{padding:0 .8rem .8rem}#rmsnorm-call-stack-body pre{font-size:12px}}
+@media print{#rmsnorm-call-stack-body pre{white-space:pre-wrap;print-color-adjust:exact}}
+</style></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
 <main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>RMSNorm: reduce squares → inverse RMS → gamma scale</h1><p class="subtitle">One 4096-channel row supplies a scalar statistic used by every output channel.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p class="kernel-summary">One 4096-channel row supplies a scalar statistic used by every output channel.</p><div class="kernel-used"><b>Used at:</b> <a href="stage_02_attention_norm.html">02 · Pre-attention RMSNorm ×32</a> · <a href="stage_07_ffn_norm.html">07 · Pre-FFN RMSNorm ×32</a> · <a href="stage_10_tail_norm.html">10 · Last-row selection and final norm</a></div><details><summary>Locate this operation in the full model</summary><details class="kernel-model" open><summary>Full model view · stages 02–09 repeat for 32 layers</summary><div class="kernel-model-flow"><a href="stage_00_tokenizer.html"><b>00</b><span>Tokenizer</span></a><a href="stage_01_embedding.html"><b>01</b><span>Embedding</span></a><a href="stage_02_attention_norm.html"><b>02</b><span>Pre-attention RMSNorm ×32</span></a><a href="stage_03_qkv.html"><b>03</b><span>Joined Q/K/V projection ×32</span></a><a href="stage_04_rope_store.html"><b>04</b><span>RoPE, split and cache write ×32</span></a><a href="stage_05_attention.html"><b>05</b><span>Cached causal attention ×32</span></a><a href="stage_06_o_residual.html"><b>06</b><span>O projection and attention residual ×32</span></a><a href="stage_07_ffn_norm.html"><b>07</b><span>Pre-FFN RMSNorm ×32</span></a><a href="stage_08_gate_up.html"><b>08</b><span>Gate/up, SiLU and product ×32</span></a><a href="stage_09_down_residual.html"><b>09</b><span>Down projection and FFN residual ×32</span></a><a href="stage_10_tail_norm.html"><b>10</b><span>Last-row selection and final norm</span></a><a href="stage_11_lm_head.html"><b>11</b><span>Untied LM head and logits cast</span></a><a href="stage_12_sampling.html"><b>12</b><span>Sampling</span></a></div></details></details><section id="contract"><h2>Buffer contract · full dimensions</h2><div class="kernel-table-scroll"><table><thead><tr><th>Buffer / contract</th><th>512-token prefill</th><th>First decode after 512 tokens</th><th>Owner / lifetime</th></tr></thead><tbody><tr><th>X</th><td><code>(512,4096)</code></td><td><code>(1,4096)</code></td><td>current activation</td></tr><tr><th>γ</th><td><code>(4096,)</code></td><td><code>(4096,)</code></td><td>layer/model norm weight</td></tr><tr><th>Y</th><td><code>(512,4096)</code></td><td><code>(1,4096)</code></td><td>current normalized activation</td></tr></tbody></table></div><pre class="kernel-diagram">row X[t,0…4095] → cast to accum → squares → ReduceSum → s
                                                   │ /4096 + ε
@@ -12,7 +26,377 @@
 <article class="kernel-buffer work" data-role="work"><h3>Contract / working state</h3><div class="kernel-work-history" id="kernel-history"></div><strong id="kernel-work"></strong><code id="kernel-equation"></code></article>
 <article class="kernel-buffer output" data-role="output"><h3>Result / side effects</h3><div id="kernel-result"></div><div class="kernel-result-status" id="kernel-result-status"></div></article>
 </div><div id="kernel-source" class="source-refs"></div><a id="kernel-step-link" href="#step-1">Read this source step ↓</a>
-<noscript><p>The prefill/decode buffer contracts and complete source walkthrough are available below.</p></noscript></section><section id="implementation"><h2>Read the implementation in source order</h2><details class="kernel-step" id="step-1" open><summary>01 · Emit the norm graph operation</summary><p>RMSNorm carries the learned gamma, epsilon and multiply/cast policy into the graph. Norms at different stages share code but not gamma values.</p><div class="kernel-effect">Visible consequence: X + γ + ε available</div><div class="source-refs"><a class="source-link" href="../sources.html?file=norm&amp;line=32" data-source="norm" data-line="32">max/python/max/nn/norm/rms_norm.py <small>L32</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   32  class RMSNorm(Module, Shardable):</span>
+<noscript><p>The prefill/decode buffer contracts and complete source walkthrough are available below.</p></noscript></section><section id="implementation"><h2>Read the implementation in source order</h2><details class="kernel-step" id="rmsnorm-call-stack" open><summary>0.0 · Full combined call stack · RMSNorm</summary><article id="rmsnorm-call-stack-body"><nav class="rmsnorm-stack-nav" aria-label="RMSNorm call stack phases"><a href="#rmsnorm-stack-build">A · Packages</a><a href="#rmsnorm-stack-startup">B · Weights / objects</a><a href="#rmsnorm-stack-trace">C · Graph</a><a href="#rmsnorm-stack-compiler">D · Compiler / INIT</a><a href="#rmsnorm-stack-runtime">E · Execution</a><a href="#rmsnorm-stack-math">F · Mojo / math</a><a href="#rmsnorm-stack-reuse">G · Buffers / reuse</a></nav><p><strong>SOURCE · One complete reading path.</strong> Llama 2 7B geometry through the shared <code>Llama3</code> implementation: one device, safetensors, ordinary floating-point RMSNorm, and <code>LAST_TOKEN</code> logits. Each of 32 blocks owns two norms; the model owns one final norm. These <strong>65 modules have separate trained gamma vectors</strong>. Fusion can change the number of emitted kernels.</p>
+<p><strong>Read top to bottom:</strong> packages → model objects and trained values → symbolic graph → compiler / initialization → repeated execution → per-row Mojo math → buffer lifetimes. These phases happen at different times. Compiled helper names show source ancestry; inlining may remove individual frames. IR and arithmetic examples are schematic, not captured compiler output or GPU measurements.</p>
+<p><strong>Annotation key:</strong> <code>IN</code> = arguments; <code>OUT</code> = result; <code>SET</code> = stored state / writes; <code>DO</code> = purpose; <code>WHY</code> = reason; <code>WATCH</code> = variable worth following. Constructors use <code>SET</code> because <code>__init__</code> returns <code>None</code>. Select <strong>bold blue function names</strong> for exact source lines; numbered links open steps 01–05 below. <a href="embedding.html#embedding-call-stack" title="Embedding combined call tree">[embedding]</a></p>
+<pre><code class="language-text">LLAMA RMSNorm — full combined call stack
+│
+│  D = 4096 channels; T = current packed token rows; B = requests in this batch.
+│  Per-block RMSNorm: X[T,4096] + gamma[4096] → Y[T,4096].
+│  B=1 examples: prefill T=512; next decode T=1; final selected-row norm T=B=1.
+│  gamma = this norm's learned scale; epsilon = configured stability constant.
+│  TensorValue = symbolic graph value; Buffer = actual numerical storage.
+│  ctx = host DeviceContext; ctx_p = per-row reduction context, not TextContext.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-build"></span>├─ <a href="../sources.html?file=build&amp;line=118" data-source="build" data-line="118" title="max/python/max/_entrypoints/BUILD.bazel:118">A · BUILD / INSTALL: //max/python/max/_entrypoints:pipelines → PROD_MOJOPKGS</a>
+│  IN: repository Mojo sources and Bazel dependencies; OUT: installed P1 packages.
+│  WHY: prepare reusable implementations before specializing one model graph.
+│  ├─ <a href="../sources.html?file=pkg_builtin_kernels_build&amp;line=7" data-source="pkg_builtin_kernels_build" data-line="7" title="max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel:7">//max:builtin_kernels → builtin_kernels.mojoc</a>
+│  │  ├─ <a href="../sources.html?file=reg_reductions&amp;line=742" data-source="reg_reductions" data-line="742" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:742">reductions.mojo → @extensibility.register(&quot;mo.reduce.rms_norm&quot;)</a>
+│  │  │  SET: operation name → ReduceRMSNorm implementation contract.
+│  │  │  WATCH: the decorator registers code; it does not normalize any tensor.
+│  │  └─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" data-source="reg_rowwise_normalization" data-line="47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">rowwise_normalization.mojo → rms_norm[...] numerical body</a>
+│  │     DO: describe load → square/reduce → inverse RMS → scale/write.
+│  ├─ <a href="../sources.html?file=llama_rowwise&amp;line=633" data-source="llama_rowwise" data-line="633" title="max/kernels/src/algorithm/rowwise.mojo:633">//max:algorithm → algorithm.rowwise and CPU/GPU schedulers</a>
+│  │  DO: assign each row's work to participants and join their partial sums.
+│  └─ <a href="../sources.html?file=mojo_registry&amp;line=258" data-source="mojo_registry" data-line="258" title="GraphCompiler/lib/MOGGDialect/Analysis/MojoRegistry.cpp:258">MojoRegistry::resolveBinaryPackagePath(...)</a>
+│     IN: package/import search paths; OUT: resolved .mojoc or an error.
+│     WATCH: P1 carries reusable code and types; gamma's trained bytes come from the checkpoint.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-startup"></span>├─ <a href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">B · STARTUP: TextGenerationPipeline.__init__(...)</a>
+│  IN: pipeline_config, pipeline_model, weight_adapters, tokenizer, memory_plan.
+│  SET: session and pipeline-model objects; this runs before request execution.
+│  ├─ <a href="../sources.html?file=engine&amp;line=664" data-source="engine" data-line="664" title="max/python/max/engine/api.py:664">InferenceSession(devices=..., ...) → S1</a>
+│  │  SET: compiler/runtime context used by compile, initialize and execute.
+│  ├─ <a href="../sources.html?file=model_config&amp;line=1563" data-source="model_config" data-line="1563" title="max/python/max/pipelines/lib/config/model_config.py:1563">model_config.resolved_weight_paths()</a>
+│  │  OUT: local checkpoint paths, downloading selected missing files when needed.
+│  │  └─ <a href="../sources.html?file=weights_load&amp;line=24" data-source="weights_load" data-line="24" title="max/python/max/graph/weights/load.py:24">load_weights(weight_paths) → SafetensorWeights(paths)</a>
+│  │     OUT: checkpoint reader passed into pipeline_model(..., weights=reader).
+│  │     ├─ <a href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:206">safe_open(path) → SafeTensor::get → device-&gt;memmapFile(path)</a>
+│  │     │  SET: mapped shard + metadata/handles; actual learned numbers remain in its payload.
+│  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=136" data-source="weights_safetensors" data-line="136" title="max/python/max/graph/weights/load_safetensors.py:136">_tensors_to_file_idx + _filepaths + _st_file_handles</a>
+│  │        DO: locate a named tensor's shard and reuse its retained handle.
+│  │        EXAMPLE key: model.layers.0.input_layernorm.weight, shape [4096].
+│  └─ <a href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">pipeline_model(...) → Llama3Model / LlamaModelBase.__init__(...)</a>
+│     └─ <a href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255" title="max/python/max/pipelines/architectures/llama3/model.py:255">self.load_model(session) → self.load_graphs(session)</a>
+│        IN: session and retained checkpoint reader; OUT: initialized decoder engine Model.
+│        ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=1092" data-source="pipeline_model_base" data-line="1092" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:1092">self._load_state_dict() → parse_state_dict_from_weights(...)</a>
+│        │  OUT/SET: pipeline-model self.state_dict, keyed by model parameter name.
+│        │  └─ <a href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:57">convert_safetensor_state_dict → _convert_safetensor_with_model_config</a>
+│        │     DO: adapt names, call value.data(), and apply any configured dtype conversion.
+│        │     ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">model.layers.i.input_layernorm.weight → layers.i.input_layernorm.weight</a>
+│        │     │  OUT: attention-entry gamma for layer i; i ranges from 0 through 31.
+│        │     ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">model.layers.i.post_attention_layernorm.weight → layers.i.post_attention_layernorm.weight</a>
+│        │     │  OUT: a different gamma for the same layer's FFN-entry norm.
+│        │     ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">model.norm.weight → norm.weight</a>
+│        │     │  OUT: the final norm's own gamma; total = 32 × 2 + 1 vectors.
+│        │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=214" data-source="weights_safetensors" data-line="214" title="max/python/max/graph/weights/load_safetensors.py:214">value.data() → SafetensorWeights.data() → _load_tensor()</a>
+│        │        ├─ <a href="../sources.html?file=safetensors_native&amp;line=67" data-source="safetensors_native" data-line="67" title="max/python/max/_core/max_license/modules/safetensors.cpp:67">file_handle.get_buffer(self.name) → shaped Buffer view</a>
+│        │        │  IN: checkpoint key; OUT: this gamma's 4096 actual numbers, via mapped bytes.
+│        │        ├─ <a href="../sources.html?file=safetensors_storage&amp;line=230" data-source="safetensors_storage" data-line="230" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:230">SafeTensor.getTensorMemory → parentBuffer.createSubBuffer(offset, size)</a>
+│        │        │  WATCH: a retained slice of the existing mapping; this step does not copy to GPU.
+│        │        └─ <a href="../sources.html?file=weights_safetensors&amp;line=211" data-source="weights_safetensors" data-line="211" title="max/python/max/graph/weights/load_safetensors.py:211">cache Buffer in _st_weight_map; wrap it as WeightData</a>
+│        │           OUT: .data = concrete Buffer; .shape/.dtype explain its representation.
+│        │           WATCH: an optional adapter cast can allocate new host storage.
+│        │
+│        ├─ <a href="../sources.html?file=model&amp;line=228" data-source="model" data-line="228" title="max/python/max/pipelines/architectures/llama3/model.py:228">self._create_model_config(state_dict) → _finalized_config(...)</a>
+│        │  └─ <a href="../sources.html?file=config&amp;line=397" data-source="config" data-line="397" title="max/python/max/pipelines/architectures/llama3/model_config.py:397">Llama3Config.initialize(...) → config.finalize(...)</a>
+│        │     ├─ <a href="../sources.html?file=config&amp;line=458" data-source="config" data-line="458" title="max/python/max/pipelines/architectures/llama3/model_config.py:458">rms_norm_eps = huggingface_config.rms_norm_eps</a>
+│        │     │  WHY: the selected checkpoint supplies epsilon; do not replace it with a tutorial default.
+│        │     └─ <a href="../sources.html?file=config&amp;line=441" data-source="config" data-line="441" title="max/python/max/pipelines/architectures/llama3/model_config.py:441">norm_dtype ← layers.0.input_layernorm.weight dtype, when present</a>
+│        │        WATCH: create_norm uses config.norm_dtype or config.dtype.
+│        │
+│        ├─ <a href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">self.graph_specs(model_config) → self._single_device_spec(model_config)</a>
+│        │  ├─ <a href="../sources.html?file=llama&amp;line=113" data-source="llama" data-line="113" title="max/python/max/pipelines/architectures/llama3/llama3.py:113">single_model = Llama3(model_config) → create_norm = partial(RMSNorm, ...)</a>
+│        │  │  IN: hidden_size=4096, resolved norm dtype, checkpoint epsilon.
+│        │  │  SET: multiply_before_cast=False; weight_offset keeps its default 0.0.
+│        │  │  WHY: use the Llama cast-then-scale convention, even though RMSNorm's class default is True.
+│        │  │  ├─ <a href="../sources.html?file=llama&amp;line=197" data-source="llama" data-line="197" title="max/python/max/pipelines/architectures/llama3/llama3.py:197">for each layer: attention_norm=create_norm()</a>
+│        │  │  ├─ <a href="../sources.html?file=llama&amp;line=198" data-source="llama" data-line="198" title="max/python/max/pipelines/architectures/llama3/llama3.py:198">for each layer: mlp_norm=create_norm()</a>
+│        │  │  ├─ <a href="../sources.html?file=llama&amp;line=234" data-source="llama" data-line="234" title="max/python/max/pipelines/architectures/llama3/llama3.py:234">one final norm=create_norm()</a>
+│        │  │  └─ <a href="../sources.html?file=norm&amp;line=55" data-source="norm" data-line="55" title="max/python/max/nn/norm/rms_norm.py:55">each create_norm() calls RMSNorm.__init__(dim=4096, dtype, eps, ...)</a> <a href="#step-1" title="01 · Emit the norm graph operation">[01]</a>
+│        │  │     ├─ <a href="../sources.html?file=nn_layer&amp;line=177" data-source="nn_layer" data-line="177" title="max/python/max/nn/layer/layer.py:177">Module.__init__() → initialize layer / weight registries</a>
+│        │  │     ├─ <a href="../sources.html?file=norm&amp;line=64" data-source="norm" data-line="64" title="max/python/max/nn/norm/rms_norm.py:64">self.weight = Weight(&quot;weight&quot;, dtype, [4096], device=DeviceRef.CPU())</a>
+│        │  │     │  SET: gamma declaration: name, shape, dtype, initial placement.
+│        │  │     │  WATCH: this creates metadata; it neither invents gamma values nor copies to GPU.
+│        │  │     ├─ <a href="../sources.html?file=norm&amp;line=55" data-source="norm" data-line="55" title="max/python/max/nn/norm/rms_norm.py:55">retain dim, dtype, eps, weight_offset and multiply_before_cast</a>
+│        │  │     │  WHY: later __call__ needs these policies when recording the graph operation.
+│        │  │     └─ <a href="../sources.html?file=transformer&amp;line=289" data-source="transformer" data-line="289" title="max/python/max/nn/transformer/transformer.py:289">TransformerBlock retains input_layernorm / post_attention_layernorm</a>
+│        │  │        WATCH: module nesting gives weights full names such as layers.0.input_layernorm.weight.
+│        │  ├─ <a href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121" title="max/python/max/pipelines/architectures/llama3/model.py:121">_load_weights(single_model, self.state_dict) → module.load_state_dict(...)</a>
+│        │  │  IN: declarations + adapted checkpoint values; DO: validate and associate matching names.
+│        │  │  └─ <a href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556" title="max/python/max/nn/layer/layer.py:556">self._weight_values[full_weight_name] = data</a>
+│        │  │     SET: actual host gamma Buffer retained here; weight.name becomes its full model name.
+│        │  │     EXAMPLE: layers.0.input_layernorm.weight → Buffer[4096], not 4096 Python scalars.
+│        │  └─ <a href="../sources.html?file=spec&amp;line=135" data-source="spec" data-line="135" title="max/python/max/pipelines/lib/graph_specs.py:135">GraphSpec(single_model, input_types, weights=single_model.state_dict())</a>
+│        │     OUT: module + symbolic input types + name→concrete-buffer registry.
+│        │     WATCH: constructing this spec does not execute RMSNorm on token activations.
+│        └─ <a href="../sources.html?file=spec&amp;line=253" data-source="spec" data-line="253" title="max/python/max/pipelines/lib/graph_specs.py:253">compile_and_init_graphs(session, specs) → phases C and D</a>
+│           OUT: role→CompiledCallable; its engine_model becomes pipeline-model self.model.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-trace"></span>├─ <a href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">C · TRACE: GraphSpec.trace() → single_model.trace(...) → Llama3.trace(...)</a>
+│  IN: types for tokens, row offsets, requested logits and KV inputs.
+│  OUT: a recorded decoder Graph; no request's activation numbers are calculated here.
+│  ├─ <a href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">Graph(name, forward, input_types=...) → forward(*graph.inputs)</a>
+│  │  DO: call the Python model with typed TensorValue placeholders.
+│  │  WATCH: a placeholder says “read this execution input later”; it is not an array of zero tokens.
+│  │  └─ <a href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">Transformer.__call__ → embedding → _process_hidden_states(h, ...)</a>
+│  │     WATCH: embedding produces symbolic h[T,4096]; every layer consumes that shape.
+│  │     ├─ <a href="../sources.html?file=transformer&amp;line=635" data-source="transformer" data-line="635" title="max/python/max/nn/transformer/transformer.py:635">for idx, layer in enumerate(self.layers): h = layer(..., h, ...)</a>
+│  │     │  └─ <a href="../sources.html?file=transformer&amp;line=293" data-source="transformer" data-line="293" title="max/python/max/nn/transformer/transformer.py:293">TransformerBlock.__call__(layer_idx, x, kv_collection, freqs_cis, row_offsets)</a>
+│  │     │     IN: x[T,4096] and attention metadata; OUT: next hidden state [T,4096].
+│  │     │     ├─ <a href="../sources.html?file=transformer&amp;line=306" data-source="transformer" data-line="306" title="max/python/max/nn/transformer/transformer.py:306">self.input_layernorm(x) → RMSNorm.__call__(x) → self.self_attn(...)</a>
+│  │     │     │  DO: normalize the attention input with gamma_attn_i; keep x for the residual.
+│  │     │     ├─ <a href="../sources.html?file=transformer&amp;line=315" data-source="transformer" data-line="315" title="max/python/max/nn/transformer/transformer.py:315">h = x + attn_out</a>
+│  │     │     │  OUT: residual sum [T,4096]; this is the next norm's input.
+│  │     │     ├─ <a href="../sources.html?file=transformer&amp;line=316" data-source="transformer" data-line="316" title="max/python/max/nn/transformer/transformer.py:316">self.post_attention_layernorm(h) → RMSNorm.__call__(h) → self.mlp(...)</a>
+│  │     │     │  DO: normalize the FFN input with gamma_ffn_i; keep h for the next addition.
+│  │     │     └─ <a href="../sources.html?file=transformer&amp;line=320" data-source="transformer" data-line="320" title="max/python/max/nn/transformer/transformer.py:320">return h + mlp</a>
+│  │     │        OUT: next layer's [T,4096]; each norm reduces channels within a token row.
+│  │     └─ <a href="../sources.html?file=transformer&amp;line=413" data-source="transformer" data-line="413" title="max/python/max/nn/transformer/transformer.py:413">_postprocess_logits(...) → logits_postprocess(h, ..., norm=self.norm)</a>
+│  │        ├─ <a href="../sources.html?file=transformer&amp;line=448" data-source="transformer" data-line="448" title="max/python/max/nn/transformer/transformer.py:448">last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)</a>
+│  │        │  EXAMPLE: one 512-token prompt, offsets [0,512] → pick row 511 → last_h[1,4096].
+│  │        ├─ <a href="../sources.html?file=transformer&amp;line=449" data-source="transformer" data-line="449" title="max/python/max/nn/transformer/transformer.py:449">norm(last_h) → RMSNorm.__call__ → lm_head(...) → float32 logits</a>
+│  │        │  IN: B selected rows + gamma_final[4096]; OUT from norm: [B,4096].
+│  │        │  WATCH: ordinary B=1 prefill final norm handles ONE row, not all 512.
+│  │        └─ <a href="../sources.html?file=transformer&amp;line=476" data-source="transformer" data-line="476" title="max/python/max/nn/transformer/transformer.py:476">ALL / VARIABLE logits or normalized hidden-state options add other norm uses</a>
+│  │           WATCH: “65 modules” is separate from trace-time call count under extra output options.
+│  │
+│  └─ <a href="../sources.html?file=norm&amp;line=72" data-source="norm" data-line="72" title="max/python/max/nn/norm/rms_norm.py:72">At every norm call above: RMSNorm.__call__(x) — shared graph-building template</a> <a href="#step-1" title="01 · Emit the norm graph operation">[01]</a>
+│     IN: symbolic x[T,4096] + this object's Weight declaration and scalar policies.
+│     OUT: symbolic Y[T,4096], same dtype/device as x; no numeric reduction yet.
+│     ├─ <a href="../sources.html?file=norm&amp;line=78" data-source="norm" data-line="78" title="max/python/max/nn/norm/rms_norm.py:78">check x.shape[-1] == self.weight.shape[0</a>
+│     │  WHY: one gamma scale per channel; 4096 must match 4096, otherwise raise ValueError.
+│     ├─ <a href="../sources.html?file=norm&amp;line=84" data-source="norm" data-line="84" title="max/python/max/nn/norm/rms_norm.py:84">weight = self.weight.cast(x.dtype)</a>
+│     │  DO: obtain a graph value for gamma and record any required dtype conversion.
+│     │  └─ <a href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Weight._mlir_value → _add_weight_to_graph → Graph.add_weight(...)</a>
+│     │     ├─ <a href="../sources.html?file=graph&amp;line=1643" data-source="graph" data-line="1643" title="max/python/max/graph/graph.py:1643">first registration → mo.constant_external(name); later uses reuse that weight</a>
+│     │     │  OUT: named external tensor reference [4096] on CPU for this declaration.
+│     │     │  WATCH: the trained Buffer is supplied by the weights registry during INIT.
+│     │     └─ <a href="../sources.html?file=norm&amp;line=84" data-source="norm" data-line="84" title="max/python/max/nn/norm/rms_norm.py:84">cast the gamma graph value to x.dtype, if necessary</a>
+│     │        EXAMPLE: an FP32 declaration can feed BF16 activation through a recorded cast.
+│     ├─ <a href="../sources.html?file=norm&amp;line=86" data-source="norm" data-line="86" title="max/python/max/nn/norm/rms_norm.py:86">if x.device: weight = weight.to(x.device)</a>
+│     │  DO: record placement/transfer after that cast; actual bytes move during execution of setup.
+│     │  WATCH: gamma's declaration starts on CPU even for a GPU model. This line places its use.
+│     │  CPU→CPU needs no device copy; immutable GPU gamma setup can move to INIT in phase D.
+│     └─ <a href="../sources.html?file=norm&amp;line=87" data-source="norm" data-line="87" title="max/python/max/nn/norm/rms_norm.py:87">ops.rms_norm(x, weight, self.eps, weight_offset=0, multiply_before_cast=False)</a>
+│        ├─ <a href="../sources.html?file=rms_graph&amp;line=57" data-source="rms_graph" data-line="57" title="max/python/max/graph/ops/rms_norm.py:57">graph/ops/rms_norm.py:rms_norm(...) → wrap input / weight as TensorValue</a>
+│        ├─ <a href="../sources.html?file=rms_graph&amp;line=135" data-source="rms_graph" data-line="135" title="max/python/max/graph/ops/rms_norm.py:135">check input.shape[-1:] == weight.shape</a>
+│        │  WHY: graph-level API also enforces the 1-D scale contract for direct callers.
+│        ├─ <a href="../sources.html?file=rms_graph&amp;line=26" data-source="rms_graph" data-line="26" title="max/python/max/graph/ops/rms_norm.py:26">_float32_attr(epsilon / weight_offset) + BoolAttr(multiply_before_cast)</a>
+│        │  SET: scalar operation attributes; these are compile-time policies, not token buffers.
+│        └─ <a href="../sources.html?file=rms_graph&amp;line=142" data-source="rms_graph" data-line="142" title="max/python/max/graph/ops/rms_norm.py:142">Graph.current._add_op_generated(mo.ReduceRmsNormOp, ...) → result[0].tensor</a>
+│           SET: operand references, output type, epsilon/offset/cast attributes in the active graph.
+│           SCHEMATIC: %Y = mo.reduce.rms_norm(%X, %gamma_device)
+│                      {epsilon=checkpoint_eps, weight_offset=0, multiply_before_cast=false}
+│                      [T,4096], [4096] → [T,4096]
+│           WATCH: recording an op tells the compiler what to run; __call__ does not read all X values.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-compiler"></span>├─ <a href="../sources.html?file=engine&amp;line=897" data-source="engine" data-line="897" title="max/python/max/engine/api.py:897">D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)</a>
+│  IN: model graph + imported P1 implementations; OUT: CompiledModel, reusing a compatible MEF if available.
+│  WATCH: Python __init__ and __call__ have already built the model/graph. Compiler passes transform IR.
+│  ├─ <a href="../sources.html?file=compiler&amp;line=574" data-source="compiler" data-line="574" title="GraphCompiler/lib/GraphCompiler.cpp:574">compile miss → graph compiler pipeline: MO → MAP → MOGG → MGP / generated Mojo</a>
+│  │  ├─ <a href="../sources.html?file=compiler&amp;line=219" data-source="compiler" data-line="219" title="GraphCompiler/lib/GraphCompiler.cpp:219">buildMoPipeline: import/verify definitions, legalize RMO forms, infer shapes/layouts</a>
+│  │  │  DO: preserve D=4096, dtype/device and epsilon/rounding policy through graph rewrites.
+│  │  │  └─ <a href="../sources.html?file=compiler&amp;line=288" data-source="compiler" data-line="288" title="GraphCompiler/lib/GraphCompiler.cpp:288">if opts.usePatterns: PatternFusion → eligible RMSNormResidualAddPattern</a> <a href="../map_to_mogg.html" title="Compiler fusion and implementation calls">[fusion]</a>
+│  │  │     IN: a norm whose input is AddOp(a,b); this is a real source-defined fusion option.
+│  │  │     ├─ <a href="../sources.html?file=rms_fusion&amp;line=2784" data-source="rms_fusion" data-line="2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">match two add operands; reject direct inner RMSNorm; require consistent devices</a>
+│  │  │     │  Llama EXAMPLE: h = x + attn_out; n = RMSNorm(h, gamma_ffn_i).
+│  │  │     │  Before: x[T,4096] + attn_out[T,4096] → h[T,4096] → norm → n[T,4096].
+│  │  │     │  After:  (n, h) = mo.composite.rms_norm_residual_add(x, attn_out, gamma_ffn_i).
+│  │  │     │  WHY two outputs? FFN consumes n; the following residual addition still needs h.
+│  │  │     ├─ <a href="../sources.html?file=rms_fusion&amp;line=2773" data-source="rms_fusion" data-line="2773" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2773">replace norm result with output; replace add users with intermediate</a>
+│  │  │     │  WATCH: fusion does not erase a live residual. The sum remains available to its consumers.
+│  │  │     └─ <a href="../sources.html?file=reg_reductions&amp;line=1528" data-source="reg_reductions" data-line="1528" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1528">registered RMSNormResidualAdd.execute(output, residual_output, input, residual_input, gamma, ctx)</a>
+│  │  │        ├─ <a href="../sources.html?file=reg_reductions&amp;line=1604" data-source="reg_reductions" data-line="1604" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1604">GPU branch → state_space.rms_norm_fused_residual(...)</a>
+│  │  │        └─ <a href="../sources.html?file=reg_reductions&amp;line=1658" data-source="reg_reductions" data-line="1658" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1658">CPU branch → _rms_norm_fused_residual_cpu_entry(...)</a>
+│  │  │           WATCH: this branch has a different body from standalone ReduceRMSNorm in E/F.
+│  │  │           EVIDENCE: matching code exists; a captured compiled graph is needed to confirm each fused site.
+│  │  │           The first attention norm follows embedding; it does not directly have this add→norm pattern.
+│  │  ├─ <a href="../sources.html?file=mo_map&amp;line=135" data-source="mo_map" data-line="135" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:135">MOToMAP: lower the surviving graph operation to its implementation iterator</a>
+│  │  │  OUT, schematic: map.iter.opaque for mo.reduce.rms_norm, or the selected composite operation.
+│  │  ├─ <a href="../sources.html?file=compiler&amp;line=338" data-source="compiler" data-line="338" title="GraphCompiler/lib/GraphCompiler.cpp:338">buildMapPipeline → FuseKernels → allocate stores / outline bodies</a>
+│  │  │  DO: combine eligible input/output expressions with kernel readers/writers.
+│  │  │  WATCH: FusedInputTensor/FusedOutputTensor permit this; their types alone do not prove fusion happened.
+│  │  │  A surviving residual use can require storage even when a producer is fused into a reader.
+│  │  ├─ <a href="../sources.html?file=map_mogg&amp;line=19" data-source="map_mogg" data-line="19" title="GraphCompiler/lib/Conversion/MAPToMOGG/MAPToMOGG.cpp:19">MAPToMOGG: iterator → routine containing a specialized implementation call</a>
+│  │  │  OUT, schematic: mogg.call_opaque → ReduceRMSNorm.execute[dtype, rank=2, target, eps, 0, False].
+│  │  │  WATCH: [parameters] specialize the body; (arguments) carry views/context at runtime.
+│  │  ├─ <a href="../sources.html?file=compiler&amp;line=382" data-source="compiler" data-line="382" title="GraphCompiler/lib/GraphCompiler.cpp:382">MOGGToMGP / buildMgpPipeline: explicit buffers, dependencies and executable routines</a>
+│  │  │  ├─ <a href="../sources.html?file=exec_invariant&amp;line=201" data-source="exec_invariant" data-line="201" title="GraphCompiler/lib/MGPDialect/Transforms/ExecInvariantCodeMotionPass.cpp:201">ExecInvariantCodeMotion: eligible immutable gamma lookup/cast/transfer → INIT</a>
+│  │  │  │  WHY: reuse trained scales on every request; current X and its statistics stay in EXECUTE.
+│  │  │  └─ <a href="../sources.html?file=compiler&amp;line=394" data-source="compiler" data-line="394" title="GraphCompiler/lib/GraphCompiler.cpp:394">buffer reuse + memory planning → activation/output storage</a>
+│  │  │     WATCH: graph use lifetimes determine safe reuse; RMSNorm's output argument does not promise in-place X overwrite.
+│  │  ├─ <a href="../sources.html?file=gather_mogg_ops&amp;line=1886" data-source="gather_mogg_ops" data-line="1886" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp:1886">EmitMojo → generate implementation calls; JitCompileKernels → specialize / elaborate</a>
+│  │  │  DO: combine imported definitions with graph-chosen types, closures and constants.
+│  │  │  SCHEMATIC: ReduceRMSNorm.execute[...](Y_view, X_view, gamma_view, ctx).
+│  │  │  └─ <a href="../sources.html?file=llvm_pipeline&amp;line=26" data-source="llvm_pipeline" data-line="26" title="Mojo/lib/Compiler/ObjectCompiler/KGENToLLVMPipeline.cpp:26">KGEN / LLVM lowering → host machine code and target-specific device code</a>
+│  │  │     WHY: square/reduce/rsqrt/map becomes executable work; actual instructions depend on target/options.
+│  │  └─ <a href="../sources.html?file=compiler&amp;line=692" data-source="compiler" data-line="692" title="GraphCompiler/lib/GraphCompiler.cpp:692">convertMGPToMEF → executable schedule, code resources and model state layout</a>
+│  │     WATCH: MEF describes executable work; the checkpoint weight registry supplies gamma's values.
+│  │
+│  └─ <a href="../sources.html?file=engine&amp;line=1160" data-source="engine" data-line="1160" title="max/python/max/engine/api.py:1160">session.init_all(compiled, weights_registry=merged_spec_weights) → M1</a>
+│     IN: compiled model and concrete host Buffers; OUT: initialized engine Model(s).
+│     ├─ <a href="../sources.html?file=session_native&amp;line=216" data-source="session_native" data-line="216" title="max/python/max/_core/max_license/lib/Engine/InferenceSession.cpp:216">buildWeightsFromDict → named external buffers available to INIT</a>
+│     │  EXAMPLE lookup: layers.0.input_layernorm.weight → that vector's actual Buffer.
+│     ├─ <a href="../sources.html?file=mgp_cpu_primitives&amp;line=127" data-source="mgp_cpu_primitives" data-line="127" title="GraphCompiler/lib/MGPDialect/Primitives/MGPCPUPrimitives.cpp:127">mgp_buffer_constant_external_cpu → access the named host gamma</a>
+│     │  WATCH: declaration, graph symbol and buffer-registry key meet at this lookup.
+│     ├─ <a href="../sources.html?file=mgp_buffer_builder&amp;line=148" data-source="mgp_buffer_builder" data-line="148" title="GraphCompiler/lib/MGPDialect/Dialect/BufferBuilder.cpp:148">GPU setup: cast if needed → device allocation / host_to_device → retained gamma_device</a>
+│     │  ├─ <a href="../sources.html?file=mgp_device_ops&amp;line=248" data-source="mgp_device_ops" data-line="248" title="GraphCompiler/lib/MGPDialect/Dialect/MGPDeviceOps.cpp:248">BufferHostToDeviceOp::emitMojo → mgp_buffer_host_to_device call</a>
+│     │  │  COMPILE: emit the copy call. This compiler method does not itself transfer trained values.
+│     │  └─ <a href="../sources.html?file=reg_primitives&amp;line=1165" data-source="reg_primitives" data-line="1165" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:1165">INIT execution: mgp_buffer_host_to_device → driver enqueueCopyToDevice</a>
+│     │     SET: GPU memory receives this gamma's values; source lifetime extends until copy completion.
+│     │     EXAMPLE: two-byte gamma payload = 4096 × 2 = 8192 bytes; FP32 payload = 16384 bytes.
+│     │     WATCH: a prior dtype cast can change transfer size; use the initialized representation.
+│     └─ <a href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:185">model setup completes; initialized weights are ready for repeated execution</a>
+│        WATCH: eligible setup is paid during initialization; it is not a mandatory copy at every norm call.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-runtime"></span>├─ <a href="../sources.html?file=pipeline&amp;line=741" data-source="pipeline" data-line="741" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:741">E · REQUEST EXECUTION: selected batch → TextGenerationPipeline → pipeline-model.execute(...)</a>
+│  IN: current tokens, row offsets, logit controls and retained KV buffers.
+│  OUT: whole-decoder outputs; RMSNorm activations are internal graph values.
+│  └─ <a href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201" title="max/python/max/pipelines/architectures/llama3/model.py:201">LlamaModelBase.execute(model_inputs) → self.model.execute(*model_inputs.buffers)</a>
+│     └─ <a href="../sources.html?file=session_native&amp;line=521" data-source="session_native" data-line="521" title="max/python/max/_core/max_license/lib/Engine/InferenceSession.cpp:521">ModelHandle::executePreparedDeviceTensors → executeFromDriver</a>
+│        └─ <a href="../sources.html?file=mef&amp;line=363" data-source="mef" data-line="363" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:363">ExecutableModel::execute → EXECUTE invokable → MEFExecutor::execute</a> <a href="../asyncrt_execution.html" title="AsyncRT and execution readiness">[asyncrt]</a>
+│           IN: retained model state + this invocation's inputs; OUT: result AsyncValues.
+│           WATCH: dependencies gate host work; GPU stream ordering/synchronization governs device completion.
+│           └─ <a href="../sources.html?file=primitive&amp;line=176" data-source="primitive" data-line="176" title="GraphCompiler/lib/MGPDialect/Primitives/MGPPrimitives.cpp:176">mgp_generic_execute → ready compiled host entry</a>
+│              DO: select the function pointer and run/queue it under the runtime policy.
+│              WATCH: this invokes compiled work. Python RMSNorm.__init__/__call__ are not repeated per token.
+│              └─ <a href="../sources.html?file=reg_reductions&amp;line=747" data-source="reg_reductions" data-line="747" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:747">Standalone norm ancestry: ReduceRMSNorm.execute[...](output, input, gamma, ctx)</a> <a href="#step-2" title="02 · Validate and preserve static width">[02]</a>
+│                 IN: output=Y view [T,4096], input=X view [T,4096], gamma view [4096], DeviceContext.
+│                 SET: output's numerical elements; no returned TensorValue from this Mojo entry.
+│                 WATCH: fused composite sites use D's alternative entry instead.
+│                 ├─ <a href="../sources.html?file=reg_reductions&amp;line=779" data-source="reg_reductions" data-line="779" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:779">if output.shape() != input.shape(): raise Error(...)</a>
+│                 │  WHY: normalization preserves all rows and channels.
+│                 ├─ <a href="../sources.html?file=reg_reductions&amp;line=841" data-source="reg_reductions" data-line="841" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:841">Separate compiler shape entry: reduce_rms_norm_shape(input, gamma)</a>
+│                 │  OUT: input shape; asserts matching dtypes and rank-1 gamma.
+│                 │  WATCH: this is not a numeric runtime call inside execute; it supports shape reasoning.
+│                 ├─ <a href="../sources.html?file=reg_reductions&amp;line=785" data-source="reg_reductions" data-line="785" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:785">input_fn[width, alignment](coords) → input._lambda_load(...)</a>
+│                 │  IN: row/channel coordinates; OUT: SIMD[dtype,width] loaded values or fused producer values.
+│                 │  WHY a callback? The math body can read a buffer or an eligible fused expression through one interface.
+│                 ├─ <a href="../sources.html?file=reg_reductions&amp;line=793" data-source="reg_reductions" data-line="793" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:793">output_fn[width, alignment](coords, val) → output._lambda_store(...)</a>
+│                 │  IN: coordinates and result SIMD; SET: output or its fused epilogue's stores.
+│                 │  WATCH: {var input}/{var output} copy-capture the tensor interface, not the entire tensor payload.
+│                 │  These are compiled Mojo closures; there is no Python callback for every element.
+│                 ├─ <a href="../sources.html?file=reg_reductions&amp;line=804" data-source="reg_reductions" data-line="804" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:804">rms_cols = input.static_spec.shape_tuple[rank - 1]</a>
+│                 │  WATCH: preserve the statically known 4096 instead of unnecessarily making it runtime-only.
+│                 │  ├─ <a href="../sources.html?file=reg_reductions&amp;line=818" data-source="reg_reductions" data-line="818" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:818">known width → rms_norm(..., ComptimeInt[4096](), gamma_view, ctx)</a>
+│                 │  │  WHY: the Row implementation can decide at compile time whether its input strip fits in registers.
+│                 │  └─ <a href="../sources.html?file=reg_reductions&amp;line=834" data-source="reg_reductions" data-line="834" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:834">unknown width → rms_norm(..., Int(input.shape()[rank-1]), gamma_view, ctx)</a>
+│                 │     WATCH: general fallback remains valid; no static-width cache guarantee.
+│                 └─ <a href="../sources.html?file=reg_reductions&amp;line=819" data-source="reg_reductions" data-line="819" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:819">gamma.to_tile_tensor[.int64]() → rank-1 scale view for phase F</a>
+│                    DO: adapt the pointer/layout view; .int64 selects index type, not gamma's element dtype.
+│                    WATCH: no new host→GPU copy occurs here.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-math"></span>├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" data-source="reg_rowwise_normalization" data-line="47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]</a>
+│  IN: input_fn, output_fn, shape=[T,4096], axis_size=4096, gamma view, context.
+│  PARAMETERS: dtype, rank=2, target, epsilon, weight_offset=0, multiply_before_cast=False, reduce_dim=1.
+│  WHY split body from scheduler? One definition supplies the math; target-specific code distributes rows/columns.
+│  ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=75" data-source="reg_rowwise_normalization" data-line="75" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:75">accum = get_accum_type[dtype](); assert floating accumulator and valid flat rank</a>
+│  │  └─ <a href="../sources.html?file=rms_numerics&amp;line=906" data-source="rms_numerics" data-line="906" title="Mojo/stdlib/std/utils/numerics.mojo:906">BF16 / default FP16 → FP32 accumulation</a>
+│  │     WHY: square and accumulate with more range/precision than the stored activation dtype.
+│  │     WATCH: accumulation precision is separate from gamma's stored dtype and Y's final dtype.
+│  ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=79" data-source="reg_rowwise_normalization" data-line="79" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:79">rowwise.pick_simd_width[ReduceSum[accum,1], target, 64, dtype, accum]()</a>
+│  │  └─ <a href="../sources.html?file=llama_rowwise&amp;line=275" data-source="llama_rowwise" data-line="275" title="max/kernels/src/algorithm/rowwise.mojo:275">choose target-aware SIMD width; cap GPU reduction-state storage when needed</a>
+│  │     OUT: W values per participant operation. W is neither 4096 nor the GPU thread count.
+│  └─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=169" data-source="reg_rowwise_normalization" data-line="169" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:169">rowwise.launch[axis=1, simd_width=W, target, num_phases=2, dtype_size, ...](body, shape, context)</a>
+│     WATCH: two logical phases = one reduction then one map; this does not mean two GPU launches.
+│     ├─ <a href="../sources.html?file=llama_rowwise&amp;line=633" data-source="llama_rowwise" data-line="633" title="max/kernels/src/algorithm/rowwise.mojo:633">dispatch the supplied body to CPU or GPU according to target</a> <a href="rowwise.html#implementation" title="Rowwise scheduling and reduction">[rowwise]</a>
+│     │  ├─ <a href="../sources.html?file=llama_row_cpu&amp;line=565" data-source="llama_row_cpu" data-line="565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">CPU: algorithm.cpu.rowwise.launch(...)</a>
+│     │  │  └─ <a href="../sources.html?file=llama_row_cpu&amp;line=806" data-source="llama_row_cpu" data-line="806" title="max/kernels/src/algorithm/cpu/rowwise.mojo:806">ordinary inner-axis route: partition rows between workers; invoke body per row</a>
+│     │  │     DO: SIMD chunks + local reduction/finalization; gamma and activations are host-accessible.
+│     │  └─ <a href="../sources.html?file=llama_row_gpu&amp;line=1393" data-source="llama_row_gpu" data-line="1393" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1393">GPU: algorithm.gpu.rowwise.launch(...)</a>
+│     │     IN: row width/count, target SIMD capabilities and DeviceContext.
+│     │     DO: test launch guards; select a warp/block arrangement for ordinary D=4096 rows.
+│     │     WATCH: row count differs between 512-row prefill and one-row decode; no universal block size is promised.
+│     │     Split-axis code also exists for much wider rows; D=4096 does not meet its current large-row byte gate.
+│     │     └─ <a href="../sources.html?file=llama_row_gpu&amp;line=2037" data-source="llama_row_gpu" data-line="2037" title="max/kernels/src/algorithm/gpu/rowwise.mojo:2037">selected launcher → ctx.enqueue_function(kernel, grid_dim=..., block_dim=...)</a>
+│     │        EXAMPLE source link shows the block route; the chosen warp route has its own launcher.
+│     │        └─ <a href="../sources.html?file=device_bindings&amp;line=542" data-source="device_bindings" data-line="542" title="MLRT/lib/Driver/DeviceContext/MojoBindings.cpp:542">AsyncRT_DeviceContext_enqueueFunctionDirect → device backend</a>
+│     │           └─ <a href="../sources.html?file=cuda&amp;line=1610" data-source="cuda" data-line="1610" title="MLRT/lib/Driver/DeviceContext/CUDA/CUDADeviceContext.cpp:1610">CUDA example: enqueueFunctionExecDirect → cuLaunchKernelEx(...)</a>
+│     │              OUT: submission status; execution is asynchronous. Other targets use their own backend.
+│     │
+│     └─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=85" data-source="reg_rowwise_normalization" data-line="85" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:85">During CPU/GPU work: body[params](row_coords, mut ctx_p)</a>
+│        IN: this token row's coordinates and reduction context chosen by the scheduler.
+│        WATCH: callbacks/Row methods may be inlined; the tree follows their source definitions.
+│        ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=98" data-source="reg_rowwise_normalization" data-line="98" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:98">load[width, alignment](idx) → input_fn(idx.coord)</a>
+│        │  OUT: X[t,j ... j+width-1] or corresponding fused input values.
+│        ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=103" data-source="reg_rowwise_normalization" data-line="103" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:103">Row[params, accum, dtype, reduce_dim=1, rank=2, is_cached=True](..., load)</a>
+│        │  SET: row coordinates, axis size, context and eligible cached input strips.
+│        │  ├─ <a href="../sources.html?file=llama_rowwise&amp;line=1051" data-source="llama_rowwise" data-line="1051" title="max/kernels/src/algorithm/rowwise.mojo:1051">_fuse guard: GPU + non-split tier + last axis + positive static width</a>
+│        │  │  ALSO: width divisible by W and per-participant cached bytes ≤ 256.
+│        │  │  WHY: keep a manageable strip in registers for both reduction and output mapping.
+│        │  │  WATCH: is_cached=True requests this optimization; the remaining guards decide eligibility.
+│        │  │  Row._fuse is local input caching; MO residual-add fusion and MAP graph fusion are separate decisions.
+│        │  │  This local Row cache lasts for this norm operation; it is unrelated to the attention KV cache.
+│        │  └─ <a href="../sources.html?file=llama_rowwise&amp;line=1035" data-source="llama_rowwise" data-line="1035" title="max/kernels/src/algorithm/rowwise.mojo:1035">participant strip: pos = participant × W + chunk × _PSTRIDE</a>
+│        │     _PSTRIDE = participants_per_row × W; each tile covers W consecutive channels.
+│        │     ILLUSTRATION, not a measured launch: P=256, W=8, D=4096 → 2 chunks per participant.
+│        │       participant 0:   channels [0..7]       and [2048..2055]
+│        │       participant 255: channels [2040..2047] and [4088..4095]
+│        │       256 × 8 × 2 = 4096 channels; two-byte strip = 32 bytes per participant.
+│        │
+│        ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=120" data-source="reg_rowwise_normalization" data-line="120" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:120">ssq = row.reduce[ReduceSum[accum, params.simd_width</a>(square, load).acc]] <a href="#step-3" title="03 · Reduce all squares">[03]</a>
+│        │  ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=109" data-source="reg_rowwise_normalization" data-line="109" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:109">square(tile, idx): tile_accum = tile.cast[accum](); return tile_accum * tile_accum</a>
+│        │  │  WHY cast before squaring? Preserve the intended accumulator precision in the product too.
+│        │  ├─ <a href="../sources.html?file=reg_monoids&amp;line=424" data-source="reg_monoids" data-line="424" title="max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo:424">ReduceSum: start acc=0; accumulate squared SIMD tiles</a>
+│        │  │  SET: partial sum(s), not yet the statistic for the entire row.
+│        │  └─ <a href="../sources.html?file=llama_rowwise&amp;line=1154" data-source="llama_rowwise" data-line="1154" title="max/kernels/src/algorithm/rowwise.mojo:1154">Row.reduce: cached _row_regs OR streaming input_fn → pjoin(state, ctx)</a>
+│        │     └─ <a href="../sources.html?file=llama_rowwise&amp;line=207" data-source="llama_rowwise" data-line="207" title="max/kernels/src/algorithm/rowwise.mojo:207">pjoin: target-specific finalization / cooperative join</a>
+│        │        CPU: reduce SIMD state; GPU: selected warp/block participants combine their partials.
+│        │        OUT: complete row statistic usable by every participant; never normalize with only one thread's sum.
+│        │        MATH: ssq[t] = Σ(j=0..4095) X[t,j]²; each token row has its own sum.
+│        │
+│        ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=123" data-source="reg_rowwise_normalization" data-line="123" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:123">inv_rms = rsqrt(ssq / axis_size_accum + epsilon.cast[accum]())</a> <a href="#step-4" title="04 · Compute inverse RMS">[04]</a>
+│        │  IN: full-row ssq, axis_size_accum=4096, epsilon; OUT: reciprocal RMS for that row.
+│        │  WHY epsilon? Stabilize normalization when the mean square is very small or zero.
+│        │  WATCH: RMSNorm divides by root-mean-SQUARE; it does not subtract the mean of X.
+│        │  inv_rms is carried in a SIMD representation; .slice[width]() gives each write the right width.
+│        │
+│        └─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=167" data-source="reg_rowwise_normalization" data-line="167" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:167">row.elementwise(write, load) → emit the normalized row</a> <a href="#step-5" title="05 · Load gamma and emit output">[05]</a>
+│           ├─ <a href="../sources.html?file=llama_rowwise&amp;line=1307" data-source="llama_rowwise" data-line="1307" title="max/kernels/src/algorithm/rowwise.mojo:1307">reuse the cached input strip, or reload through input_fn when caching is ineligible</a>
+│           │  WHY: both the squares and the final normalized values need X. Caching can avoid a second input read.
+│           └─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=135" data-source="reg_rowwise_normalization" data-line="135" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:135">write(tile, idx) → compute output values and call output_fn</a>
+│              ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=131" data-source="reg_rowwise_normalization" data-line="131" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:131">col = idx.coord[reduce_dim]; g_stride = 1 for Llama&#x27;s last-axis reduction</a>
+│              │  DO: strided_load from gamma.ptr_at_offset(Coord(col)).
+│              │  EXAMPLE: a tile beginning at channel 24 reads gamma[24], gamma[25], ... .
+│              │  WATCH: gamma is indexed by channel j, not by token t; all rows reuse this norm's vector.
+│              ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=148" data-source="reg_rowwise_normalization" data-line="148" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:148">normed = tile.cast[accum]() * inv_rms.slice[width]()</a>
+│              │  OUT: normalized values in accumulator precision, before learned channel scaling.
+│              ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=163" data-source="reg_rowwise_normalization" data-line="163" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:163">Llama: result = normed.cast[dtype]() * (g_raw + weight_offset.cast[dtype]())</a>
+│              │  SET: cast normalized X first; then scale in dtype. Here weight_offset=0.
+│              ├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=157" data-source="reg_rowwise_normalization" data-line="157" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:157">alternate True branch: result = (normed * gamma_with_offset_in_accum).cast[dtype]()</a>
+│              │  WATCH: this branch exists in shared code; Llama's factory selects False.
+│              │  WHY retain the distinction? Rounding before vs after gamma multiplication can change low-precision results.
+│              └─ <a href="../sources.html?file=reg_reductions&amp;line=793" data-source="reg_reductions" data-line="793" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:793">output_fn(idx.coord, result) → output._lambda_store(...)</a>
+│                 SET: Y[t,j ...], or an eligible output epilogue. gamma is read-only.
+│                 OUT: complete Y[T,4096]; subsequent attention / FFN / LM-head work consumes it.
+│
+│  Full-width arithmetic example (synthetic values, not checkpoint contents):
+│    X[t,:] = [3,4,3,4,...,3,4]     2048 pairs = 4096 channels
+│    gamma  = [2,1,1,1,...,1]       4096 channel scales
+│    ssq = 2048 × (9+16) = 51200; mean square = 51200/4096 = 12.5
+│    with illustrative epsilon=1e-6: inv_rms ≈ 0.2828427012
+│    real-arithmetic Y[t,0] ≈ 3 × inv_rms × 2 = 1.6970562
+│                    Y[t,1] ≈ 4 × inv_rms × 1 = 1.1313708
+│    Actual low-precision output follows the explicit cast-then-scale steps above.
+│    Every other token row computes its OWN ssq/inv_rms and reuses the SAME gamma vector.
+│
+<span class="rmsnorm-phase" id="rmsnorm-stack-reuse"></span>└─ <a href="../sources.html?file=pipeline_model_base&amp;line=701" data-source="pipeline_model_base" data-line="701" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:701">G · OUTPUT / REUSE / LIFETIME — what survives the operation?</a>
+   ├─ <a href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:185">initialized model keeps trained gamma resources for subsequent requests</a>
+   │  DO: reuse the same 65 vectors across prefill/decode; constructor/tracing are startup activities.
+   │  WATCH: code is shared across norms; gamma values are separate per layer and norm position.
+   ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=701" data-source="pipeline_model_base" data-line="701" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:701">_maybe_release_host_weights(...) after initialization, when explicitly configured</a>
+   │  DO: release eligible host references/mappings; other owners and pending copies still govern lifetime.
+   │  Default host storage can coexist with the retained GPU representation.
+   ├─ <a href="../sources.html?file=llama_rowwise&amp;line=990" data-source="llama_rowwise" data-line="990" title="max/kernels/src/algorithm/rowwise.mojo:990">Row registers, partial sums and inv_rms are operation-local working state</a>
+   │  WATCH: ssq[T] and inv_rms[T] in the equations do not require two stored global arrays.
+   │  └─ <a href="../sources.html?file=llama_rowwise&amp;line=1456" data-source="llama_rowwise" data-line="1456" title="max/kernels/src/algorithm/rowwise.mojo:1456">shared row staging, when used, requires Row._row_sync() at the correct scope</a>
+   │     Warp-owned row → syncwarp; block-owned row → block barrier.
+   │     WHY: different rows can occupy different warps in one block; a whole-block wait is not always valid.
+   │     WATCH: this is a staging helper contract; the ordinary register-cache path does not call shared staging.
+   ├─ <a href="../sources.html?file=compiler&amp;line=394" data-source="compiler" data-line="394" title="GraphCompiler/lib/GraphCompiler.cpp:394">X / Y / residual buffers follow graph use lifetimes</a>
+   │  KEEP: x until its residual add; keep h until h+mlp. Norm output feeds the next projection.
+   │  Fusion/reuse changes materialization and physical traffic; do not assume X is overwritten in place.
+   │  Two-byte logical payloads: prefill X or Y = 512×4096×2 = 4 MiB each.
+   │                             one-row decode X or Y = 1×4096×2 = 8 KiB each.
+   │                             one gamma = 8 KiB; all 65 gamma vectors = 520 KiB.
+   │  These are payload examples, excluding allocator overhead, casts, caching and any fused buffers.
+   └─ <a href="../sources.html?file=invokable&amp;line=417" data-source="invokable" data-line="417" title="MLRT/lib/GraphRT/MEFExecutor/MEFInvokable.cpp:417">dependency / stream completion permits safe downstream use and eventual reuse</a>
+      WATCH: an enqueue call returning does not mean GPU arithmetic finished.
+      Next invocation: fresh activation rows, new row statistics, same retained trained gamma values.
+</code></pre>
+<p><strong>Continue at the source steps:</strong> graph emission <a href="#step-1" title="01 · Emit the norm graph operation">[01]</a>, wrapper / static width <a href="#step-2" title="02 · Validate and preserve static width">[02]</a>, sum of squares <a href="#step-3" title="03 · Reduce all squares">[03]</a>, inverse RMS <a href="#step-4" title="04 · Compute inverse RMS">[04]</a>, gamma / output <a href="#step-5" title="05 · Load gamma and emit output">[05]</a>. The precision and indexing microscope expands the statements used above. <a href="#mechanism" title="Precision, gamma indexing and rounding detail">[microscope]</a></p></article></details><details class="kernel-step" id="step-1" open><summary>01 · Emit the norm graph operation</summary><p>RMSNorm carries the learned gamma, epsilon and multiply/cast policy into the graph. Norms at different stages share code but not gamma values.</p><div class="kernel-effect">Visible consequence: X + γ + ε available</div><div class="source-refs"><a class="source-link" href="../sources.html?file=norm&amp;line=32" data-source="norm" data-line="32">max/python/max/nn/norm/rms_norm.py <small>L32</small></a></div><pre class="kernel-code"><code><span class="kernel-code-line">   32  class RMSNorm(Module, Shardable):</span>
 <span class="kernel-code-line">   33      &quot;&quot;&quot;Computes the root mean square normalization on inputs.</span>
 <span class="kernel-code-line">   34  </span>
 <span class="kernel-code-line">   35      When called, ``RMSNorm`` normalizes the input using only the root mean</span>

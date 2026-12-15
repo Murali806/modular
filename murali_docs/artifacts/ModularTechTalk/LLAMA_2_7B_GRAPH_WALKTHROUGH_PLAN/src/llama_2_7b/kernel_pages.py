@@ -92,6 +92,9 @@ def trace(sources, key, lesson, md):
     if key == 'embedding':
         from embedding_call_stack import cell as combined_cell
         transcript += combined_cell()
+    elif key == 'rmsnorm':
+        from rmsnorm_call_stack import cell as rmsnorm_cell
+        transcript += rmsnorm_cell(sources, md)
     for i, event in enumerate(lesson['steps']):
         link, spec = source(sources, event)
         events.append(dict(title=event['title'], detail=event['detail'], work=event['work'],
@@ -216,6 +219,9 @@ def build_pages(nav,sources,out,header,footer,md):
         if key == 'embedding':
             from embedding_qna import STYLES
             page=page.replace('</head>', '<style>'+STYLES+'</style></head>')
+        if key == 'rmsnorm':
+            from rmsnorm_call_stack import STYLES as rmsnorm_styles
+            page=page.replace('</head>', '<style>'+rmsnorm_styles+'</style></head>')
         if key == 'gather':
             from gather_file_walkthrough import STYLES as gather_file_styles
             page=page.replace('</head>', '<style>'+gather_file_styles+'</style><link rel="stylesheet" href="gather_mojo.css"></head>')
