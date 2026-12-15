@@ -1,0 +1,629 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>3 · Understand the rest of the file · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="gather_mojo.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>3 · Understand the rest of the file</h1><p class="subtitle">Shape buffers, views and all 37 registered operations; reasons and worked examples</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="gather-mojo"><nav class="mojo-navigation" aria-label="Gather beginner readers"><a href="gather.html#gather-file-walkthrough">← Gather call tree</a><a href="gather_mojo_basics.html">1 · Read gather’s Mojo syntax</a><a href="gather_mojo_execution.html">2 · Follow one embedding value</a><a href="gather_mojo_helpers.html">3 · Understand the rest of the file</a></nav><p><strong>SOURCE · Companion to D/E in <a href="gather.html#gather-file-d">gather.html</a>.</strong>
+The same file contains shape arithmetic, views, scatter updates and several
+other registered operations. They are available alternatives, not a sequence
+that all runs for Llama's embedding. This reader explains the language patterns
+and gives every registration a reason and a small example.</p>
+<p><a href="#helpers">D1 · Shape buffers</a> · <a href="#shape-gpu">D2 · GPU shape helpers</a> ·
+<a href="#views">D3 · Views and copies</a> · <a href="#syntax">D4 · Remaining syntax</a> ·
+<a href="#operations">E · All 37 examples</a> · <a href="#reading">Blogs and teaching sources</a></p>
+<h2 id="helpers">D1 · Why manipulate a buffer containing a shape?</h2>
+
+<p>There are two different things you may see called a “shape”: a tensor's
+metadata, and a small tensor whose <strong>values</strong> encode another tensor's shape.</p>
+<pre><code class="language-text">ACTIVATION BUFFER                       SHAPE-VECTOR BUFFER
+metadata shape [512,4096]                metadata shape [2]
+payload 2,097,152 floating-point values  payload TWO integers
++----------------------------+          +-------------+-------------+
+| X[0,0], X[0,1], ...         |          |     512     |    4096     |
+| ... X[511,4095]             |          +-------------+-------------+
++----------------------------+
+
+Editing the right-hand buffer edits a description.
+It does not itself transpose/copy/delete the left-hand activation values.
+</code></pre>
+<p><strong>Why retain pointer and stride arguments?</strong> A shape vector can be a view with
+non-unit stride. Reading its j-th logical entry then uses <code>j * stride</code> elements
+from its base. The functions accept this access information instead of assuming
+every shape list is contiguous.</p>
+<pre><code class="language-text">Pointer[Scalar[dtype], MutAnyOrigin]
+        └ one element's type ┘ └ origin/provenance category for access ┘
+
+pointer     : how to address existing storage; the pointer is not its payload
+Scalar[dtype]: one numerical lane of the chosen element dtype
+stride      : distance between logical entries, measured in elements
+unsafe_offset: explicit unchecked offset access; validation belongs elsewhere
+
+physical entries [512, unused, 4096, unused], stride=2
+logical entry 0 → pointer[unsafe_offset=0*2] → 512
+logical entry 1 → pointer[unsafe_offset=1*2] → 4096
+</code></pre>
+<p>Origin annotations describe reference provenance/access rules. They do not
+choose CPU versus GPU memory or allocate a buffer. In these helpers the caller
+must supply live, appropriate storage and valid dimensions.</p>
+<pre><code class="language-text">VALIDATE THE LIST OF AXIS POSITIONS
+<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=195" data-source="reg_gather_scatter" data-line="195" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:195">_check_shape_indices(indices,stride,count,rank)</a>
+└─ for each j → <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=174" data-source="reg_gather_scatter" data-line="174" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:174">_check_shape_index(...)</a>
+   ├─ read the index at j*stride
+   ├─ normalize a negative position against rank
+   ├─ assert 0 &lt;= normalized position &lt; rank
+   └─ compare with earlier normalized positions; assert uniqueness
+      WHY: one dimension cannot be removed twice or inserted twice at the same position.
+      Example rank=3: [0,-3] names position 0 twice, so it is a duplicate.
+
+Membership query: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=151" data-source="reg_gather_scatter" data-line="151" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:151">_is_shape_index_listed(...,position)</a>
+└─ scan the short list and compare normalized positions
+   WHY: callers ask &quot;should I skip/insert at THIS position?&quot;
+</code></pre>
+<p>The <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=44" data-source="reg_gather_scatter" data-line="44" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:44">import line</a> aliases <code>_unsafe_normalize_neg_index</code> to the shorter
+name <code>normalize_neg_index</code> in this registration file. That local spelling
+does not add bounds validation. The shape-index helper supplies its own
+assertions, while the imported <code>Axis</code> constructor uses its numerical module's
+validated normalization route. Always follow the import when two similarly
+named helpers appear.</p>
+<pre><code class="language-text">REMOVE A DIMENSION ENTRY — <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=248" data-source="reg_gather_scatter" data-line="248" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:248">_squeeze_shape</a>
+IN: shape values [1,512,4096], remove positions [0]
+├─ validate positions; final_rank = 3 - 1 = 2
+├─ input position 0 is listed → skip value 1
+├─ input position 1 not listed → output[0] = 512
+└─ input position 2 not listed → output[1] = 4096
+   OUT: values [512,4096]
+   WHY: compact surviving dimension entries while preserving their order.
+
+INSERT A DIMENSION ENTRY — <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=286" data-source="reg_gather_scatter" data-line="286" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:286">_unsqueeze_shape</a>
+IN: shape values [512,4096], insert positions [0]
+├─ final_rank = 2 + 1 = 3; validate positions against this OUTPUT rank
+├─ output position 0 listed → write singleton value 1
+├─ output position 1 not listed → copy next input value 512
+└─ output position 2 not listed → copy next input value 4096
+   OUT: values [1,512,4096]
+   WHY: new singleton axes go between existing dimensions without consuming an input entry.
+</code></pre>
+<p>The source also has bounds protections for cases where assertions are compiled
+out. Those protections prevent particular overruns; they are not a supported
+semantics for invalid or duplicate shape-index lists.</p>
+<p><strong>Why two <code>check_axis_in_range</code> overloads?</strong>
+<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=123" data-source="reg_gather_scatter" data-line="123" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:123">One receives the axis as a parameter</a> and
+<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=137" data-source="reg_gather_scatter" data-line="137" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:137">one receives it as an argument</a>. Call sites differ in whether
+the axis is available at compile time. Both check the range
+<code>-rank &lt;= axis &lt; rank</code>. For rank 2, valid choices are -2, -1, 0 and 1.
+Do not confuse this range with 32000 vocabulary rows.</p>
+<h2 id="shape-gpu">D2 · Why are there separate GPU functions for tiny shape vectors?</h2>
+
+<p><strong>Dynamic shape values can reside on the device.</strong> The wrappers have CPU loops
+and GPU helpers so they can perform the shape operation on the corresponding
+storage. A GPU shape helper is different from the large embedding gather.</p>
+<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=398" data-source="reg_gather_scatter" data-line="398" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:398">squeeze_shape_gpu</a> / <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=446" data-source="reg_gather_scatter" data-line="446" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:446">unsqueeze_shape_gpu</a>
+├─ prepare launch arguments: pointers, strides, counts
+│  WHY Int32 arguments: the source notes Int is not DevicePassable here.
+├─ use the file's _SHAPE_BLOCK = 64
+│  WHY: these helpers choose this block size; it is not gather's block size.
+└─ enqueue <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=330" data-source="reg_gather_scatter" data-line="330" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:330">_squeeze_shape_kernel</a> or <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=365" data-source="reg_gather_scatter" data-line="365" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:365">_unsqueeze_shape_kernel</a>
+   ├─ global_idx.x → one candidate shape-entry position
+   ├─ position outside logical rank? → return
+   ├─ validate a listed index where this thread is assigned that validation
+   ├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=208" data-source="reg_gather_scatter" data-line="208" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:208">_count_listed_at_or_below</a> → (number below, whether equal)
+   └─ compute its own destination/source position; load/store one dimension value
+      WHY: each thread can scan the short list independently.
+      No shared-memory exchange, barrier or warp reduction is needed in these helpers.
+</code></pre>
+<p>Follow squeeze with shape values <code>[1,512,4096]</code>, removing position 0:</p>
+<pre><code class="language-text">thread's input position   count below it   is it removed?   action
+0                         0                yes              skip
+1                         1                no               write input[1] to output[1-1]
+2                         1                no               write input[2] to output[2-1]
+3..63                     —                —                return (position &gt;= rank)
+
+output[0]=512, output[1]=4096
+</code></pre>
+<p>For unsqueeze, each thread owns an <strong>output</strong> position. It writes <code>1</code> at an
+insertion position, otherwise reads input position <code>output_position - count_below</code>.
+<code>_count_listed_at_or_below</code> counts distinct normalized positions; its duplicate
+handling helps keep addressing consistent with CPU loops when assertions are
+absent. Valid input still requires unique positions.</p>
+<p>The internal <code>@__name(t"...")</code> decoration supplies a generated kernel symbol
+name containing specialization information. It is not another step that moves
+shape data. The <code>t"...{value}..."</code> notation formats an interpolated string.</p>
+<p>The launch reads as <code>ctx.enqueue_function[kernel[dtype, indices_type]](...)</code>:
+the bracketed part selects the specialized code; the parentheses carry its
+runtime pointers/counts and launch dimensions. Here <code>ceildiv(rank,64)</code> rounds
+up the number of blocks: 3 positions need 1 block, 65 need 2. The helper uses
+at least one block even for a zero count; position bounds make excess threads
+return. This describes these small shape helpers, not embedding's dispatch.</p>
+<h2 id="views">D3 · Why make a view and then sometimes copy it?</h2>
+
+<p><strong>A view answers “how should these coordinates address existing storage?” A
+copy answers “where should the resulting values be materialized?”</strong> Keeping
+those separate gives the compiler a chance to reuse or fuse the view when legal.</p>
+<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1517" data-source="reg_gather_scatter" data-line="1517" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1517">StaticBroadcastTo.input_view</a>
+├─ IN: x storage/access, desired output shape
+├─ build new strides
+│  ├─ expanded or newly introduced dimension → stride 0
+│  └─ retained non-singleton dimension       → preserve its stride
+└─ OUT: pointer + shape + strides for the view
+   WHY: repeated logical rows can refer to the same source row.
+
+Example x shape [1,4096] → view shape [512,4096], strides [0,1]
+address(view[t,j]) = base(x) + (t*0 + j*1)*element_bytes
+                           ↑
+                   changing t does not advance the source pointer
+
+<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1517" data-source="reg_gather_scatter" data-line="1517" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1517">StaticBroadcastTo.execute → input_view</a> → view_copy_impl, if this execute path remains
+└─ read through that view into destination z
+   WHY: a consumer requiring a materialized z needs actual result storage.
+</code></pre>
+<p>The source uses the explicit <code>output_shape</code> argument to <code>input_view</code>; its
+comment explains that substituting <code>z.shape</code> would interfere with fusion.
+Thus a metadata API choice can affect compiler optimization even when the
+numerical shape looks identical.</p>
+<pre><code class="language-text">SAME SOURCE STORAGE [1,2,3,4,5,6]
+├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1567" data-source="reg_gather_scatter" data-line="1567" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1567">StaticReshape.input_view</a>
+│  [2,3] → [3,2], for compatible row-major data
+│  logical result [[1,2],[3,4],[5,6]]
+│  WHY: reorganize coordinate geometry without changing linear value order.
+├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1652" data-source="reg_gather_scatter" data-line="1652" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1652">Transpose.input_view</a>
+│  [2,3], strides [3,1] → [3,2], strides [1,3]
+│  logical result [[1,4],[2,5],[3,6]]
+│  WHY: transpose changes which axis advances by which stride.
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1765" data-source="reg_gather_scatter" data-line="1765" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1765">Slice.input_view</a>
+   adjust starting address, extent and stride for starts/stops/steps
+   WHY: selecting every second element is a stride change, not just a smaller shape.
+
+Each view description → possible view_copy_impl materialization.
+Compiler folding/fusion and downstream use determine which copies survive.
+</code></pre>
+<p><code>out result</code> in a view method is an output initialization convention. An
+aggregate return such as <code>{pointer, shape, strides}</code> initializes that expected
+wrapper; it is not a Python dictionary of numerical values. <code>Self</code> refers to
+the enclosing specialized Mojo type, allowing its methods/constants to agree
+about the same static metadata.</p>
+<h2 id="syntax">D4 · The remaining syntax, explained where it is used</h2>
+
+<table>
+<thead>
+<tr>
+<th>Syntax / pattern</th>
+<th>What it means in this file</th>
+<th>Why this form was chosen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>from module import name</code></td>
+<td>Make another module's definition available by name.</td>
+<td>Registration wrappers reuse the numerical implementations rather than reproducing them.</td>
+</tr>
+<tr>
+<td><code>from ... import x as y</code></td>
+<td>Rename a referenced definition locally.</td>
+<td>Follow aliases: <code>normalize_neg_index</code> here names the unsafe normalizer, while other modules may use a validated function.</td>
+</tr>
+<tr>
+<td><code>comptime logger = Logger()</code></td>
+<td>A compile-time binding to the logger used by the source.</td>
+<td>Declaring it is not a gather numerical work item.</td>
+</tr>
+<tr>
+<td><code>comptime if</code></td>
+<td>Select a code branch during specialization.</td>
+<td>CPU/GPU policies and static-rank cases can leave only the applicable code.</td>
+</tr>
+<tr>
+<td>Plain <code>if</code> inside <code>comptime for</code></td>
+<td>A runtime condition in an unrolled position, unless later optimized.</td>
+<td>Static positions can still depend on an axis or shape value received at runtime.</td>
+</tr>
+<tr>
+<td><code>comptime assert</code></td>
+<td>Require a compile-time condition.</td>
+<td>Reject unsupported ranks/types before execution; advanced indexing rejects Boolean indices this way.</td>
+</tr>
+<tr>
+<td><code>assert</code> / <code>debug_assert</code></td>
+<td>Check runtime conditions subject to their configured assertion semantics.</td>
+<td>Check shape positions or device index bounds; do not equate all assertions with unconditional host exceptions.</td>
+</tr>
+<tr>
+<td><code>raise Error(...)</code></td>
+<td>Explicitly report a runtime failure through a raising function.</td>
+<td>Dynamic broadcast/reshape wrappers deliberately fail if an unexpected direct execute path reaches them.</td>
+</tr>
+<tr>
+<td><code>//</code> in <code>[...]</code></td>
+<td>Parameters before it are inferred from other information.</td>
+<td>Dtype/rank need not be repeated at each call. This is a signature separator, not integer division.</td>
+</tr>
+<tr>
+<td><code>*</code> separator in a signature</td>
+<td>Following parameters/arguments are keyword-only.</td>
+<td>Calls spell <code>target=...</code>, <code>input_fn=...</code>, and other settings explicitly.</td>
+</tr>
+<tr>
+<td><code>StaticTuple[T,N]</code></td>
+<td>A tuple containing N elements of a specified type.</td>
+<td><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2300" data-source="reg_gather_scatter" data-line="2300" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2300">Split assembles output views</a> for a known number of outputs. Those views are descriptors, not copied tensor payloads.</td>
+</tr>
+<tr>
+<td><code>TypeList[Trait=Tensor, ...]</code></td>
+<td>A compile-time list of types satisfying the tensor contract.</td>
+<td><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2261" data-source="reg_gather_scatter" data-line="2261" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2261">Concat&#x27;s shape entry</a> can process differently shaped inputs while checking shared dtype.</td>
+</tr>
+<tr>
+<td><code>TensorTuple[*Ins]</code></td>
+<td>Expand the type list into a tensor-tuple contract.</td>
+<td>The <code>*</code> expands a list of types here; it is not multiplication and not the keyword-only separator.</td>
+</tr>
+<tr>
+<td><code>InputVariadicTensors</code> / <code>OutputVariadicTensors</code></td>
+<td>A group of input/output tensor wrappers.</td>
+<td>Concat has many inputs; split has many outputs; shard-and-stack has both.</td>
+</tr>
+<tr>
+<td><code>to_tile_tensor[.int64]()</code> on a legacy <code>ManagedTensorSlice</code></td>
+<td>The explicit parameter is named <code>coord_dtype</code>, not the element dtype.</td>
+<td><a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=2263" data-source="gather_tensor_access" data-line="2263" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:2263">This method&#x27;s body</a> returns the existing pointer and runtime layout. It does not convert BF16 values into int64 values. The newer <code>TileTensorable</code> trait has a different signature, so follow the receiver's definition.</td>
+</tr>
+<tr>
+<td>A local <code>reduce_fn</code></td>
+<td>A callback specifying how an existing destination and update combine.</td>
+<td>Scatter multiply/min/max can share indexing and atomic-update machinery.</td>
+</tr>
+<tr>
+<td>An <code>elementwise</code> method that returns its input</td>
+<td>Identity value transformation.</td>
+<td><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1947" data-source="reg_gather_scatter" data-line="1947" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1947">MutableStore</a> still has a store effect supplied by the compiler path.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why atomic updates?</strong> Suppose two work items add 3 and 4 to an initial value
+20. Without a coordinated update, both could read 20 and write 23 or 24,
+losing one contribution. An atomic addition combines the updates without that
+lost-update behavior. Floating-point order/rounding is a separate issue.</p>
+<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=760" data-source="reg_gather_scatter" data-line="760" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:760">ScatterNDAdd.execute</a>
+└─ scatter_nd_generator with _atomic_add
+   ├─ index tuple chooses destination
+   ├─ update value supplies the contribution
+   └─ atomic add combines at that destination
+
+20 --add 3--&gt; 23 --add 4--&gt; 27
+or
+20 --add 4--&gt; 24 --add 3--&gt; 27   (these small integers are exact)
+
+ScatterNDMul/Min/Max: same addressing family, different local reduction function.
+<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1080" data-source="reg_gather_scatter" data-line="1080" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1080">ScatterAdd</a>: one selected axis, supplied as a runtime operand in this wrapper.
+</code></pre>
+<p>This explains the repeated wrapper patterns: change the operation contract or
+reduction policy while reusing the bulk of the index/dispatch implementation.</p>
+<h2 id="operations">E · Every registration: reason, source and worked example</h2>
+
+<p>These <strong>37 examples are illustrative</strong>, not a recorded Llama execution. Small
+arrays are used only for unrelated generic operations so their semantics fit
+in one diagram; ordinary embedding examples retain <code>[32000,4096]</code>.
+Each operation links its registration and <code>execute</code>. Where available, the BODY
+link opens its numerical callee. A SHAPE link is a separate registered callback,
+not a promise that <code>execute</code> calls it.</p>
+<h3>Shape vectors: values here describe tensor dimensions</h3>
+<section class="mojo-operation" id="op-mo-squeeze-shape"><h4>mo.squeeze_shape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=497" data-source="reg_gather_scatter" data-line="497" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:497">mo.squeeze_shape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=502" data-source="reg_gather_scatter" data-line="502" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:502">SqueezeShape.execute</a>
+   ├─ BODY: _squeeze_shape OR squeeze_shape_gpu
+   └─ Remove listed entries from a shape vector; CPU loops or a small GPU kernel.</code></pre><p><b>Why this form?</b> Edit a short buffer of dimension values so later operations know the reduced rank. Removing a shape entry is different from copying activation elements.</p><pre><code>input shape-vector VALUES [1,512,4096], remove positions [0]
+    → output VALUES [512,4096]
+output buffer shape is [2]: it holds TWO integers.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=570" data-source="reg_gather_scatter" data-line="570" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:570">squeeze_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-unsqueeze-shape"><h4>mo.unsqueeze_shape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=592" data-source="reg_gather_scatter" data-line="592" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:592">mo.unsqueeze_shape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=597" data-source="reg_gather_scatter" data-line="597" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:597">UnsqueezeShape.execute</a>
+   ├─ BODY: _unsqueeze_shape OR unsqueeze_shape_gpu
+   └─ Insert dimension values of 1 at the specified output positions.</code></pre><p><b>Why this form?</b> Insert singleton axes where requested, preserving the other dimension values. Insertion positions refer to the output rank, which already includes the new axes.</p><pre><code>input VALUES [512,4096], insert positions [0]
+    → output VALUES [1,512,4096]
+output buffer shape [3]; no embedding values have been duplicated.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=665" data-source="reg_gather_scatter" data-line="665" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:665">unsqueeze_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-broadcast-shape"><h4>mo.broadcast_shape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1400" data-source="reg_gather_scatter" data-line="1400" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1400">mo.broadcast_shape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1444" data-source="reg_gather_scatter" data-line="1444" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1444">BroadcastShape.execute</a>
+   ├─ BODY: BroadcastShape.broadcast_shape_impl
+   └─ Right-align two shape vectors and combine compatible dimensions.</code></pre><p><b>Why this form?</b> Right-align dimension lists so elementwise operations can derive one compatible output shape without materializing broadcasted data.</p><pre><code>shape A [512,1]
+shape B     [4096] → align as [1,4096]
+compare from the right → [512,4096]
+a pair such as 3 versus 5 is incompatible when neither dimension is 1.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1458" data-source="reg_gather_scatter" data-line="1458" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1458">broadcast_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>Indexed reads</h3>
+<section class="mojo-operation" id="op-mo-gather"><h4>mo.gather</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">mo.gather</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source="reg_gather_scatter" data-line="2043" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2043">Gather.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=756" data-source="llama_gather" data-line="756" title="max/kernels/src/nn/gather_scatter.mojo:756">gather(callbacks) -&gt; _gather_impl</a>
+   └─ Select along one axis; the detailed Llama route is above.</code></pre><p><b>Why this form?</b> Supply reading and writing callbacks so one coordinate algorithm works with different layouts and compiler-selected expressions.</p><pre><code>E[32000,4096], IDs[512], axis=0
+IDs[1]=42; E[42,128]=0.5 → X[1,128]=0.5
+Only the selected source row changes; destination token row stays 1.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2095" data-source="reg_gather_scatter" data-line="2095" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2095">gather_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-gather-nd"><h4>mo.gather_nd</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1998" data-source="reg_gather_scatter" data-line="1998" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1998">mo.gather_nd</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2003" data-source="reg_gather_scatter" data-line="2003" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2003">GatherND.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1908" data-source="llama_gather" data-line="1908" title="max/kernels/src/nn/gather_scatter.mojo:1908">gather_nd</a>
+   └─ Use index tuples to select multidimensional slices; batchDims preserves batch axes.</code></pre><p><b>Why this form?</b> A tuple can select multiple input axes at once. The wrapper forwards batchDims and typed views rather than implementing tuple indexing again.</p><pre><code>A = [[10,11,12], [20,21,22]]
+index tuples [[0,2], [1,0]], batchDims=0
+    → [A[0,2], A[1,0]] → [12,20]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2022" data-source="reg_gather_scatter" data-line="2022" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2022">gather_nd_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-gather-sum"><h4>mo.gather_sum</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2110" data-source="reg_gather_scatter" data-line="2110" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2110">mo.gather_sum</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2115" data-source="reg_gather_scatter" data-line="2115" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2115">GatherSum.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=311" data-source="llama_gather" data-line="311" title="max/kernels/src/nn/gather_scatter.mojo:311">gather_sum</a>
+   └─ Fuse axis-0 gather with axis-1 sum; indices are int32 in this wrapper.</code></pre><p><b>Why this form?</b> Gather several rows and reduce them along the designated indices dimension in one operation. This is useful for embedding-bag-style sums, not ordinary Llama token lookup. This wrapper requires int32 indices.</p><pre><code>E[32000,4096]; IDs int32 [1,2] with values [[7,42]]
+output shape [1,4096]
+channel 128: E[7,128]=0.5 and E[42,128]=-1
+    → output[0,128] = 0.5 + (-1) = -0.5</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-index-tensor"><h4>index_tensor</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2388" data-source="reg_gather_scatter" data-line="2388" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2388">index_tensor</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2393" data-source="reg_gather_scatter" data-line="2393" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2393">IndexTensor.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_index_tensor&amp;line=140" data-source="gather_index_tensor" data-line="140" title="max/kernels/src/nn/index_tensor.mojo:140">index_tensor</a>
+   └─ Adapt data/indices/output ranks and batch_dims to the indexing kernel.</code></pre><p><b>Why this form?</b> Carry the number of preserved batch dimensions alongside index tuples. The numerical helper has target-specific paths; its CPU specialization has stricter rank/slicing constraints, so a name match is not proof that every indexing case works.</p><pre><code>compatible small case: data [[10,11,12],[20,21,22]], batch_dims=0
+indices [[0,2],[1,0]] → selected values [12,20]
+CPU helper requires rank(data)&gt;=2, rank(indices)=2,
+and tuple length + batch_dims == data rank.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-advanced-indexing-getitem"><h4>advanced_indexing_getitem</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2415" data-source="reg_gather_scatter" data-line="2415" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2415">advanced_indexing_getitem</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2422" data-source="reg_gather_scatter" data-line="2422" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2422">AdvancedIndexingGetItem.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_index_tensor&amp;line=415" data-source="gather_index_tensor" data-line="415" title="max/kernels/src/nn/index_tensor.mojo:415">advanced_indexing_getitem</a>
+   └─ Build fused input/index readers for multiple index tensors; boolean masks are rejected here.</code></pre><p><b>Why this form?</b> Accept several integer index tensors and build readers for them. This supports combinations of indexed axes without embedding a new storage representation in the coordinate algorithm. This wrapper rejects Boolean index dtype.</p><pre><code>A = [[10,11,12],[20,21,22]]
+row IDs [0,1], column IDs [2,0], start_axis=0
+paired lookup → [A[0,2],A[1,0]] → [12,20]
+This is paired indexing, not the Cartesian product of both lists.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2483" data-source="reg_gather_scatter" data-line="2483" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2483">advanced_indexing_getitem_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>ScatterND: index tuples choose update destinations</h3>
+<section class="mojo-operation" id="op-mo-scatter-nd"><h4>mo.scatter_nd</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=681" data-source="reg_gather_scatter" data-line="681" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:681">mo.scatter_nd</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=686" data-source="reg_gather_scatter" data-line="686" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:686">ScatterND.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1446" data-source="llama_gather" data-line="1446" title="max/kernels/src/nn/gather_scatter.mojo:1446">scatter_nd</a>
+   └─ Copy/update the output using index tuples; updates must have the input dtype.</code></pre><p><b>Why this form?</b> Use tuples to select destinations, then apply updates. Unselected values retain their input meaning. Duplicate destinations need care; assignment does not imply a deterministic reduction.</p><pre><code>input [[1,2],[3,4]]
+indices [[0,1]], updates [9]
+    → output [[1,9],[3,4]]
+The tuple addresses where to WRITE, unlike a gather tuple.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=706" data-source="reg_gather_scatter" data-line="706" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:706">scatter_nd_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-nd-skip-oob-indices"><h4>mo.scatter_nd.skip_oob_indices</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=725" data-source="reg_gather_scatter" data-line="725" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:725">mo.scatter_nd.skip_oob_indices</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=731" data-source="reg_gather_scatter" data-line="731" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:731">ScatterNDSkipOobIndices.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1080" data-source="llama_gather" data-line="1080" title="max/kernels/src/nn/gather_scatter.mojo:1080">scatter_nd_generator[SKIP]</a>
+   └─ Skip invalid tuples; valid negative indices still wrap, so -1 does not mean skip.</code></pre><p><b>Why this form?</b> Choose a compile-time out-of-bounds policy that skips invalid tuples. Valid negative indices are normalized before indexing; -1 is not a skip marker.</p><pre><code>input [10,20,30], tuples [[5],[-1]], updates [99,7]
+5 is invalid → skip; -1 is valid → position 2
+    → output [10,20,7]</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-nd-add"><h4>mo.scatter_nd.add</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=759" data-source="reg_gather_scatter" data-line="759" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:759">mo.scatter_nd.add</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=764" data-source="reg_gather_scatter" data-line="764" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:764">ScatterNDAdd.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1080" data-source="llama_gather" data-line="1080" title="max/kernels/src/nn/gather_scatter.mojo:1080">scatter_nd_generator[_atomic_add]</a>
+   └─ Accumulate updates at indexed destinations using atomic addition.</code></pre><p><b>Why this form?</b> Multiple updates can address the same destination. Atomic addition avoids losing one update when work items contend. Floating-point accumulation order may still vary.</p><pre><code>input [10,20,30], tuples [[1],[1]], updates [3,4]
+destination 1 combines: 20 + 3 + 4 = 27
+    → [10,27,30]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=787" data-source="reg_gather_scatter" data-line="787" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:787">scatter_nd_add_shape</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-nd-mul"><h4>mo.scatter_nd.mul</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=806" data-source="reg_gather_scatter" data-line="806" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:806">mo.scatter_nd.mul</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=811" data-source="reg_gather_scatter" data-line="811" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:811">ScatterNDMul.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1080" data-source="llama_gather" data-line="1080" title="max/kernels/src/nn/gather_scatter.mojo:1080">scatter_nd_generator[_atomic_reduce]</a>
+   └─ A local reduce_fn multiplies the old value and update.</code></pre><p><b>Why this form?</b> Pass a multiplication reduce_fn into the shared atomic-reduction mechanism. This reuses destination/index handling while changing the combination rule.</p><pre><code>input [10,20,30], tuples [[1],[1]], updates [2,3]
+destination 1 combines: 20 × 2 × 3 = 120
+    → [10,120,30]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=842" data-source="reg_gather_scatter" data-line="842" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:842">scatter_nd_mul_shape</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-nd-min"><h4>mo.scatter_nd.min</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=861" data-source="reg_gather_scatter" data-line="861" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:861">mo.scatter_nd.min</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=866" data-source="reg_gather_scatter" data-line="866" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:866">ScatterNDMin.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1080" data-source="llama_gather" data-line="1080" title="max/kernels/src/nn/gather_scatter.mojo:1080">scatter_nd_generator[_atomic_reduce]</a>
+   └─ A local reduce_fn selects the minimum at a destination.</code></pre><p><b>Why this form?</b> Use a minimum reduce_fn to keep the smallest value at each addressed destination. The same tuple traversal and atomic-update mechanism can serve several reductions.</p><pre><code>input [10,20,30], tuples [[1],[1]], updates [7,12]
+destination 1 combines: min(20,7,12)=7
+    → [10,7,30]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=897" data-source="reg_gather_scatter" data-line="897" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:897">scatter_nd_min_shape</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-nd-max"><h4>mo.scatter_nd.max</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=916" data-source="reg_gather_scatter" data-line="916" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:916">mo.scatter_nd.max</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=921" data-source="reg_gather_scatter" data-line="921" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:921">ScatterNDMax.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1080" data-source="llama_gather" data-line="1080" title="max/kernels/src/nn/gather_scatter.mojo:1080">scatter_nd_generator[_atomic_reduce]</a>
+   └─ A local reduce_fn selects the maximum at a destination.</code></pre><p><b>Why this form?</b> Use a maximum reduce_fn to keep the largest value at each addressed destination, without rewriting the tuple/address machinery.</p><pre><code>input [10,20,30], tuples [[1],[1]], updates [7,25]
+destination 1 combines: max(20,7,25)=25
+    → [10,25,30]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=952" data-source="reg_gather_scatter" data-line="952" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:952">scatter_nd_max_shape</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>Scatter elements: one axis selects each update destination</h3>
+<section class="mojo-operation" id="op-mo-scatter"><h4>mo.scatter</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1022" data-source="reg_gather_scatter" data-line="1022" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1022">mo.scatter</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1027" data-source="reg_gather_scatter" data-line="1027" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1027">Scatter.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1606" data-source="llama_gather" data-line="1606" title="max/kernels/src/nn/gather_scatter.mojo:1606">check_axis_in_range -&gt; scatter_elements</a>
+   └─ Validate/normalize axis, then assign indexed updates.</code></pre><p><b>Why this form?</b> Change only one destination axis; the other coordinates come from the update position. Axis validation and normalization make the address rule explicit.</p><pre><code>input [[10,20,30]], axis=1
+indices [[2,0]], updates [[9,8]]
+update[0,0]=9 → destination[0,2]
+update[0,1]=8 → destination[0,0]
+    → [[8,20,9]]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1051" data-source="reg_gather_scatter" data-line="1051" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1051">scatter_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-add"><h4>mo.scatter.add</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1079" data-source="reg_gather_scatter" data-line="1079" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1079">mo.scatter.add</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1084" data-source="reg_gather_scatter" data-line="1084" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1084">ScatterAdd.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1606" data-source="llama_gather" data-line="1606" title="max/kernels/src/nn/gather_scatter.mojo:1606">scatter_elements[_atomic_add]</a>
+   └─ Read runtime axis; accumulate updates with atomic addition.</code></pre><p><b>Why this form?</b> An axis operand supplies the runtime axis; atomic addition combines colliding element updates instead of overwriting a previously accumulated value.</p><pre><code>input [[10,20,30]], axis value 1
+indices [[1,1]], updates [[3,4]]
+    → [[10,27,30]] because 20+3+4=27</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1108" data-source="reg_gather_scatter" data-line="1108" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1108">scatter_add_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-mul"><h4>mo.scatter.mul</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1267" data-source="reg_gather_scatter" data-line="1267" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1267">mo.scatter.mul</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1272" data-source="reg_gather_scatter" data-line="1272" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1272">ScatterMul.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1606" data-source="llama_gather" data-line="1606" title="max/kernels/src/nn/gather_scatter.mojo:1606">scatter_elements[_atomic_reduce]</a>
+   └─ Read runtime axis; combine updates by multiplication.</code></pre><p><b>Why this form?</b> Read the runtime axis and use the local multiplication callback with the shared atomic reducer. The callback changes the arithmetic, not the indexing rule.</p><pre><code>input [[10,20,30]], axis value 1
+indices [[1,1]], updates [[2,3]]
+    → [[10,120,30]] because 20×2×3=120</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1306" data-source="reg_gather_scatter" data-line="1306" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1306">scatter_mul_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-min"><h4>mo.scatter.min</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1201" data-source="reg_gather_scatter" data-line="1201" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1201">mo.scatter.min</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1206" data-source="reg_gather_scatter" data-line="1206" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1206">ScatterMin.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1606" data-source="llama_gather" data-line="1606" title="max/kernels/src/nn/gather_scatter.mojo:1606">scatter_elements[_atomic_reduce]</a>
+   └─ Read runtime axis; combine updates by minimum.</code></pre><p><b>Why this form?</b> Keep a minimum across the existing element and updates addressed along the runtime axis. A reduction callback separates that rule from traversal.</p><pre><code>input [[10,20,30]], axis value 1
+indices [[1,1]], updates [[7,12]]
+    → [[10,7,30]]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1240" data-source="reg_gather_scatter" data-line="1240" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1240">scatter_min_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-max"><h4>mo.scatter.max</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1135" data-source="reg_gather_scatter" data-line="1135" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1135">mo.scatter.max</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1140" data-source="reg_gather_scatter" data-line="1140" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1140">ScatterMax.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1606" data-source="llama_gather" data-line="1606" title="max/kernels/src/nn/gather_scatter.mojo:1606">scatter_elements[_atomic_reduce]</a>
+   └─ Read runtime axis; combine updates by maximum.</code></pre><p><b>Why this form?</b> Keep a maximum across the existing element and updates while reusing axis normalization and collision-safe update machinery.</p><pre><code>input [[10,20,30]], axis value 1
+indices [[1,1]], updates [[7,25]]
+    → [[10,25,30]]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1174" data-source="reg_gather_scatter" data-line="1174" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1174">scatter_max_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>Layouts and views: distinguish a view from materialized output</h3>
+<section class="mojo-operation" id="op-mo-broadcast-to"><h4>mo.broadcast_to</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1333" data-source="reg_gather_scatter" data-line="1333" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1333">mo.broadcast_to</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1342" data-source="reg_gather_scatter" data-line="1342" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1342">BroadcastTo.execute</a>
+   ├─ BODY: broadcast_to_shape_fn -&gt; BroadcastTo.shape_impl
+   └─ Dynamic execute raises; the compiler is expected to simplify to mo.static.broadcast_to.</code></pre><p><b>Why this form?</b> A dynamic target-shape operand must first be interpreted and checked. This registration expects the compiler to simplify to mo.static.broadcast_to; its direct execute intentionally raises.</p><pre><code>input shape [1,4096], target-shape values [512,4096]
+shape callback validates compatible axes
+    → static-form broadcast operation
+Do not call this execute expecting a normal data kernel.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1390" data-source="reg_gather_scatter" data-line="1390" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1390">broadcast_to_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-static-broadcast-to"><h4>mo.static.broadcast_to</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1470" data-source="reg_gather_scatter" data-line="1470" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1470">mo.static.broadcast_to</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1543" data-source="reg_gather_scatter" data-line="1543" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1543">StaticBroadcastTo.execute</a>
+   ├─ BODY: input_view -&gt; view_copy_impl
+   └─ Construct zero strides on broadcast axes; the execute path copies through that view.</code></pre><p><b>Why this form?</b> A zero stride can represent repeated access along an expanded axis without first replicating the source. Its execute can still materialize through view_copy_impl if the compiler retains that copy.</p><pre><code>source shape [1,4096], output shape [512,4096]
+view strides [0,1]: view[t,j] reads source[0,j]
+moving t by 1 changes the source offset by ZERO elements
+A materialized output, if needed, has 512 distinct destination rows.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-reshape"><h4>mo.reshape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1622" data-source="reg_gather_scatter" data-line="1622" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1622">mo.reshape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1631" data-source="reg_gather_scatter" data-line="1631" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1631">Reshape.execute</a>
+   ├─ BODY: reshape_shape_fn -&gt; reshape_shape
+   └─ Dynamic execute raises; the compiler is expected to simplify to mo.static.reshape.</code></pre><p><b>Why this form?</b> The shape operand may include inference/validation work. The compiler is expected to simplify to mo.static.reshape, optionally using the shape function first. The dynamic wrapper intentionally raises if its execute is called.</p><pre><code>contiguous input shape [2,3], requested shape [3,2]
+same six elements → validated shape → static-form reshape
+This step changes geometry, not the order of the six values.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1637" data-source="reg_gather_scatter" data-line="1637" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1637">reshape_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-static-reshape"><h4>mo.static.reshape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1566" data-source="reg_gather_scatter" data-line="1566" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1566">mo.static.reshape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1601" data-source="reg_gather_scatter" data-line="1601" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1601">StaticReshape.execute</a>
+   ├─ BODY: input_view -&gt; reshape -&gt; view_copy_impl
+   └─ Build the reshaped view and copy through it if this execute path survives.</code></pre><p><b>Why this form?</b> Build a compatible reshaped view and pass it to view_copy_impl. Separating view construction from copying lets the compiler fold/fuse a view where legal; a surviving execute can still copy values.</p><pre><code>row-major storage [1,2,3,4,5,6]
+[2,3] view: [[1,2,3],[4,5,6]]
+[3,2] view: [[1,2],[3,4],[5,6]]
+View construction alone references the same underlying six values.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-transpose"><h4>mo.transpose</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1651" data-source="reg_gather_scatter" data-line="1651" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1651">mo.transpose</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1702" data-source="reg_gather_scatter" data-line="1702" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1702">Transpose.execute</a>
+   ├─ BODY: input_view -&gt; view_copy_impl
+   └─ Reorder shape and stride metadata by the permutation before copying the view.</code></pre><p><b>Why this form?</b> Permute dimensions and strides together so the view computes correct addresses. Materialization is a separate operation; swapping only dimension labels would produce wrong indexing.</p><pre><code>A [[1,2,3],[4,5,6]], shape [2,3], strides [3,1]
+permutation [1,0] → view shape [3,2], strides [1,3]
+logical values [[1,4],[2,5],[3,6]]
+view[1,0] offset = 1*1+0*3 = 1 → value 2</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1755" data-source="reg_gather_scatter" data-line="1755" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1755">transpose_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-slice"><h4>mo.slice</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1764" data-source="reg_gather_scatter" data-line="1764" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1764">mo.slice</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1898" data-source="reg_gather_scatter" data-line="1898" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1898">Slice.execute</a>
+   ├─ BODY: input_view -&gt; slice_as_view -&gt; view_copy_impl
+   └─ Adjust pointer/shape/strides for starts, stops and steps; preserve valid alignment.</code></pre><p><b>Why this form?</b> Express starts, stops and steps as an adjusted view. Pointer offset, shape, stride and alignment must stay consistent so later loads see the correct elements.</p><pre><code>input [10,20,30,40,50,60]
+start=1, stop=6 (exclusive), step=2
+view values [20,40,60], shape [3], stride [2]
+view starts one element past the input base.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1925" data-source="reg_gather_scatter" data-line="1925" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1925">slice_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-tile"><h4>mo.tile</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2136" data-source="reg_gather_scatter" data-line="2136" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2136">mo.tile</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2141" data-source="reg_gather_scatter" data-line="2141" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2141">Tile.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_tile&amp;line=348" data-source="gather_tile" data-line="348" title="max/kernels/src/nn/tile.mojo:348">tile</a>
+   └─ Repeat tensor contents by the repeats vector; tile_shape checks output geometry.</code></pre><p><b>Why this form?</b> Repeat values according to the repeats vector. This operation has a numerical implementation and a shape helper; a repeated logical result is not automatically just a metadata-only view.</p><pre><code>input [[1,2]], repeats [2,2]
+output shape [2,4]
+output [[1,2,1,2], [1,2,1,2]]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2161" data-source="reg_gather_scatter" data-line="2161" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2161">tile_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>Joining, partitioning and placement</h3>
+<section class="mojo-operation" id="op-mo-concat"><h4>mo.concat</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2195" data-source="reg_gather_scatter" data-line="2195" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2195">mo.concat</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2200" data-source="reg_gather_scatter" data-line="2200" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2200">Concat.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_concat&amp;line=1826" data-source="llama_concat" data-line="1826" title="max/kernels/src/nn/concat.mojo:1826">fused_concat</a>
+   └─ Build variadic input readers plus an output epilogue; concatenate along normalized axis.</code></pre><p><b>Why this form?</b> Use a variadic group of input readers plus one output epilogue. The implementation chooses which input supplies each output segment. The source explicitly copy-captures wrappers for device-safe access.</p><pre><code>A shape [1,2] = [[1,2]], B shape [1,3] = [[3,4,5]], axis=1
+output [1,5] = [[1,2,3,4,5]]
+output column 3 reads B column 1.</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2260" data-source="reg_gather_scatter" data-line="2260" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2260">concat_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-split"><h4>mo.split</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2274" data-source="reg_gather_scatter" data-line="2274" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2274">mo.split</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2279" data-source="reg_gather_scatter" data-line="2279" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2279">Split.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_split&amp;line=37" data-source="llama_split" data-line="37" title="max/kernels/src/nn/split.mojo:37">split</a>
+   └─ Build output TileTensor views and split along axis; output shapes carry partition sizes.</code></pre><p><b>Why this form?</b> A fixed-size tuple of output tensor views describes several destinations. The wrapper normalizes the axis and exposes dynamic layouts consistently to the numerical split helper. It does not allocate each payload just by making that tuple.</p><pre><code>input [[1,2,3,4,5]], axis=1, output sizes [2,3]
+output 0 [[1,2]], shape [1,2]
+output 1 [[3,4,5]], shape [1,3]
+Output shapes carry the partition sizes into the numerical call.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-split-ith-output-shape"><h4>split_ith_output_shape</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2331" data-source="reg_gather_scatter" data-line="2331" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2331">split_ith_output_shape</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2337" data-source="reg_gather_scatter" data-line="2337" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2337">SplitOutputShapeHelper.execute</a>
+   ├─ BODY: split_ith_output_shape_fn
+   └─ Check output index, axis and sum(split_sizes); return one output shape. execute raises.</code></pre><p><b>Why this form?</b> Compute the geometry of one split result so the compiler can prepare its destination. Validate the requested result number and total split sizes. The direct execute is deliberately not a data kernel.</p><pre><code>input shape [1,5], axis=1, split sizes [2,3], output_index=1
+sum(sizes)=5 → valid; choose second partition
+    → returned shape [1,3], not values [3,4,5]</code></pre><p>Separate shape entry: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2346" data-source="reg_gather_scatter" data-line="2346" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2346">split_ith_output_shape_fn</a>.</p><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-shard-and-stack"><h4>mo.shard_and_stack</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2176" data-source="reg_gather_scatter" data-line="2176" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2176">mo.shard_and_stack</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2181" data-source="reg_gather_scatter" data-line="2181" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2181">ShardWeights.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_shard_and_stack&amp;line=253" data-source="gather_shard_and_stack" data-line="253" title="max/kernels/src/nn/shard_and_stack.mojo:253">shard_and_stack</a>
+   └─ Pass variadic inputs/outputs and DeviceContextArray for sharding/stacking.</code></pre><p><b>Why this form?</b> Shard each same-shaped input across output devices and introduce a leading axis for the input group. DeviceContextArray supplies the relevant contexts. The numerical implementation validates shapes and chooses its placement/copy path.</p><pre><code>input A=[0,1,2,3], input B=[10,11,12,13], split axis 0
+two output devices, each gets half of each input
+device 0 output [[0,1],[10,11]], shape [2,2]
+device 1 output [[2,3],[12,13]], shape [2,2]
+This is package capability, not a claim that this embedding uses tensor parallelism.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h3>Mutation, masks and sliced updates</h3>
+<section class="mojo-operation" id="op-mo-mutable-store"><h4>mo.mutable.store</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1946" data-source="reg_gather_scatter" data-line="1946" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1946">mo.mutable.store</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1958" data-source="reg_gather_scatter" data-line="1958" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1958">MutableStore.execute</a>
+   ├─ BODY: MutableStore.elementwise
+   └─ Identity elementwise value for a mutable store; its direct execute method raises.</code></pre><p><b>Why this form?</b> Declare a store effect while its elementwise value transformation is identity. The compiler supplies the mutable-store path; direct execute intentionally raises.</p><pre><code>incoming numerical value 7 → elementwise(7) returns 7
+the store effect writes that value to its destination buffer
+Returning the same number does not imply the operation has no memory effect.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-mutable-store-slice"><h4>mo.mutable.store.slice</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1970" data-source="reg_gather_scatter" data-line="1970" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1970">mo.mutable.store.slice</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1976" data-source="reg_gather_scatter" data-line="1976" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1976">MutableStoreSlice.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_slice&amp;line=198" data-source="llama_slice" data-line="198" title="max/kernels/src/nn/slice.mojo:198">copy_to_slice</a>
+   └─ Write the supplied slice into a mutable buffer at starts/stops/steps.</code></pre><p><b>Why this form?</b> Write only the selected destination slice. Mutation needs access to the existing buffer; the slice input and start/stop/step tensors describe what to copy and where.</p><pre><code>destination [0,0,0,0], input slice [7,8]
+start=1, stop=3, step=1 → destination becomes [0,7,8,0]
+The other destination elements stay in their original positions.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-scatter-set-constant"><h4>mo.scatter_set_constant</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=997" data-source="reg_gather_scatter" data-line="997" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:997">mo.scatter_set_constant</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=1003" data-source="reg_gather_scatter" data-line="1003" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:1003">ScatterSetConstant.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=2038" data-source="llama_gather" data-line="2038" title="max/kernels/src/nn/gather_scatter.mojo:2038">scatter_set_constant</a>
+   └─ Write fill_value at indexed positions of a mutable rank-2 tensor.</code></pre><p><b>Why this form?</b> All selected locations get one shared fill value, so an updates tensor is unnecessary. Each indices row is a (row,column) pair into rank-2 mutable data.</p><pre><code>data initially [[0,0,0],[0,0,0]]
+indices [[0,2],[1,0]], fill=5
+    → [[0,0,5],[5,0,0]]
+indices must have exactly two columns.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-apply-packed-bitmask"><h4>mo.apply_packed_bitmask</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=971" data-source="reg_gather_scatter" data-line="971" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:971">mo.apply_packed_bitmask</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=977" data-source="reg_gather_scatter" data-line="977" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:977">ApplyPackedBitmask.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_gather&amp;line=2110" data-source="llama_gather" data-line="2110" title="max/kernels/src/nn/gather_scatter.mojo:2110">apply_packed_bitmask</a>
+   └─ Apply an int32 packed mask to rank-2 logits, using fill_value for disallowed entries.</code></pre><p><b>Why this form?</b> Keep 32 permission bits per int32 word and apply them while writing logits. This avoids materializing a full Boolean mask. The numerical kernel also preserves a model-excluded -infinity value even if the grammar rejects it.</p><pre><code>logits shape [1,32000]; mask shape [1,1000] because 32000/32=1000
+token v=42 → mask word 42//32=1, bit 42%32=10
+bit=1 → retain logit; bit=0 → fill_value
+exception: an existing -infinity stays -infinity.</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-advanced-indexing-setitem-inplace"><h4>advanced_indexing_setitem_inplace</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2512" data-source="reg_gather_scatter" data-line="2512" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2512">advanced_indexing_setitem_inplace</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2519" data-source="reg_gather_scatter" data-line="2519" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2519">AdvancedIndexingSetItemInplace.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_index_tensor&amp;line=594" data-source="gather_index_tensor" data-line="594" title="max/kernels/src/nn/index_tensor.mojo:594">advanced_indexing_setitem_inplace</a>
+   └─ Build update/index callbacks and mutate the input tensor at selected positions.</code></pre><p><b>Why this form?</b> Build index/update callbacks and mutate the specified locations of the existing input. Callers must account for that mutation; this is not a promise of an independent copy.</p><pre><code>A [[1,2],[3,4]], row IDs [0,1], column IDs [1,0], updates [9,8]
+paired destinations (0,1) and (1,0)
+    → same A storage now logically [[1,9],[8,4]]</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-advanced-indexing-setitem"><h4>advanced_indexing_setitem</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2573" data-source="reg_gather_scatter" data-line="2573" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2573">advanced_indexing_setitem</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2580" data-source="reg_gather_scatter" data-line="2580" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2580">AdvancedIndexingSetItem.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=gather_index_tensor&amp;line=594" data-source="gather_index_tensor" data-line="594" title="max/kernels/src/nn/index_tensor.mojo:594">foreach(copy) -&gt; AdvancedIndexingSetItemInplace.execute</a>
+   └─ First copy input to output; then perform indexed updates on that output.</code></pre><p><b>Why this form?</b> First copy the input into the output, then reuse the in-place updater on that output. The explicit copy preserves the unselected values and the original input.</p><pre><code>A [[1,2],[3,4]] → copy to new result
+update result at (0,1)=9 and (1,0)=8
+A remains [[1,2],[3,4]]; result becomes [[1,9],[8,4]]</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<section class="mojo-operation" id="op-mo-sliced-add-ragged"><h4>mo.sliced.add.ragged</h4><pre><code><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2639" data-source="reg_gather_scatter" data-line="2639" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2639">mo.sliced.add.ragged</a>
+└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2645" data-source="reg_gather_scatter" data-line="2645" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2645">Struct_sliced_add_ragged.execute</a>
+   ├─ BODY: <a class="source-link" href="../sources.html?file=llama_slice&amp;line=376" data-source="llama_slice" data-line="376" title="max/kernels/src/nn/slice.mojo:376">sliced_add</a>
+   └─ Add rank-2 a/b slices into c using the int64 lora_end_idx boundaries.</code></pre><p><b>Why this form?</b> Use the int64 boundary value lora_end_idx[0] to add only the LoRA-enabled prefix of rows. The remaining rows copy a unchanged; the wrapper forwards typed rank-2 views instead of duplicating that branch logic.</p><pre><code>a shape [512,4096], compatible b, lora_end_idx VALUES [128]
+rows   0..127: c[row,col] = a[row,col] + b[row,col]
+rows 128..511: c[row,col] = a[row,col]
+at an active position a=2,b=3 → c=5; at an inactive position a=2 → c=2</code></pre><p class="mojo-return"><a href="gather.html#gather-file-e">Back to the complete source map</a></p></section>
+<h2 id="reading">Blogs and teaching sources used for this explanation</h2>
+
+<p>Reviewed on <strong>December 15, 2026</strong>. The explanations and diagrams in these readers
+are original and are checked against the pinned repository. The resources below
+helped shape the teaching: start with a concrete operation, explain the syntax
+used to express it, then show why the abstraction helps.</p>
+<p><strong>Independent authors</strong></p>
+<table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Teaching approach used here</th>
+<th>Where to see it in this reader</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://fnands.com/blog/2023/mojo-parameters/">Ferdinand Schenck — Parameters in Mojo</a> · October 25, 2023</td>
+<td>Contrast compile-time settings with changing runtime inputs through a concrete call. Its old <code>fn</code>/<code>let</code> examples are historical; our source excerpts retain this checkout's syntax.</td>
+<td><a href="gather_mojo_basics.html#signature">B1: parameters and arguments</a>.</td>
+</tr>
+<tr>
+<td><a href="https://kaka.bearblog.dev/unlocking-simd-a-hands-on-guide-with-matrix-op-in-mojo/">Kaká — Unlocking SIMD: A Hands-On Guide with Matrix Operation in Mojo</a> · page updated November 10, 2026</td>
+<td>Make individual lanes visible before discussing vectorized code. We adapt that method to gather; no benchmark numbers or speedup claims are borrowed.</td>
+<td><a href="gather_mojo_basics.html#lanes">B5: four channels within the real Llama tensors</a>.</td>
+</tr>
+<tr>
+<td><a href="https://ruhati.net/mojo/_struct.html">Indukumar Vellapillil-Hari — Mojo By Example: Struct</a></td>
+<td>Explain a declaration and method through small concrete examples before generalizing. This is an independent tutorial/book rather than a blog post.</td>
+<td><a href="gather_mojo_basics.html#signature">B1: struct/static method</a> and <a href="gather_mojo_basics.html#callbacks">B3: conventions</a>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Modular articles and language documentation</strong></p>
+<table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Teaching approach or check used here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.modular.com/blog/understanding-simd-infinite-complexity-of-trivial-problems">Ash Vardanian — Understanding SIMD: Infinite Complexity of Trivial Problems</a> · guest article on Modular, October 25, 2024</td>
+<td>Start with a familiar mathematical operation, then explain the data-access and hardware constraints. We use gather's lookup rule and alignment example, not its cosine-similarity algorithm.</td>
+</tr>
+<tr>
+<td><a href="https://www.modular.com/blog/structured-mojo-kernels-part-2-the-three-pillars">Fabio Riccardi / Modular Kernel Team — Structured Mojo Kernels, Part 2: The Three Pillars</a> · March 11, 2026</td>
+<td>Give each component a distinct responsibility and connect them with a data-flow diagram. Here that motivates separating coordinate selection, accessors and traversal; gather is not claimed to be this article's TileIO/TilePipeline/TileOp matmul implementation.</td>
+</tr>
+<tr>
+<td><a href="https://mojolang.org/docs/manual/parameters/">Mojo Manual — Parameterization</a></td>
+<td>Verify the compile-time parameter versus runtime argument distinction.</td>
+</tr>
+<tr>
+<td><a href="https://mojolang.org/docs/manual/functions/">Mojo Manual — Functions</a></td>
+<td>Check function declarations, parameters, arguments and return behavior.</td>
+</tr>
+<tr>
+<td><a href="https://mojolang.org/docs/manual/functions/closures/">Mojo Manual — Closures</a></td>
+<td>Check nested functions and explicit capture lists. The pinned source determines the spelling used in the excerpts.</td>
+</tr>
+<tr>
+<td><a href="https://mojolang.org/docs/manual/values/ownership/">Mojo Manual — Ownership</a></td>
+<td>Check argument ownership conventions; distinguish wrapper ownership from the lifetime of separately managed tensor storage.</td>
+</tr>
+</tbody>
+</table>
+<p>The learning pages and pinned-source explorer work offline. These optional
+reading links open external websites when chosen; no remote scripts, fonts or
+article copies are needed to render the lesson.</p>
+<p><a href="gather.html#gather-file-walkthrough">Back to the original file map</a> ·
+<a href="gather_mojo_basics.html">Revisit syntax and callbacks</a> ·
+<a href="gather_mojo_execution.html">Revisit the execution trace</a>.</p><nav class="mojo-navigation" aria-label="Gather beginner readers"><a href="gather.html#gather-file-walkthrough">← Gather call tree</a><a href="gather_mojo_basics.html">1 · Read gather’s Mojo syntax</a><a href="gather_mojo_execution.html">2 · Follow one embedding value</a><a href="gather_mojo_helpers.html">3 · Understand the rest of the file</a></nav></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

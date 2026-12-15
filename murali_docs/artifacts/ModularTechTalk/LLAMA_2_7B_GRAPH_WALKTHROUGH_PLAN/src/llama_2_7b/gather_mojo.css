@@ -1,0 +1,22 @@
+/* Static, offline beginner explanations beside the gather implementation. */
+.gather-mojo{min-width:0;line-height:1.7}
+.gather-mojo p{max-width:1120px}
+.gather-mojo h2{border-top:1px solid var(--line);padding-top:1.3rem;margin-top:2.2rem;scroll-margin-top:1rem}
+.gather-mojo h3{scroll-margin-top:1rem}
+.gather-mojo a,.gather-mojo a:visited,.gather-mojo a:hover,.gather-mojo a:focus{color:#0645ad;font-weight:700}
+.gather-mojo pre{font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%;padding:1rem;border-left:3px solid var(--violet);background:#e9edf0}
+.gather-mojo pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
+.gather-mojo pre a{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:700;white-space:inherit}
+.gather-mojo table{max-width:100%;font-size:.9rem}
+.mojo-navigation{display:flex;flex-wrap:wrap;gap:.65rem;margin:1.2rem 0}
+.mojo-navigation a{display:block;padding:.55rem .8rem;border:1px solid #afbec8;border-radius:6px;background:white;font-size:.9rem}
+.mojo-excerpt{border:1px solid var(--line);border-radius:6px;margin:1rem 0;background:#f7f9fa;min-width:0}
+.mojo-excerpt p{font-size:.85rem;margin:.65rem 1rem}
+.mojo-excerpt pre{margin:0;border-left-color:var(--green)}
+.mojo-operation{border:1px solid var(--line);border-radius:7px;background:white;padding:1rem;margin:1rem 0;min-width:0;scroll-margin-top:1rem}
+.mojo-operation h4{margin:0;color:var(--violet);font-size:1.05rem}
+.mojo-return{font-size:.85rem}
+.mojo-label{font-weight:700;color:var(--pink)}
+#gather-file-walkthrough h3{scroll-margin-top:1rem}
+@media(max-width:650px){.gather-mojo pre{font-size:12px;padding:.7rem}.mojo-operation{padding:.65rem}.mojo-navigation a{font-size:.82rem}}
+@media print{.mojo-navigation{display:none}.gather-mojo pre{white-space:pre-wrap;overflow-wrap:anywhere;print-color-adjust:exact}.gather-mojo table{display:table;font-size:9px}.gather-mojo h2{break-after:avoid}.mojo-operation{break-inside:auto}}

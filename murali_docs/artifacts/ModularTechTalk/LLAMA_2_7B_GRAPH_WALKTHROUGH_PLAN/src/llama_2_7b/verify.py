@@ -221,7 +221,7 @@ def main():
     tokenizer_text = (OUT/'kernels/tokenizer.html').read_text()
     for row in tokenizer_examples['text_cases']:
         assert html.escape(str(row['ids'])) in tokenizer_text
-    links = inline_refs = 0
+    links = inline_refs = reading_links = 0
     for path, page in list(pages.items()):
         if path.parent == OUT.resolve() and path.stem in slugs:
             assert page.tree_links >= 2, path.name
@@ -231,6 +231,16 @@ def main():
             inline_refs += 1
         for tag, attr, href in page.links:
             parsed = urlsplit(href)
+            # Optional research citations are navigation, never page resources.
+            # Keep every script/style/image and all source-reader links local.
+            if (path == (OUT/'kernels/gather_mojo_helpers.html').resolve()
+                    and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
+                assert parsed.netloc in {
+                    'www.modular.com', 'mojolang.org', 'fnands.com',
+                    'kaka.bearblog.dev', 'ruhati.net',
+                }, ('unexpected reading reference', href)
+                reading_links += 1
+                continue
             assert not parsed.scheme and not parsed.netloc, (path.name, 'nonportable link', href)
             target = (path.parent/unquote(parsed.path)).resolve() if parsed.path else path
             assert target.is_file(), (path.name, 'missing target', href)
@@ -309,7 +319,8 @@ def main():
                   states=states, author_anchors=anchors, rendered_source_links=inline_refs,
                   embedding_leaf_source_links=len(embedding_leaf_refs),
                   embedding_parent_source_links=len(embedding_node_refs)-len(embedding_leaf_refs),
-                  local_links=links, complete_sources=len(sources), provenance=provenance,
+                  local_links=links, optional_reading_links=reading_links,
+                  complete_sources=len(sources), provenance=provenance,
                   kernel_stage_pages=13, kernel_operation_pages=28, kernel_source_steps=kernel_steps,
                   llama_mapped_files=len(focused['files']),
                   llama_caller_edges=len(focused['caller_edges']),

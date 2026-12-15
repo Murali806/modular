@@ -218,7 +218,7 @@ def build_pages(nav,sources,out,header,footer,md):
             page=page.replace('</head>', '<style>'+STYLES+'</style></head>')
         if key == 'gather':
             from gather_file_walkthrough import STYLES as gather_file_styles
-            page=page.replace('</head>', '<style>'+gather_file_styles+'</style></head>')
+            page=page.replace('</head>', '<style>'+gather_file_styles+'</style><link rel="stylesheet" href="gather_mojo.css"></head>')
         controller = 'embedding_reader.js' if key == 'embedding' else 'kernel_trace.js'
         page=page.replace('</body>',f'<script src="{controller}"></script></body>')
         (folder/(key+'.html')).write_text(page)
@@ -246,6 +246,9 @@ def build_pages(nav,sources,out,header,footer,md):
     from kernel_reference import mojo_reader, plan_reader
     (folder/'read_mojo.html').write_text(page_shell(header,footer,nav,'Read a Mojo kernel without getting lost','Contract → parameters → views → participants → arithmetic → synchronization → output',mojo_reader(sources)))
     (folder/'plan.html').write_text(page_shell(header,footer,nav,'Kernel guide research and design','Source-grounded page plan and teaching decisions',plan_reader(sources)))
+    from gather_mojo_lessons import build_pages as build_gather_lessons
+    build_gather_lessons(folder, sources, md,
+                        lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))
     from gather_pipeline import build_page as gather_page, embedded_script, STYLES as gather_styles
     gather_body = gather_page(sources,md)
     page = page_shell(header,footer,nav,'Embedding gather: startup → compiler → execution',

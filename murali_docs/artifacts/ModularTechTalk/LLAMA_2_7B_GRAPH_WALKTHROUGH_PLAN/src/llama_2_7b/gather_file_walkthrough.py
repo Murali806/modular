@@ -138,8 +138,8 @@ def source_link(sources, alias, line, label):
             + html.escape(label) + '</a>')
 
 
-def reference(sources, name, label):
-    alias, needle, *scope = REFERENCES[name]
+def reference(sources, name, label, references=None):
+    alias, needle, *scope = (references or REFERENCES)[name]
     if scope:
         text = sources[alias]['text']
         start = text.index(scope[0])
@@ -151,6 +151,8 @@ def reference(sources, name, label):
 
 
 def registry_tree(sources):
+    from gather_mojo_lessons import operation_id
+
     rows, shapes = inventory(sources)
     lines = ['FILE INVENTORY · 37 registered operations / 23 registered shape functions',
              'Branches below are available entry points; graph selection determines which execute.']
@@ -168,6 +170,8 @@ def registry_tree(sources):
                          + ' → ' + source_link(sources, ALIAS, row['execute'], row['symbol'] + '.execute'))
             lines.append(prefix + 'CALL/BODY: ' + html.escape(target))
             lines.append(prefix + 'DO: ' + html.escape(description))
+            lines.append(prefix + '<a href="gather_mojo_helpers.html#'
+                         + operation_id(op) + '">WHY + worked example</a>')
             if op in shapes:
                 shape = shapes[op]
                 lines.append(prefix + 'SHAPE: ' + source_link(sources, ALIAS, shape['line'], shape['symbol']))
