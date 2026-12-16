@@ -161,28 +161,52 @@ g describes the result:               result contains the numbers:
     """
 ```
 
-> **where is this kid of   gather kernel registered with Graph?**
+> **where is this kid of   gather kernel registered with Graph - in the Llama 2B path?**
 
-The operation is added **inside `gather()`**, at `Graph.current._add_op_generated(rmo.MoGatherOp, ...)`. Python evaluates the inner `ops.gather(...)` call before calling `graph.output(...)`.
+For this page's **single-device, unquantized Llama 2 7B path**, the gather node is added **during startup tracing of the full model graph**. The exact insertion is still `ops.gather(...)` → `Graph.current._add_op_generated(rmo.MoGatherOp, ...)`. Here `Graph.current` is the model graph named **`llama3`**. The snippet above is a standalone example inside `gather()`'s docstring; serving does not execute that example.
+
+The `llama3` name comes from this checkout's shared implementation: the [[llama-architecture|LlamaForCausalLM architecture entry selects Llama3Model]], and its [[llama-single-spec|single-device GraphSpec uses the name "llama3"]]. The model's configuration and loaded weights supply the Llama 2 7B dimensions and values.
 
 ```text
-with Graph("gather") as graph
-└─ Make this graph the active Graph.current.
-   ├─ ops.constant(...) → x:       graph value, int32 [3,2]
-   ├─ ops.constant(...) → indices: graph value, int64 [2]
-   └─ graph.output(ops.gather(x, indices, axis=0))
-      ├─ FIRST: ops.gather(...)
-      │  └─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
-      │     ├─ Create a builder at the end of the graph's current block.
-      │     ├─ Construct + insert + verify the gather operation.
-      │     └─ Return its result: TensorValue, int32 [2,2].
-      └─ THEN: graph.output(result)
-         └─ Mark that value as the graph's output and finalize construction.
+[[llama-pipeline-init|TextGenerationPipeline.__init__(...)]]
+└─ [[llama-pipeline-model|self._pipeline_model = pipeline_model(...)]]
+   └─ [[llama-model-init|LlamaModelBase.__init__ → self.load_model(session)]]
+      └─ [[llama-load|load_model(...)]] → [[llama-load-graphs|load_graphs(...)]]
+         ├─ [[llama-graph-specs|graph_specs(...)]] → [[llama-single-spec|_single_device_spec(...)]]
+         │  └─ Llama3(config) + loaded weights → GraphSpec(name="llama3", ...)
+         └─ [[llama-compile-graphs|compile_and_init_graphs(...)]] → [[llama-spec-trace|GraphSpec.trace()]]
+            └─ [[llama-trace|Llama3.trace(...)]]
+               └─ [[llama-graph-create|Graph("llama3", forward, input_types=...)]]
+                  ├─ [[graph-enter|with self: activate this graph as Graph.current]]
+                  ├─ [[graph-forward|forward(*self.inputs)]]       ← symbolic model inputs
+                  │  └─ [[llama-forward|self(tokens.tensor, KV, ...)]] → [[llama-transformer-call|Transformer.__call__]]
+                  │     └─ [[llama-lookup|h = self.embed_tokens(tokens)]]
+                  │        └─ [[embedding-entry|Embedding.__call__(indices)]]
+                  │           └─ [[embedding|ops.gather(weight, indices, axis=0)]]
+                  │              └─ [[graph|Graph.current._add_op_generated(rmo.MoGatherOp, ...)]]
+                  │                 ├─ [[graph-insert|OpBuilder(current_block.end)]]
+                  │                 └─ [[graph-construct-op|op_type(builder, location, ...)]] ← INSERT HERE
+                  │                    E[32000,4096] + IDs[N] → h[N,4096]
+                  │
+                  │  [[llama-hidden-states|h continues through the transformer and output layers]]
+                  └─ [[graph-output|self.output(result)]]          ← returned decoder outputs
 ```
 
-The **Mojo implementation registration** is separate: `@extensibility.register("mo.gather")` above `struct Gather` in `max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo`. The compiler uses that implementation when lowering a remaining gather operation to executable code. Adding a node to this graph does not register a new kernel implementation.
+`Graph.__init__` enters its own `with self:` context before calling `forward`. That is the model-path equivalent of your explicit `with Graph("gather") as graph:`. Every operation created inside `forward`, including the embedding gather, therefore goes into this active model graph.
 
-**SOURCE:** [[graph-enter|activate the graph]] · [[graph-insert|insert the operation]] · [[graph-output|set the graph output]] · [[registration|register the Mojo implementation]].
+| In the small example | In this Llama model path |
+|---|---|
+| `Graph("gather")` | `Graph("llama3", forward, input_types=...)`, created by `Llama3.trace`. |
+| `x = ops.constant([[1,2],[3,4],[5,6]], ...)` | A graph reference to the loaded embedding weight `embed_tokens.weight`, with shape `[32000,4096]`. |
+| `indices = ops.constant([0,2], ...)` | The symbolic `tokens` input: `int64[total_seq_len]`. Actual token IDs are supplied when the model executes. |
+| `DeviceRef.CPU()` | The configured model device; `Embedding.__call__` uses `.to(self.device)` for its symbolic weight and indices. |
+| `graph.output(ops.gather(...))` | Gather produces the **internal activation `h`**. The transformer consumes `h`; `Graph.__init__` marks the returned decoder outputs, such as logits, as graph outputs. |
+
+Here **`N = total_seq_len`** is the number of active token IDs packed into the batch. For one 512-token prefill, the gather result is `[512,4096]`; for a single-sequence, one-token decode step, it is `[1,4096]`. Tracing records the lookup. Later, [[llama-stage-tokens|_stage_ragged_token_inputs]] supplies request token buffers and [[llama-execute|LlamaModelBase.execute]] runs the compiled model.
+
+The **Mojo kernel implementation** is registered by [[registration|@extensibility.register("mo.gather") above struct Gather]] in `max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo`. During compilation, [[kernel-resolution|kernel resolution connects the model's operation to that implementation]]. This registration supplies the reusable implementation; the `ops.gather(...)` call above inserts its use into this particular model graph.
+
+**SOURCE:** The tree links each call site. [[llama-input-tokens|Model token-input type]] · [[llama-single-spec|Graph name and loaded-weight binding]] · [[graph-forward|Automatic graph context and output handling]].
 
 <div id="input-conversion"></div>
 

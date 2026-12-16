@@ -167,24 +167,67 @@ g describes the result:               result contains the numbers:
     &quot;&quot;&quot;
 </code></pre>
 <blockquote>
-<p><strong>where is this kid of   gather kernel registered with Graph?</strong></p>
+<p><strong>where is this kid of   gather kernel registered with Graph - in the Llama 2B path?</strong></p>
 </blockquote>
-<p>The operation is added <strong>inside <code>gather()</code></strong>, at <code>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</code>. Python evaluates the inner <code>ops.gather(...)</code> call before calling <code>graph.output(...)</code>.</p>
-<pre><code class="language-text">with Graph(&quot;gather&quot;) as graph
-└─ Make this graph the active Graph.current.
-   ├─ ops.constant(...) → x:       graph value, int32 [3,2]
-   ├─ ops.constant(...) → indices: graph value, int64 [2]
-   └─ graph.output(ops.gather(x, indices, axis=0))
-      ├─ FIRST: ops.gather(...)
-      │  └─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
-      │     ├─ Create a builder at the end of the graph's current block.
-      │     ├─ Construct + insert + verify the gather operation.
-      │     └─ Return its result: TensorValue, int32 [2,2].
-      └─ THEN: graph.output(result)
-         └─ Mark that value as the graph's output and finalize construction.
+<p>For this page's <strong>single-device, unquantized Llama 2 7B path</strong>, the gather node is added <strong>during startup tracing of the full model graph</strong>. The exact insertion is still <code>ops.gather(...)</code> → <code>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</code>. Here <code>Graph.current</code> is the model graph named <strong><code>llama3</code></strong>. The snippet above is a standalone example inside <code>gather()</code>'s docstring; serving does not execute that example.</p>
+<p>The <code>llama3</code> name comes from this checkout's shared implementation: the <a class="source-link" href="../sources.html?file=arch&amp;line=41" data-source="arch" data-line="41" title="max/python/max/pipelines/architectures/llama3/arch.py:41">LlamaForCausalLM architecture entry selects Llama3Model</a>, and its <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">single-device GraphSpec uses the name &quot;llama3&quot;</a>. The model's configuration and loaded weights supply the Llama 2 7B dimensions and values.</p>
+<pre><code class="language-text"><a class="source-link" href="../sources.html?file=pipeline&amp;line=208" data-source="pipeline" data-line="208" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:208">TextGenerationPipeline.__init__(...)</a>
+└─ <a class="source-link" href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">self._pipeline_model = pipeline_model(...)</a>
+   └─ <a class="source-link" href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">LlamaModelBase.__init__ → self.load_model(session)</a>
+      └─ <a class="source-link" href="../sources.html?file=model&amp;line=234" data-source="model" data-line="234" title="max/python/max/pipelines/architectures/llama3/model.py:234">load_model(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255" title="max/python/max/pipelines/architectures/llama3/model.py:255">load_graphs(...)</a>
+         ├─ <a class="source-link" href="../sources.html?file=model&amp;line=287" data-source="model" data-line="287" title="max/python/max/pipelines/architectures/llama3/model.py:287">graph_specs(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">_single_device_spec(...)</a>
+         │  └─ Llama3(config) + loaded weights → GraphSpec(name=&quot;llama3&quot;, ...)
+         └─ <a class="source-link" href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">compile_and_init_graphs(...)</a> → <a class="source-link" href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">GraphSpec.trace()</a>
+            └─ <a class="source-link" href="../sources.html?file=llama&amp;line=273" data-source="llama" data-line="273" title="max/python/max/pipelines/architectures/llama3/llama3.py:273">Llama3.trace(...)</a>
+               └─ <a class="source-link" href="../sources.html?file=llama&amp;line=318" data-source="llama" data-line="318" title="max/python/max/pipelines/architectures/llama3/llama3.py:318">Graph(&quot;llama3&quot;, forward, input_types=...)</a>
+                  ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">with self: activate this graph as Graph.current</a>
+                  ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">forward(*self.inputs)</a>       ← symbolic model inputs
+                  │  └─ <a class="source-link" href="../sources.html?file=llama&amp;line=311" data-source="llama" data-line="311" title="max/python/max/pipelines/architectures/llama3/llama3.py:311">self(tokens.tensor, KV, ...)</a> → <a class="source-link" href="../sources.html?file=transformer&amp;line=657" data-source="transformer" data-line="657" title="max/python/max/nn/transformer/transformer.py:657">Transformer.__call__</a>
+                  │     └─ <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665" title="max/python/max/nn/transformer/transformer.py:665">h = self.embed_tokens(tokens)</a>
+                  │        └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110" title="max/python/max/nn/embedding.py:110">Embedding.__call__(indices)</a>
+                  │           └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">ops.gather(weight, indices, axis=0)</a>
+                  │              └─ <a class="source-link" href="../sources.html?file=graph_gather&amp;line=76" data-source="graph_gather" data-line="76" title="max/python/max/graph/ops/gather.py:76">Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
+                  │                 ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">OpBuilder(current_block.end)</a>
+                  │                 └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1258" data-source="graph" data-line="1258" title="max/python/max/graph/graph.py:1258">op_type(builder, location, ...)</a> ← INSERT HERE
+                  │                    E[32000,4096] + IDs[N] → h[N,4096]
+                  │
+                  │  <a class="source-link" href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">h continues through the transformer and output layers</a>
+                  └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">self.output(result)</a>          ← returned decoder outputs
 </code></pre>
-<p>The <strong>Mojo implementation registration</strong> is separate: <code>@extensibility.register("mo.gather")</code> above <code>struct Gather</code> in <code>max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</code>. The compiler uses that implementation when lowering a remaining gather operation to executable code. Adding a node to this graph does not register a new kernel implementation.</p>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">activate the graph</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">insert the operation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">set the graph output</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">register the Mojo implementation</a>.</p>
+<p><code>Graph.__init__</code> enters its own <code>with self:</code> context before calling <code>forward</code>. That is the model-path equivalent of your explicit <code>with Graph("gather") as graph:</code>. Every operation created inside <code>forward</code>, including the embedding gather, therefore goes into this active model graph.</p>
+<table>
+<thead>
+<tr>
+<th>In the small example</th>
+<th>In this Llama model path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Graph("gather")</code></td>
+<td><code>Graph("llama3", forward, input_types=...)</code>, created by <code>Llama3.trace</code>.</td>
+</tr>
+<tr>
+<td><code>x = ops.constant([[1,2],[3,4],[5,6]], ...)</code></td>
+<td>A graph reference to the loaded embedding weight <code>embed_tokens.weight</code>, with shape <code>[32000,4096]</code>.</td>
+</tr>
+<tr>
+<td><code>indices = ops.constant([0,2], ...)</code></td>
+<td>The symbolic <code>tokens</code> input: <code>int64[total_seq_len]</code>. Actual token IDs are supplied when the model executes.</td>
+</tr>
+<tr>
+<td><code>DeviceRef.CPU()</code></td>
+<td>The configured model device; <code>Embedding.__call__</code> uses <code>.to(self.device)</code> for its symbolic weight and indices.</td>
+</tr>
+<tr>
+<td><code>graph.output(ops.gather(...))</code></td>
+<td>Gather produces the <strong>internal activation <code>h</code></strong>. The transformer consumes <code>h</code>; <code>Graph.__init__</code> marks the returned decoder outputs, such as logits, as graph outputs.</td>
+</tr>
+</tbody>
+</table>
+<p>Here <strong><code>N = total_seq_len</code></strong> is the number of active token IDs packed into the batch. For one 512-token prefill, the gather result is <code>[512,4096]</code>; for a single-sequence, one-token decode step, it is <code>[1,4096]</code>. Tracing records the lookup. Later, <a class="source-link" href="../sources.html?file=batch&amp;line=56" data-source="batch" data-line="56" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:56">_stage_ragged_token_inputs</a> supplies request token buffers and <a class="source-link" href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201" title="max/python/max/pipelines/architectures/llama3/model.py:201">LlamaModelBase.execute</a> runs the compiled model.</p>
+<p>The <strong>Mojo kernel implementation</strong> is registered by <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">@extensibility.register(&quot;mo.gather&quot;) above struct Gather</a> in <code>max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</code>. During compilation, <a class="source-link" href="../sources.html?file=mo_map&amp;line=707" data-source="mo_map" data-line="707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">kernel resolution connects the model&#x27;s operation to that implementation</a>. This registration supplies the reusable implementation; the <code>ops.gather(...)</code> call above inserts its use into this particular model graph.</p>
+<p><strong>SOURCE:</strong> The tree links each call site. <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567" title="max/python/max/pipelines/lib/interfaces/batch_processor.py:567">Model token-input type</a> · <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">Graph name and loaded-weight binding</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">Automatic graph context and output handling</a>.</p>
 <div id="input-conversion"></div>
 
 <pre><code class="language-python">    input, indices = TensorValue(input), TensorValue(indices)
