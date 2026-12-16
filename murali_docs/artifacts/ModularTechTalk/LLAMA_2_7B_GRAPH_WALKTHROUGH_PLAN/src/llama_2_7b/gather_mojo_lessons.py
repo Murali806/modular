@@ -1,5 +1,6 @@
 """A standalone gather Q&A and the retained Mojo helper reference."""
 import html
+from html.parser import HTMLParser
 import re
 import shutil
 from pathlib import Path
@@ -197,8 +198,9 @@ def build_pages(folder, sources, md, shell):
         assert 'EXCERPT:' not in body and not re.search(r'\[\[[a-z-]+\|', body)
         if slug == 'gather_mojo_basics':
             # The user requested only their questions, answers and source links.
-            # Keep this page static and independent of the course navigation.
-            page = standalone_qna(body, title)
+            # Keep this page standalone and independent of course navigation.
+            page = standalone_qna(body, title, sources)
+            page = standalone_assets(folder, page)
         else:
             page = shell(title, subtitle, '<article class="gather-mojo">' + nav + body + nav + '</article>')
             page = page.replace('</head>', '<link rel="stylesheet" href="gather_mojo.css"></head>')
@@ -207,31 +209,393 @@ def build_pages(folder, sources, md, shell):
     shutil.copyfile(HERE / 'gather_mojo.css', folder / 'gather_mojo.css')
 
 
-def standalone_qna(body, title):
+def standalone_assets(folder, page):
+    """Keep the reader below 100 KiB with small, offline theme/control assets."""
+    styles = list(re.finditer(r'<style>(.*?)</style>', page, flags=re.S))
+    scripts = list(re.finditer(r'<script>(.*?)</script>', page, flags=re.S))
+    assert len(styles) == 1 and len(scripts) == 2
+    assets = [(styles[0], 'gather_mojo_basics.css', 'style'),
+              (scripts[0], 'gather_mojo_theme.js', 'script'),
+              (scripts[1], 'gather_mojo_comments.js', 'script')]
+    for match, filename, kind in assets:
+        (folder / filename).write_text(match[1].strip() + '\n')
+        replacement = (f'<link rel="stylesheet" href="{filename}">' if kind == 'style'
+                       else f'<script src="{filename}"></script>')
+        page = page.replace(match[0], replacement, 1)
+    return page
+
+
+def highlighted_gather_python(code):
+    """Color complete snippets and fragments without changing their text."""
+    import io
+    import keyword
+    import tokenize
+
+    offsets = [0]
+    for line in code.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    tokens = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(code).readline):
+            tokens.append(token)
+    except (tokenize.TokenError, IndentationError):
+        # Source notes can interrupt a signature or an argument list. Tokens
+        # already read remain useful; the remaining text is escaped unchanged.
+        pass
+    parts, cursor = [], 0
+    tensor_types = {
+        'TensorValue', 'TensorValueLike', 'TensorType', 'Graph', 'DeviceRef',
+        'DType', 'IntegerAttr', 'IndexType', 'ParamDeclArrayAttr', 'MoGatherOp',
+    }
+    for i, token in enumerate(tokens):
+        if token.type in (tokenize.ENDMARKER, tokenize.ENCODING):
+            continue
+        start = min(len(code), offsets[min(token.start[0] - 1, len(offsets) - 1)] + token.start[1])
+        end = min(len(code), offsets[min(token.end[0] - 1, len(offsets) - 1)] + token.end[1])
+        if end <= start or start < cursor:
+            continue
+        parts.append(html.escape(code[cursor:start]))
+        color = None
+        if token.type == tokenize.NAME:
+            if token.string in {'True', 'False', 'None'}:
+                color = 'constant'
+            elif keyword.iskeyword(token.string):
+                color = 'keyword'
+            elif token.string in tensor_types:
+                color = 'type'
+            elif i + 1 < len(tokens) and tokens[i + 1].string == '(':
+                color = 'call'
+            else:
+                color = 'variable'
+        elif token.type == tokenize.OP and token.string not in '()[]{},.:;':
+            color = 'keyword'
+        elif token.type == tokenize.STRING:
+            color = 'string'
+        elif token.type == tokenize.NUMBER:
+            color = 'number'
+        elif token.type == tokenize.COMMENT:
+            color = 'comment'
+        value = html.escape(code[start:end])
+        parts.append(f'<span class="py-{color}">{value}</span>' if color else value)
+        cursor = end
+    parts.append(html.escape(code[cursor:]))
+    return ''.join(parts)
+
+
+class _QnaFragmentParser(HTMLParser):
+    """Keep the rendered Q&A blocks in document order for one code listing."""
+
+    _VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+             'link', 'meta', 'param', 'source', 'track', 'wbr'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = {'tag': 'root', 'attrs': {}, 'children': []}
+        self.stack = [self.root]
+
+    def handle_starttag(self, tag, attrs):
+        node = {'tag': tag, 'attrs': dict(attrs), 'children': []}
+        self.stack[-1]['children'].append(node)
+        if tag not in self._VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self._VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index]['tag'] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1]['children'].append(data)
+
+
+def standalone_qna(body, title, sources):
+    parser = _QnaFragmentParser()
+    parser.feed(body)
+    links = {}
+    anchors = {}
+    pending_anchors = []
+    blocks = []
+    comment_lines = []
+    comment_group_count = 0
+    last_code_index = None
+    last_code_source = ''
+    introductory_comment = None
+
+    def inline(node):
+        if isinstance(node, str):
+            return node
+        text = ''.join(inline(child) for child in node['children'])
+        if node['tag'] == 'a':
+            token = f'GATHERQNASOURCELINK{len(links)}TOKEN'
+            attrs = ''.join(
+                f' {key}="{html.escape(value or "", quote=True)}"'
+                for key, value in node['attrs'].items()
+            )
+            links[token] = f'<a{attrs}>{text}</a>'
+            return token
+        if node['tag'] == 'code':
+            return '`' + text + '`'
+        if node['tag'] == 'br':
+            return '\n'
+        return text
+
+    def add_comment(text, collapse=False):
+        if collapse:
+            text = re.sub(r'\s+', ' ', text.strip())
+        lines = text.strip('\n').splitlines() or ['']
+        if pending_anchors:
+            lines[0] = ''.join(pending_anchors) + lines[0]
+            pending_anchors.clear()
+        comment_lines.extend(lines)
+        comment_lines.append('')
+
+    def attach_toggle(rendered, original, toggle, first=False):
+        source_lines = original.rstrip().splitlines()
+        html_lines = rendered.rstrip('\n').split('\n')
+        assert len(source_lines) == len(html_lines)
+        code_lines = [i for i, line in enumerate(source_lines)
+                      if line.strip() and not line.lstrip().startswith('#')]
+        assert code_lines, 'An inline explanation needs a source code line.'
+        position = code_lines[0] if first else code_lines[-1]
+        html_lines[position] += toggle
+        return '\n'.join(html_lines)
+
+    def flush_comments():
+        nonlocal comment_group_count, introductory_comment
+        while comment_lines and not comment_lines[-1]:
+            comment_lines.pop()
+        if not comment_lines:
+            return
+        comment_group_count += 1
+        group_id = f'comment-body-{comment_group_count}'
+        toggle = (
+            '<button class="comment-toggle inline-comment-toggle" '
+            f'type="button" aria-expanded="false" aria-controls="{group_id}" '
+            f'aria-label="Expand explanation {comment_group_count}" '
+            f'title="Expand explanation {comment_group_count}" hidden>'
+            '<span class="comment-marker" aria-hidden="true">▶</span></button>'
+        )
+        group = [f'<span class="comment-group"><span class="comment-body" id="{group_id}" data-expanded="false">',
+                 "<span class=\"py-comment\"># ''''</span>\n"]
+        for line in comment_lines:
+            group.append('<span class="py-comment">'
+                         + html.escape('# ' + line) + '</span>\n')
+        group.append("<span class=\"py-comment\"># ''''</span>\n\n</span></span>")
+        group = ''.join(group)
+        if last_code_index is None:
+            # Attach the startup notes to the first source line, then show
+            # their body below the complete function signature.
+            introductory_comment = (toggle, group)
+        else:
+            blocks[last_code_index] = attach_toggle(
+                blocks[last_code_index], last_code_source, toggle
+            ) + '\n\n'
+            blocks.append(group)
+        comment_lines.clear()
+
+    def children(node):
+        return ''.join(inline(child) for child in node['children'])
+
+    def rows(node):
+        if node['tag'] == 'tr':
+            return [node]
+        return [row for child in node['children'] if isinstance(child, dict)
+                for row in rows(child)]
+
+    def cells(row):
+        return [re.sub(r'\s+', ' ', children(cell).strip())
+                for cell in row['children'] if isinstance(cell, dict)
+                and cell['tag'] in ('th', 'td')]
+
+    def emit(node):
+        nonlocal last_code_index, last_code_source, introductory_comment
+        tag = node['tag']
+        if tag == 'div' and 'id' in node['attrs']:
+            token = f'GATHERQNAANCHOR{len(anchors)}TOKEN'
+            anchor_id = html.escape(node['attrs']['id'], quote=True)
+            anchors[token] = f'<span class="source-anchor" id="{anchor_id}"></span>'
+            pending_anchors.append(token)
+            return
+        if tag in ('h2', 'h3', 'h4', 'p', 'blockquote'):
+            add_comment(children(node), collapse=True)
+            return
+        if tag == 'pre':
+            code_node = next((child for child in node['children']
+                              if isinstance(child, dict) and child['tag'] == 'code'), None)
+            if code_node is None:
+                add_comment(children(node))
+                return
+            code = children(code_node)
+            language = code_node['attrs'].get('class', '')
+            if 'language-python' in language:
+                flush_comments()
+                if pending_anchors:
+                    blocks.append(''.join(pending_anchors))
+                    pending_anchors.clear()
+                source = highlighted_gather_python(code).rstrip()
+                if introductory_comment is not None:
+                    source = attach_toggle(source, code, introductory_comment[0], first=True)
+                last_code_index = len(blocks)
+                last_code_source = code.rstrip()
+                blocks.append(source + '\n\n')
+                if introductory_comment is not None:
+                    blocks.append(introductory_comment[1])
+                    introductory_comment = None
+            else:
+                add_comment(code)
+            return
+        if tag == 'table':
+            table_rows = rows(node)
+            if table_rows:
+                add_comment('\n'.join(' | '.join(cells(row)) for row in table_rows))
+            return
+        for child in node['children']:
+            if isinstance(child, dict):
+                emit(child)
+
+    for node in parser.root['children']:
+        if isinstance(node, dict):
+            emit(node)
+
+    flush_comments()
+    blocks.extend(pending_anchors)
+    assert introductory_comment is None, 'The standalone reader needs a Python source block.'
+    listing = ''.join(blocks)
+    for token, link in (links | anchors).items():
+        listing = listing.replace(token, link)
+    body = '<pre class="python-source unified-source"><code class="language-python">' + listing + '</code></pre>'
+    from gather_mojo_kernel import kernel_listing
+
+    body += '\n' + kernel_listing(sources)
     return '''<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>''' + html.escape(title) + '''</title>
+<script>
+(function () {
+  document.documentElement.classList.add('js');
+  let theme = 'dark';
+  try {
+    const saved = localStorage.getItem('llama-gather-theme-vscode-2026');
+    if (saved === 'light' || saved === 'dark' || saved === 'codex') theme = saved;
+  } catch (_) {}
+  document.documentElement.dataset.theme = theme;
+})();
+</script>
 <style>
+/* Palette: microsoft/vscode, extensions/theme-defaults/themes/2026-dark.json. */
+:root{color-scheme:dark;--bg:#121314;--fg:#BBBEBF;--code:#121314;--border:#2A2B2C;--note:#191A1B;--link:#48A0C7;--keyword:#ff7b72;--type:#ffa657;--call:#d2a8ff;--string:#a5d6ff;--number:#79c0ff;--variable:#c9d1d9;--comment:#8b949e;--focus:#3994BCB3}
+:root[data-theme="light"]{color-scheme:light;--bg:#fff;--fg:#222b38;--code:#f0f2f6;--border:#d2d9e3;--note:#f5f7fa;--link:#0645ad;--keyword:#7628ad;--type:#005c81;--call:#795019;--string:#21663c;--number:#9c3606;--variable:#222b38;--comment:#586777;--focus:#bd3680}
+:root[data-theme="codex"]{color-scheme:dark;--bg:#101216;--fg:#e6edf3;--code:#0d1117;--border:#30363d;--note:#151b23;--link:#58a6ff;--keyword:#ff7b72;--type:#d2a8ff;--call:#7ee787;--string:#a5d6ff;--number:#ffa657;--variable:#e6edf3;--comment:#8b949e;--focus:#f0883e}
 *{box-sizing:border-box}
-html{color-scheme:light;background:#fff;color:#20242b}
-body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1040px;margin:auto;padding:22px 28px 48px;min-width:0}
-h2{font-size:1.08rem;line-height:1.55;margin:32px 0 12px;padding-top:24px;border-top:1px solid #d6dbe2;overflow-wrap:anywhere}
-h2:first-child{margin-top:0;padding-top:0;border:0}
+html{background:var(--bg);color:var(--fg)}
+body{margin:0;font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1320px;margin:auto;padding:44px 28px 48px;min-width:0}
+h2{font-size:1.06rem;line-height:1.5;margin:30px 0 14px;padding-top:22px;border-top:1px solid var(--border);overflow-wrap:anywhere}
 p{margin:12px 0;overflow-wrap:anywhere}
-blockquote{margin:14px 0;padding:8px 14px;border-left:3px solid #9aa7b7;background:#f8f9fb}
+blockquote{margin:16px 0 12px;padding:9px 14px;border-left:3px solid var(--link);background:var(--note)}
 blockquote p{margin:0}
-code{font:0.9em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;background:#eef0f3;border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere}
-pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:#f0f1f3;border:1px solid #d9dde3;border-radius:6px;tab-size:4}
-pre code{font-size:13px;line-height:1.65;background:none;padding:0;white-space:pre;overflow-wrap:normal}
-a,a:visited{color:#0645ad;font-weight:700;text-decoration:underline;text-underline-offset:3px}
-a:focus-visible{outline:3px solid #d9468b;outline-offset:3px}
+code{font-family:Consolas,"Cascadia Code",SFMono-Regular,Menlo,Monaco,"Liberation Mono",monospace;font-size:.9em;line-height:1.6;background:var(--code);border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere;font-variant-ligatures:none}
+pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:var(--code);border:1px solid var(--border);border-radius:6px;tab-size:4}
+pre code{font-size:13px;line-height:1.6;background:none;padding:0;white-space:pre;overflow-wrap:normal}
+a,a:visited{color:var(--link);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+a:focus-visible,button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 pre a{font:inherit;font-weight:700}
-table{border-collapse:collapse;width:100%;font-size:.93rem;table-layout:fixed}
-th,td{padding:9px 10px;border:1px solid #d9dde3;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-th{background:#f0f1f3}
-@media(max-width:600px){main{padding:16px 14px 32px}body{font-size:15px}pre{padding:11px}pre code{font-size:12px}th,td{padding:7px}}
-@media print{main{max-width:none;padding:0}pre{white-space:pre-wrap}pre code{white-space:inherit}h2{break-after:avoid}}
-</style></head><body><main>
-''' + body + '\n</main></body></html>\n'
+.source-anchor{scroll-margin-top:60px}
+.table-scroll{max-width:100%;overflow:auto;margin:14px 0}
+table{border-collapse:collapse;width:100%;min-width:580px;font-size:.94rem}
+th,td{padding:9px 12px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:var(--code)}
+.py-keyword,.mk{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
+html.js .comment-body[data-expanded="false"]{display:none}
+.theme-picker{position:fixed;top:10px;right:12px;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--code);color:var(--fg);font:12px/1.3 system-ui,sans-serif;z-index:2;box-shadow:0 2px 7px #0002}
+.theme-picker select{max-width:150px;border:0;background:transparent;color:var(--fg);font:inherit;cursor:pointer}
+.theme-picker option{background:var(--bg);color:var(--fg)}
+.theme-picker[hidden]{display:none}
+.comments-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.comments-toolbar button{padding:7px 11px;border:1px solid var(--border);border-radius:5px;background:var(--code);color:var(--fg);font:inherit;cursor:pointer}
+.comment-toggle{padding:2px 0;border:0;background:transparent;color:var(--comment);font:inherit;cursor:pointer;user-select:none}
+.inline-comment-toggle{margin-left:8px;padding:0;min-width:24px;vertical-align:baseline}
+.comment-toggle:hover{text-decoration:underline;text-underline-offset:3px}
+.comment-toggle[hidden],.comment-body[hidden],.comments-toolbar[hidden]{display:none}
+@media print{.comments-toolbar,.comment-toggle{display:none!important}.comment-body[hidden]{display:inline!important}}
+@media(max-width:600px){main{padding:48px 14px 32px}body{font-size:14px}pre{padding:11px}pre code{font-size:12px}th,td{padding:7px}}
+@media print{.theme-picker{display:none}:root,:root[data-theme="dark"],:root[data-theme="light"],:root[data-theme="codex"]{color-scheme:light;--bg:#fff;--fg:#222b38;--code:#f0f2f6;--border:#d2d9e3;--note:#f5f7fa;--link:#0645ad;--keyword:#7628ad;--type:#005c81;--call:#795019;--string:#21663c;--number:#9c3606;--variable:#222b38;--comment:#586777}main{max-width:none;padding:0}pre{white-space:pre-wrap}pre code{white-space:inherit}h2{break-after:avoid}.table-scroll{overflow:visible}table{min-width:0}}
+</style></head><body>
+<label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label>
+<main>
+<div class="comments-toolbar" role="group" aria-label="Explanation comments" hidden>
+<button id="collapse-comments" type="button">Collapse all comments</button>
+<button id="expand-comments" type="button">Expand all comments</button>
+</div>
+''' + body + '''
+</main>
+<script>
+(function () {
+  const root = document.documentElement;
+  const picker = document.getElementById('theme-picker');
+  const select = document.getElementById('theme-select');
+  select.value = root.dataset.theme;
+  select.addEventListener('change', function () {
+    root.dataset.theme = select.value;
+    try { localStorage.setItem('llama-gather-theme-vscode-2026', select.value); } catch (_) {}
+  });
+  picker.hidden = false;
+})();
+(function () {
+  const toggles = Array.from(document.querySelectorAll('.comment-toggle'));
+  function setExpanded(toggle, expanded) {
+    const body = document.getElementById(toggle.getAttribute('aria-controls'));
+    body.hidden = !expanded;
+    body.dataset.expanded = String(expanded);
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.querySelector('.comment-marker').textContent = expanded ? '▼' : '▶';
+    const number = body.id.replace('comment-body-', '');
+    const label = (expanded ? 'Collapse' : 'Expand') + ' explanation ' + number;
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  }
+  toggles.forEach(function (toggle) {
+    toggle.hidden = false;
+    toggle.addEventListener('click', function () {
+      setExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true');
+    });
+  });
+  document.getElementById('collapse-comments').addEventListener('click', function () {
+    toggles.forEach(function (toggle) { setExpanded(toggle, false); });
+  });
+  document.getElementById('expand-comments').addEventListener('click', function () {
+    toggles.forEach(function (toggle) { setExpanded(toggle, true); });
+  });
+  document.querySelector('.comments-toolbar').hidden = false;
+  function revealFragment() {
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
+    const target = document.getElementById(id);
+    if (!target) return;
+    const listing = target.closest('pre');
+    const body = target.closest('.comment-body') || (listing &&
+      Array.from(listing.querySelectorAll('.comment-body')).find(function (item) {
+        return target.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING;
+      }));
+    if (body) {
+      const toggle = toggles.find(function (item) {
+        return item.getAttribute('aria-controls') === body.id;
+      });
+      if (toggle) setExpanded(toggle, true);
+    }
+    target.scrollIntoView({block: 'start'});
+  }
+  window.addEventListener('hashchange', revealFragment);
+  revealFragment();
+})();
+</script>
+</body></html>
+'''

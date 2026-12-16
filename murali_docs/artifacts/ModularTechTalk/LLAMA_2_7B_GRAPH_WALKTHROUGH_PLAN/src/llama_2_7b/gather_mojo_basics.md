@@ -1,171 +1,7 @@
-<h2 id="gather">max/python/max/nn/embedding.py</h2>
-
-```python
-from max.graph import (
-    BufferValue,
-    DeviceRef,
-    TensorValue,
-    TensorValueLike,
-    Weight,
-    ops,
-)
-```
-
-**SOURCE:** [[embedding-import|embedding.py: import of ops]].
-
-```python
-    def __call__(self, indices: TensorValueLike) -> TensorValue:
-        """Embeds the input indices by looking up corresponding vectors.
-
-        Args:
-            indices: A tensor of integer indices to look up.
-                Each index must be in the range ``[0, vocab_size)``.
-
-        Returns:
-            A tensor containing the embeddings corresponding to the input
-            indices.
-            The result resides on the device specified in :obj:`device`.
-        """
-        indices = TensorValue(indices).to(self.device)
-        weight = TensorValue(self.weight).to(self.device)
-        result = ops.gather(weight, indices, axis=0)
-        if self.weight.quantization_encoding is not None:
-            result = ops.dequantize(self.weight.quantization_encoding, result)
-        return result
-```
-
-> **what does this max.ops.gather() function does? where is this  max.ops.gather() function defined?**
-
-It selects rows from the embedding weight matrix using the supplied token IDs. In this file, `ops` comes from `max.graph`, so the full name is **`max.graph.ops.gather`**. The Python function is defined in **`max/python/max/graph/ops/gather.py`**.
-
-```text
-weight / x              indices       selected rows
-row 0: [1, 2] ──────────── 0 ─────────> [1, 2]
-row 1: [3, 4]
-row 2: [5, 6] ──────────── 2 ─────────> [5, 6]
-
-axis=0 means select along the ROW dimension.
-output[t, channel] = weight[indices[t], channel]
-
-Llama: weight[32000,4096] + IDs[512] → output[512,4096]
-       Each ID selects one existing vector of 4096 values.
-```
-
-Calling this Python function **records that lookup in the graph**. It returns a graph value representing the result; it does not execute the numerical lookup in Python.
-
-**SOURCE:** [[embedding|Embedding.__call__: actual gather call]] · [[gather-definition|gather.py: definition]].
-
-<h2 id="caller">max/python/max/graph/ops/gather.py</h2>
-
-```python
-from max._core.dialects import builtin, kgen, rmo
-
-from ..dim import StaticDim
-from ..graph import Graph
-from ..type import TensorType
-from ..value import TensorValue, TensorValueLike
-from .validation import assert_same_device
-
-
-def gather(
-    input: TensorValueLike, indices: TensorValueLike, axis: int
-) -> TensorValue:
-```
-
-> **who calls this or registers this?**
-
-It is an ordinary Python function exposed through `max.graph.ops`. In the embedding path, **`Embedding.__call__` calls it**. In your small example, **your own `ops.gather(...)` expression calls it**. Both happen during graph construction.
-
-```text
-Embedding.__call__(indices)           Your example
-└─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
-                  │                                   │
-                  └──────────────┬────────────────────┘
-                                 ▼
-                   graph/ops/gather.py: gather(...)
-```
-
-Defining or importing this Python function does not register `Gather.execute`. The `@extensibility.register("mo.gather")` declaration supplies that separate compiler registration.
-
-**SOURCE:** [[embedding|embedding caller]] · [[gather-example|example caller]] · [[gather-definition|Python callee]] · [[registration|Mojo registration]].
-
-<div id="tensor-like"></div>
-
-> **TensorValueLike means?**
-
-`TensorValueLike` is a **Python type alias** describing values accepted by tensor-oriented graph APIs. It includes a `TensorValue`, a low-level compiler tensor value, `Shape`/`Dim`, objects supporting `__tensorvalue__()`, and numeric types. The annotation itself performs no conversion.
-
-**SOURCE:** [[tensor-like|TensorValueLike alias and its member types]].
-
-<div id="tensor-value"></div>
-
-> **TensorValue means?**
-
-A `TensorValue` is a **Python wrapper around one tensor value in the compiler graph**. It carries a reference to that value and exposes its shape, dtype and device. Later operations can consume that reference while the graph is being built.
-
-```text
-Graph construction                    After graph construction
-──────────────────                    ────────────────────────
-g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
-                                      result = model.execute()[0]
-g describes the result:               result contains the numbers:
-  shape  = [2,2]                        [[1,2],
-  dtype  = int32                         [5,6]]
-  device = CPU
-  value  = gather node's result
-```
-
-**SOURCE:** [[tensor-value|TensorValue class]].
-
+<div id="gather"></div>
 <div id="graph-insertion"></div>
 
-```python
-    """Selects elements out of an input tensor by index.
-
-    .. code-block:: python
-
-        from max.dtype import DType
-        from max.engine import InferenceSession
-        from max.graph import DeviceRef, Graph, ops
-
-        device = DeviceRef.CPU()
-        with Graph("gather") as graph:
-            x = ops.constant(
-                [[1, 2], [3, 4], [5, 6]], DType.int32, device=device
-            )
-            indices = ops.constant([0, 2], DType.int64, device=device)
-            # Select rows 0 and 2, producing [[1, 2], [5, 6]].
-            graph.output(ops.gather(x, indices, axis=0))
-
-        model = InferenceSession().load(graph)
-        result = model.execute()[0]
-
-    Args:
-        input: The input symbolic tensor to select elements from.
-        indices: A symbolic tensor of ``int32`` or ``int64`` index values
-            on the same device as ``input``.
-        axis: The dimension that ``indices`` indexes into ``input``. If
-            negative, indexes relative to the end of the input tensor. For
-            example, ``gather(input, indices, axis=-1)`` indexes against the
-            last dimension of ``input``.
-
-    Returns:
-        A ``TensorValue`` representing the selected elements. Its shape is
-        ``input.shape`` with the dimension at ``axis`` replaced by
-        ``indices.shape``.
-
-    Raises:
-        IndexError: If ``axis`` is out of range for ``input``.
-        ValueError: If ``indices`` isn't integral or isn't on the same
-            device as ``input``.
-    """
-```
-
-> **where is this kid of   gather kernel registered with Graph - in the Llama 2B path?**
-
-For this page's **single-device, unquantized Llama 2 7B path**, the gather node is added **during startup tracing of the full model graph**. The exact insertion is still `ops.gather(...)` → `Graph.current._add_op_generated(rmo.MoGatherOp, ...)`. Here `Graph.current` is the model graph named **`llama3`**. The snippet above is a standalone example inside `gather()`'s docstring; serving does not execute that example.
-
-The `llama3` name comes from this checkout's shared implementation: the [[llama-architecture|LlamaForCausalLM architecture entry selects Llama3Model]], and its [[llama-single-spec|single-device GraphSpec uses the name "llama3"]]. The model's configuration and loaded weights supply the Llama 2 7B dimensions and values.
+**We create the model graph and add the gather op in this path:**
 
 ```text
 [[llama-pipeline-init|TextGenerationPipeline.__init__(...)]]
@@ -192,118 +28,157 @@ The `llama3` name comes from this checkout's shared implementation: the [[llama-
                   └─ [[graph-output|self.output(result)]]          ← returned decoder outputs
 ```
 
-`Graph.__init__` enters its own `with self:` context before calling `forward`. That is the model-path equivalent of your explicit `with Graph("gather") as graph:`. Every operation created inside `forward`, including the embedding gather, therefore goes into this active model graph.
+Every operation created inside `forward`, including the embedding gather, therefore goes into this active model graph.
 
-| In the small example | In this Llama model path |
-|---|---|
-| `Graph("gather")` | `Graph("llama3", forward, input_types=...)`, created by `Llama3.trace`. |
-| `x = ops.constant([[1,2],[3,4],[5,6]], ...)` | A graph reference to the loaded embedding weight `embed_tokens.weight`, with shape `[32000,4096]`. |
-| `indices = ops.constant([0,2], ...)` | The symbolic `tokens` input: `int64[total_seq_len]`. Actual token IDs are supplied when the model executes. |
-| `DeviceRef.CPU()` | The configured model device; `Embedding.__call__` uses `.to(self.device)` for its symbolic weight and indices. |
-| `graph.output(ops.gather(...))` | Gather produces the **internal activation `h`**. The transformer consumes `h`; `Graph.__init__` marks the returned decoder outputs, such as logits, as graph outputs. |
+`TensorValue(self.weight)` → `Weight._mlir_value` → `Graph.add_weight()` adds the graph reference to the loaded embedding weight with shape `[32000,4096]`. The small example uses `ops.constant(...)`; the Llama embedding uses this weight path.
 
-Here **`N = total_seq_len`** is the number of active token IDs packed into the batch. For one 512-token prefill, the gather result is `[512,4096]`; for a single-sequence, one-token decode step, it is `[1,4096]`. Tracing records the lookup. Later, [[llama-stage-tokens|_stage_ragged_token_inputs]] supplies request token buffers and [[llama-execute|LlamaModelBase.execute]] runs the compiled model.
+The symbolic `tokens` input: **`int64[total_seq_len]`**.
 
-The **Mojo kernel implementation** is registered by [[registration|@extensibility.register("mo.gather") above struct Gather]] in `max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo`. During compilation, [[kernel-resolution|kernel resolution connects the model's operation to that implementation]]. This registration supplies the reusable implementation; the `ops.gather(...)` call above inserts its use into this particular model graph.
+`graph.output(ops.gather(...))` is the small example. In Llama, gather produces the internal activation `h`. The transformer consumes `h`; `Graph.__init__` marks the returned decoder outputs, such as logits, as graph outputs.
 
-**SOURCE:** The tree links each call site. [[llama-input-tokens|Model token-input type]] · [[llama-single-spec|Graph name and loaded-weight binding]] · [[graph-forward|Automatic graph context and output handling]].
+`embedding.py: Embedding.__call__(indices)` → `ops.gather()` → this function inserts the gather **graph operation**. The Mojo implementation is registered separately by `@extensibility.register("mo.gather")`.
+
+```text
+Embedding.__call__(indices)           Any other example
+└─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
+                  │                                   │
+                  └──────────────┬────────────────────┘
+                                 ▼
+                   graph/ops/gather.py: gather(...)
+```
+
+**SOURCE:** [[weight-lazy-value|Weight._mlir_value]] · [[weight-graph-add|Graph.add_weight caller]] · [[llama-input-tokens|symbolic token type]] · [[registration|Mojo kernel registration]].
+
+<h2 id="caller">max/python/max/graph/ops/gather.py</h2>
+
+```python
+def gather(
+    input: TensorValueLike, indices: TensorValueLike, axis: int
+) -> TensorValue:
+```
+
+<div id="tensor-like"></div>
+
+`TensorValueLike` is a Python type alias describing values accepted by tensor-oriented graph APIs. It includes `TensorValue`, a low-level compiler tensor value, `Shape`/`Dim`, objects supporting `__tensorvalue__()`, and numeric types.
+
+<div id="tensor-value"></div>
+
+```text
+Graph construction                    After graph construction
+──────────────────                    ────────────────────────
+g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
+                                      result = model.execute()[0]
+g describes the result:               result contains the numbers:
+  shape  = [2,2]                        [[1,2],
+  dtype  = int32                         [5,6]]
+  device = CPU
+  value  = gather node's result
+```
+
+**SOURCE:** [[gather-definition|gather definition]] · [[tensor-like|TensorValueLike alias]] · [[tensor-value|TensorValue class]].
 
 <div id="input-conversion"></div>
 
 ```python
     input, indices = TensorValue(input), TensorValue(indices)
-    shape = input.shape
 ```
 
-> **TensorValue() - does this check some format? or does it convert to some format? what does ops.constant() does and how is it related to this TensorValue() ?**
-
-This line gives `gather()` a **consistent Python interface to both symbolic tensor operands**. What the constructor does depends on the supplied object. **In your example, `ops.constant(...)` already returned two `TensorValue` objects, so both calls wrap the same existing compiler values.**
-
-For an ordinary `TensorValue`, the [[tensor-rewrap|constructor branch]] assigns `self._mlir_value = value._mlir_value`. Here `_mlir_value` means **a reference to a tensor value in the compiler graph**. A new Python wrapper is created; it refers to the same graph result:
+In the small example, `input` and `indices` were produced by `ops.constant(...)`, which turns ordinary numerical data into graph values first.
 
 ```text
-x: caller's wrapper ────────────┐
-                               ├──> same constant result: int32[3,2], CPU
-input: gather's new wrapper ────┘
-
-indices: caller's wrapper ──────┐
-                               ├──> same constant result: int64[2], CPU
-indices: gather's new wrapper ──┘
-
-The assignment changes gather's local variable bindings.
-The underlying graph values and their types stay the same.
+[0, 2]                            Python list of numbers
+   │ ops.constant(..., DType.int64, device=device)
+   ▼
+indices: TensorValue              Graph value with shape [2], dtype int64
+   │ passed to gather(...)
+   ▼
+TensorValue(indices)              Wrap the same compiler value
 ```
 
-For these existing values, this line creates **no additional constant or gather node, numerical copy, dtype cast, reshape, or device transfer**. In particular, `input` stays `int32` and `indices` stays `int64`; it does not convert them to a common numerical format. `shape = input.shape` then reads the input's graph type, giving `[3,2]` without reading its six numbers.
+For your example, `TensorValue(...)` creates another Python wrapper around the same graph value. The numbers, dtype, shape and device remain unchanged.
 
-**`ops.constant()` is where the literal numbers enter the graph.** Follow the earlier matrix expression:
+The distinction becomes clearer by following the two calls in order.
+
+`ops.constant()` takes actual numerical data and creates a constant operation in the graph:
+
+```python
+x = ops.constant(
+    [[1, 2], [3, 4], [5, 6]],
+    DType.int32,
+    device=DeviceRef.CPU(),
+)
+```
+
+For this Python-list input, its implementation follows this path:
 
 ```text
-[[1,2], [3,4], [5,6]]                         Python list: actual numbers
-└─ [[constant-create|ops.constant(..., DType.int32, device=DeviceRef.CPU())]]
-   ├─ Infer rectangular shape [3,2]; require explicit dtype/device for literals.
-   ├─ [[constant-literal|Allocate a CPU Buffer and fill it with the literal values.]]
-   │  The buffer now contains actual int32 numbers: 1,2,3,4,5,6.
-   ├─ TensorType(int32, [3,2], CPU) describes that constant's graph result.
-   ├─ [[constant-insert|array_attr(...) + Graph.current._add_op_generated(_mo.ConstantOp, ...)]]
-   │  Record the constant data and insert its producer operation into the graph.
-   └─ [0].tensor → x: TensorValue                 reference to that result
-
-[0,2] → ops.constant(..., int64, CPU) → indices: TensorValue
-
-LATER IN THE SAME GRAPH CONSTRUCTION:
-ops.gather(x, indices, axis=0)
-├─ TensorValue(x), TensorValue(indices)            wrap those existing results
-└─ Add the gather operation consuming them.
-   Its symbolic result has shape [2,2], dtype int32.
+Python list: [[1,2], [3,4], [5,6]]
+│
+└─ ops.constant(...)
+   ├─ Determine shape: [3,2]
+   ├─ Allocate a CPU Buffer with dtype int32
+   ├─ Fill that buffer with the actual six numbers
+   ├─ Record the data in a constant graph operation
+   └─ Return x: TensorValue
+      └─ A reference to that operation's tensor result
 ```
 
-Thus the constant's **numerical payload exists during graph construction**, while `x` is the Python reference used to connect that payload's graph result to later operations. `ops.constant()` returns a `TensorValue`; calling `TensorValue(x)` again does not repeat constant creation. Computing or compiler-folding the gather result is a later step.
+So the numbers become constant data; `x` is the graph reference used by subsequent operations. See [[constant-create|constant.py]].
 
-**The constructor does check which kind of object it receives.** It adapts supported graph representations; it is not a general numerical-array converter:
+Later, inside `gather()`:
 
-| Supplied object | What `TensorValue(...)` does in this checkout |
+```python
+input, indices = TensorValue(input), TensorValue(indices)
+```
+
+Both arguments already came from `ops.constant()`. Consequently, this constructor branch runs:
+
+```python
+elif isinstance(value, TensorValue):
+    self._mlir_value = value._mlir_value
+```
+
+Here `_mlir_value` is the reference to the compiler’s tensor value. See [[tensor-rewrap|TensorValue’s constructor]].
+
+```text
+x: original Python wrapper ─────┐
+                               ├──► SAME compiler tensor value
+input: new Python wrapper ──────┘       int32[3,2], CPU
+
+indices: original wrapper ──────┐
+                               ├──► SAME compiler tensor value
+indices: new local wrapper ─────┘       int64[2], CPU
+```
+
+This wrapping does not create another constant, copy the numbers, or cast `int32` into `int64`. It gives `gather()` a consistent interface for reading `.shape`, `.dtype`, `.device` and connecting graph operands.
+
+The constructor also checks the kind of object supplied. Its behavior depends on that object:
+
+| Input to `TensorValue(...)` | Behavior in your checkout |
 |---|---|
-| Ordinary `TensorValue` | Wraps its existing `_mlir_value`. This is the branch used for both operands in your demo. |
-| Low-level compiler `_Value` | Asserts that its type is `mo.TensorType`, then wraps it. |
-| `Weight` | Uses the `TensorValue` branch because `Weight` is a subclass. Reading its lazy `_mlir_value` can add/reuse a named external-weight reference through `Graph.add_weight`. |
-| `Dim`, `Shape`, or an object implementing `__tensorvalue__()` | Uses the corresponding conversion helper or protocol. These conversions may create graph operations. |
-| Raw number, Python list, or ordinary NumPy array | Raises `TypeError`. First use `ops.constant(...)` with the required dtype/device. |
+| Existing ordinary `TensorValue` | Wraps the same compiler value. |
+| Low-level compiler value | Checks that it has tensor type, then wraps it. |
+| `Dim`, `Shape`, or a supported conversion object | Uses a conversion helper; this may create graph operations. |
+| Raw number, Python list or ordinary NumPy array | Raises `TypeError`; use `ops.constant()` first. |
 
-For example, `TensorValue([0,2])` fails, while `ops.constant([0,2], DType.int64, device=DeviceRef.CPU())` creates the constant and returns its `TensorValue`. `TensorValueLike` is a broader shared type annotation; this constructor's actual branches determine what succeeds here. Wrapping a value also does not check whether its numerical token IDs are valid vocabulary rows.
+These branches are visible in the [[tensor-convert|constructor implementation]].
 
-**In the Llama embedding path, these same concepts apply to a weight and a runtime input:**
-
-```text
-Embedding.__call__(indices)
-├─ TensorValue(indices).to(self.device)
-│  └─ Wrap the symbolic token-input value, then request device placement.
-├─ [[weight-lazy-value|TensorValue(self.weight).to(self.device)]]
-│  └─ lazy Weight._mlir_value → [[weight-graph-add|_add_weight_to_graph → Graph.add_weight]]
-│     Obtain the named weight's graph value, then request device placement.
-└─ ops.gather(weight, indices, axis=0)
-   └─ TensorValue(input), TensorValue(indices)
-      Both operands are now ordinary graph tensor values: wrap them again.
-```
-
-The `.to(self.device)` calls handle graph placement separately when needed. The request's token IDs arrive at model execution. The earlier literal-constant example supplies fixed IDs for demonstration; the model uses a symbolic input whose values vary by request.
-
-**SOURCE:** [[tensor-convert|Full TensorValue constructor]] · [[constant-create|Full ops.constant implementation]] · [[gather-convert|gather's operand normalization]] · [[embedding-entry|Embedding.__call__ and its separate .to calls]].
+For Llama, there is one relevant extra case: `TensorValue(self.weight)` accesses the weight’s lazy graph reference, which can call `Graph.add_weight()`. By the time `gather()` receives that result, it is an ordinary graph tensor value. See [[weight-lazy-value|Weight._mlir_value]].
 
 <div id="axis"></div>
 
 ```python
+    shape = input.shape
+
     if not -input.rank <= axis < input.rank:
         raise IndexError(f"{axis=} out of range for {input=}")
     if axis < 0:
         axis += input.rank
 ```
 
-> **explain this with examples**
+`rank` is the number of dimensions. Your `x` has shape `[3,2]`, so `rank = 2`. The check requires `-2 <= axis < 2`. A valid negative axis is then converted to the equivalent nonnegative axis.
 
-`rank` is the number of dimensions. Your `x` has shape `[3,2]`, so **`rank = 2`**. The check requires **`-2 <= axis < 2`**. A valid negative axis is then converted to the equivalent nonnegative axis.
-
-| Supplied `axis` | Check | Axis used | Meaning for `[3,2]` |
+| Supplied axis | Check | Axis used | Meaning for `[3,2]` |
 |---|---|---|---|
 | `0` | Pass | `0` | Select rows. |
 | `1` | Pass | `1` | Select columns. |
@@ -312,56 +187,223 @@ The `.to(self.device)` calls handle graph placement separately when needed. The 
 | `2` | Fail | — | No dimension 2 in a rank-2 tensor. |
 | `-3` | Fail | — | Outside the negative-axis range. |
 
-Thus `gather(x, indices, axis=-2)` selects the same dimension as `axis=0`. The f-string's `=` prints the variable name as well as its value: for example, `axis=2 out of range for input=TensorValue(...)`. **This check validates the dimension choice, not the row/column numbers stored in `indices`.**
+Thus `gather(x, indices, axis=-2)` selects the same dimension as `axis=0`.
 
-**SOURCE:** [[gather-axis|axis check and normalization]].
+Negative axes are accepted so you can say “use the last dimension” without knowing how many dimensions the tensor has. `axis=-1` means the last dimension; `axis=-2` means the second-last.
+
+**SOURCE:** [[gather-axis|axis validation and normalization]] · [[gather-definition|gather API: negative axes]].
 
 <div id="output-shape"></div>
 
 ```python
     output_shape = [*shape[:axis], *indices.shape, *shape[axis + 1 :]]
-    assert_same_device(input=input, indices=indices)
 ```
 
-> **explain this with examples**
+Here, `*` means **“unpack the elements into the surrounding list.”**
 
-Replace **one selected input dimension** with **all dimensions of the indices tensor**. The `*` unpacks each group of dimensions into one flat list.
+For example:
 
 ```text
-output_shape = [dimensions BEFORE axis]
-             + [all dimensions of indices]
-             + [dimensions AFTER axis]
+a = [10, 20]
 
-Your example:
-  shape         = [3,2]
-  indices       = [0,2]     ← VALUES: which rows?
-  indices.shape = [2]       ← SHAPE: how many selections?
-  axis          = 0
-
-  shape[:0]    indices.shape    shape[1:]
-      []      +     [2]      +    [2]    = [2,2]
+[a, 30]     # [[10, 20], 30] — a remains a nested list
+[*a, 30]    # [10, 20, 30]   — a's elements enter the new list
 ```
 
-| Input shape | Indices and their shape | Axis | Calculation → output shape |
-|---|---|---|---|
-| `[3,2]` | `[0,2]`, shape `[2]` | `0` | `[] + [2] + [2]` → `[2,2]` |
-| `[3,2]` | `[1]`, shape `[1]` | `1` | `[3] + [1] + []` → `[3,1]` |
-| `[32000,4096]` | Two rows of three token IDs, shape `[2,3]` | `0` | `[] + [2,3] + [4096]` → `[2,3,4096]` |
+Your statement joins three groups of dimensions:
 
-In the second example, column 1 is selected: `[[2],[4],[6]]`. In the third, each of the six token IDs selects a 4096-value vector. Shape calculation uses the **dimensions**, without reading the trained vector values.
+```python
+output_shape = [
+    *shape[:axis],        # Dimensions BEFORE the selected axis
+    *indices.shape,      # All dimensions of the indices tensor
+    *shape[axis + 1 :],   # Dimensions AFTER the selected axis
+]
+```
 
-**SOURCE:** [[gather-shape|output_shape construction and device check]].
+The input dimension at `axis` is removed and replaced by `indices.shape`.
+
+Using your gather example:
+
+```text
+input:
+    [[1,2],
+     [3,4],
+     [5,6]]
+
+shape         = [3,2]
+indices       = [0,2]   ← actual index VALUES
+indices.shape = [2]     ← two entries, therefore shape [2]
+axis          = 0
+```
+
+Each part evaluates as follows:
+
+| Expression | Meaning | Result |
+|---|---|---|
+| `shape[:axis]` → `shape[:0]` | Take dimensions before position 0. There are none. | `[]` |
+| `indices.shape` | Take the dimensions of the indices tensor. | `[2]` |
+| `shape[axis + 1:]` → `shape[1:]` | Take dimensions after position 0. | `[2]` |
+
+Then `*` inserts the elements of those three lists:
+
+```text
+output_shape = [*[], *[2], *[2]]
+                   │     │
+                   2     2
+
+Result: [2,2]
+```
+
+That matches the selected rows:
+
+```text
+[[1,2],
+ [5,6]]   → shape [2,2]
+```
+
+For a nonzero axis, the first slice contributes dimensions:
+
+```text
+shape = [3,2], axis = 1, indices.shape = [1]
+
+shape[:1]     = [3]
+indices.shape = [1]
+shape[2:]     = []
+
+output_shape = [*[3], *[1], *[]]
+             = [3,1]
+```
+
+`*indices.shape` contributes the **shape dimensions**—it does not insert the index values `[0,2]`.
+
+**SOURCE:** [[gather-shape|output_shape construction]].
+
+<div id="tensor-type"></div>
+
+```python
+    assert_same_device(input=input, indices=indices)
+
+    return Graph.current._add_op_generated(
+        rmo.MoGatherOp,
+        result=TensorType(input.dtype, output_shape, input.device),
+```
+
+> **what is this TensorType does?**
+
+`TensorType` describes the result’s **element type, dimensions and device**. The constructor stores this description; it does not allocate the output buffer or fill it with values.
+
+| Constructor argument | Value in your example | What it tells the compiler |
+|---|---|---|
+| `input.dtype` | `DType.int32` | Selected values keep the input’s element type. |
+| `output_shape` | `[2,2]` | The result has two rows and two columns. |
+| `input.device` | `DeviceRef.CPU()` | The result belongs on the input’s device. |
+
+The indices have dtype `int64`, but the result has dtype `int32`, because it contains values selected from `x`. `TensorType` is the description; `TensorValue` is the reference to a specific graph value with that description.
+
+**SOURCE:** [[gather-result|result type passed to gather]] · [[tensor-type|TensorType class]].
+
+<div id="axis-attribute"></div>
+
+```python
+        input=input,
+        indices=indices,
+        axis=builtin.IntegerAttr(builtin.IndexType(), axis),
+```
+
+Here, **“compiler type”** means the type recorded in the compiler’s internal representation of your graph.
+
+Python builds the graph first. The compiler then analyzes that graph and generates executable code. Its internal representation records values together with explicit types.
+
+Your line bridges those two representations:
+
+```python
+axis=builtin.IntegerAttr(builtin.IndexType(), axis)
+```
+
+For `axis = 0`:
+
+```text
+PYTHON
+axis = 0
+       └─ Python object whose type is int
+                │
+                │ IntegerAttr(IndexType(), axis)
+                ▼
+COMPILER'S GRAPH REPRESENTATION
+axis = 0 : index                  ← simplified notation
+       │   │
+       │   └─ Compiler type: index
+       └─ Attribute value: 0
+```
+
+`IndexType()` creates the compiler’s type named `index`. This is a built-in integer type used for indexing and dimension calculations. `IntegerAttr(...)` then creates a constant attribute containing both that type and the number `0`.
+
+The compiler can therefore interpret and validate the attribute as a typed integer. The attribute’s name, `axis`, tells the gather operation what that integer means: select dimension 0.
+
+These are three separate things in your example:
+
+| Object | Type | Meaning |
+|---|---|---|
+| Python variable `axis` | Python `int` | Number used while constructing the graph. |
+| Gather’s `axis` attribute | Compiler `index` | Fixed dimension selection recorded in the graph. |
+| `indices` tensor | Tensor with element dtype `int64` | Contains values such as `[0,2]`, selecting rows within that dimension. |
+
+```text
+axis attribute: 0 : index
+    └─ Select the ROW dimension.
+
+indices tensor: int64[2], containing [0,2]
+    └─ Select rows 0 and 2 along that dimension.
+```
+
+So `IndexType()` describes the integer metadata attached to the operation. The dtype of the `indices` tensor is specified separately.
+
+> **why we need Index type specially? why not use uint dtype?**
+
+MLIR’s `index` is **signless**, rather than an unsigned integer type. “Signless” means the type itself does not choose signed or unsigned interpretation; operations make that choice when it matters. (mlir.llvm.org)
+
+There are two differences:
+
+| Compiler type | Width | Signedness |
+|---|---|---|
+| `ui64` | Always 64 bits | Unsigned |
+| `index` | Depends on the target machine | Signless |
+
+`index` exists to represent sizes, dimensions and subscripts without fixing their width prematurely. Even when both types eventually use 64 bits, they remain different compiler types. (mlir.llvm.org)
+
+Here the gather operation expects an **index-typed axis attribute**. `IntegerAttr` is generic: it can hold a value of an integer type or the index type, so the constructor must select which one. (mlir.llvm.org)
+
+```python
+builtin.IntegerAttr(builtin.IndexType(), axis)
+```
+
+For `axis = 0`, read this as:
+
+```text
+IntegerAttr  → create a typed integer attribute
+IndexType()  → choose the compiler type: index
+0            → supply the value
+
+Result: 0 : index
+```
+
+An unsigned 64-bit attribute would instead be `0 : ui64`. The number is identical; the type information is different. `IndexType()` preserves that distinction for the compiler. (mlir.llvm.org)
+
+**SOURCE:** [[gather-axis-attr|IntegerAttr and IndexType in gather.py]] · [[rmo-example|axis attribute in the compiler test]].
+
+<div id="parameter-declarations"></div>
+<div id="tensor-result"></div>
+
+```python
+        output_param_decls=kgen.ParamDeclArrayAttr([]),
+    )[0].tensor
+```
 
 <div id="operation-class"></div>
 
-```python
-    return Graph.current._add_op_generated(
-        rmo.MoGatherOp,
-```
-
 > **does this look for mojoc or P1(mojo package) and try to find 'mo.gather'?**
 
-**No. `rmo.MoGatherOp` is the operation class supplied by the native `rmo` compiler bindings.** `_add_op_generated` calls that class to construct an operation named **`rmo.mo.gather`**, using the supplied operands, result type and attributes.
+No. `rmo.MoGatherOp` is the operation class supplied by the native `rmo` compiler bindings. `_add_op_generated` calls that class to construct an operation named `rmo.mo.gather`, using the supplied operands, result type and attributes.
 
 ```text
 NOW — Python graph construction
@@ -381,92 +423,6 @@ RMO legalization → MO operation
          struct Gather: ... execute(...)
 ```
 
-P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used by the later compiler path; **this Python insertion call does not search `.mojoc` files or execute `Gather.execute`**. The constants in your demo also allow compile-time simplification, so the source registration alone does not establish that the demo launches a gather kernel at runtime.
+P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used by the later compiler path; this Python insertion call does not search `.mojoc` files or execute `Gather.execute`. The constants in your demo also allow compile-time simplification, so the source registration alone does not establish that the demo launches a gather kernel at runtime.
 
-**SOURCE:** [[graph-insert|operation construction]] · [[rmo-example|rmo.mo.gather spelling in a compiler test]] · [[rmo-legalize|RMO legalization pass]] · [[kernel-resolution|kernel resolution during lowering]] · [[registration|registered Gather implementation]] · [[constant-subgraphs|constant-subgraph compilation]].
-
-<div id="tensor-type"></div>
-
-```python
-        result=TensorType(input.dtype, output_shape, input.device),
-```
-
-> **what is this TensorType does?**
-
-`TensorType` describes the result's **element type, dimensions and device**. The constructor stores this description; it does not allocate the output buffer or fill it with values.
-
-| Constructor argument | Value in your example | What it tells the compiler |
-|---|---|---|
-| `input.dtype` | `DType.int32` | Selected values keep the input's element type. |
-| `output_shape` | `[2,2]` | The result has two rows and two columns. |
-| `input.device` | `DeviceRef.CPU()` | The result belongs on the input's device. |
-
-The indices have dtype `int64`, but the result has dtype **`int32`**, because it contains values selected from `x`. `TensorType` is the description; `TensorValue` is the reference to a specific graph value with that description.
-
-**SOURCE:** [[gather-result|result type passed to the operation]] · [[tensor-type|TensorType constructor and to_mlir]].
-
-<div id="axis-attribute"></div>
-
-```python
-        input=input,
-        indices=indices,
-        axis=builtin.IntegerAttr(builtin.IndexType(), axis),
-```
-
-> **explain this line??**
-
-It turns the Python axis number into a **typed compiler attribute**—metadata attached to the gather operation.
-
-```text
-axis = 0                         Python integer
-   │
-   ├─ builtin.IndexType()        Compiler's index type
-   └─ builtin.IntegerAttr(...,0) Integer attribute: type=index, value=0
-                │
-                ▼
-       gather operation's axis attribute
-       "select dimension 0"
-```
-
-`IntegerAttr(type, value)` needs both the type and the value. Here `IndexType()` specifies the compiler's type for an index/dimension attribute. **It does not specify the dtype of the `indices` tensor.** `axis=0` selects the row dimension; `indices=[0,2]` selects rows 0 and 2 within that dimension. The axis is fixed in this graph operation, while input tensor contents can vary between executions when supplied as graph inputs.
-
-**SOURCE:** [[gather-axis-attr|IntegerAttr construction]] · [[rmo-example|axis attribute on rmo.mo.gather]].
-
-<div id="parameter-declarations"></div>
-
-```python
-        output_param_decls=kgen.ParamDeclArrayAttr([]),
-```
-
-> **what this kgen does?**
-
-Here `kgen` is the imported compiler-dialect bindings namespace, used to construct compiler metadata. **`ParamDeclArrayAttr` holds a list of named parameter declarations.** For these graph operations, `output_param_decls` tracks newly introduced symbolic parameters in output types, such as a symbolic dimension name.
-
-`[]` creates an **empty declaration list initially**. It does not mean “no output tensor,” “no output dimensions,” or “no numerical result.”
-
-```text
-Your result has static shape [2,2]:
-  result type        = TensorType(int32, [2,2], CPU)
-  output_param_decls = []    ← no new symbolic dimension names
-  tensor results     = one  ← the gathered tensor still exists
-
-Inside _add_op_generated, after creating the operation:
-└─ _set_output_param_decls(op, self._params)
-   ├─ Inspect symbolic parameters in result tensor/buffer types.
-   ├─ Compare their names with the graph's already-known parameters.
-   └─ Add declarations only for names not already known.
-```
-
-For an embedding result `[T,4096]`, if `T` is already declared through an input, it is reused and does not need a new declaration here. Gather normally derives its result dimensions from its inputs. This line builds metadata; it does not generate or launch the numerical kernel.
-
-**SOURCE:** [[gather-params|empty declarations supplied by gather]] · [[output-params-call|helper called after operation creation]] · [[output-params|how symbolic declarations are filled]].
-
-<div id="tensor-result"></div>
-
-```python
-    )[0].tensor
-```
-
-At the end of `gather()`, `_add_op_generated(...)` returns a **list of graph result wrappers**. **`[0]` selects the first result; `.tensor` exposes it as a `TensorValue`.** `[0]` does not select the first row of the matrix, and `.tensor` does not copy data to the CPU.
-
-**SOURCE:** [[graph-insert|list of operation results]] · [[tensor-accessor|Value.tensor accessor]].
+**SOURCE:** [[graph-insert|operation construction]] · [[rmo-legalize|RMO legalization]] · [[kernel-resolution|kernel resolution]] · [[registration|registered Gather implementation]].
