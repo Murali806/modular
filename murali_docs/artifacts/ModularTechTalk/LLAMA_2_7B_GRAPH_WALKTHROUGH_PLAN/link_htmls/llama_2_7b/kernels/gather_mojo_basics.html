@@ -233,16 +233,88 @@ g describes the result:               result contains the numbers:
 <pre><code class="language-python">    input, indices = TensorValue(input), TensorValue(indices)
     shape = input.shape
 </code></pre>
-<p>For the two values produced by <code>ops.constant(...)</code>, this wraps their existing compiler values. <strong>Use <code>ops.constant(...)</code> to turn ordinary numerical data into graph values first.</strong> In this implementation, <code>TensorValue(2)</code>, <code>TensorValue([0, 2])</code>, and a direct NumPy array are rejected by the constructor, despite the broader shared type alias.</p>
-<pre><code class="language-text">[0, 2]                            Python list of numbers
-   │ ops.constant(..., DType.int64, device=device)
-   ▼
-indices: TensorValue              Graph value with shape [2], dtype int64
-   │ passed to gather(...)
-   ▼
-TensorValue(indices)              Wrap the same compiler value
+<blockquote>
+<p><strong>TensorValue() - does this check some format? or does it convert to some format? what does ops.constant() does and how is it related to this TensorValue() ?</strong></p>
+</blockquote>
+<p>This line gives <code>gather()</code> a <strong>consistent Python interface to both symbolic tensor operands</strong>. What the constructor does depends on the supplied object. <strong>In your example, <code>ops.constant(...)</code> already returned two <code>TensorValue</code> objects, so both calls wrap the same existing compiler values.</strong></p>
+<p>For an ordinary <code>TensorValue</code>, the <a class="source-link" href="../sources.html?file=graph_value&amp;line=413" data-source="graph_value" data-line="413" title="max/python/max/graph/value.py:413">constructor branch</a> assigns <code>self._mlir_value = value._mlir_value</code>. Here <code>_mlir_value</code> means <strong>a reference to a tensor value in the compiler graph</strong>. A new Python wrapper is created; it refers to the same graph result:</p>
+<pre><code class="language-text">x: caller's wrapper ────────────┐
+                               ├──&gt; same constant result: int32[3,2], CPU
+input: gather's new wrapper ────┘
+
+indices: caller's wrapper ──────┐
+                               ├──&gt; same constant result: int64[2], CPU
+indices: gather's new wrapper ──┘
+
+The assignment changes gather's local variable bindings.
+The underlying graph values and their types stay the same.
 </code></pre>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">TensorValue constructor: accepted and rejected inputs</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=66" data-source="graph_gather" data-line="66" title="max/python/max/graph/ops/gather.py:66">gather&#x27;s normalization</a>.</p>
+<p>For these existing values, this line creates <strong>no additional constant or gather node, numerical copy, dtype cast, reshape, or device transfer</strong>. In particular, <code>input</code> stays <code>int32</code> and <code>indices</code> stays <code>int64</code>; it does not convert them to a common numerical format. <code>shape = input.shape</code> then reads the input's graph type, giving <code>[3,2]</code> without reading its six numbers.</p>
+<p><strong><code>ops.constant()</code> is where the literal numbers enter the graph.</strong> Follow the earlier matrix expression:</p>
+<pre><code class="language-text">[[1,2], [3,4], [5,6]]                         Python list: actual numbers
+└─ <a class="source-link" href="../sources.html?file=graph_constant&amp;line=57" data-source="graph_constant" data-line="57" title="max/python/max/graph/ops/constant.py:57">ops.constant(..., DType.int32, device=DeviceRef.CPU())</a>
+   ├─ Infer rectangular shape [3,2]; require explicit dtype/device for literals.
+   ├─ <a class="source-link" href="../sources.html?file=graph_constant&amp;line=120" data-source="graph_constant" data-line="120" title="max/python/max/graph/ops/constant.py:120">Allocate a CPU Buffer and fill it with the literal values.</a>
+   │  The buffer now contains actual int32 numbers: 1,2,3,4,5,6.
+   ├─ TensorType(int32, [3,2], CPU) describes that constant's graph result.
+   ├─ <a class="source-link" href="../sources.html?file=graph_constant&amp;line=148" data-source="graph_constant" data-line="148" title="max/python/max/graph/ops/constant.py:148">array_attr(...) + Graph.current._add_op_generated(_mo.ConstantOp, ...)</a>
+   │  Record the constant data and insert its producer operation into the graph.
+   └─ [0].tensor → x: TensorValue                 reference to that result
+
+[0,2] → ops.constant(..., int64, CPU) → indices: TensorValue
+
+LATER IN THE SAME GRAPH CONSTRUCTION:
+ops.gather(x, indices, axis=0)
+├─ TensorValue(x), TensorValue(indices)            wrap those existing results
+└─ Add the gather operation consuming them.
+   Its symbolic result has shape [2,2], dtype int32.
+</code></pre>
+<p>Thus the constant's <strong>numerical payload exists during graph construction</strong>, while <code>x</code> is the Python reference used to connect that payload's graph result to later operations. <code>ops.constant()</code> returns a <code>TensorValue</code>; calling <code>TensorValue(x)</code> again does not repeat constant creation. Computing or compiler-folding the gather result is a later step.</p>
+<p><strong>The constructor does check which kind of object it receives.</strong> It adapts supported graph representations; it is not a general numerical-array converter:</p>
+<table>
+<thead>
+<tr>
+<th>Supplied object</th>
+<th>What <code>TensorValue(...)</code> does in this checkout</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ordinary <code>TensorValue</code></td>
+<td>Wraps its existing <code>_mlir_value</code>. This is the branch used for both operands in your demo.</td>
+</tr>
+<tr>
+<td>Low-level compiler <code>_Value</code></td>
+<td>Asserts that its type is <code>mo.TensorType</code>, then wraps it.</td>
+</tr>
+<tr>
+<td><code>Weight</code></td>
+<td>Uses the <code>TensorValue</code> branch because <code>Weight</code> is a subclass. Reading its lazy <code>_mlir_value</code> can add/reuse a named external-weight reference through <code>Graph.add_weight</code>.</td>
+</tr>
+<tr>
+<td><code>Dim</code>, <code>Shape</code>, or an object implementing <code>__tensorvalue__()</code></td>
+<td>Uses the corresponding conversion helper or protocol. These conversions may create graph operations.</td>
+</tr>
+<tr>
+<td>Raw number, Python list, or ordinary NumPy array</td>
+<td>Raises <code>TypeError</code>. First use <code>ops.constant(...)</code> with the required dtype/device.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, <code>TensorValue([0,2])</code> fails, while <code>ops.constant([0,2], DType.int64, device=DeviceRef.CPU())</code> creates the constant and returns its <code>TensorValue</code>. <code>TensorValueLike</code> is a broader shared type annotation; this constructor's actual branches determine what succeeds here. Wrapping a value also does not check whether its numerical token IDs are valid vocabulary rows.</p>
+<p><strong>In the Llama embedding path, these same concepts apply to a weight and a runtime input:</strong></p>
+<pre><code class="language-text">Embedding.__call__(indices)
+├─ TensorValue(indices).to(self.device)
+│  └─ Wrap the symbolic token-input value, then request device placement.
+├─ <a class="source-link" href="../sources.html?file=graph_weight&amp;line=854" data-source="graph_weight" data-line="854" title="max/python/max/graph/weight.py:854">TensorValue(self.weight).to(self.device)</a>
+│  └─ lazy Weight._mlir_value → <a class="source-link" href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">_add_weight_to_graph → Graph.add_weight</a>
+│     Obtain the named weight's graph value, then request device placement.
+└─ ops.gather(weight, indices, axis=0)
+   └─ TensorValue(input), TensorValue(indices)
+      Both operands are now ordinary graph tensor values: wrap them again.
+</code></pre>
+<p>The <code>.to(self.device)</code> calls handle graph placement separately when needed. The request's token IDs arrive at model execution. The earlier literal-constant example supplies fixed IDs for demonstration; the model uses a symbolic input whose values vary by request.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">Full TensorValue constructor</a> · <a class="source-link" href="../sources.html?file=graph_constant&amp;line=57" data-source="graph_constant" data-line="57" title="max/python/max/graph/ops/constant.py:57">Full ops.constant implementation</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=66" data-source="graph_gather" data-line="66" title="max/python/max/graph/ops/gather.py:66">gather&#x27;s operand normalization</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110" title="max/python/max/nn/embedding.py:110">Embedding.__call__ and its separate .to calls</a>.</p>
 <div id="axis"></div>
 
 <pre><code class="language-python">    if not -input.rank &lt;= axis &lt; input.rank:

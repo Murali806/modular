@@ -48,6 +48,7 @@ PATHS = {
     "kernels": "max/python/max/nn/kernels.py",
     "graph": "max/python/max/graph/graph.py",
     "graph_value": "max/python/max/graph/value.py",
+    "graph_constant": "max/python/max/graph/ops/constant.py",
     "graph_gather": "max/python/max/graph/ops/gather.py",
     "gather_tensor_access": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
     "gather_index_tensor": "max/kernels/src/nn/index_tensor.mojo",

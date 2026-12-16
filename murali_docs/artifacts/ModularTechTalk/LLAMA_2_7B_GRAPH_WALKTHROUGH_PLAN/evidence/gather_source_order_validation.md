@@ -51,3 +51,19 @@ NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_m
 Results: all 60 source links open their exact lines; the twelve copied Python excerpts remain exact and in order. Eleven unnumbered questions, no navigation/scripts, offline rendering, JavaScript-disabled text and widths 1440/768/390/320 all pass. The full validator checks 8,543 local links across 817 files; all files remain below 100 KiB. Updated HTML: 36,561 bytes. The model-path call-tree screenshot was inspected.
 
 Temporary report/screenshot: `/tmp/llama-gather-qna-review/llama-path-report.json` and `llama-path-call-tree.png`. No model or GPU execution was performed.
+
+## TensorValue and constant follow-up
+
+December 16, 2026; parent commit `25ae5d0da0`. Model context and CPU-only documentation scope are unchanged.
+
+SOURCE: expanded the explanation immediately after `input, indices = TensorValue(input), TensorValue(indices)`. It distinguishes Python wrappers, the referenced compiler values, and the literal data recorded by `ops.constant`. The constructor table covers accepted graph representations, rejected raw numerical values and the lazy `Weight._mlir_value` path. Added the complete `ops/constant.py` source to the offline reader; this file, `value.py` and `weight.py` match source revision `610f7111836d9a950d45ba52ec9b3e0ed589fe3f` byte for byte.
+
+CPU-RUN: build, full validator and `git diff --check` passed. Reused the browser check with the added question and the new section as its screenshot target:
+
+```bash
+NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /tmp/llama-gather-qna-review/check-tensor-value.cjs
+```
+
+Results: all 68 source links open their exact lines with bold blue styling; all twelve original source excerpts remain exact and ordered. Twelve unnumbered questions, no navigation/scripts, JavaScript-disabled text and offline display at widths 1440/768/390/320 pass without document overflow. No browser errors or network requests. Full validation checks 8,552 local links, 310 complete sources and 818 files. Largest generated file: 102,341 bytes, below 100 KiB. Updated page: 43,397 bytes. The screenshot of the expanded explanation was visually inspected.
+
+Temporary report/screenshot: `/tmp/llama-gather-qna-review/tensor-value-report.json` and `tensor-value-call-tree.png`. No MAX model or GPU execution was performed.

@@ -215,19 +215,80 @@ The **Mojo kernel implementation** is registered by [[registration|@extensibilit
     shape = input.shape
 ```
 
-For the two values produced by `ops.constant(...)`, this wraps their existing compiler values. **Use `ops.constant(...)` to turn ordinary numerical data into graph values first.** In this implementation, `TensorValue(2)`, `TensorValue([0, 2])`, and a direct NumPy array are rejected by the constructor, despite the broader shared type alias.
+> **TensorValue() - does this check some format? or does it convert to some format? what does ops.constant() does and how is it related to this TensorValue() ?**
+
+This line gives `gather()` a **consistent Python interface to both symbolic tensor operands**. What the constructor does depends on the supplied object. **In your example, `ops.constant(...)` already returned two `TensorValue` objects, so both calls wrap the same existing compiler values.**
+
+For an ordinary `TensorValue`, the [[tensor-rewrap|constructor branch]] assigns `self._mlir_value = value._mlir_value`. Here `_mlir_value` means **a reference to a tensor value in the compiler graph**. A new Python wrapper is created; it refers to the same graph result:
 
 ```text
-[0, 2]                            Python list of numbers
-   │ ops.constant(..., DType.int64, device=device)
-   ▼
-indices: TensorValue              Graph value with shape [2], dtype int64
-   │ passed to gather(...)
-   ▼
-TensorValue(indices)              Wrap the same compiler value
+x: caller's wrapper ────────────┐
+                               ├──> same constant result: int32[3,2], CPU
+input: gather's new wrapper ────┘
+
+indices: caller's wrapper ──────┐
+                               ├──> same constant result: int64[2], CPU
+indices: gather's new wrapper ──┘
+
+The assignment changes gather's local variable bindings.
+The underlying graph values and their types stay the same.
 ```
 
-**SOURCE:** [[tensor-convert|TensorValue constructor: accepted and rejected inputs]] · [[gather-convert|gather's normalization]].
+For these existing values, this line creates **no additional constant or gather node, numerical copy, dtype cast, reshape, or device transfer**. In particular, `input` stays `int32` and `indices` stays `int64`; it does not convert them to a common numerical format. `shape = input.shape` then reads the input's graph type, giving `[3,2]` without reading its six numbers.
+
+**`ops.constant()` is where the literal numbers enter the graph.** Follow the earlier matrix expression:
+
+```text
+[[1,2], [3,4], [5,6]]                         Python list: actual numbers
+└─ [[constant-create|ops.constant(..., DType.int32, device=DeviceRef.CPU())]]
+   ├─ Infer rectangular shape [3,2]; require explicit dtype/device for literals.
+   ├─ [[constant-literal|Allocate a CPU Buffer and fill it with the literal values.]]
+   │  The buffer now contains actual int32 numbers: 1,2,3,4,5,6.
+   ├─ TensorType(int32, [3,2], CPU) describes that constant's graph result.
+   ├─ [[constant-insert|array_attr(...) + Graph.current._add_op_generated(_mo.ConstantOp, ...)]]
+   │  Record the constant data and insert its producer operation into the graph.
+   └─ [0].tensor → x: TensorValue                 reference to that result
+
+[0,2] → ops.constant(..., int64, CPU) → indices: TensorValue
+
+LATER IN THE SAME GRAPH CONSTRUCTION:
+ops.gather(x, indices, axis=0)
+├─ TensorValue(x), TensorValue(indices)            wrap those existing results
+└─ Add the gather operation consuming them.
+   Its symbolic result has shape [2,2], dtype int32.
+```
+
+Thus the constant's **numerical payload exists during graph construction**, while `x` is the Python reference used to connect that payload's graph result to later operations. `ops.constant()` returns a `TensorValue`; calling `TensorValue(x)` again does not repeat constant creation. Computing or compiler-folding the gather result is a later step.
+
+**The constructor does check which kind of object it receives.** It adapts supported graph representations; it is not a general numerical-array converter:
+
+| Supplied object | What `TensorValue(...)` does in this checkout |
+|---|---|
+| Ordinary `TensorValue` | Wraps its existing `_mlir_value`. This is the branch used for both operands in your demo. |
+| Low-level compiler `_Value` | Asserts that its type is `mo.TensorType`, then wraps it. |
+| `Weight` | Uses the `TensorValue` branch because `Weight` is a subclass. Reading its lazy `_mlir_value` can add/reuse a named external-weight reference through `Graph.add_weight`. |
+| `Dim`, `Shape`, or an object implementing `__tensorvalue__()` | Uses the corresponding conversion helper or protocol. These conversions may create graph operations. |
+| Raw number, Python list, or ordinary NumPy array | Raises `TypeError`. First use `ops.constant(...)` with the required dtype/device. |
+
+For example, `TensorValue([0,2])` fails, while `ops.constant([0,2], DType.int64, device=DeviceRef.CPU())` creates the constant and returns its `TensorValue`. `TensorValueLike` is a broader shared type annotation; this constructor's actual branches determine what succeeds here. Wrapping a value also does not check whether its numerical token IDs are valid vocabulary rows.
+
+**In the Llama embedding path, these same concepts apply to a weight and a runtime input:**
+
+```text
+Embedding.__call__(indices)
+├─ TensorValue(indices).to(self.device)
+│  └─ Wrap the symbolic token-input value, then request device placement.
+├─ [[weight-lazy-value|TensorValue(self.weight).to(self.device)]]
+│  └─ lazy Weight._mlir_value → [[weight-graph-add|_add_weight_to_graph → Graph.add_weight]]
+│     Obtain the named weight's graph value, then request device placement.
+└─ ops.gather(weight, indices, axis=0)
+   └─ TensorValue(input), TensorValue(indices)
+      Both operands are now ordinary graph tensor values: wrap them again.
+```
+
+The `.to(self.device)` calls handle graph placement separately when needed. The request's token IDs arrive at model execution. The earlier literal-constant example supplies fixed IDs for demonstration; the model uses a symbolic input whose values vary by request.
+
+**SOURCE:** [[tensor-convert|Full TensorValue constructor]] · [[constant-create|Full ops.constant implementation]] · [[gather-convert|gather's operand normalization]] · [[embedding-entry|Embedding.__call__ and its separate .to calls]].
 
 <div id="axis"></div>
 
