@@ -1,0 +1,37 @@
+# Gather source-order layout validation
+
+Date: December 16, 2026. Parent commit: `f3861977e67ae8689934d53fa632801c4da10e49`.
+Source-reader revision: `610f7111836d9a950d45ba52ec9b3e0ed589fe3f`.
+Model context: `meta-llama/Llama-2-7b-hf`. Device: CPU host for static documentation/browser checks; no model execution.
+
+## SOURCE
+
+- Removed numbered question headings and answer prefixes from `gather_mojo_basics.html`.
+- Copied the embedding import and `Embedding.__call__` directly from their source, followed by `gather.py` imports and the complete `gather()` function in source order.
+- Questions and existing explanations sit immediately after their corresponding source excerpts. The conversion explanation and `[0].tensor` explanation now appear at their actual implementation lines.
+- All twelve Python excerpts match contiguous source text exactly and appear in increasing source order within each file.
+- Joining the ten `gather.py` excerpts preserves every nonblank line from the imports through the end of `gather()`, including the docstring. The reconstructed Python parses with `ast.parse`.
+
+## CPU-RUN
+
+Commands from the repository root:
+
+```bash
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/build.py
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify.py
+NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /tmp/llama-gather-qna-review/check-ordered.cjs
+git diff --check
+```
+
+All passed. The full validator checked 817 generated files, 309 complete sources and 8,515 local links; every generated file remains below 100 KiB.
+
+Chromium `156.0.8078.4` confirmed:
+
+- Eleven unnumbered questions and two source-file headings; no `Q1`/`Q2`/answer labels, navigation, scripts or controls.
+- All 32 source links open the expected file and exact line, with bold blue styling.
+- Twelve exact source excerpts in order; existing incoming section links still work.
+- Offline display at 1440, 768, 390 and 320 pixels without document overflow; code blocks scroll locally.
+- Identical article text with JavaScript disabled; no browser errors or network requests.
+- Desktop and mobile screenshots inspected. The HTML is 28,280 bytes.
+
+Temporary browser report and screenshots: `/tmp/llama-gather-qna-review/ordered-report.json`, `ordered-1440.png`, `ordered-390.png`. These are not committed. Numerical examples are unchanged from the preceding validated Q&A.

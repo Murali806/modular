@@ -192,6 +192,8 @@ main{max-width:1040px;margin:auto;padding:22px 28px 48px;min-width:0}
 h2{font-size:1.08rem;line-height:1.55;margin:32px 0 12px;padding-top:24px;border-top:1px solid #d6dbe2;overflow-wrap:anywhere}
 h2:first-child{margin-top:0;padding-top:0;border:0}
 p{margin:12px 0;overflow-wrap:anywhere}
+blockquote{margin:14px 0;padding:8px 14px;border-left:3px solid #9aa7b7;background:#f8f9fb}
+blockquote p{margin:0}
 code{font:0.9em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;background:#eef0f3;border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere}
 pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:#f0f1f3;border:1px solid #d9dde3;border-radius:6px;tab-size:4}
 pre code{font-size:13px;line-height:1.65;background:none;padding:0;white-space:pre;overflow-wrap:normal}

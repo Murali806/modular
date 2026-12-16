@@ -10,6 +10,8 @@ main{max-width:1040px;margin:auto;padding:22px 28px 48px;min-width:0}
 h2{font-size:1.08rem;line-height:1.55;margin:32px 0 12px;padding-top:24px;border-top:1px solid #d6dbe2;overflow-wrap:anywhere}
 h2:first-child{margin-top:0;padding-top:0;border:0}
 p{margin:12px 0;overflow-wrap:anywhere}
+blockquote{margin:14px 0;padding:8px 14px;border-left:3px solid #9aa7b7;background:#f8f9fb}
+blockquote p{margin:0}
 code{font:0.9em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;background:#eef0f3;border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere}
 pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:#f0f1f3;border:1px solid #d9dde3;border-radius:6px;tab-size:4}
 pre code{font-size:13px;line-height:1.65;background:none;padding:0;white-space:pre;overflow-wrap:normal}
@@ -22,12 +24,41 @@ th{background:#f0f1f3}
 @media(max-width:600px){main{padding:16px 14px 32px}body{font-size:15px}pre{padding:11px}pre code{font-size:12px}th,td{padding:7px}}
 @media print{main{max-width:none;padding:0}pre{white-space:pre-wrap}pre code{white-space:inherit}h2{break-after:avoid}}
 </style></head><body><main>
-<h2 id="gather">Q1</h2>
+<h2 id="gather">max/python/max/nn/embedding.py</h2>
 
-<p>max/python/max/nn/embedding.py =&gt; what does this max.ops.gather() function does? where is this  max.ops.gather() function defined?</p>
-<pre><code class="language-python">ops.gather(weight, indices, axis=0)
+<pre><code class="language-python">from max.graph import (
+    BufferValue,
+    DeviceRef,
+    TensorValue,
+    TensorValueLike,
+    Weight,
+    ops,
+)
 </code></pre>
-<p><strong>A.</strong> It selects rows from the embedding weight matrix using the supplied token IDs. In this file, <code>ops</code> comes from <code>max.graph</code>, so the full name is <strong><code>max.graph.ops.gather</code></strong>. The Python function is defined in <strong><code>max/python/max/graph/ops/gather.py</code></strong>.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=20" data-source="llama_embedding" data-line="20" title="max/python/max/nn/embedding.py:20">embedding.py: import of ops</a>.</p>
+<pre><code class="language-python">    def __call__(self, indices: TensorValueLike) -&gt; TensorValue:
+        &quot;&quot;&quot;Embeds the input indices by looking up corresponding vectors.
+
+        Args:
+            indices: A tensor of integer indices to look up.
+                Each index must be in the range ``[0, vocab_size)``.
+
+        Returns:
+            A tensor containing the embeddings corresponding to the input
+            indices.
+            The result resides on the device specified in :obj:`device`.
+        &quot;&quot;&quot;
+        indices = TensorValue(indices).to(self.device)
+        weight = TensorValue(self.weight).to(self.device)
+        result = ops.gather(weight, indices, axis=0)
+        if self.weight.quantization_encoding is not None:
+            result = ops.dequantize(self.weight.quantization_encoding, result)
+        return result
+</code></pre>
+<blockquote>
+<p><strong>what does this max.ops.gather() function does? where is this  max.ops.gather() function defined?</strong></p>
+</blockquote>
+<p>It selects rows from the embedding weight matrix using the supplied token IDs. In this file, <code>ops</code> comes from <code>max.graph</code>, so the full name is <strong><code>max.graph.ops.gather</code></strong>. The Python function is defined in <strong><code>max/python/max/graph/ops/gather.py</code></strong>.</p>
 <pre><code class="language-text">weight / x              indices       selected rows
 row 0: [1, 2] ──────────── 0 ─────────&gt; [1, 2]
 row 1: [3, 4]
@@ -40,20 +71,105 @@ Llama: weight[32000,4096] + IDs[512] → output[512,4096]
        Each ID selects one existing vector of 4096 values.
 </code></pre>
 <p>Calling this Python function <strong>records that lookup in the graph</strong>. It returns a graph value representing the result; it does not execute the numerical lookup in Python.</p>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=20" data-source="llama_embedding" data-line="20" title="max/python/max/nn/embedding.py:20">embedding.py: import of ops</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">Embedding.__call__: actual gather call</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather.py: definition</a>.</p>
-<h2 id="graph-insertion">Q2</h2>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">Embedding.__call__: actual gather call</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather.py: definition</a>.</p>
+<h2 id="caller">max/python/max/graph/ops/gather.py</h2>
 
-<p>In ops.gather(weight, indices, axis=0)</p>
-<pre><code class="language-text">        device = DeviceRef.CPU()
+<pre><code class="language-python">from max._core.dialects import builtin, kgen, rmo
+
+from ..dim import StaticDim
+from ..graph import Graph
+from ..type import TensorType
+from ..value import TensorValue, TensorValueLike
+from .validation import assert_same_device
+
+
+def gather(
+    input: TensorValueLike, indices: TensorValueLike, axis: int
+) -&gt; TensorValue:
+</code></pre>
+<blockquote>
+<p><strong>who calls this or registers this?</strong></p>
+</blockquote>
+<p>It is an ordinary Python function exposed through <code>max.graph.ops</code>. In the embedding path, <strong><code>Embedding.__call__</code> calls it</strong>. In your small example, <strong>your own <code>ops.gather(...)</code> expression calls it</strong>. Both happen during graph construction.</p>
+<pre><code class="language-text">Embedding.__call__(indices)           Your example
+└─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
+                  │                                   │
+                  └──────────────┬────────────────────┘
+                                 ▼
+                   graph/ops/gather.py: gather(...)
+</code></pre>
+<p>Defining or importing this Python function does not register <code>Gather.execute</code>. The <code>@extensibility.register("mo.gather")</code> declaration supplies that separate compiler registration.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">embedding caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=36" data-source="graph_gather" data-line="36" title="max/python/max/graph/ops/gather.py:36">example caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">Python callee</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">Mojo registration</a>.</p>
+<div id="tensor-like"></div>
+
+<blockquote>
+<p><strong>TensorValueLike means?</strong></p>
+</blockquote>
+<p><code>TensorValueLike</code> is a <strong>Python type alias</strong> describing values accepted by tensor-oriented graph APIs. It includes a <code>TensorValue</code>, a low-level compiler tensor value, <code>Shape</code>/<code>Dim</code>, objects supporting <code>__tensorvalue__()</code>, and numeric types. The annotation itself performs no conversion.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=1348" data-source="graph_value" data-line="1348" title="max/python/max/graph/value.py:1348">TensorValueLike alias and its member types</a>.</p>
+<div id="tensor-value"></div>
+
+<blockquote>
+<p><strong>TensorValue means?</strong></p>
+</blockquote>
+<p>A <code>TensorValue</code> is a <strong>Python wrapper around one tensor value in the compiler graph</strong>. It carries a reference to that value and exposes its shape, dtype and device. Later operations can consume that reference while the graph is being built.</p>
+<pre><code class="language-text">Graph construction                    After graph construction
+──────────────────                    ────────────────────────
+g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
+                                      result = model.execute()[0]
+g describes the result:               result contains the numbers:
+  shape  = [2,2]                        [[1,2],
+  dtype  = int32                         [5,6]]
+  device = CPU
+  value  = gather node's result
+</code></pre>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362" title="max/python/max/graph/value.py:362">TensorValue class</a>.</p>
+<div id="graph-insertion"></div>
+
+<pre><code class="language-python">    &quot;&quot;&quot;Selects elements out of an input tensor by index.
+
+    .. code-block:: python
+
+        from max.dtype import DType
+        from max.engine import InferenceSession
+        from max.graph import DeviceRef, Graph, ops
+
+        device = DeviceRef.CPU()
         with Graph(&quot;gather&quot;) as graph:
             x = ops.constant(
                 [[1, 2], [3, 4], [5, 6]], DType.int32, device=device
             )
             indices = ops.constant([0, 2], DType.int64, device=device)
             # Select rows 0 and 2, producing [[1, 2], [5, 6]].
-            graph.output(ops.gather(x, indices, axis=0))    =&gt; where is this kid of   gather kernel registered with Graph?
+            graph.output(ops.gather(x, indices, axis=0))
+
+        model = InferenceSession().load(graph)
+        result = model.execute()[0]
+
+    Args:
+        input: The input symbolic tensor to select elements from.
+        indices: A symbolic tensor of ``int32`` or ``int64`` index values
+            on the same device as ``input``.
+        axis: The dimension that ``indices`` indexes into ``input``. If
+            negative, indexes relative to the end of the input tensor. For
+            example, ``gather(input, indices, axis=-1)`` indexes against the
+            last dimension of ``input``.
+
+    Returns:
+        A ``TensorValue`` representing the selected elements. Its shape is
+        ``input.shape`` with the dimension at ``axis`` replaced by
+        ``indices.shape``.
+
+    Raises:
+        IndexError: If ``axis`` is out of range for ``input``.
+        ValueError: If ``indices`` isn't integral or isn't on the same
+            device as ``input``.
+    &quot;&quot;&quot;
 </code></pre>
-<p><strong>A.</strong> The operation is added <strong>inside <code>gather()</code></strong>, at <code>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</code>. Python evaluates the inner <code>ops.gather(...)</code> call before calling <code>graph.output(...)</code>.</p>
+<blockquote>
+<p><strong>where is this kid of   gather kernel registered with Graph?</strong></p>
+</blockquote>
+<p>The operation is added <strong>inside <code>gather()</code></strong>, at <code>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</code>. Python evaluates the inner <code>ops.gather(...)</code> call before calling <code>graph.output(...)</code>.</p>
 <pre><code class="language-text">with Graph(&quot;gather&quot;) as graph
 └─ Make this graph the active Graph.current.
    ├─ ops.constant(...) → x:       graph value, int32 [3,2]
@@ -69,28 +185,10 @@ Llama: weight[32000,4096] + IDs[512] → output[512,4096]
 </code></pre>
 <p>The <strong>Mojo implementation registration</strong> is separate: <code>@extensibility.register("mo.gather")</code> above <code>struct Gather</code> in <code>max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</code>. The compiler uses that implementation when lowering a remaining gather operation to executable code. Adding a node to this graph does not register a new kernel implementation.</p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">activate the graph</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">insert the operation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">set the graph output</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">register the Mojo implementation</a>.</p>
-<h2 id="caller">Q3</h2>
+<div id="input-conversion"></div>
 
-<p>max\python\max\graph\ops\gather.py =&gt;</p>
-<pre><code class="language-text">def gather(   =&gt; who calls this or registers this?
-</code></pre>
-<p><strong>A.</strong> It is an ordinary Python function exposed through <code>max.graph.ops</code>. In the embedding path, <strong><code>Embedding.__call__</code> calls it</strong>. In your small example, <strong>your own <code>ops.gather(...)</code> expression calls it</strong>. Both happen during graph construction.</p>
-<pre><code class="language-text">Embedding.__call__(indices)           Your example
-└─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
-                  │                                   │
-                  └──────────────┬────────────────────┘
-                                 ▼
-                   graph/ops/gather.py: gather(...)
-</code></pre>
-<p>Defining or importing this Python function does not register <code>Gather.execute</code>. The <code>@extensibility.register("mo.gather")</code> declaration shown above supplies that separate compiler registration.</p>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">embedding caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=36" data-source="graph_gather" data-line="36" title="max/python/max/graph/ops/gather.py:36">example caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">Python callee</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">Mojo registration</a>.</p>
-<h2 id="tensor-like">Q4</h2>
-
-<pre><code class="language-text">    input: TensorValueLike, indices: TensorValueLike, axis: int   =&gt; TensorValueLike means?
-</code></pre>
-<p><strong>A.</strong> <code>TensorValueLike</code> is a <strong>Python type alias</strong> describing values accepted by tensor-oriented graph APIs. It includes a <code>TensorValue</code>, a low-level compiler tensor value, <code>Shape</code>/<code>Dim</code>, objects supporting <code>__tensorvalue__()</code>, and numeric types. The annotation itself performs no conversion.</p>
-<p>This particular function normalizes its arguments here:</p>
-<pre><code class="language-python">input, indices = TensorValue(input), TensorValue(indices)
+<pre><code class="language-python">    input, indices = TensorValue(input), TensorValue(indices)
+    shape = input.shape
 </code></pre>
 <p>For the two values produced by <code>ops.constant(...)</code>, this wraps their existing compiler values. <strong>Use <code>ops.constant(...)</code> to turn ordinary numerical data into graph values first.</strong> In this implementation, <code>TensorValue(2)</code>, <code>TensorValue([0, 2])</code>, and a direct NumPy array are rejected by the constructor, despite the broader shared type alias.</p>
 <pre><code class="language-text">[0, 2]                            Python list of numbers
@@ -101,32 +199,18 @@ indices: TensorValue              Graph value with shape [2], dtype int64
    ▼
 TensorValue(indices)              Wrap the same compiler value
 </code></pre>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=1348" data-source="graph_value" data-line="1348" title="max/python/max/graph/value.py:1348">TensorValueLike alias and its member types</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">TensorValue constructor: accepted and rejected inputs</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=66" data-source="graph_gather" data-line="66" title="max/python/max/graph/ops/gather.py:66">gather&#x27;s normalization</a>.</p>
-<h2 id="tensor-value">Q5</h2>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">TensorValue constructor: accepted and rejected inputs</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=66" data-source="graph_gather" data-line="66" title="max/python/max/graph/ops/gather.py:66">gather&#x27;s normalization</a>.</p>
+<div id="axis"></div>
 
-<pre><code class="language-text">) -&gt; TensorValue:   =&gt; TensorValue means?
-</code></pre>
-<p><strong>A.</strong> A <code>TensorValue</code> is a <strong>Python wrapper around one tensor value in the compiler graph</strong>. It carries a reference to that value and exposes its shape, dtype and device. Later operations can consume that reference while the graph is being built.</p>
-<pre><code class="language-text">Graph construction                    After graph construction
-──────────────────                    ────────────────────────
-g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
-                                      result = model.execute()[0]
-g describes the result:               result contains the numbers:
-  shape  = [2,2]                        [[1,2],
-  dtype  = int32                         [5,6]]
-  device = CPU
-  value  = gather node's result
-</code></pre>
-<p>At the end of <code>gather()</code>, <code>_add_op_generated(...)</code> returns a <strong>list of graph result wrappers</strong>. <strong><code>[0]</code> selects the first result; <code>.tensor</code> exposes it as a <code>TensorValue</code>.</strong> <code>[0]</code> does not select the first row of the matrix, and <code>.tensor</code> does not copy data to the CPU.</p>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362" title="max/python/max/graph/value.py:362">TensorValue class</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">list of operation results</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=141" data-source="graph_value" data-line="141" title="max/python/max/graph/value.py:141">Value.tensor accessor</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=36" data-source="graph_gather" data-line="36" title="max/python/max/graph/ops/gather.py:36">load/execute in the complete example</a>.</p>
-<h2 id="axis">Q6</h2>
-
-<pre><code class="language-text">    if not -input.rank &lt;= axis &lt; input.rank:
-        raise IndexError(f&quot;{axis=} out of range for {input=}&quot;)     =&gt; explain this with examples
+<pre><code class="language-python">    if not -input.rank &lt;= axis &lt; input.rank:
+        raise IndexError(f&quot;{axis=} out of range for {input=}&quot;)
     if axis &lt; 0:
         axis += input.rank
 </code></pre>
-<p><strong>A.</strong> <code>rank</code> is the number of dimensions. Your <code>x</code> has shape <code>[3,2]</code>, so <strong><code>rank = 2</code></strong>. The check requires <strong><code>-2 &lt;= axis &lt; 2</code></strong>. A valid negative axis is then converted to the equivalent nonnegative axis.</p>
+<blockquote>
+<p><strong>explain this with examples</strong></p>
+</blockquote>
+<p><code>rank</code> is the number of dimensions. Your <code>x</code> has shape <code>[3,2]</code>, so <strong><code>rank = 2</code></strong>. The check requires <strong><code>-2 &lt;= axis &lt; 2</code></strong>. A valid negative axis is then converted to the equivalent nonnegative axis.</p>
 <table>
 <thead>
 <tr>
@@ -177,11 +261,15 @@ g describes the result:               result contains the numbers:
 </table>
 <p>Thus <code>gather(x, indices, axis=-2)</code> selects the same dimension as <code>axis=0</code>. The f-string's <code>=</code> prints the variable name as well as its value: for example, <code>axis=2 out of range for input=TensorValue(...)</code>. <strong>This check validates the dimension choice, not the row/column numbers stored in <code>indices</code>.</strong></p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=69" data-source="graph_gather" data-line="69" title="max/python/max/graph/ops/gather.py:69">axis check and normalization</a>.</p>
-<h2 id="output-shape">Q7</h2>
+<div id="output-shape"></div>
 
-<pre><code class="language-text">    output_shape = [*shape[:axis], *indices.shape, *shape[axis + 1 :]] =&gt; explain this with examples
+<pre><code class="language-python">    output_shape = [*shape[:axis], *indices.shape, *shape[axis + 1 :]]
+    assert_same_device(input=input, indices=indices)
 </code></pre>
-<p><strong>A.</strong> Replace <strong>one selected input dimension</strong> with <strong>all dimensions of the indices tensor</strong>. The <code>*</code> unpacks each group of dimensions into one flat list.</p>
+<blockquote>
+<p><strong>explain this with examples</strong></p>
+</blockquote>
+<p>Replace <strong>one selected input dimension</strong> with <strong>all dimensions of the indices tensor</strong>. The <code>*</code> unpacks each group of dimensions into one flat list.</p>
 <pre><code class="language-text">output_shape = [dimensions BEFORE axis]
              + [all dimensions of indices]
              + [dimensions AFTER axis]
@@ -227,12 +315,15 @@ Your example:
 </table>
 <p>In the second example, column 1 is selected: <code>[[2],[4],[6]]</code>. In the third, each of the six token IDs selects a 4096-value vector. Shape calculation uses the <strong>dimensions</strong>, without reading the trained vector values.</p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=74" data-source="graph_gather" data-line="74" title="max/python/max/graph/ops/gather.py:74">output_shape construction and device check</a>.</p>
-<h2 id="operation-class">Q8</h2>
+<div id="operation-class"></div>
 
-<pre><code class="language-text">    return Graph.current._add_op_generated(
-        rmo.MoGatherOp,       =&gt; does this look for mojoc or P1(mojo package) and try to find 'mo.gather'?
+<pre><code class="language-python">    return Graph.current._add_op_generated(
+        rmo.MoGatherOp,
 </code></pre>
-<p><strong>A.</strong> <strong>No. <code>rmo.MoGatherOp</code> is the operation class supplied by the native <code>rmo</code> compiler bindings.</strong> <code>_add_op_generated</code> calls that class to construct an operation named <strong><code>rmo.mo.gather</code></strong>, using the supplied operands, result type and attributes.</p>
+<blockquote>
+<p><strong>does this look for mojoc or P1(mojo package) and try to find 'mo.gather'?</strong></p>
+</blockquote>
+<p><strong>No. <code>rmo.MoGatherOp</code> is the operation class supplied by the native <code>rmo</code> compiler bindings.</strong> <code>_add_op_generated</code> calls that class to construct an operation named <strong><code>rmo.mo.gather</code></strong>, using the supplied operands, result type and attributes.</p>
 <pre><code class="language-text">NOW — Python graph construction
 Graph.current._add_op_generated(rmo.MoGatherOp, ...)
 └─ rmo.MoGatherOp(builder, location, ...)
@@ -251,11 +342,14 @@ RMO legalization → MO operation
 </code></pre>
 <p>P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used by the later compiler path; <strong>this Python insertion call does not search <code>.mojoc</code> files or execute <code>Gather.execute</code></strong>. The constants in your demo also allow compile-time simplification, so the source registration alone does not establish that the demo launches a gather kernel at runtime.</p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">operation construction</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">rmo.mo.gather spelling in a compiler test</a> · <a class="source-link" href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">RMO legalization pass</a> · <a class="source-link" href="../sources.html?file=mo_map&amp;line=707" data-source="mo_map" data-line="707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">kernel resolution during lowering</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">registered Gather implementation</a> · <a class="source-link" href="../sources.html?file=mo_constant_fold&amp;line=757" data-source="mo_constant_fold" data-line="757" title="GraphCompiler/lib/MODialect/Transforms/ConstantFold.cpp:757">constant-subgraph compilation</a>.</p>
-<h2 id="tensor-type">Q9</h2>
+<div id="tensor-type"></div>
 
-<pre><code class="language-text">        result=TensorType(input.dtype, output_shape, input.device),   =&gt; what is this TensorType does?
+<pre><code class="language-python">        result=TensorType(input.dtype, output_shape, input.device),
 </code></pre>
-<p><strong>A.</strong> <code>TensorType</code> describes the result's <strong>element type, dimensions and device</strong>. The constructor stores this description; it does not allocate the output buffer or fill it with values.</p>
+<blockquote>
+<p><strong>what is this TensorType does?</strong></p>
+</blockquote>
+<p><code>TensorType</code> describes the result's <strong>element type, dimensions and device</strong>. The constructor stores this description; it does not allocate the output buffer or fill it with values.</p>
 <table>
 <thead>
 <tr>
@@ -284,11 +378,16 @@ RMO legalization → MO operation
 </table>
 <p>The indices have dtype <code>int64</code>, but the result has dtype <strong><code>int32</code></strong>, because it contains values selected from <code>x</code>. <code>TensorType</code> is the description; <code>TensorValue</code> is the reference to a specific graph value with that description.</p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=78" data-source="graph_gather" data-line="78" title="max/python/max/graph/ops/gather.py:78">result type passed to the operation</a> · <a class="source-link" href="../sources.html?file=types&amp;line=358" data-source="types" data-line="358" title="max/python/max/graph/type.py:358">TensorType constructor and to_mlir</a>.</p>
-<h2 id="axis-attribute">Q10</h2>
+<div id="axis-attribute"></div>
 
-<pre><code class="language-text">        axis=builtin.IntegerAttr(builtin.IndexType(), axis),   explain this line??
+<pre><code class="language-python">        input=input,
+        indices=indices,
+        axis=builtin.IntegerAttr(builtin.IndexType(), axis),
 </code></pre>
-<p><strong>A.</strong> It turns the Python axis number into a <strong>typed compiler attribute</strong>—metadata attached to the gather operation.</p>
+<blockquote>
+<p><strong>explain this line??</strong></p>
+</blockquote>
+<p>It turns the Python axis number into a <strong>typed compiler attribute</strong>—metadata attached to the gather operation.</p>
 <pre><code class="language-text">axis = 0                         Python integer
    │
    ├─ builtin.IndexType()        Compiler's index type
@@ -300,12 +399,14 @@ RMO legalization → MO operation
 </code></pre>
 <p><code>IntegerAttr(type, value)</code> needs both the type and the value. Here <code>IndexType()</code> specifies the compiler's type for an index/dimension attribute. <strong>It does not specify the dtype of the <code>indices</code> tensor.</strong> <code>axis=0</code> selects the row dimension; <code>indices=[0,2]</code> selects rows 0 and 2 within that dimension. The axis is fixed in this graph operation, while input tensor contents can vary between executions when supplied as graph inputs.</p>
 <p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=81" data-source="graph_gather" data-line="81" title="max/python/max/graph/ops/gather.py:81">IntegerAttr construction</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">axis attribute on rmo.mo.gather</a>.</p>
-<h2 id="parameter-declarations">Q11</h2>
+<div id="parameter-declarations"></div>
 
-<pre><code class="language-text">        output_param_decls=kgen.ParamDeclArrayAttr([]),  what this kgen does?
-    )[0].tensor
+<pre><code class="language-python">        output_param_decls=kgen.ParamDeclArrayAttr([]),
 </code></pre>
-<p><strong>A.</strong> Here <code>kgen</code> is the imported compiler-dialect bindings namespace, used to construct compiler metadata. <strong><code>ParamDeclArrayAttr</code> holds a list of named parameter declarations.</strong> For these graph operations, <code>output_param_decls</code> tracks newly introduced symbolic parameters in output types, such as a symbolic dimension name.</p>
+<blockquote>
+<p><strong>what this kgen does?</strong></p>
+</blockquote>
+<p>Here <code>kgen</code> is the imported compiler-dialect bindings namespace, used to construct compiler metadata. <strong><code>ParamDeclArrayAttr</code> holds a list of named parameter declarations.</strong> For these graph operations, <code>output_param_decls</code> tracks newly introduced symbolic parameters in output types, such as a symbolic dimension name.</p>
 <p><code>[]</code> creates an <strong>empty declaration list initially</strong>. It does not mean “no output tensor,” “no output dimensions,” or “no numerical result.”</p>
 <pre><code class="language-text">Your result has static shape [2,2]:
   result type        = TensorType(int32, [2,2], CPU)
@@ -318,6 +419,12 @@ Inside _add_op_generated, after creating the operation:
    ├─ Compare their names with the graph's already-known parameters.
    └─ Add declarations only for names not already known.
 </code></pre>
-<p>For an embedding result <code>[T,4096]</code>, if <code>T</code> is already declared through an input, it is reused and does not need a new declaration here. Gather normally derives its result dimensions from its inputs. This line builds metadata; it does not generate or launch the numerical kernel. Finally, <code>[0].tensor</code> returns the one graph tensor result as explained in your <code>TensorValue</code> question.</p>
-<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=82" data-source="graph_gather" data-line="82" title="max/python/max/graph/ops/gather.py:82">empty declarations supplied by gather</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1276" data-source="graph" data-line="1276" title="max/python/max/graph/graph.py:1276">helper called after operation creation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=523" data-source="graph" data-line="523" title="max/python/max/graph/graph.py:523">how symbolic declarations are filled</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=141" data-source="graph_value" data-line="141" title="max/python/max/graph/value.py:141">returned .tensor</a>.</p>
+<p>For an embedding result <code>[T,4096]</code>, if <code>T</code> is already declared through an input, it is reused and does not need a new declaration here. Gather normally derives its result dimensions from its inputs. This line builds metadata; it does not generate or launch the numerical kernel.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=82" data-source="graph_gather" data-line="82" title="max/python/max/graph/ops/gather.py:82">empty declarations supplied by gather</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1276" data-source="graph" data-line="1276" title="max/python/max/graph/graph.py:1276">helper called after operation creation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=523" data-source="graph" data-line="523" title="max/python/max/graph/graph.py:523">how symbolic declarations are filled</a>.</p>
+<div id="tensor-result"></div>
+
+<pre><code class="language-python">    )[0].tensor
+</code></pre>
+<p>At the end of <code>gather()</code>, <code>_add_op_generated(...)</code> returns a <strong>list of graph result wrappers</strong>. <strong><code>[0]</code> selects the first result; <code>.tensor</code> exposes it as a <code>TensorValue</code>.</strong> <code>[0]</code> does not select the first row of the matrix, and <code>.tensor</code> does not copy data to the CPU.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">list of operation results</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=141" data-source="graph_value" data-line="141" title="max/python/max/graph/value.py:141">Value.tensor accessor</a>.</p>
 </main></body></html>
