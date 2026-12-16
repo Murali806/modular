@@ -290,34 +290,56 @@ def function_lines(source, name, occurrence):
 
 
 def highlighted_mojo(code):
-    """Color source tokens without changing code or requiring a Mojo runtime."""
+    """Highlight Mojo syntax at build time; leave source bytes unchanged.
+
+    This small, local lexer covers these pinned listings, including Mojo's
+    parameter brackets and explicit captures. It is not a compiler/parser.
+    Rendering needs neither a browser dependency nor an installed Mojo runtime.
+    """
     keywords = {'def', 'struct', 'var', 'out', 'mut', 'ref', 'comptime', 'raises',
                 'return', 'if', 'else', 'elif', 'for', 'in', 'and', 'or', 'not',
-                'with', 'pass'}
+                'with', 'pass', 'assert', 'from', 'import', 'as', 'trait',
+                'try', 'except', 'finally', 'raise', 'while', 'break', 'continue'}
     tokens = re.compile(
-        r'(?P<comment>\#[^\n]*)|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-        r'|(?P<number>\b\d+\b)|(?P<word>\b[A-Za-z_]\w*\b)'
+        r'(?P<comment>\#[^\n]*)'
+        r'|(?P<string>"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+        r'|(?P<decorator>@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'
+        r'|(?P<number>\b(?:0[xX][\da-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)\b)'
+        r'|(?P<word>\b[A-Za-z_]\w*\b)'
+        r'|(?P<operator>->|\.\.\.|==|!=|<=|>=|\*\*|//|[{}=+*/%<>~^|&-])'
     )
     out, cursor = [], 0
+    previous_word = None
     for match in tokens.finditer(code):
-        out.append(html.escape(code[cursor:match.start()]))
+        out.append(html.escape(code[cursor:match.start()], quote=False))
         value = match[0]
         kind = match.lastgroup
         if kind == 'word':
+            following = code[match.end():]
             kind = ('keyword' if value in keywords else
                     'constant' if value in {'True', 'False', 'None'} else
-                    'type' if value[0].isupper() else None)
-        escaped = html.escape(value)
+                    'type' if previous_word in {'struct', 'trait'} or value[0].isupper() else
+                    'call' if previous_word == 'def' or re.match(r'\s*[\[(]', following) else
+                    'parameter' if re.match(r'\s*:(?!:)', following) else None)
+            previous_word = value
+        elif kind not in {'comment'}:
+            previous_word = None
+        escaped = html.escape(value, quote=False)
         css = {'keyword': 'mk', 'type': 'mt', 'comment': 'mc',
-               'string': 'ms', 'number': 'mn', 'constant': 'mn'}.get(kind)
-        out.append(f'<span class="{css}">{escaped}</span>' if css else escaped)
+               'string': 'ms', 'number': 'mn', 'constant': 'mn',
+               'decorator': 'md', 'call': 'mf', 'parameter': 'mp',
+               'operator': 'mo'}.get(kind)
+        # Short phrasing tags keep static highlighting small enough for Git.
+        # The reader resets their font weight; color supplies the emphasis.
+        out.append(f'<b class="{css}">{escaped}</b>' if css else escaped)
         cursor = match.end()
-    out.append(html.escape(code[cursor:]))
+    out.append(html.escape(code[cursor:], quote=False))
     return ''.join(out)
 
 
-def kernel_listing(sources):
-    source = sources[ALIAS]['text']
+def annotated_listing(sources, *, alias, notes, intro, links, group, anchor, label):
+    """Render source-exact Mojo fragments with adjacent expandable notes."""
+    source = sources[alias]['text']
     groups, output = [], []
 
     def note_html(text):
@@ -325,11 +347,11 @@ def kernel_listing(sources):
 
         def hold(match):
             token = f'MOJOGATHERLINK{len(links)}TOKEN'
-            links[token] = reference(sources, match[1], match[2], LINKS)
+            links[token] = reference(sources, match[1], match[2], references)
             return token
 
         text = re.sub(r'\[\[([a-z-]+)\|([^\]]+)\]\]', hold, text.strip())
-        result = html.escape('\n'.join(('# ' + line).rstrip() for line in text.splitlines()))
+        result = html.escape('\n'.join(('# ' + line).rstrip() for line in text.splitlines()), quote=False)
         for token, link in links.items():
             result = result.replace(token, link)
         return result
@@ -341,25 +363,31 @@ def kernel_listing(sources):
             lines = lines[:-1]
         assert lines, 'A Mojo explanation must have a source fragment.'
         number = len(groups) + 1
-        group_id = f'comment-body-mojo-{number}'
-        toggle = (f'<button class="comment-toggle inline-comment-toggle" type="button" '
+        group_id = f'comment-body-{group}-{number}'
+        toggle = (f'<button class="comment-toggle" type="button" '
                   f'aria-expanded="false" aria-controls="{group_id}" '
-                  f'aria-label="Expand Mojo explanation {number}" hidden>'
-                  '<span class="comment-marker" aria-hidden="true">▶</span></button>')
+                  f'aria-label="Expand Mojo explanation {number}" hidden>▶</button>')
         code = '\n'.join(line for _, line in lines)
-        line_numbers = ','.join(str(line) for line, _ in lines)
+        ranges = []
+        for line, _ in lines:
+            if ranges and line == ranges[-1][-1] + 1:
+                ranges[-1][-1] = line
+            else:
+                ranges.append([line, line])
+        line_numbers = ','.join(str(a) if a == b else f'{a}-{b}' for a, b in ranges)
         output.append(f'<span class="mojo-fragment" data-lines="{line_numbers}">'
                       + highlighted_mojo(code) + toggle + '</span>\n\n')
-        link = source_link(sources, ALIAS, lines[0][0], f'SOURCE · L{lines[0][0]}')
-        output.append(f'<span class="comment-group"><span class="comment-body" '
-                      f'id="{group_id}" data-expanded="false"><span class="py-comment">'
+        link = source_link(sources, alias, lines[0][0], f'SOURCE · L{lines[0][0]}')
+        output.append(f'<span class="comment-body py-comment" '
+                      f'id="{group_id}" data-expanded="false">'
                       "# ''''\n# " + link + '\n' + note_html(note)
-                      + "\n# ''''</span>\n\n</span></span>")
+                      + "\n# ''''\n\n</span>")
         groups.append((lines, note))
 
-    for name, occurrence, notes in NOTES:
+    references = links
+    for name, occurrence, section_notes in notes:
         remaining = function_lines(source, name, occurrence)
-        for boundary, note in notes:
+        for boundary, note in section_notes:
             if boundary is None:
                 split = len(remaining)
             else:
@@ -371,12 +399,19 @@ def kernel_listing(sources):
                 split = positions[0]
             lines, remaining = remaining[:split], remaining[split:]
             if not groups:
-                note = INTRO + '\n' + note
+                note = intro + '\n' + note
             emit(lines, note)
         assert not remaining, (name, 'unexplained trailing source')
 
-    title = source_link(sources, ALIAS, 1, sources[ALIAS]['path'])
-    return ('<pre class="mojo-source unified-source" id="mojo-gather-kernel">'
+    title = source_link(sources, alias, 1, sources[alias]['path'])
+    return (f'<pre class="mojo-source unified-source" id="{anchor}">'
             '<code class="language-mojo"><span class="py-comment"># ' + title
-            + '\n# Gather implementation · expand ▶ beside the relevant code.'
+            + '\n# ' + html.escape(label) + ' · expand ▶ beside the relevant code.'
             '</span>\n\n' + ''.join(output) + '</code></pre>')
+
+
+def kernel_listing(sources):
+    return annotated_listing(
+        sources, alias=ALIAS, notes=NOTES, intro=INTRO, links=LINKS,
+        group='mojo', anchor='mojo-gather-kernel', label='Gather implementation',
+    )

@@ -13,6 +13,8 @@ blockquote p{margin:0}
 code{font-family:Consolas,"Cascadia Code",SFMono-Regular,Menlo,Monaco,"Liberation Mono",monospace;font-size:.9em;line-height:1.6;background:var(--code);border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere;font-variant-ligatures:none}
 pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:var(--code);border:1px solid var(--border);border-radius:6px;tab-size:4}
 pre code{font-size:13px;line-height:1.6;background:none;padding:0;white-space:pre;overflow-wrap:normal}
+.unified-source b{font-weight:inherit}
+.python-source>code{color:var(--variable)}
 a,a:visited{color:var(--link);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 a:focus-visible,button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 pre a{font:inherit;font-weight:700}
@@ -21,7 +23,7 @@ pre a{font:inherit;font-weight:700}
 table{border-collapse:collapse;width:100%;min-width:580px;font-size:.94rem}
 th,td{padding:9px 12px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 th{background:var(--code)}
-.py-keyword,.mk{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
+.py-keyword,.mk,.mo{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call,.mf,.md{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn,.mp{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
 html.js .comment-body[data-expanded="false"]{display:none}
 .theme-picker{position:fixed;top:10px;right:12px;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--code);color:var(--fg);font:12px/1.3 system-ui,sans-serif;z-index:2;box-shadow:0 2px 7px #0002}
 .theme-picker select{max-width:150px;border:0;background:transparent;color:var(--fg);font:inherit;cursor:pointer}
@@ -30,7 +32,7 @@ html.js .comment-body[data-expanded="false"]{display:none}
 .comments-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .comments-toolbar button{padding:7px 11px;border:1px solid var(--border);border-radius:5px;background:var(--code);color:var(--fg);font:inherit;cursor:pointer}
 .comment-toggle{padding:2px 0;border:0;background:transparent;color:var(--comment);font:inherit;cursor:pointer;user-select:none}
-.inline-comment-toggle{margin-left:8px;padding:0;min-width:24px;vertical-align:baseline}
+.comment-toggle{margin-left:8px;padding:0;min-width:24px;vertical-align:baseline}
 .comment-toggle:hover{text-decoration:underline;text-underline-offset:3px}
 .comment-toggle[hidden],.comment-body[hidden],.comments-toolbar[hidden]{display:none}
 @media print{.comments-toolbar,.comment-toggle{display:none!important}.comment-body[hidden]{display:inline!important}}

@@ -227,7 +227,18 @@ def standalone_assets(folder, page):
         replacement = (f'<link rel="stylesheet" href="{filename}">' if kind == 'style'
                        else f'<script src="{filename}"></script>')
         page = page.replace(match[0], replacement, 1)
-    return page
+    # These links already expose the complete file in the source viewer; keep
+    # compact filename:line tooltips and the provenance attributes in this reader.
+    def compact_tag(match):
+        tag = match[0]
+        if tag.startswith('<a ') and 'data-source=' in tag:
+            tag = tag.replace(' class="source-link"', '')
+            tag = re.sub(r' title="([^"]+)"',
+                         lambda m: ' title="' + m[1].rsplit('/', 1)[-1] + '"', tag)
+        # Unquoted identifier-valued HTML attributes are valid and save space;
+        # URLs and values with whitespace or other punctuation remain quoted.
+        return re.sub(r'([\s\w-]+)="([A-Za-z0-9_-]+)"', r'\1=\2', tag)
+    return re.sub(r'<[A-Za-z][^>]*>', compact_tag, page)
 
 
 def highlighted_gather_python(code):
@@ -259,7 +270,7 @@ def highlighted_gather_python(code):
         end = min(len(code), offsets[min(token.end[0] - 1, len(offsets) - 1)] + token.end[1])
         if end <= start or start < cursor:
             continue
-        parts.append(html.escape(code[cursor:start]))
+        parts.append(html.escape(code[cursor:start], quote=False))
         color = None
         if token.type == tokenize.NAME:
             if token.string in {'True', 'False', 'None'}:
@@ -270,8 +281,6 @@ def highlighted_gather_python(code):
                 color = 'type'
             elif i + 1 < len(tokens) and tokens[i + 1].string == '(':
                 color = 'call'
-            else:
-                color = 'variable'
         elif token.type == tokenize.OP and token.string not in '()[]{},.:;':
             color = 'keyword'
         elif token.type == tokenize.STRING:
@@ -280,10 +289,10 @@ def highlighted_gather_python(code):
             color = 'number'
         elif token.type == tokenize.COMMENT:
             color = 'comment'
-        value = html.escape(code[start:end])
-        parts.append(f'<span class="py-{color}">{value}</span>' if color else value)
+        value = html.escape(code[start:end], quote=False)
+        parts.append(f'<b class="py-{color}">{value}</b>' if color else value)
         cursor = end
-    parts.append(html.escape(code[cursor:]))
+    parts.append(html.escape(code[cursor:], quote=False))
     return ''.join(parts)
 
 
@@ -383,20 +392,19 @@ def standalone_qna(body, title, sources):
         comment_group_count += 1
         group_id = f'comment-body-{comment_group_count}'
         toggle = (
-            '<button class="comment-toggle inline-comment-toggle" '
+            '<button class="comment-toggle" '
             f'type="button" aria-expanded="false" aria-controls="{group_id}" '
             f'aria-label="Expand explanation {comment_group_count}" '
-            f'title="Expand explanation {comment_group_count}" hidden>'
-            '<span class="comment-marker" aria-hidden="true">▶</span></button>'
+            'hidden>▶</button>'
         )
         # One style span per comment group keeps long explanations compact.
         # Source links retain their own color and weight within this span.
         comment_text = "# ''''\n" + '\n'.join(
             ('# ' + line).rstrip() for line in comment_lines
         ) + "\n# ''''"
-        group = (f'<span class="comment-group"><span class="comment-body" '
-                 f'id="{group_id}" data-expanded="false"><span class="py-comment">'
-                 + html.escape(comment_text) + '</span>\n\n</span></span>')
+        group = (f'<span class="comment-body py-comment" '
+                 f'id="{group_id}" data-expanded="false">'
+                 + html.escape(comment_text, quote=False) + '\n\n</span>')
         if last_code_index is None:
             # Attach the startup notes to the first source line, then show
             # their body below the complete function signature.
@@ -480,7 +488,9 @@ def standalone_qna(body, title, sources):
         listing = listing.replace(token, link)
     body = '<pre class="python-source unified-source"><code class="language-python">' + listing + '</code></pre>'
     from gather_mojo_kernel import kernel_listing
+    from gather_mojo_registration import registration_listing
 
+    body += '\n' + registration_listing(sources)
     body += '\n' + kernel_listing(sources)
     return '''<!doctype html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8">
@@ -514,6 +524,8 @@ blockquote p{margin:0}
 code{font-family:Consolas,"Cascadia Code",SFMono-Regular,Menlo,Monaco,"Liberation Mono",monospace;font-size:.9em;line-height:1.6;background:var(--code);border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere;font-variant-ligatures:none}
 pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:var(--code);border:1px solid var(--border);border-radius:6px;tab-size:4}
 pre code{font-size:13px;line-height:1.6;background:none;padding:0;white-space:pre;overflow-wrap:normal}
+.unified-source b{font-weight:inherit}
+.python-source>code{color:var(--variable)}
 a,a:visited{color:var(--link);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 a:focus-visible,button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 pre a{font:inherit;font-weight:700}
@@ -522,7 +534,7 @@ pre a{font:inherit;font-weight:700}
 table{border-collapse:collapse;width:100%;min-width:580px;font-size:.94rem}
 th,td{padding:9px 12px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 th{background:var(--code)}
-.py-keyword,.mk{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
+.py-keyword,.mk,.mo{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call,.mf,.md{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn,.mp{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
 html.js .comment-body[data-expanded="false"]{display:none}
 .theme-picker{position:fixed;top:10px;right:12px;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--code);color:var(--fg);font:12px/1.3 system-ui,sans-serif;z-index:2;box-shadow:0 2px 7px #0002}
 .theme-picker select{max-width:150px;border:0;background:transparent;color:var(--fg);font:inherit;cursor:pointer}
@@ -531,7 +543,7 @@ html.js .comment-body[data-expanded="false"]{display:none}
 .comments-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .comments-toolbar button{padding:7px 11px;border:1px solid var(--border);border-radius:5px;background:var(--code);color:var(--fg);font:inherit;cursor:pointer}
 .comment-toggle{padding:2px 0;border:0;background:transparent;color:var(--comment);font:inherit;cursor:pointer;user-select:none}
-.inline-comment-toggle{margin-left:8px;padding:0;min-width:24px;vertical-align:baseline}
+.comment-toggle{margin-left:8px;padding:0;min-width:24px;vertical-align:baseline}
 .comment-toggle:hover{text-decoration:underline;text-underline-offset:3px}
 .comment-toggle[hidden],.comment-body[hidden],.comments-toolbar[hidden]{display:none}
 @media print{.comments-toolbar,.comment-toggle{display:none!important}.comment-body[hidden]{display:inline!important}}
@@ -565,7 +577,7 @@ html.js .comment-body[data-expanded="false"]{display:none}
     body.hidden = !expanded;
     body.dataset.expanded = String(expanded);
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.querySelector('.comment-marker').textContent = expanded ? '▼' : '▶';
+    toggle.textContent = expanded ? '▼' : '▶';
     const number = body.id.replace('comment-body-', '');
     const label = (expanded ? 'Collapse' : 'Expand') + ' explanation ' + number;
     toggle.setAttribute('aria-label', label);

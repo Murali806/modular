@@ -16,7 +16,7 @@
     body.hidden = !expanded;
     body.dataset.expanded = String(expanded);
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.querySelector('.comment-marker').textContent = expanded ? '▼' : '▶';
+    toggle.textContent = expanded ? '▼' : '▶';
     const number = body.id.replace('comment-body-', '');
     const label = (expanded ? 'Collapse' : 'Expand') + ' explanation ' + number;
     toggle.setAttribute('aria-label', label);
