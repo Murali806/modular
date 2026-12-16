@@ -50,6 +50,7 @@ PATHS = {
     "graph_value": "max/python/max/graph/value.py",
     "graph_constant": "max/python/max/graph/ops/constant.py",
     "graph_gather": "max/python/max/graph/ops/gather.py",
+    "graph_nonzero": "max/python/max/graph/ops/nonzero.py",
     "gather_tensor_access": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
     "gather_index_tensor": "max/kernels/src/nn/index_tensor.mojo",
     "gather_shard_and_stack": "max/kernels/src/nn/shard_and_stack.mojo",

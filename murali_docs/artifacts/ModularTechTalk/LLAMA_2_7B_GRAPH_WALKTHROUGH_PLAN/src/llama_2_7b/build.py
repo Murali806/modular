@@ -162,7 +162,8 @@ def build_sources(sources):
             filename = f'{alias}_{i:02d}.js'; files.append('sources/'+filename)
             (target/filename).write_text('window.LLAMA_CHUNKS=window.LLAMA_CHUNKS||{};window.LLAMA_CHUNKS['+packed(alias+':'+str(i))+']='+packed(chunk)+';\n')
         manifest[alias] = {k:v for k,v in info.items() if k != 'text'}
-        manifest[alias].update(chunks=files, lines=len(content.splitlines()), bytes=len(content.encode()))
+        # Readers need line counts, not redundant byte counts; keep the index small.
+        manifest[alias].update(chunks=files, lines=len(content.splitlines()))
     (target/'manifest.js').write_text('window.LLAMA_SOURCES='+packed(manifest)+';\n')
     return manifest
 

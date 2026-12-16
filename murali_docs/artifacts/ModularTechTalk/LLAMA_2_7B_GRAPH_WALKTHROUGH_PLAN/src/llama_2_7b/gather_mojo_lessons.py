@@ -3,6 +3,7 @@ import html
 from html.parser import HTMLParser
 import re
 import shutil
+import textwrap
 from pathlib import Path
 
 from gather_file_walkthrough import (
@@ -64,6 +65,10 @@ EXTRA_REFERENCES = {
     'tensor-type': ('types', 'class TensorType(_TensorTypeBase[mo.TensorType]):'),
     'output-params': ('graph', 'def _set_output_param_decls('),
     'output-params-call': ('graph', '        _set_output_param_decls(op, self._params)'),
+    'output-new-params': ('graph', '    if new_params := dict.fromkeys(n for n in names if n not in params):'),
+    'graph-input-params': ('graph', '        self._params = dict.fromkeys('),
+    'nonzero-definition': ('graph_nonzero', 'def nonzero('),
+    'nonzero-result': ('graph_nonzero', '    result = Graph.current._add_op_generated('),
     'rmo-example': ('gather_rmo_test', '  %0 = rmo.mo.gather('),
     'rmo-legalize': ('compiler', '  pm.addPass(RMO::createLegalizeRMOOps());'),
     'kernel-resolution': ('mo_map', '      MOGG::getMojoKernelAdaptor(registry, op);'),
@@ -348,6 +353,9 @@ def standalone_qna(body, title, sources):
     def add_comment(text, collapse=False):
         if collapse:
             text = re.sub(r'\s+', ' ', text.strip())
+            text = '\n'.join(textwrap.wrap(
+                text, width=90, break_long_words=False, break_on_hyphens=False
+            ))
         lines = text.strip('\n').splitlines() or ['']
         if pending_anchors:
             lines[0] = ''.join(pending_anchors) + lines[0]
@@ -381,13 +389,14 @@ def standalone_qna(body, title, sources):
             f'title="Expand explanation {comment_group_count}" hidden>'
             '<span class="comment-marker" aria-hidden="true">▶</span></button>'
         )
-        group = [f'<span class="comment-group"><span class="comment-body" id="{group_id}" data-expanded="false">',
-                 "<span class=\"py-comment\"># ''''</span>\n"]
-        for line in comment_lines:
-            group.append('<span class="py-comment">'
-                         + html.escape('# ' + line) + '</span>\n')
-        group.append("<span class=\"py-comment\"># ''''</span>\n\n</span></span>")
-        group = ''.join(group)
+        # One style span per comment group keeps long explanations compact.
+        # Source links retain their own color and weight within this span.
+        comment_text = "# ''''\n" + '\n'.join(
+            ('# ' + line).rstrip() for line in comment_lines
+        ) + "\n# ''''"
+        group = (f'<span class="comment-group"><span class="comment-body" '
+                 f'id="{group_id}" data-expanded="false"><span class="py-comment">'
+                 + html.escape(comment_text) + '</span>\n\n</span></span>')
         if last_code_index is None:
             # Attach the startup notes to the first source line, then show
             # their body below the complete function signature.

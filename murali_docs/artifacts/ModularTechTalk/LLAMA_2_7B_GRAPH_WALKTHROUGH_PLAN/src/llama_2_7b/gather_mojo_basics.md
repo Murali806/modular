@@ -392,10 +392,145 @@ An unsigned 64-bit attribute would instead be `0 : ui64`. The number is identica
 **SOURCE:** [[gather-axis-attr|IntegerAttr and IndexType in gather.py]] · [[rmo-example|axis attribute in the compiler test]].
 
 <div id="parameter-declarations"></div>
-<div id="tensor-result"></div>
 
 ```python
         output_param_decls=kgen.ParamDeclArrayAttr([]),
+```
+
+> **What does _add_op_generated() add to the empty output_param_decls list? Can you expand this with examples?**
+
+The entries it adds are **declarations of new symbolic dimensions**. Each declaration contains a **name and a type**, for example:
+
+```text
+kgen.ParamDeclAttr("K", si64)
+```
+
+This means **“declare a dimension parameter named K, with signed 64-bit integer type.”** It does not supply a numerical value for `K`.
+
+After constructing the operation, `_add_op_generated()` calls `_set_output_param_decls()`. The helper collects symbolic parameters from tensor/buffer result types and compares their names with the graph's known names. The actual helper code constructs those entries:
+
+```text
+if new_params := dict.fromkeys(n for n in names if n not in params):
+    params.update(new_params)
+    si64 = kgen.SIMDType(1, kgen._KGENDType.get_int(64, True))
+    # We can't overload the setter yet, so the interface annotation is wrong
+    # TODO(MAXPLAT-306): See https://github.com/wjakob/nanobind/discussions/1063
+    op.output_param_decls = kgen.ParamDeclArrayAttr(
+        [kgen.ParamDeclAttr(name, si64) for name in new_params]
+    )
+```
+
+Here, `si64` is KGEN’s representation of a one-lane, signed 64-bit integer type. The helper replaces the attribute with a new declaration array; it does not append values to the original Python `[]`.
+
+**SOURCE:** [[output-params-call|_add_op_generated calls the helper]] · [[output-params|collect output parameters]] · [[output-new-params|construct and install new declarations]].
+
+**First, consider your small gather with fixed dimensions.**
+
+```text
+Input:                  x[3,2]
+Indices:                IDs[2]
+Output:                 y[2,2]
+
+Helper examines output type:
+└─ Shape [2,2]
+   ├─ Both dimensions are fixed numbers.
+   ├─ Symbolic parameter names: []
+   ├─ New parameter names:      []
+   └─ output_param_decls stays empty.
+```
+
+There is an output tensor, but no symbolic dimension to declare.
+
+**Now consider Llama’s embedding gather with a variable token count T.**
+
+When the graph is created, it collects symbolic dimension names from its input types. This happens in `Graph.__init__`. Use `T` here as a readable name for the token count.
+
+```text
+Graph input:
+    token_ids: int64[T]
+
+Graph remembers:
+    self._params = {"T": None}
+                     │
+                     └─ “T is already a known parameter name.”
+```
+
+`None` is just a membership placeholder. This dictionary does **not** store the runtime token count.
+
+Then the embedding gather is constructed:
+
+```text
+E[32000,4096] + token_ids[T]
+                 │
+                 ▼
+            output[T,4096]
+
+_set_output_param_decls(...)
+├─ Output's symbolic parameter names: ["T"]
+├─ Graph already knows:               {"T": None}
+├─ New names:                         []
+└─ output_param_decls remains empty.
+```
+
+The output uses `T`, but it does not introduce `T`. The runtime value might be `512`; the helper does not insert `512` into this attribute.
+
+**SOURCE:** [[graph-input-params|Graph.__init__ records input parameter names]] · [[gather-params|gather starts with an empty declaration array]].
+
+**For an example where the list becomes nonempty, consider ops.nonzero.**
+
+This operation returns the coordinates of nonzero elements. Its source explicitly accepts a new output dimension name through `out_dim`:
+
+```text
+y = ops.nonzero(x, out_dim="K")
+```
+
+For a graph input `x` of shape `[2,2]`, its declared output shape is `[K,2]`: `K` rows of coordinates, with two coordinates per row.
+
+Assume the graph has no symbolic parameters yet:
+
+```text
+BEFORE:
+    self._params = {}
+
+_add_op_generated(...)
+├─ Construct nonzero operation
+│  ├─ Result type:          int64[K,2]
+│  └─ output_param_decls:   []
+│
+└─ _set_output_param_decls(op, self._params)
+   ├─ Inspect result type int64[K,2]
+   ├─ Extract symbolic names → ["K"]
+   ├─ Is "K" already known? → No
+   ├─ new_params = {"K": None}
+   │
+   ├─ Update graph's registry:
+   │     self._params = {"K": None}
+   │
+   └─ Replace operation's empty attribute:
+         output_param_decls =
+             kgen.ParamDeclArrayAttr([
+                 kgen.ParamDeclAttr("K", si64)
+             ])
+```
+
+During execution, an input such as:
+
+```text
+x = [[0,7],          nonzero coordinates = [[0,1],
+     [9,0]]                               [1,0]]
+
+Two nonzero elements → output shape [2,2] → K = 2
+```
+
+The helper declares **the name K and its type during graph construction**. The operation’s data determines the numerical output size during execution.
+
+A later operation using shape `[K,4096]` finds `K` already registered, so its own `output_param_decls` can remain empty.
+
+**SOURCE:** [[nonzero-definition|nonzero and its data-dependent output dimension]] · [[nonzero-result|nonzero constructs its result type and empty declarations]] · [[output-new-params|helper updates the graph registry and operation attribute]].
+
+<div id="tensor-result"></div>
+
+```python
     )[0].tensor
 ```
 

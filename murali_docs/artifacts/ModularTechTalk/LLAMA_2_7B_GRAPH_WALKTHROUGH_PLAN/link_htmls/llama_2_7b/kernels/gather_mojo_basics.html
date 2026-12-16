@@ -15,89 +15,103 @@
     <span class="py-variable">input</span>: <span class="py-type">TensorValueLike</span>, <span class="py-variable">indices</span>: <span class="py-type">TensorValueLike</span>, <span class="py-variable">axis</span>: <span class="py-variable">int</span>
 ) <span class="py-keyword">-&gt;</span> <span class="py-type">TensorValue</span>:<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-2" aria-label="Expand explanation 2" title="Expand explanation 2" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-1" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># <span class="source-anchor" id="gather"></span><span class="source-anchor" id="graph-insertion"></span>We create the model graph and add the gather op in this path:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># <a class="source-link" href="../sources.html?file=pipeline&amp;line=208" data-source="pipeline" data-line="208" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:208">TextGenerationPipeline.__init__(...)</a></span>
-<span class="py-comment"># └─ <a class="source-link" href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">self._pipeline_model = pipeline_model(...)</a></span>
-<span class="py-comment">#    └─ <a class="source-link" href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">LlamaModelBase.__init__ → self.load_model(session)</a></span>
-<span class="py-comment">#       └─ <a class="source-link" href="../sources.html?file=model&amp;line=234" data-source="model" data-line="234" title="max/python/max/pipelines/architectures/llama3/model.py:234">load_model(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255" title="max/python/max/pipelines/architectures/llama3/model.py:255">load_graphs(...)</a></span>
-<span class="py-comment">#          ├─ <a class="source-link" href="../sources.html?file=model&amp;line=287" data-source="model" data-line="287" title="max/python/max/pipelines/architectures/llama3/model.py:287">graph_specs(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">_single_device_spec(...)</a></span>
-<span class="py-comment">#          │  └─ Llama3(config) + loaded weights → GraphSpec(name=&quot;llama3&quot;, ...)</span>
-<span class="py-comment">#          └─ <a class="source-link" href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">compile_and_init_graphs(...)</a> → <a class="source-link" href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">GraphSpec.trace()</a></span>
-<span class="py-comment">#             └─ <a class="source-link" href="../sources.html?file=llama&amp;line=273" data-source="llama" data-line="273" title="max/python/max/pipelines/architectures/llama3/llama3.py:273">Llama3.trace(...)</a></span>
-<span class="py-comment">#                └─ <a class="source-link" href="../sources.html?file=llama&amp;line=318" data-source="llama" data-line="318" title="max/python/max/pipelines/architectures/llama3/llama3.py:318">Graph("llama3", forward, input_types=...)</a></span>
-<span class="py-comment">#                   ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">with self: activate this graph as Graph.current</a></span>
-<span class="py-comment">#                   ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">forward(*self.inputs)</a>       ← symbolic model inputs</span>
-<span class="py-comment">#                   │  └─ <a class="source-link" href="../sources.html?file=llama&amp;line=311" data-source="llama" data-line="311" title="max/python/max/pipelines/architectures/llama3/llama3.py:311">self(tokens.tensor, KV, ...)</a> → <a class="source-link" href="../sources.html?file=transformer&amp;line=657" data-source="transformer" data-line="657" title="max/python/max/nn/transformer/transformer.py:657">Transformer.__call__</a></span>
-<span class="py-comment">#                   │     └─ <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665" title="max/python/max/nn/transformer/transformer.py:665">h = self.embed_tokens(tokens)</a></span>
-<span class="py-comment">#                   │        └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110" title="max/python/max/nn/embedding.py:110">Embedding.__call__(indices)</a></span>
-<span class="py-comment">#                   │           └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">ops.gather(weight, indices, axis=0)</a></span>
-<span class="py-comment">#                   │              └─ <a class="source-link" href="../sources.html?file=graph_gather&amp;line=76" data-source="graph_gather" data-line="76" title="max/python/max/graph/ops/gather.py:76">Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a></span>
-<span class="py-comment">#                   │                 ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">OpBuilder(current_block.end)</a></span>
-<span class="py-comment">#                   │                 └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1258" data-source="graph" data-line="1258" title="max/python/max/graph/graph.py:1258">op_type(builder, location, ...)</a> ← INSERT HERE</span>
-<span class="py-comment">#                   │                    E[32000,4096] + IDs[N] → h[N,4096]</span>
-<span class="py-comment">#                   │</span>
-<span class="py-comment">#                   │  <a class="source-link" href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">h continues through the transformer and output layers</a></span>
-<span class="py-comment">#                   └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">self.output(result)</a>          ← returned decoder outputs</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Every operation created inside `forward`, including the embedding gather, therefore goes into this active model graph.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `TensorValue(self.weight)` → `Weight._mlir_value` → `Graph.add_weight()` adds the graph reference to the loaded embedding weight with shape `[32000,4096]`. The small example uses `ops.constant(...)`; the Llama embedding uses this weight path.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># The symbolic `tokens` input: `int64[total_seq_len]`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `graph.output(ops.gather(...))` is the small example. In Llama, gather produces the internal activation `h`. The transformer consumes `h`; `Graph.__init__` marks the returned decoder outputs, such as logits, as graph outputs.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `embedding.py: Embedding.__call__(indices)` → `ops.gather()` → this function inserts the gather graph operation. The Mojo implementation is registered separately by `@extensibility.register(&quot;mo.gather&quot;)`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Embedding.__call__(indices)           Any other example</span>
-<span class="py-comment"># └─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)</span>
-<span class="py-comment">#                   │                                   │</span>
-<span class="py-comment">#                   └──────────────┬────────────────────┘</span>
-<span class="py-comment">#                                  ▼</span>
-<span class="py-comment">#                    graph/ops/gather.py: gather(...)</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_weight&amp;line=854" data-source="graph_weight" data-line="854" title="max/python/max/graph/weight.py:854">Weight._mlir_value</a> · <a class="source-link" href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Graph.add_weight caller</a> · <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567" title="max/python/max/pipelines/lib/interfaces/batch_processor.py:567">symbolic token type</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">Mojo kernel registration</a>.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># max/python/max/graph/ops/gather.py</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-1" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# <span class="source-anchor" id="gather"></span><span class="source-anchor" id="graph-insertion"></span>We create the model graph and add the gather op in this path:
+#
+# <a class="source-link" href="../sources.html?file=pipeline&amp;line=208" data-source="pipeline" data-line="208" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:208">TextGenerationPipeline.__init__(...)</a>
+# └─ <a class="source-link" href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">self._pipeline_model = pipeline_model(...)</a>
+#    └─ <a class="source-link" href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">LlamaModelBase.__init__ → self.load_model(session)</a>
+#       └─ <a class="source-link" href="../sources.html?file=model&amp;line=234" data-source="model" data-line="234" title="max/python/max/pipelines/architectures/llama3/model.py:234">load_model(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=255" data-source="model" data-line="255" title="max/python/max/pipelines/architectures/llama3/model.py:255">load_graphs(...)</a>
+#          ├─ <a class="source-link" href="../sources.html?file=model&amp;line=287" data-source="model" data-line="287" title="max/python/max/pipelines/architectures/llama3/model.py:287">graph_specs(...)</a> → <a class="source-link" href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">_single_device_spec(...)</a>
+#          │  └─ Llama3(config) + loaded weights → GraphSpec(name=&quot;llama3&quot;, ...)
+#          └─ <a class="source-link" href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">compile_and_init_graphs(...)</a> → <a class="source-link" href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">GraphSpec.trace()</a>
+#             └─ <a class="source-link" href="../sources.html?file=llama&amp;line=273" data-source="llama" data-line="273" title="max/python/max/pipelines/architectures/llama3/llama3.py:273">Llama3.trace(...)</a>
+#                └─ <a class="source-link" href="../sources.html?file=llama&amp;line=318" data-source="llama" data-line="318" title="max/python/max/pipelines/architectures/llama3/llama3.py:318">Graph("llama3", forward, input_types=...)</a>
+#                   ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">with self: activate this graph as Graph.current</a>
+#                   ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">forward(*self.inputs)</a>       ← symbolic model inputs
+#                   │  └─ <a class="source-link" href="../sources.html?file=llama&amp;line=311" data-source="llama" data-line="311" title="max/python/max/pipelines/architectures/llama3/llama3.py:311">self(tokens.tensor, KV, ...)</a> → <a class="source-link" href="../sources.html?file=transformer&amp;line=657" data-source="transformer" data-line="657" title="max/python/max/nn/transformer/transformer.py:657">Transformer.__call__</a>
+#                   │     └─ <a class="source-link" href="../sources.html?file=transformer&amp;line=665" data-source="transformer" data-line="665" title="max/python/max/nn/transformer/transformer.py:665">h = self.embed_tokens(tokens)</a>
+#                   │        └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=110" data-source="llama_embedding" data-line="110" title="max/python/max/nn/embedding.py:110">Embedding.__call__(indices)</a>
+#                   │           └─ <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">ops.gather(weight, indices, axis=0)</a>
+#                   │              └─ <a class="source-link" href="../sources.html?file=graph_gather&amp;line=76" data-source="graph_gather" data-line="76" title="max/python/max/graph/ops/gather.py:76">Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
+#                   │                 ├─ <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">OpBuilder(current_block.end)</a>
+#                   │                 └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1258" data-source="graph" data-line="1258" title="max/python/max/graph/graph.py:1258">op_type(builder, location, ...)</a> ← INSERT HERE
+#                   │                    E[32000,4096] + IDs[N] → h[N,4096]
+#                   │
+#                   │  <a class="source-link" href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">h continues through the transformer and output layers</a>
+#                   └─ <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">self.output(result)</a>          ← returned decoder outputs
+#
+# Every operation created inside `forward`, including the embedding gather, therefore goes
+# into this active model graph.
+#
+# `TensorValue(self.weight)` → `Weight._mlir_value` → `Graph.add_weight()` adds the graph
+# reference to the loaded embedding weight with shape `[32000,4096]`. The small example uses
+# `ops.constant(...)`; the Llama embedding uses this weight path.
+#
+# The symbolic `tokens` input: `int64[total_seq_len]`.
+#
+# `graph.output(ops.gather(...))` is the small example. In Llama, gather produces the
+# internal activation `h`. The transformer consumes `h`; `Graph.__init__` marks the returned
+# decoder outputs, such as logits, as graph outputs.
+#
+# `embedding.py: Embedding.__call__(indices)` → `ops.gather()` → this function inserts the
+# gather graph operation. The Mojo implementation is registered separately by
+# `@extensibility.register(&quot;mo.gather&quot;)`.
+#
+# Embedding.__call__(indices)           Any other example
+# └─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
+#                   │                                   │
+#                   └──────────────┬────────────────────┘
+#                                  ▼
+#                    graph/ops/gather.py: gather(...)
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_weight&amp;line=854" data-source="graph_weight" data-line="854" title="max/python/max/graph/weight.py:854">Weight._mlir_value</a> · <a class="source-link" href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Graph.add_weight caller</a> ·
+# <a class="source-link" href="../sources.html?file=batch_types&amp;line=567" data-source="batch_types" data-line="567" title="max/python/max/pipelines/lib/interfaces/batch_processor.py:567">symbolic token type</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">Mojo kernel registration</a>.
+#
+# max/python/max/graph/ops/gather.py
+# &#x27;&#x27;&#x27;&#x27;</span>
 
-</span></span><span class="comment-group"><span class="comment-body" id="comment-body-2" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># <span class="source-anchor" id="tensor-like"></span>`TensorValueLike` is a Python type alias describing values accepted by tensor-oriented graph APIs. It includes `TensorValue`, a low-level compiler tensor value, `Shape`/`Dim`, objects supporting `__tensorvalue__()`, and numeric types.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># <span class="source-anchor" id="tensor-value"></span>Graph construction                    After graph construction</span>
-<span class="py-comment"># ──────────────────                    ────────────────────────</span>
-<span class="py-comment"># g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)</span>
-<span class="py-comment">#                                       result = model.execute()[0]</span>
-<span class="py-comment"># g describes the result:               result contains the numbers:</span>
-<span class="py-comment">#   shape  = [2,2]                        [[1,2],</span>
-<span class="py-comment">#   dtype  = int32                         [5,6]]</span>
-<span class="py-comment">#   device = CPU</span>
-<span class="py-comment">#   value  = gather node&#x27;s result</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather definition</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=1348" data-source="graph_value" data-line="1348" title="max/python/max/graph/value.py:1348">TensorValueLike alias</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362" title="max/python/max/graph/value.py:362">TensorValue class</a>.</span>
-<span class="py-comment"># ''''</span>
+</span></span><span class="comment-group"><span class="comment-body" id="comment-body-2" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# <span class="source-anchor" id="tensor-like"></span>`TensorValueLike` is a Python type alias describing values accepted by tensor-oriented
+# graph APIs. It includes `TensorValue`, a low-level compiler tensor value, `Shape`/`Dim`,
+# objects supporting `__tensorvalue__()`, and numeric types.
+#
+# <span class="source-anchor" id="tensor-value"></span>Graph construction                    After graph construction
+# ──────────────────                    ────────────────────────
+# g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
+#                                       result = model.execute()[0]
+# g describes the result:               result contains the numbers:
+#   shape  = [2,2]                        [[1,2],
+#   dtype  = int32                         [5,6]]
+#   device = CPU
+#   value  = gather node&#x27;s result
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather definition</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=1348" data-source="graph_value" data-line="1348" title="max/python/max/graph/value.py:1348">TensorValueLike alias</a> ·
+# <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362" title="max/python/max/graph/value.py:362">TensorValue class</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="source-anchor" id="input-conversion"></span>    <span class="py-variable">input</span>, <span class="py-variable">indices</span> <span class="py-keyword">=</span> <span class="py-type">TensorValue</span>(<span class="py-variable">input</span>), <span class="py-type">TensorValue</span>(<span class="py-variable">indices</span>)<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-3" aria-label="Expand explanation 3" title="Expand explanation 3" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-3" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># In the small example, `input` and `indices` were produced by `ops.constant(...)`, which turns ordinary numerical data into graph values first.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># [0, 2]                            Python list of numbers</span>
-<span class="py-comment">#    │ ops.constant(..., DType.int64, device=device)</span>
-<span class="py-comment">#    ▼</span>
-<span class="py-comment"># indices: TensorValue              Graph value with shape [2], dtype int64</span>
-<span class="py-comment">#    │ passed to gather(...)</span>
-<span class="py-comment">#    ▼</span>
-<span class="py-comment"># TensorValue(indices)              Wrap the same compiler value</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># For your example, `TensorValue(...)` creates another Python wrapper around the same graph value. The numbers, dtype, shape and device remain unchanged.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># The distinction becomes clearer by following the two calls in order.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `ops.constant()` takes actual numerical data and creates a constant operation in the graph:</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-3" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# In the small example, `input` and `indices` were produced by `ops.constant(...)`, which
+# turns ordinary numerical data into graph values first.
+#
+# [0, 2]                            Python list of numbers
+#    │ ops.constant(..., DType.int64, device=device)
+#    ▼
+# indices: TensorValue              Graph value with shape [2], dtype int64
+#    │ passed to gather(...)
+#    ▼
+# TensorValue(indices)              Wrap the same compiler value
+#
+# For your example, `TensorValue(...)` creates another Python wrapper around the same graph
+# value. The numbers, dtype, shape and device remain unchanged.
+#
+# The distinction becomes clearer by following the two calls in order.
+#
+# `ops.constant()` takes actual numerical data and creates a constant operation in the
+# graph:
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-variable">x</span> <span class="py-keyword">=</span> <span class="py-variable">ops</span>.<span class="py-call">constant</span>(
     [[<span class="py-number">1</span>, <span class="py-number">2</span>], [<span class="py-number">3</span>, <span class="py-number">4</span>], [<span class="py-number">5</span>, <span class="py-number">6</span>]],
@@ -105,58 +119,67 @@
     <span class="py-variable">device</span><span class="py-keyword">=</span><span class="py-type">DeviceRef</span>.<span class="py-call">CPU</span>(),
 )<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-4" aria-label="Expand explanation 4" title="Expand explanation 4" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-4" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># For this Python-list input, its implementation follows this path:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Python list: [[1,2], [3,4], [5,6]]</span>
-<span class="py-comment"># │</span>
-<span class="py-comment"># └─ ops.constant(...)</span>
-<span class="py-comment">#    ├─ Determine shape: [3,2]</span>
-<span class="py-comment">#    ├─ Allocate a CPU Buffer with dtype int32</span>
-<span class="py-comment">#    ├─ Fill that buffer with the actual six numbers</span>
-<span class="py-comment">#    ├─ Record the data in a constant graph operation</span>
-<span class="py-comment">#    └─ Return x: TensorValue</span>
-<span class="py-comment">#       └─ A reference to that operation&#x27;s tensor result</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># So the numbers become constant data; `x` is the graph reference used by subsequent operations. See <a class="source-link" href="../sources.html?file=graph_constant&amp;line=57" data-source="graph_constant" data-line="57" title="max/python/max/graph/ops/constant.py:57">constant.py</a>.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Later, inside `gather()`:</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-4" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# For this Python-list input, its implementation follows this path:
+#
+# Python list: [[1,2], [3,4], [5,6]]
+# │
+# └─ ops.constant(...)
+#    ├─ Determine shape: [3,2]
+#    ├─ Allocate a CPU Buffer with dtype int32
+#    ├─ Fill that buffer with the actual six numbers
+#    ├─ Record the data in a constant graph operation
+#    └─ Return x: TensorValue
+#       └─ A reference to that operation&#x27;s tensor result
+#
+# So the numbers become constant data; `x` is the graph reference used by subsequent
+# operations. See <a class="source-link" href="../sources.html?file=graph_constant&amp;line=57" data-source="graph_constant" data-line="57" title="max/python/max/graph/ops/constant.py:57">constant.py</a>.
+#
+# Later, inside `gather()`:
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-variable">input</span>, <span class="py-variable">indices</span> <span class="py-keyword">=</span> <span class="py-type">TensorValue</span>(<span class="py-variable">input</span>), <span class="py-type">TensorValue</span>(<span class="py-variable">indices</span>)<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-5" aria-label="Expand explanation 5" title="Expand explanation 5" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-5" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># Both arguments already came from `ops.constant()`. Consequently, this constructor branch runs:</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-5" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# Both arguments already came from `ops.constant()`. Consequently, this constructor branch
+# runs:
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-keyword">elif</span> <span class="py-call">isinstance</span>(<span class="py-variable">value</span>, <span class="py-type">TensorValue</span>):
     <span class="py-variable">self</span>.<span class="py-variable">_mlir_value</span> <span class="py-keyword">=</span> <span class="py-variable">value</span>.<span class="py-variable">_mlir_value</span><button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-6" aria-label="Expand explanation 6" title="Expand explanation 6" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-6" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># Here `_mlir_value` is the reference to the compiler’s tensor value. See <a class="source-link" href="../sources.html?file=graph_value&amp;line=413" data-source="graph_value" data-line="413" title="max/python/max/graph/value.py:413">TensorValue’s constructor</a>.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># x: original Python wrapper ─────┐</span>
-<span class="py-comment">#                                ├──► SAME compiler tensor value</span>
-<span class="py-comment"># input: new Python wrapper ──────┘       int32[3,2], CPU</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># indices: original wrapper ──────┐</span>
-<span class="py-comment">#                                ├──► SAME compiler tensor value</span>
-<span class="py-comment"># indices: new local wrapper ─────┘       int64[2], CPU</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># This wrapping does not create another constant, copy the numbers, or cast `int32` into `int64`. It gives `gather()` a consistent interface for reading `.shape`, `.dtype`, `.device` and connecting graph operands.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># The constructor also checks the kind of object supplied. Its behavior depends on that object:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Input to `TensorValue(...)` | Behavior in your checkout</span>
-<span class="py-comment"># Existing ordinary `TensorValue` | Wraps the same compiler value.</span>
-<span class="py-comment"># Low-level compiler value | Checks that it has tensor type, then wraps it.</span>
-<span class="py-comment"># `Dim`, `Shape`, or a supported conversion object | Uses a conversion helper; this may create graph operations.</span>
-<span class="py-comment"># Raw number, Python list or ordinary NumPy array | Raises `TypeError`; use `ops.constant()` first.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># These branches are visible in the <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">constructor implementation</a>.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># For Llama, there is one relevant extra case: `TensorValue(self.weight)` accesses the weight’s lazy graph reference, which can call `Graph.add_weight()`. By the time `gather()` receives that result, it is an ordinary graph tensor value. See <a class="source-link" href="../sources.html?file=graph_weight&amp;line=854" data-source="graph_weight" data-line="854" title="max/python/max/graph/weight.py:854">Weight._mlir_value</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-6" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# Here `_mlir_value` is the reference to the compiler’s tensor value. See
+# <a class="source-link" href="../sources.html?file=graph_value&amp;line=413" data-source="graph_value" data-line="413" title="max/python/max/graph/value.py:413">TensorValue’s constructor</a>.
+#
+# x: original Python wrapper ─────┐
+#                                ├──► SAME compiler tensor value
+# input: new Python wrapper ──────┘       int32[3,2], CPU
+#
+# indices: original wrapper ──────┐
+#                                ├──► SAME compiler tensor value
+# indices: new local wrapper ─────┘       int64[2], CPU
+#
+# This wrapping does not create another constant, copy the numbers, or cast `int32` into
+# `int64`. It gives `gather()` a consistent interface for reading `.shape`, `.dtype`,
+# `.device` and connecting graph operands.
+#
+# The constructor also checks the kind of object supplied. Its behavior depends on that
+# object:
+#
+# Input to `TensorValue(...)` | Behavior in your checkout
+# Existing ordinary `TensorValue` | Wraps the same compiler value.
+# Low-level compiler value | Checks that it has tensor type, then wraps it.
+# `Dim`, `Shape`, or a supported conversion object | Uses a conversion helper; this may create graph operations.
+# Raw number, Python list or ordinary NumPy array | Raises `TypeError`; use `ops.constant()` first.
+#
+# These branches are visible in the <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">constructor implementation</a>.
+#
+# For Llama, there is one relevant extra case: `TensorValue(self.weight)` accesses the
+# weight’s lazy graph reference, which can call `Graph.add_weight()`. By the time `gather()`
+# receives that result, it is an ordinary graph tensor value. See
+# <a class="source-link" href="../sources.html?file=graph_weight&amp;line=854" data-source="graph_weight" data-line="854" title="max/python/max/graph/weight.py:854">Weight._mlir_value</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="source-anchor" id="axis"></span>    <span class="py-variable">shape</span> <span class="py-keyword">=</span> <span class="py-variable">input</span>.<span class="py-variable">shape</span>
 
@@ -165,38 +188,42 @@
     <span class="py-keyword">if</span> <span class="py-variable">axis</span> <span class="py-keyword">&lt;</span> <span class="py-number">0</span>:
         <span class="py-variable">axis</span> <span class="py-keyword">+=</span> <span class="py-variable">input</span>.<span class="py-variable">rank</span><button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-7" aria-label="Expand explanation 7" title="Expand explanation 7" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-7" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># `rank` is the number of dimensions. Your `x` has shape `[3,2]`, so `rank = 2`. The check requires `-2 &lt;= axis &lt; 2`. A valid negative axis is then converted to the equivalent nonnegative axis.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Supplied axis | Check | Axis used | Meaning for `[3,2]`</span>
-<span class="py-comment"># `0` | Pass | `0` | Select rows.</span>
-<span class="py-comment"># `1` | Pass | `1` | Select columns.</span>
-<span class="py-comment"># `-2` | Pass | `-2 + 2 = 0` | Select rows.</span>
-<span class="py-comment"># `-1` | Pass | `-1 + 2 = 1` | Select columns.</span>
-<span class="py-comment"># `2` | Fail | — | No dimension 2 in a rank-2 tensor.</span>
-<span class="py-comment"># `-3` | Fail | — | Outside the negative-axis range.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Thus `gather(x, indices, axis=-2)` selects the same dimension as `axis=0`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Negative axes are accepted so you can say “use the last dimension” without knowing how many dimensions the tensor has. `axis=-1` means the last dimension; `axis=-2` means the second-last.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=69" data-source="graph_gather" data-line="69" title="max/python/max/graph/ops/gather.py:69">axis validation and normalization</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather API: negative axes</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-7" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# `rank` is the number of dimensions. Your `x` has shape `[3,2]`, so `rank = 2`. The check
+# requires `-2 &lt;= axis &lt; 2`. A valid negative axis is then converted to the equivalent
+# nonnegative axis.
+#
+# Supplied axis | Check | Axis used | Meaning for `[3,2]`
+# `0` | Pass | `0` | Select rows.
+# `1` | Pass | `1` | Select columns.
+# `-2` | Pass | `-2 + 2 = 0` | Select rows.
+# `-1` | Pass | `-1 + 2 = 1` | Select columns.
+# `2` | Fail | — | No dimension 2 in a rank-2 tensor.
+# `-3` | Fail | — | Outside the negative-axis range.
+#
+# Thus `gather(x, indices, axis=-2)` selects the same dimension as `axis=0`.
+#
+# Negative axes are accepted so you can say “use the last dimension” without knowing how
+# many dimensions the tensor has. `axis=-1` means the last dimension; `axis=-2` means the
+# second-last.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=69" data-source="graph_gather" data-line="69" title="max/python/max/graph/ops/gather.py:69">axis validation and normalization</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather API: negative axes</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="source-anchor" id="output-shape"></span>    <span class="py-variable">output_shape</span> <span class="py-keyword">=</span> [<span class="py-keyword">*</span><span class="py-variable">shape</span>[:<span class="py-variable">axis</span>], <span class="py-keyword">*</span><span class="py-variable">indices</span>.<span class="py-variable">shape</span>, <span class="py-keyword">*</span><span class="py-variable">shape</span>[<span class="py-variable">axis</span> <span class="py-keyword">+</span> <span class="py-number">1</span> :]]<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-8" aria-label="Expand explanation 8" title="Expand explanation 8" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-8" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># Here, `*` means “unpack the elements into the surrounding list.”</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># For example:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># a = [10, 20]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># [a, 30]     # [[10, 20], 30] — a remains a nested list</span>
-<span class="py-comment"># [*a, 30]    # [10, 20, 30]   — a&#x27;s elements enter the new list</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Your statement joins three groups of dimensions:</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-8" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# Here, `*` means “unpack the elements into the surrounding list.”
+#
+# For example:
+#
+# a = [10, 20]
+#
+# [a, 30]     # [[10, 20], 30] — a remains a nested list
+# [*a, 30]    # [10, 20, 30]   — a&#x27;s elements enter the new list
+#
+# Your statement joins three groups of dimensions:
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-variable">output_shape</span> <span class="py-keyword">=</span> [
     <span class="py-keyword">*</span><span class="py-variable">shape</span>[:<span class="py-variable">axis</span>],        <span class="py-comment"># Dimensions BEFORE the selected axis</span>
@@ -204,56 +231,57 @@
     <span class="py-keyword">*</span><span class="py-variable">shape</span>[<span class="py-variable">axis</span> <span class="py-keyword">+</span> <span class="py-number">1</span> :],   <span class="py-comment"># Dimensions AFTER the selected axis</span>
 ]<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-9" aria-label="Expand explanation 9" title="Expand explanation 9" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-9" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># The input dimension at `axis` is removed and replaced by `indices.shape`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Using your gather example:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># input:</span>
-<span class="py-comment">#     [[1,2],</span>
-<span class="py-comment">#      [3,4],</span>
-<span class="py-comment">#      [5,6]]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># shape         = [3,2]</span>
-<span class="py-comment"># indices       = [0,2]   ← actual index VALUES</span>
-<span class="py-comment"># indices.shape = [2]     ← two entries, therefore shape [2]</span>
-<span class="py-comment"># axis          = 0</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Each part evaluates as follows:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Expression | Meaning | Result</span>
-<span class="py-comment"># `shape[:axis]` → `shape[:0]` | Take dimensions before position 0. There are none. | `[]`</span>
-<span class="py-comment"># `indices.shape` | Take the dimensions of the indices tensor. | `[2]`</span>
-<span class="py-comment"># `shape[axis + 1:]` → `shape[1:]` | Take dimensions after position 0. | `[2]`</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Then `*` inserts the elements of those three lists:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># output_shape = [*[], *[2], *[2]]</span>
-<span class="py-comment">#                    │     │</span>
-<span class="py-comment">#                    2     2</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Result: [2,2]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># That matches the selected rows:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># [[1,2],</span>
-<span class="py-comment">#  [5,6]]   → shape [2,2]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># For a nonzero axis, the first slice contributes dimensions:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># shape = [3,2], axis = 1, indices.shape = [1]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># shape[:1]     = [3]</span>
-<span class="py-comment"># indices.shape = [1]</span>
-<span class="py-comment"># shape[2:]     = []</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># output_shape = [*[3], *[1], *[]]</span>
-<span class="py-comment">#              = [3,1]</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `*indices.shape` contributes the shape dimensions—it does not insert the index values `[0,2]`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=74" data-source="graph_gather" data-line="74" title="max/python/max/graph/ops/gather.py:74">output_shape construction</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-9" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# The input dimension at `axis` is removed and replaced by `indices.shape`.
+#
+# Using your gather example:
+#
+# input:
+#     [[1,2],
+#      [3,4],
+#      [5,6]]
+#
+# shape         = [3,2]
+# indices       = [0,2]   ← actual index VALUES
+# indices.shape = [2]     ← two entries, therefore shape [2]
+# axis          = 0
+#
+# Each part evaluates as follows:
+#
+# Expression | Meaning | Result
+# `shape[:axis]` → `shape[:0]` | Take dimensions before position 0. There are none. | `[]`
+# `indices.shape` | Take the dimensions of the indices tensor. | `[2]`
+# `shape[axis + 1:]` → `shape[1:]` | Take dimensions after position 0. | `[2]`
+#
+# Then `*` inserts the elements of those three lists:
+#
+# output_shape = [*[], *[2], *[2]]
+#                    │     │
+#                    2     2
+#
+# Result: [2,2]
+#
+# That matches the selected rows:
+#
+# [[1,2],
+#  [5,6]]   → shape [2,2]
+#
+# For a nonzero axis, the first slice contributes dimensions:
+#
+# shape = [3,2], axis = 1, indices.shape = [1]
+#
+# shape[:1]     = [3]
+# indices.shape = [1]
+# shape[2:]     = []
+#
+# output_shape = [*[3], *[1], *[]]
+#              = [3,1]
+#
+# `*indices.shape` contributes the shape dimensions—it does not insert the index values
+# `[0,2]`.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=74" data-source="graph_gather" data-line="74" title="max/python/max/graph/ops/gather.py:74">output_shape construction</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="source-anchor" id="tensor-type"></span>    <span class="py-call">assert_same_device</span>(<span class="py-variable">input</span><span class="py-keyword">=</span><span class="py-variable">input</span>, <span class="py-variable">indices</span><span class="py-keyword">=</span><span class="py-variable">indices</span>)
 
@@ -261,128 +289,287 @@
         <span class="py-variable">rmo</span>.<span class="py-type">MoGatherOp</span>,
         <span class="py-variable">result</span><span class="py-keyword">=</span><span class="py-type">TensorType</span>(<span class="py-variable">input</span>.<span class="py-variable">dtype</span>, <span class="py-variable">output_shape</span>, <span class="py-variable">input</span>.<span class="py-variable">device</span>),<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-10" aria-label="Expand explanation 10" title="Expand explanation 10" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-10" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># what is this TensorType does?</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `TensorType` describes the result’s element type, dimensions and device. The constructor stores this description; it does not allocate the output buffer or fill it with values.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Constructor argument | Value in your example | What it tells the compiler</span>
-<span class="py-comment"># `input.dtype` | `DType.int32` | Selected values keep the input’s element type.</span>
-<span class="py-comment"># `output_shape` | `[2,2]` | The result has two rows and two columns.</span>
-<span class="py-comment"># `input.device` | `DeviceRef.CPU()` | The result belongs on the input’s device.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># The indices have dtype `int64`, but the result has dtype `int32`, because it contains values selected from `x`. `TensorType` is the description; `TensorValue` is the reference to a specific graph value with that description.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=78" data-source="graph_gather" data-line="78" title="max/python/max/graph/ops/gather.py:78">result type passed to gather</a> · <a class="source-link" href="../sources.html?file=types&amp;line=358" data-source="types" data-line="358" title="max/python/max/graph/type.py:358">TensorType class</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-10" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# what is this TensorType does?
+#
+# `TensorType` describes the result’s element type, dimensions and device. The constructor
+# stores this description; it does not allocate the output buffer or fill it with values.
+#
+# Constructor argument | Value in your example | What it tells the compiler
+# `input.dtype` | `DType.int32` | Selected values keep the input’s element type.
+# `output_shape` | `[2,2]` | The result has two rows and two columns.
+# `input.device` | `DeviceRef.CPU()` | The result belongs on the input’s device.
+#
+# The indices have dtype `int64`, but the result has dtype `int32`, because it contains
+# values selected from `x`. `TensorType` is the description; `TensorValue` is the reference
+# to a specific graph value with that description.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=78" data-source="graph_gather" data-line="78" title="max/python/max/graph/ops/gather.py:78">result type passed to gather</a> · <a class="source-link" href="../sources.html?file=types&amp;line=358" data-source="types" data-line="358" title="max/python/max/graph/type.py:358">TensorType class</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="source-anchor" id="axis-attribute"></span>        <span class="py-variable">input</span><span class="py-keyword">=</span><span class="py-variable">input</span>,
         <span class="py-variable">indices</span><span class="py-keyword">=</span><span class="py-variable">indices</span>,
         <span class="py-variable">axis</span><span class="py-keyword">=</span><span class="py-variable">builtin</span>.<span class="py-type">IntegerAttr</span>(<span class="py-variable">builtin</span>.<span class="py-type">IndexType</span>(), <span class="py-variable">axis</span>),<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-11" aria-label="Expand explanation 11" title="Expand explanation 11" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-11" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># Here, “compiler type” means the type recorded in the compiler’s internal representation of your graph.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Python builds the graph first. The compiler then analyzes that graph and generates executable code. Its internal representation records values together with explicit types.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Your line bridges those two representations:</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-11" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# Here, “compiler type” means the type recorded in the compiler’s internal representation of
+# your graph.
+#
+# Python builds the graph first. The compiler then analyzes that graph and generates
+# executable code. Its internal representation records values together with explicit types.
+#
+# Your line bridges those two representations:
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-variable">axis</span><span class="py-keyword">=</span><span class="py-variable">builtin</span>.<span class="py-type">IntegerAttr</span>(<span class="py-variable">builtin</span>.<span class="py-type">IndexType</span>(), <span class="py-variable">axis</span>)<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-12" aria-label="Expand explanation 12" title="Expand explanation 12" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-12" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># For `axis = 0`:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># PYTHON</span>
-<span class="py-comment"># axis = 0</span>
-<span class="py-comment">#        └─ Python object whose type is int</span>
-<span class="py-comment">#                 │</span>
-<span class="py-comment">#                 │ IntegerAttr(IndexType(), axis)</span>
-<span class="py-comment">#                 ▼</span>
-<span class="py-comment"># COMPILER&#x27;S GRAPH REPRESENTATION</span>
-<span class="py-comment"># axis = 0 : index                  ← simplified notation</span>
-<span class="py-comment">#        │   │</span>
-<span class="py-comment">#        │   └─ Compiler type: index</span>
-<span class="py-comment">#        └─ Attribute value: 0</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `IndexType()` creates the compiler’s type named `index`. This is a built-in integer type used for indexing and dimension calculations. `IntegerAttr(...)` then creates a constant attribute containing both that type and the number `0`.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># The compiler can therefore interpret and validate the attribute as a typed integer. The attribute’s name, `axis`, tells the gather operation what that integer means: select dimension 0.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># These are three separate things in your example:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Object | Type | Meaning</span>
-<span class="py-comment"># Python variable `axis` | Python `int` | Number used while constructing the graph.</span>
-<span class="py-comment"># Gather’s `axis` attribute | Compiler `index` | Fixed dimension selection recorded in the graph.</span>
-<span class="py-comment"># `indices` tensor | Tensor with element dtype `int64` | Contains values such as `[0,2]`, selecting rows within that dimension.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># axis attribute: 0 : index</span>
-<span class="py-comment">#     └─ Select the ROW dimension.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># indices tensor: int64[2], containing [0,2]</span>
-<span class="py-comment">#     └─ Select rows 0 and 2 along that dimension.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># So `IndexType()` describes the integer metadata attached to the operation. The dtype of the `indices` tensor is specified separately.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># why we need Index type specially? why not use uint dtype?</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># MLIR’s `index` is signless, rather than an unsigned integer type. “Signless” means the type itself does not choose signed or unsigned interpretation; operations make that choice when it matters. (mlir.llvm.org)</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># There are two differences:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Compiler type | Width | Signedness</span>
-<span class="py-comment"># `ui64` | Always 64 bits | Unsigned</span>
-<span class="py-comment"># `index` | Depends on the target machine | Signless</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># `index` exists to represent sizes, dimensions and subscripts without fixing their width prematurely. Even when both types eventually use 64 bits, they remain different compiler types. (mlir.llvm.org)</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Here the gather operation expects an index-typed axis attribute. `IntegerAttr` is generic: it can hold a value of an integer type or the index type, so the constructor must select which one. (mlir.llvm.org)</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-12" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# For `axis = 0`:
+#
+# PYTHON
+# axis = 0
+#        └─ Python object whose type is int
+#                 │
+#                 │ IntegerAttr(IndexType(), axis)
+#                 ▼
+# COMPILER&#x27;S GRAPH REPRESENTATION
+# axis = 0 : index                  ← simplified notation
+#        │   │
+#        │   └─ Compiler type: index
+#        └─ Attribute value: 0
+#
+# `IndexType()` creates the compiler’s type named `index`. This is a built-in integer type
+# used for indexing and dimension calculations. `IntegerAttr(...)` then creates a constant
+# attribute containing both that type and the number `0`.
+#
+# The compiler can therefore interpret and validate the attribute as a typed integer. The
+# attribute’s name, `axis`, tells the gather operation what that integer means: select
+# dimension 0.
+#
+# These are three separate things in your example:
+#
+# Object | Type | Meaning
+# Python variable `axis` | Python `int` | Number used while constructing the graph.
+# Gather’s `axis` attribute | Compiler `index` | Fixed dimension selection recorded in the graph.
+# `indices` tensor | Tensor with element dtype `int64` | Contains values such as `[0,2]`, selecting rows within that dimension.
+#
+# axis attribute: 0 : index
+#     └─ Select the ROW dimension.
+#
+# indices tensor: int64[2], containing [0,2]
+#     └─ Select rows 0 and 2 along that dimension.
+#
+# So `IndexType()` describes the integer metadata attached to the operation. The dtype of
+# the `indices` tensor is specified separately.
+#
+# why we need Index type specially? why not use uint dtype?
+#
+# MLIR’s `index` is signless, rather than an unsigned integer type. “Signless” means the
+# type itself does not choose signed or unsigned interpretation; operations make that choice
+# when it matters. (mlir.llvm.org)
+#
+# There are two differences:
+#
+# Compiler type | Width | Signedness
+# `ui64` | Always 64 bits | Unsigned
+# `index` | Depends on the target machine | Signless
+#
+# `index` exists to represent sizes, dimensions and subscripts without fixing their width
+# prematurely. Even when both types eventually use 64 bits, they remain different compiler
+# types. (mlir.llvm.org)
+#
+# Here the gather operation expects an index-typed axis attribute. `IntegerAttr` is generic:
+# it can hold a value of an integer type or the index type, so the constructor must select
+# which one. (mlir.llvm.org)
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span><span class="py-variable">builtin</span>.<span class="py-type">IntegerAttr</span>(<span class="py-variable">builtin</span>.<span class="py-type">IndexType</span>(), <span class="py-variable">axis</span>)<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-13" aria-label="Expand explanation 13" title="Expand explanation 13" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-13" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># For `axis = 0`, read this as:</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># IntegerAttr  → create a typed integer attribute</span>
-<span class="py-comment"># IndexType()  → choose the compiler type: index</span>
-<span class="py-comment"># 0            → supply the value</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># Result: 0 : index</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># An unsigned 64-bit attribute would instead be `0 : ui64`. The number is identical; the type information is different. `IndexType()` preserves that distinction for the compiler. (mlir.llvm.org)</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=81" data-source="graph_gather" data-line="81" title="max/python/max/graph/ops/gather.py:81">IntegerAttr and IndexType in gather.py</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">axis attribute in the compiler test</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-13" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# For `axis = 0`, read this as:
+#
+# IntegerAttr  → create a typed integer attribute
+# IndexType()  → choose the compiler type: index
+# 0            → supply the value
+#
+# Result: 0 : index
+#
+# An unsigned 64-bit attribute would instead be `0 : ui64`. The number is identical; the
+# type information is different. `IndexType()` preserves that distinction for the compiler.
+# (mlir.llvm.org)
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_gather&amp;line=81" data-source="graph_gather" data-line="81" title="max/python/max/graph/ops/gather.py:81">IntegerAttr and IndexType in gather.py</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">axis attribute in the compiler test</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
-</span></span><span class="source-anchor" id="parameter-declarations"></span><span class="source-anchor" id="tensor-result"></span>        <span class="py-variable">output_param_decls</span><span class="py-keyword">=</span><span class="py-variable">kgen</span>.<span class="py-type">ParamDeclArrayAttr</span>([]),
-    )[0].tensor<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-14" aria-label="Expand explanation 14" title="Expand explanation 14" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
+</span></span><span class="source-anchor" id="parameter-declarations"></span>        <span class="py-variable">output_param_decls</span><span class="py-keyword">=</span><span class="py-variable">kgen</span>.<span class="py-type">ParamDeclArrayAttr</span>([]),<button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-14" aria-label="Expand explanation 14" title="Expand explanation 14" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
 
-<span class="comment-group"><span class="comment-body" id="comment-body-14" data-expanded="false"><span class="py-comment"># ''''</span>
-<span class="py-comment"># <span class="source-anchor" id="operation-class"></span>does this look for mojoc or P1(mojo package) and try to find &#x27;mo.gather&#x27;?</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># No. `rmo.MoGatherOp` is the operation class supplied by the native `rmo` compiler bindings. `_add_op_generated` calls that class to construct an operation named `rmo.mo.gather`, using the supplied operands, result type and attributes.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># NOW — Python graph construction</span>
-<span class="py-comment"># Graph.current._add_op_generated(rmo.MoGatherOp, ...)</span>
-<span class="py-comment"># └─ rmo.MoGatherOp(builder, location, ...)</span>
-<span class="py-comment">#    └─ Insert rmo.mo.gather into this graph.</span>
-<span class="py-comment">#       input=input     → edge from the x/weight graph value</span>
-<span class="py-comment">#       indices=indices → edge from the IDs graph value</span>
-<span class="py-comment">#       axis=...        → chosen dimension, stored as metadata</span>
-<span class="py-comment">#       result=...      → type of the output graph value</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># LATER — compilation, if the gather remains after graph optimization</span>
-<span class="py-comment"># RMO legalization → MO operation</span>
-<span class="py-comment"># └─ MO-to-MAP lowering → getMojoKernelAdaptor(registry, op)</span>
-<span class="py-comment">#    └─ Resolve the registered &quot;mo.gather&quot; implementation.</span>
-<span class="py-comment">#       └─ @extensibility.register(&quot;mo.gather&quot;)</span>
-<span class="py-comment">#          struct Gather: ... execute(...)</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used by the later compiler path; this Python insertion call does not search `.mojoc` files or execute `Gather.execute`. The constants in your demo also allow compile-time simplification, so the source registration alone does not establish that the demo launches a gather kernel at runtime.</span>
-<span class="py-comment"># </span>
-<span class="py-comment"># SOURCE: <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">operation construction</a> · <a class="source-link" href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">RMO legalization</a> · <a class="source-link" href="../sources.html?file=mo_map&amp;line=707" data-source="mo_map" data-line="707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">kernel resolution</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">registered Gather implementation</a>.</span>
-<span class="py-comment"># ''''</span>
+<span class="comment-group"><span class="comment-body" id="comment-body-14" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# What does _add_op_generated() add to the empty output_param_decls list? Can you expand
+# this with examples?
+#
+# The entries it adds are declarations of new symbolic dimensions. Each declaration contains
+# a name and a type, for example:
+#
+# kgen.ParamDeclAttr(&quot;K&quot;, si64)
+#
+# This means “declare a dimension parameter named K, with signed 64-bit integer type.” It
+# does not supply a numerical value for `K`.
+#
+# After constructing the operation, `_add_op_generated()` calls `_set_output_param_decls()`.
+# The helper collects symbolic parameters from tensor/buffer result types and compares their
+# names with the graph&#x27;s known names. The actual helper code constructs those entries:
+#
+# if new_params := dict.fromkeys(n for n in names if n not in params):
+#     params.update(new_params)
+#     si64 = kgen.SIMDType(1, kgen._KGENDType.get_int(64, True))
+#     # We can&#x27;t overload the setter yet, so the interface annotation is wrong
+#     # TODO(MAXPLAT-306): See https://github.com/wjakob/nanobind/discussions/1063
+#     op.output_param_decls = kgen.ParamDeclArrayAttr(
+#         [kgen.ParamDeclAttr(name, si64) for name in new_params]
+#     )
+#
+# Here, `si64` is KGEN’s representation of a one-lane, signed 64-bit integer type. The
+# helper replaces the attribute with a new declaration array; it does not append values to
+# the original Python `[]`.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph&amp;line=1276" data-source="graph" data-line="1276" title="max/python/max/graph/graph.py:1276">_add_op_generated calls the helper</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=523" data-source="graph" data-line="523" title="max/python/max/graph/graph.py:523">collect output parameters</a> ·
+# <a class="source-link" href="../sources.html?file=graph&amp;line=552" data-source="graph" data-line="552" title="max/python/max/graph/graph.py:552">construct and install new declarations</a>.
+#
+# First, consider your small gather with fixed dimensions.
+#
+# Input:                  x[3,2]
+# Indices:                IDs[2]
+# Output:                 y[2,2]
+#
+# Helper examines output type:
+# └─ Shape [2,2]
+#    ├─ Both dimensions are fixed numbers.
+#    ├─ Symbolic parameter names: []
+#    ├─ New parameter names:      []
+#    └─ output_param_decls stays empty.
+#
+# There is an output tensor, but no symbolic dimension to declare.
+#
+# Now consider Llama’s embedding gather with a variable token count T.
+#
+# When the graph is created, it collects symbolic dimension names from its input types. This
+# happens in `Graph.__init__`. Use `T` here as a readable name for the token count.
+#
+# Graph input:
+#     token_ids: int64[T]
+#
+# Graph remembers:
+#     self._params = {&quot;T&quot;: None}
+#                      │
+#                      └─ “T is already a known parameter name.”
+#
+# `None` is just a membership placeholder. This dictionary does not store the runtime token
+# count.
+#
+# Then the embedding gather is constructed:
+#
+# E[32000,4096] + token_ids[T]
+#                  │
+#                  ▼
+#             output[T,4096]
+#
+# _set_output_param_decls(...)
+# ├─ Output&#x27;s symbolic parameter names: [&quot;T&quot;]
+# ├─ Graph already knows:               {&quot;T&quot;: None}
+# ├─ New names:                         []
+# └─ output_param_decls remains empty.
+#
+# The output uses `T`, but it does not introduce `T`. The runtime value might be `512`; the
+# helper does not insert `512` into this attribute.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph&amp;line=840" data-source="graph" data-line="840" title="max/python/max/graph/graph.py:840">Graph.__init__ records input parameter names</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=82" data-source="graph_gather" data-line="82" title="max/python/max/graph/ops/gather.py:82">gather starts with an empty declaration array</a>.
+#
+# For an example where the list becomes nonempty, consider ops.nonzero.
+#
+# This operation returns the coordinates of nonzero elements. Its source explicitly accepts
+# a new output dimension name through `out_dim`:
+#
+# y = ops.nonzero(x, out_dim=&quot;K&quot;)
+#
+# For a graph input `x` of shape `[2,2]`, its declared output shape is `[K,2]`: `K` rows of
+# coordinates, with two coordinates per row.
+#
+# Assume the graph has no symbolic parameters yet:
+#
+# BEFORE:
+#     self._params = {}
+#
+# _add_op_generated(...)
+# ├─ Construct nonzero operation
+# │  ├─ Result type:          int64[K,2]
+# │  └─ output_param_decls:   []
+# │
+# └─ _set_output_param_decls(op, self._params)
+#    ├─ Inspect result type int64[K,2]
+#    ├─ Extract symbolic names → [&quot;K&quot;]
+#    ├─ Is &quot;K&quot; already known? → No
+#    ├─ new_params = {&quot;K&quot;: None}
+#    │
+#    ├─ Update graph&#x27;s registry:
+#    │     self._params = {&quot;K&quot;: None}
+#    │
+#    └─ Replace operation&#x27;s empty attribute:
+#          output_param_decls =
+#              kgen.ParamDeclArrayAttr([
+#                  kgen.ParamDeclAttr(&quot;K&quot;, si64)
+#              ])
+#
+# During execution, an input such as:
+#
+# x = [[0,7],          nonzero coordinates = [[0,1],
+#      [9,0]]                               [1,0]]
+#
+# Two nonzero elements → output shape [2,2] → K = 2
+#
+# The helper declares the name K and its type during graph construction. The operation’s
+# data determines the numerical output size during execution.
+#
+# A later operation using shape `[K,4096]` finds `K` already registered, so its own
+# `output_param_decls` can remain empty.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph_nonzero&amp;line=24" data-source="graph_nonzero" data-line="24" title="max/python/max/graph/ops/nonzero.py:24">nonzero and its data-dependent output dimension</a> · <a class="source-link" href="../sources.html?file=graph_nonzero&amp;line=62" data-source="graph_nonzero" data-line="62" title="max/python/max/graph/ops/nonzero.py:62">nonzero constructs its result type and empty declarations</a> ·
+# <a class="source-link" href="../sources.html?file=graph&amp;line=552" data-source="graph" data-line="552" title="max/python/max/graph/graph.py:552">helper updates the graph registry and operation attribute</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
+
+</span></span><span class="source-anchor" id="tensor-result"></span>    )[<span class="py-number">0</span>].<span class="py-variable">tensor</span><button class="comment-toggle inline-comment-toggle" type="button" aria-expanded="false" aria-controls="comment-body-15" aria-label="Expand explanation 15" title="Expand explanation 15" hidden><span class="comment-marker" aria-hidden="true">▶</span></button>
+
+<span class="comment-group"><span class="comment-body" id="comment-body-15" data-expanded="false"><span class="py-comment"># &#x27;&#x27;&#x27;&#x27;
+# <span class="source-anchor" id="operation-class"></span>does this look for mojoc or P1(mojo package) and try to find &#x27;mo.gather&#x27;?
+#
+# No. `rmo.MoGatherOp` is the operation class supplied by the native `rmo` compiler
+# bindings. `_add_op_generated` calls that class to construct an operation named
+# `rmo.mo.gather`, using the supplied operands, result type and attributes.
+#
+# NOW — Python graph construction
+# Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+# └─ rmo.MoGatherOp(builder, location, ...)
+#    └─ Insert rmo.mo.gather into this graph.
+#       input=input     → edge from the x/weight graph value
+#       indices=indices → edge from the IDs graph value
+#       axis=...        → chosen dimension, stored as metadata
+#       result=...      → type of the output graph value
+#
+# LATER — compilation, if the gather remains after graph optimization
+# RMO legalization → MO operation
+# └─ MO-to-MAP lowering → getMojoKernelAdaptor(registry, op)
+#    └─ Resolve the registered &quot;mo.gather&quot; implementation.
+#       └─ @extensibility.register(&quot;mo.gather&quot;)
+#          struct Gather: ... execute(...)
+#
+# P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used
+# by the later compiler path; this Python insertion call does not search `.mojoc` files or
+# execute `Gather.execute`. The constants in your demo also allow compile-time
+# simplification, so the source registration alone does not establish that the demo launches
+# a gather kernel at runtime.
+#
+# SOURCE: <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">operation construction</a> · <a class="source-link" href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">RMO legalization</a> ·
+# <a class="source-link" href="../sources.html?file=mo_map&amp;line=707" data-source="mo_map" data-line="707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">kernel resolution</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">registered Gather implementation</a>.
+# &#x27;&#x27;&#x27;&#x27;</span>
 
 </span></span></code></pre>
 <pre class="mojo-source unified-source" id="mojo-gather-kernel"><code class="language-mojo"><span class="py-comment"># <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1" data-source="llama_gather" data-line="1" title="max/kernels/src/nn/gather_scatter.mojo:1">max/kernels/src/nn/gather_scatter.mojo</a>
