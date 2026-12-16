@@ -275,9 +275,9 @@ used to express it, then show why the abstraction helps.
 
 | Resource | Teaching approach used here | Where to see it in this reader |
 |---|---|---|
-| [Ferdinand Schenck — Parameters in Mojo](https://fnands.com/blog/2023/mojo-parameters/) · October 25, 2023 | Contrast compile-time settings with changing runtime inputs through a concrete call. Its old `fn`/`let` examples are historical; our source excerpts retain this checkout's syntax. | [B1: parameters and arguments](gather_mojo_basics.html#signature). |
-| [Kaká — Unlocking SIMD: A Hands-On Guide with Matrix Operation in Mojo](https://kaka.bearblog.dev/unlocking-simd-a-hands-on-guide-with-matrix-op-in-mojo/) · page updated November 10, 2026 | Make individual lanes visible before discussing vectorized code. We adapt that method to gather; no benchmark numbers or speedup claims are borrowed. | [B5: four channels within the real Llama tensors](gather_mojo_basics.html#lanes). |
-| [Indukumar Vellapillil-Hari — Mojo By Example: Struct](https://ruhati.net/mojo/_struct.html) | Explain a declaration and method through small concrete examples before generalizing. This is an independent tutorial/book rather than a blog post. | [B1: struct/static method](gather_mojo_basics.html#signature) and [B3: conventions](gather_mojo_basics.html#callbacks). |
+| [Ferdinand Schenck — Parameters in Mojo](https://fnands.com/blog/2023/mojo-parameters/) · October 25, 2023 | Contrast compile-time settings with changing runtime inputs through a concrete call. Its old `fn`/`let` examples are historical; our source excerpts retain this checkout's syntax. | [File map B: parameters and arguments](gather.html#gather-file-b). |
+| [Kaká — Unlocking SIMD: A Hands-On Guide with Matrix Operation in Mojo](https://kaka.bearblog.dev/unlocking-simd-a-hands-on-guide-with-matrix-op-in-mojo/) · page updated November 10, 2026 | Make individual lanes visible before discussing vectorized code. We adapt that method to gather; no benchmark numbers or speedup claims are borrowed. | [File map B: four channels within the real Llama tensors](gather.html#gather-file-b). |
+| [Indukumar Vellapillil-Hari — Mojo By Example: Struct](https://ruhati.net/mojo/_struct.html) | Explain a declaration and method through small concrete examples before generalizing. This is an independent tutorial/book rather than a blog post. | [File map B: struct, static method and callbacks](gather.html#gather-file-b). |
 
 **Modular articles and language documentation**
 
@@ -295,5 +295,4 @@ reading links open external websites when chosen; no remote scripts, fonts or
 article copies are needed to render the lesson.
 
 [Back to the original file map](gather.html#gather-file-walkthrough) ·
-[Revisit syntax and callbacks](gather_mojo_basics.html) ·
-[Revisit the execution trace](gather_mojo_execution.html).
+[Python gather: your questions answered](gather_mojo_basics.html).

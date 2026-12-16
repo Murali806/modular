@@ -1,520 +1,323 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>1 · Read gather’s Mojo syntax · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="gather_mojo.css"></head><body>
-<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
-<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>1 · Read gather’s Mojo syntax</h1><p class="subtitle">Compile time → tensor contracts → callbacks → SIMD; explain each choice</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="gather-mojo"><nav class="mojo-navigation" aria-label="Gather beginner readers"><a href="gather.html#gather-file-walkthrough">← Gather call tree</a><a href="gather_mojo_basics.html">1 · Read gather’s Mojo syntax</a><a href="gather_mojo_execution.html">2 · Follow one embedding value</a><a href="gather_mojo_helpers.html">3 · Understand the rest of the file</a></nav><p><strong>SOURCE · Companion to A/B in <a href="gather.html#gather-file-b">gather.html</a>.</strong>
-We will read the actual <code>Gather</code> implementation one decision at a time.
-You only need the lookup rule <strong>X[t,j] = E[IDs[t],j]</strong> to begin.
-All source excerpts come from revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>.
-They are excerpts of the repository implementation, not standalone programs.</p>
-<p><a href="#lifecycle">A · When code runs</a> · <a href="#signature">B1 · Signature</a> ·
-<a href="#tensors">B2 · Tensor metadata</a> · <a href="#callbacks">B3 · Captures</a> ·
-<a href="#accessors">B4 · Three accessors</a> · <a href="#lanes">B5 · SIMD/alignment</a> ·
-<a href="#shape">B6 · Call and shape entry</a> · <a href="#check">Check your understanding</a></p>
-<h2 id="lifecycle">A · Why does a simple lookup need several files?</h2>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gather: your questions answered</title>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:light;background:#fff;color:#20242b}
+body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:auto;padding:22px 28px 48px;min-width:0}
+h2{font-size:1.08rem;line-height:1.55;margin:32px 0 12px;padding-top:24px;border-top:1px solid #d6dbe2;overflow-wrap:anywhere}
+h2:first-child{margin-top:0;padding-top:0;border:0}
+p{margin:12px 0;overflow-wrap:anywhere}
+code{font:0.9em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;background:#eef0f3;border-radius:3px;padding:.12em .25em;overflow-wrap:anywhere}
+pre{max-width:100%;overflow:auto;margin:14px 0;padding:15px 18px;background:#f0f1f3;border:1px solid #d9dde3;border-radius:6px;tab-size:4}
+pre code{font-size:13px;line-height:1.65;background:none;padding:0;white-space:pre;overflow-wrap:normal}
+a,a:visited{color:#0645ad;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+a:focus-visible{outline:3px solid #d9468b;outline-offset:3px}
+pre a{font:inherit;font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:.93rem;table-layout:fixed}
+th,td{padding:9px 10px;border:1px solid #d9dde3;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#f0f1f3}
+@media(max-width:600px){main{padding:16px 14px 32px}body{font-size:15px}pre{padding:11px}pre code{font-size:12px}th,td{padding:7px}}
+@media print{main{max-width:none;padding:0}pre{white-space:pre-wrap}pre code{white-space:inherit}h2{break-after:avoid}}
+</style></head><body><main>
+<h2 id="gather">Q1</h2>
 
-<p><strong>Each file answers a different question.</strong> The Python layer describes a graph;
-the registration file connects a graph name to an implementation; the numerical
-file maps coordinates to data. A call tree can show all three, but they do not
-all execute every time a token is looked up.</p>
-<pre><code class="language-text">BUILD / PACKAGE
-<a class="source-link" href="../sources.html?file=pkg_builtin_kernels_build&amp;line=7" data-source="pkg_builtin_kernels_build" data-line="7" title="max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel:7">builtin_kernels BUILD target</a>
-└─ prepares reusable Mojo implementations in P1
-   WHY: the same implementation can serve many checkpoints.
-   IN: source definitions. OUT: packaged implementation code.
-   E's 250 MiB of trained numbers come from model weights, not this package.
-
-MODEL GRAPH CONSTRUCTION / COMPILATION
-<a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">Embedding.__call__</a>
-└─ <a class="source-link" href="../sources.html?file=graph_gather&amp;line=76" data-source="graph_gather" data-line="76" title="max/python/max/graph/ops/gather.py:76">ops.gather(weight, indices, axis=0) → mo.gather</a>
-   ├─ symbolic input E: &quot;the model weight with shape [32000,4096]&quot;
-   ├─ symbolic input IDs: &quot;the request IDs supplied when this model runs&quot;
-   └─ symbolic result X: &quot;the [T,4096] result of that lookup&quot;
-      WHY: recording the relationship lets the compiler plan/specialize it.
-      It does not require knowing that a future IDs[1] will equal 42.
-
-REGISTERED IMPLEMENTATION
-<a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">@extensibility.register(&quot;mo.gather&quot;)</a>
-├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2096" data-source="reg_gather_scatter" data-line="2096" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2096">gather_shape_fn</a> → output dimensions, when shape preparation needs them
-└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source="reg_gather_scatter" data-line="2043" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2043">Gather.execute</a> → typed reader/writer setup and numerical gather
-   └─ compiled host/device work runs when the model executes with real tensors
-      WHY: current IDs choose different rows without rereading Python source.
+<p>max/python/max/nn/embedding.py =&gt; what does this max.ops.gather() function does? where is this  max.ops.gather() function defined?</p>
+<pre><code class="language-python">ops.gather(weight, indices, axis=0)
 </code></pre>
-<p>This is a <strong>source relationship diagram</strong>. Inlining or graph fusion can remove
-physical call frames. It is not a captured runtime stack. For compiler-pass and
-weight-transfer detail, return to the
-<a href="embedding.html#embedding-call-stack">embedding lifecycle</a>.</p>
-<h2 id="signature">B1 · Read the declaration as a sentence</h2>
+<p><strong>A.</strong> It selects rows from the embedding weight matrix using the supplied token IDs. In this file, <code>ops</code> comes from <code>max.graph</code>, so the full name is <strong><code>max.graph.ops.gather</code></strong>. The Python function is defined in <strong><code>max/python/max/graph/ops/gather.py</code></strong>.</p>
+<pre><code class="language-text">weight / x              indices       selected rows
+row 0: [1, 2] ──────────── 0 ─────────&gt; [1, 2]
+row 1: [3, 4]
+row 2: [5, 6] ──────────── 2 ─────────&gt; [5, 6]
 
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">open full file at L2038</a></p><pre><code>@extensibility.register(&quot;mo.gather&quot;)
-struct Gather:
-    &quot;&quot;&quot;Registers the `mo.gather` graph op with the graph compiler.&quot;&quot;&quot;
+axis=0 means select along the ROW dimension.
+output[t, channel] = weight[indices[t], channel]
 
-    @staticmethod
-    def execute[
-        target: StaticString,
-        _trace_name: StaticString,
-        axis: Int,
-    ](
-        output: FusedOutputTensor,
-        input: FusedInputTensor[dtype=output.dtype, ...],
-        indices: FusedInputTensor,
-        ctx: DeviceContext,
-    ) raises:</code></pre></div>
-<p>Read it as: <strong>“Register a gather implementation; specialize it for a target and
-axis; when called, use these tensor accessors and this device context.”</strong></p>
+Llama: weight[32000,4096] + IDs[512] → output[512,4096]
+       Each ID selects one existing vector of 4096 values.
+</code></pre>
+<p>Calling this Python function <strong>records that lookup in the graph</strong>. It returns a graph value representing the result; it does not execute the numerical lookup in Python.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=20" data-source="llama_embedding" data-line="20" title="max/python/max/nn/embedding.py:20">embedding.py: import of ops</a> · <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">Embedding.__call__: actual gather call</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">gather.py: definition</a>.</p>
+<h2 id="graph-insertion">Q2</h2>
+
+<p>In ops.gather(weight, indices, axis=0)</p>
+<pre><code class="language-text">        device = DeviceRef.CPU()
+        with Graph(&quot;gather&quot;) as graph:
+            x = ops.constant(
+                [[1, 2], [3, 4], [5, 6]], DType.int32, device=device
+            )
+            indices = ops.constant([0, 2], DType.int64, device=device)
+            # Select rows 0 and 2, producing [[1, 2], [5, 6]].
+            graph.output(ops.gather(x, indices, axis=0))    =&gt; where is this kid of   gather kernel registered with Graph?
+</code></pre>
+<p><strong>A.</strong> The operation is added <strong>inside <code>gather()</code></strong>, at <code>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</code>. Python evaluates the inner <code>ops.gather(...)</code> call before calling <code>graph.output(...)</code>.</p>
+<pre><code class="language-text">with Graph(&quot;gather&quot;) as graph
+└─ Make this graph the active Graph.current.
+   ├─ ops.constant(...) → x:       graph value, int32 [3,2]
+   ├─ ops.constant(...) → indices: graph value, int64 [2]
+   └─ graph.output(ops.gather(x, indices, axis=0))
+      ├─ FIRST: ops.gather(...)
+      │  └─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+      │     ├─ Create a builder at the end of the graph's current block.
+      │     ├─ Construct + insert + verify the gather operation.
+      │     └─ Return its result: TensorValue, int32 [2,2].
+      └─ THEN: graph.output(result)
+         └─ Mark that value as the graph's output and finalize construction.
+</code></pre>
+<p>The <strong>Mojo implementation registration</strong> is separate: <code>@extensibility.register("mo.gather")</code> above <code>struct Gather</code> in <code>max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</code>. The compiler uses that implementation when lowering a remaining gather operation to executable code. Adding a node to this graph does not register a new kernel implementation.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1145" data-source="graph" data-line="1145" title="max/python/max/graph/graph.py:1145">activate the graph</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">insert the operation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1396" data-source="graph" data-line="1396" title="max/python/max/graph/graph.py:1396">set the graph output</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">register the Mojo implementation</a>.</p>
+<h2 id="caller">Q3</h2>
+
+<p>max\python\max\graph\ops\gather.py =&gt;</p>
+<pre><code class="language-text">def gather(   =&gt; who calls this or registers this?
+</code></pre>
+<p><strong>A.</strong> It is an ordinary Python function exposed through <code>max.graph.ops</code>. In the embedding path, <strong><code>Embedding.__call__</code> calls it</strong>. In your small example, <strong>your own <code>ops.gather(...)</code> expression calls it</strong>. Both happen during graph construction.</p>
+<pre><code class="language-text">Embedding.__call__(indices)           Your example
+└─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
+                  │                                   │
+                  └──────────────┬────────────────────┘
+                                 ▼
+                   graph/ops/gather.py: gather(...)
+</code></pre>
+<p>Defining or importing this Python function does not register <code>Gather.execute</code>. The <code>@extensibility.register("mo.gather")</code> declaration shown above supplies that separate compiler registration.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=llama_embedding&amp;line=124" data-source="llama_embedding" data-line="124" title="max/python/max/nn/embedding.py:124">embedding caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=36" data-source="graph_gather" data-line="36" title="max/python/max/graph/ops/gather.py:36">example caller</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=24" data-source="graph_gather" data-line="24" title="max/python/max/graph/ops/gather.py:24">Python callee</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">Mojo registration</a>.</p>
+<h2 id="tensor-like">Q4</h2>
+
+<pre><code class="language-text">    input: TensorValueLike, indices: TensorValueLike, axis: int   =&gt; TensorValueLike means?
+</code></pre>
+<p><strong>A.</strong> <code>TensorValueLike</code> is a <strong>Python type alias</strong> describing values accepted by tensor-oriented graph APIs. It includes a <code>TensorValue</code>, a low-level compiler tensor value, <code>Shape</code>/<code>Dim</code>, objects supporting <code>__tensorvalue__()</code>, and numeric types. The annotation itself performs no conversion.</p>
+<p>This particular function normalizes its arguments here:</p>
+<pre><code class="language-python">input, indices = TensorValue(input), TensorValue(indices)
+</code></pre>
+<p>For the two values produced by <code>ops.constant(...)</code>, this wraps their existing compiler values. <strong>Use <code>ops.constant(...)</code> to turn ordinary numerical data into graph values first.</strong> In this implementation, <code>TensorValue(2)</code>, <code>TensorValue([0, 2])</code>, and a direct NumPy array are rejected by the constructor, despite the broader shared type alias.</p>
+<pre><code class="language-text">[0, 2]                            Python list of numbers
+   │ ops.constant(..., DType.int64, device=device)
+   ▼
+indices: TensorValue              Graph value with shape [2], dtype int64
+   │ passed to gather(...)
+   ▼
+TensorValue(indices)              Wrap the same compiler value
+</code></pre>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=1348" data-source="graph_value" data-line="1348" title="max/python/max/graph/value.py:1348">TensorValueLike alias and its member types</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=401" data-source="graph_value" data-line="401" title="max/python/max/graph/value.py:401">TensorValue constructor: accepted and rejected inputs</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=66" data-source="graph_gather" data-line="66" title="max/python/max/graph/ops/gather.py:66">gather&#x27;s normalization</a>.</p>
+<h2 id="tensor-value">Q5</h2>
+
+<pre><code class="language-text">) -&gt; TensorValue:   =&gt; TensorValue means?
+</code></pre>
+<p><strong>A.</strong> A <code>TensorValue</code> is a <strong>Python wrapper around one tensor value in the compiler graph</strong>. It carries a reference to that value and exposes its shape, dtype and device. Later operations can consume that reference while the graph is being built.</p>
+<pre><code class="language-text">Graph construction                    After graph construction
+──────────────────                    ────────────────────────
+g = ops.gather(x, indices, axis=0)      model = InferenceSession().load(graph)
+                                      result = model.execute()[0]
+g describes the result:               result contains the numbers:
+  shape  = [2,2]                        [[1,2],
+  dtype  = int32                         [5,6]]
+  device = CPU
+  value  = gather node's result
+</code></pre>
+<p>At the end of <code>gather()</code>, <code>_add_op_generated(...)</code> returns a <strong>list of graph result wrappers</strong>. <strong><code>[0]</code> selects the first result; <code>.tensor</code> exposes it as a <code>TensorValue</code>.</strong> <code>[0]</code> does not select the first row of the matrix, and <code>.tensor</code> does not copy data to the CPU.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_value&amp;line=362" data-source="graph_value" data-line="362" title="max/python/max/graph/value.py:362">TensorValue class</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">list of operation results</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=141" data-source="graph_value" data-line="141" title="max/python/max/graph/value.py:141">Value.tensor accessor</a> · <a class="source-link" href="../sources.html?file=graph_gather&amp;line=36" data-source="graph_gather" data-line="36" title="max/python/max/graph/ops/gather.py:36">load/execute in the complete example</a>.</p>
+<h2 id="axis">Q6</h2>
+
+<pre><code class="language-text">    if not -input.rank &lt;= axis &lt; input.rank:
+        raise IndexError(f&quot;{axis=} out of range for {input=}&quot;)     =&gt; explain this with examples
+    if axis &lt; 0:
+        axis += input.rank
+</code></pre>
+<p><strong>A.</strong> <code>rank</code> is the number of dimensions. Your <code>x</code> has shape <code>[3,2]</code>, so <strong><code>rank = 2</code></strong>. The check requires <strong><code>-2 &lt;= axis &lt; 2</code></strong>. A valid negative axis is then converted to the equivalent nonnegative axis.</p>
 <table>
 <thead>
 <tr>
-<th>Exact syntax</th>
-<th>Meaning here</th>
-<th>Why it is useful / concrete example</th>
+<th>Supplied <code>axis</code></th>
+<th>Check</th>
+<th>Axis used</th>
+<th>Meaning for <code>[3,2]</code></th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>@extensibility.register("mo.gather")</code></td>
-<td>A graph-compiler registration, attached to the following struct.</td>
-<td>Associates the graph name with its implementation. It does not execute gather or allocate E. See <a class="source-link" href="../sources.html?file=registration_api&amp;line=46" data-source="registration_api" data-line="46" title="max/kernels/src/graph_compiler/extensibility/decorators.mojo:46">the registration contract</a>.</td>
+<td><code>0</code></td>
+<td>Pass</td>
+<td><code>0</code></td>
+<td>Select rows.</td>
 </tr>
 <tr>
-<td><code>struct Gather:</code></td>
-<td>A named Mojo type containing the implementation method. This struct declares no instance data fields.</td>
-<td>Groups the operation's implementation under a stable name. You do not need a <code>Gather()</code> object for this method.</td>
+<td><code>1</code></td>
+<td>Pass</td>
+<td><code>1</code></td>
+<td>Select columns.</td>
 </tr>
 <tr>
-<td><code>@staticmethod</code></td>
-<td>Call the method without an instance or <code>self</code>.</td>
-<td>The required state is supplied by <code>output</code>, <code>input</code>, <code>indices</code>, and <code>ctx</code>.</td>
+<td><code>-2</code></td>
+<td>Pass</td>
+<td><code>-2 + 2 = 0</code></td>
+<td>Select rows.</td>
 </tr>
 <tr>
-<td><code>def execute</code></td>
-<td>Defines a Mojo method.</td>
-<td>The compiler compiles its body; reading this declaration does not run the lookup.</td>
+<td><code>-1</code></td>
+<td>Pass</td>
+<td><code>-1 + 2 = 1</code></td>
+<td>Select columns.</td>
 </tr>
 <tr>
-<td><code>[target, _trace_name, axis]</code></td>
-<td>Compile-time parameters.</td>
-<td><code>axis=0</code> selects vocabulary rows; the backend can specialize code.</td>
+<td><code>2</code></td>
+<td>Fail</td>
+<td>—</td>
+<td>No dimension 2 in a rank-2 tensor.</td>
 </tr>
 <tr>
-<td><code>(output, input, indices, ctx)</code></td>
-<td>Runtime arguments; their types carry additional compile-time information.</td>
-<td>Token values and buffer access belong to the actual invocation.</td>
-</tr>
-<tr>
-<td><code>raises</code></td>
-<td>The call may propagate an error.</td>
-<td>Invalid axis/shape or a reported CPU index error can reach the caller. It does not mean every invocation throws.</td>
-</tr>
-<tr>
-<td>No <code>-&gt; ...</code> after <code>raises</code></td>
-<td>No returned numerical tensor value; the effective return is <code>None</code>.</td>
-<td>Results are delivered through <code>output</code>, a writer to the model's result storage/expression.</td>
+<td><code>-3</code></td>
+<td>Fail</td>
+<td>—</td>
+<td>Outside the negative-axis range.</td>
 </tr>
 </tbody>
 </table>
-<p><strong><code>StaticString</code> and <code>Int</code> do not by themselves decide when something is known.</strong>
-Here <code>target: StaticString</code> and <code>axis: Int</code> appear inside <code>[...]</code>, so they are
-parameters. Deeper down, <code>Axis</code> is passed inside <code>(...)</code> as an argument. The
-compiler may propagate a known axis, but the numerical helper supports an
-argument-level axis.</p>
-<pre><code class="language-text">                   BEFORE EXECUTION                     DURING EXECUTION
-                   choose a specialization              supply changing data
-                   +-----------------------+             +------------------+
-execute[ ... ]  ←   | target / axis / types |             | E, IDs, X, ctx   | → execute(...)
-                   +-----------------------+             +------------------+
+<p>Thus <code>gather(x, indices, axis=-2)</code> selects the same dimension as <code>axis=0</code>. The f-string's <code>=</code> prints the variable name as well as its value: for example, <code>axis=2 out of range for input=TensorValue(...)</code>. <strong>This check validates the dimension choice, not the row/column numbers stored in <code>indices</code>.</strong></p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=69" data-source="graph_gather" data-line="69" title="max/python/max/graph/ops/gather.py:69">axis check and normalization</a>.</p>
+<h2 id="output-shape">Q7</h2>
 
-callback input_fn[width=4, element_alignment=1](coords)
-                  └──────── known settings ─────┘ └ actual coordinate ┘
-
-Example request A: IDs[1] = 42  → read row 42
-Example request B: IDs[1] = 17  → read row 17
-The selected row changes through data. It need not be a new specialization.
+<pre><code class="language-text">    output_shape = [*shape[:axis], *indices.shape, *shape[axis + 1 :]] =&gt; explain this with examples
 </code></pre>
-<p>The square brackets in the <strong>mathematical notation</strong> <code>E[42,128]</code> mean indexing.
-The brackets in the <strong>Mojo function call</strong> <code>input_fn[width, alignment](coords)</code>
-mean compile-time parameters. Distinguish them by what is being used.
-<code>_trace_name</code> is accepted by this wrapper's interface but not read in its body.
-Its leading underscore does not magically trigger tracing.</p>
-<h2 id="tensors">B2 · What is actually inside “input”?</h2>
+<p><strong>A.</strong> Replace <strong>one selected input dimension</strong> with <strong>all dimensions of the indices tensor</strong>. The <code>*</code> unpacks each group of dimensions into one flat list.</p>
+<pre><code class="language-text">output_shape = [dimensions BEFORE axis]
+             + [all dimensions of indices]
+             + [dimensions AFTER axis]
 
-<p><strong>A typed access wrapper describes how to reach the numbers.</strong> It is not the
-entire embedding table stored inside a local struct.
-The <a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=1120" data-source="gather_tensor_access" data-line="1120" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:1120">fused tensor aliases</a> lead to
-<a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=1172" data-source="gather_tensor_access" data-line="1172" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:1172">ManagedTensorSlice</a>, whose documentation explicitly says it does
-not own the underlying allocation or extend that allocation's lifetime.</p>
-<pre><code class="language-text">TYPE / COMPILE-TIME CONTRACT           RUNTIME ACCESS                 PAYLOAD
-dtype = BF16 (illustrative)       +-------------------------+    +------------------+
-rank = 2                         | pointer/access metadata | →  | trained E values |
-input / output role              | runtime layout pieces   |    | [32000,4096]     |
-fusion accessor types            | reader/writer captures  |    | 250 MiB at 2 B   |
-                                 +-------------------------+    +------------------+
-                                  wrapper/view                  retained allocation
+Your example:
+  shape         = [3,2]
+  indices       = [0,2]     ← VALUES: which rows?
+  indices.shape = [2]       ← SHAPE: how many selections?
+  axis          = 0
 
-shape  = [32000,4096]  : how many entries lie along each axis?
-rank   = 2            : how many axes?
-strides= [4096,1]     : how many ELEMENTS do we advance along each axis?
-dtype  = BF16         : how are an element's bits interpreted?
-value  = E[42,128]    : what trained number is at that location?
+  shape[:0]    indices.shape    shape[1:]
+      []      +     [2]      +    [2]    = [2,2]
 </code></pre>
-<p>The stride example assumes contiguous row-major storage. Different layouts have
-different strides. Static shape/stride information can live in the type; only
-dynamic pieces need runtime storage. The diagram is conceptual, not a claim
-about a fixed wrapper byte size or ABI.</p>
 <table>
 <thead>
 <tr>
-<th>Wrapper in <code>execute</code></th>
-<th>What the body is allowed to do</th>
-<th>Why the declaration looks like this</th>
+<th>Input shape</th>
+<th>Indices and their shape</th>
+<th>Axis</th>
+<th>Calculation → output shape</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>output: FusedOutputTensor</code></td>
-<td>Write selected values through a compiler-supplied output accessor.</td>
-<td>Result storage and a possible fused consumer can share this interface.</td>
+<td><code>[3,2]</code></td>
+<td><code>[0,2]</code>, shape <code>[2]</code></td>
+<td><code>0</code></td>
+<td><code>[] + [2] + [2]</code> → <code>[2,2]</code></td>
 </tr>
 <tr>
-<td><code>input: FusedInputTensor[dtype=output.dtype, ...]</code></td>
-<td>Read embedding values of the output's element type.</td>
-<td>A copy-style lookup preserves value type. The <code>...</code> leaves unspecified type parameters to be inferred, rather than changing the data.</td>
+<td><code>[3,2]</code></td>
+<td><code>[1]</code>, shape <code>[1]</code></td>
+<td><code>1</code></td>
+<td><code>[3] + [1] + []</code> → <code>[3,1]</code></td>
 </tr>
 <tr>
-<td><code>indices: FusedInputTensor</code></td>
-<td>Read index values.</td>
-<td>IDs have an integer dtype, independent of E's floating-point dtype. The numerical call passes both dtypes separately.</td>
-</tr>
-<tr>
-<td><code>ctx: DeviceContext</code></td>
-<td>Supply the selected execution context to the numerical backend.</td>
-<td>Dispatch needs device execution services. This argument is not the E buffer and does not itself copy E to the GPU.</td>
+<td><code>[32000,4096]</code></td>
+<td>Two rows of three token IDs, shape <code>[2,3]</code></td>
+<td><code>0</code></td>
+<td><code>[] + [2,3] + [4096]</code> → <code>[2,3,4096]</code></td>
 </tr>
 </tbody>
 </table>
-<p><code>FusedInputTensor</code>, <code>Coord</code>, <code>TileTensorable</code> and <code>DeviceContext</code> are library
-types/contracts. <code>struct</code>, <code>def</code>, <code>var</code>, <code>out</code>, and <code>comptime</code> are language
-constructs. This distinction helps when deciding which source definition to open.</p>
-<h2 id="callbacks">B3 · Why are there functions inside execute?</h2>
+<p>In the second example, column 1 is selected: <code>[[2],[4],[6]]</code>. In the third, each of the six token IDs selects a 4096-value vector. Shape calculation uses the <strong>dimensions</strong>, without reading the trained vector values.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=74" data-source="graph_gather" data-line="74" title="max/python/max/graph/ops/gather.py:74">output_shape construction and device check</a>.</p>
+<h2 id="operation-class">Q8</h2>
 
-<p><strong>Gather determines the addresses. The callbacks determine how those addresses
-are read or written.</strong> A callback is simply a function handed to another function
-so the receiver can call it at the appropriate time.</p>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source="reg_gather_scatter" data-line="2043" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2043">Gather.execute</a> defines three functions
-├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source="reg_gather_scatter" data-line="2054" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2054">input_fn</a>   : source coordinate → E values
-├─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2062" data-source="reg_gather_scatter" data-line="2062" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2062">indices_fn</a> : ID coordinate     → integer ID
-└─ <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2068" data-source="reg_gather_scatter" data-line="2068" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2068">output_fn</a>  : result coordinate + values → output effect
-              │ pass these functions as ordinary call arguments
-              ▼
-<a class="source-link" href="../sources.html?file=llama_gather&amp;line=756" data-source="llama_gather" data-line="756" title="max/kernels/src/nn/gather_scatter.mojo:756">gather(callbacks)</a> → <a class="source-link" href="../sources.html?file=llama_gather&amp;line=829" data-source="llama_gather" data-line="829" title="max/kernels/src/nn/gather_scatter.mojo:829">_gather_impl</a> → elementwise traversal
-              │ for an output coordinate such as (1,128)
-              ├─ CALL indices_fn at (1) → 42
-              ├─ CALL input_fn at (42,128) → selected channels
-              └─ CALL output_fn at (1,128) with those channels
+<pre><code class="language-text">    return Graph.current._add_op_generated(
+        rmo.MoGatherOp,       =&gt; does this look for mojoc or P1(mojo package) and try to find 'mo.gather'?
 </code></pre>
-<p>Defining <code>input_fn</code> creates/prepares the accessor; it does not immediately read
-every row. Reading happens when downstream work invokes that accessor. The
-names <code>input_fn</code> and <code>indices_fn</code> are ordinary identifiers; the <code>_fn</code> suffix
-is a naming convention, not a separate Mojo feature.</p>
-<p><strong>Why <code>{var input}</code>?</strong> The nested function uses <code>input</code> from its surrounding
-scope. The braces list that captured value; <code>var</code> requests a by-value copy
-capture. The closure owns that copied wrapper and its access metadata.
-It does not deep-copy the allocation referenced by that wrapper.</p>
-<pre><code class="language-text">Outer invocation                         Callback environment
-+------------------------+               +------------------------+
-| input view/accessor    | --capture----&gt; | view/accessor value    |
-| pointer + metadata     |               | pointer + metadata     |
-+-----------+------------+               +-----------+------------+
-            |                                        |
-            +------------------+---------------------+
-                               ▼
-                     SAME E allocation [32000,4096]
+<p><strong>A.</strong> <strong>No. <code>rmo.MoGatherOp</code> is the operation class supplied by the native <code>rmo</code> compiler bindings.</strong> <code>_add_op_generated</code> calls that class to construct an operation named <strong><code>rmo.mo.gather</code></strong>, using the supplied operands, result type and attributes.</p>
+<pre><code class="language-text">NOW — Python graph construction
+Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+└─ rmo.MoGatherOp(builder, location, ...)
+   └─ Insert rmo.mo.gather into this graph.
+      input=input     → edge from the x/weight graph value
+      indices=indices → edge from the IDs graph value
+      axis=...        → chosen dimension, stored as metadata
+      result=...      → type of the output graph value
 
-Captured wrapper ownership ≠ ownership of 250 MiB of E.
-MAX's runtime/buffer lifetime machinery must keep the storage valid.
+LATER — compilation, if the gather remains after graph optimization
+RMO legalization → MO operation
+└─ MO-to-MAP lowering → getMojoKernelAdaptor(registry, op)
+   └─ Resolve the registered &quot;mo.gather&quot; implementation.
+      └─ @extensibility.register(&quot;mo.gather&quot;)
+         struct Gather: ... execute(...)
 </code></pre>
-<p>This is also a portability concern: <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2217" data-source="reg_gather_scatter" data-line="2217" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2217">the concat wrapper&#x27;s own source comment</a> explains why it copy-captures tensor descriptors instead of
-leaving a device kernel with a pointer to a host-side capture. That is concrete
-evidence for the pattern; it is not a claim that gather has the same bug.</p>
+<p>P1 is the prepared Mojo-package set in this walkthrough. Its implementation code is used by the later compiler path; <strong>this Python insertion call does not search <code>.mojoc</code> files or execute <code>Gather.execute</code></strong>. The constants in your demo also allow compile-time simplification, so the source registration alone does not establish that the demo launches a gather kernel at runtime.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">operation construction</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">rmo.mo.gather spelling in a compiler test</a> · <a class="source-link" href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">RMO legalization pass</a> · <a class="source-link" href="../sources.html?file=mo_map&amp;line=707" data-source="mo_map" data-line="707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">kernel resolution during lowering</a> · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source="reg_gather_scatter" data-line="2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038">registered Gather implementation</a> · <a class="source-link" href="../sources.html?file=mo_constant_fold&amp;line=757" data-source="mo_constant_fold" data-line="757" title="GraphCompiler/lib/MODialect/Transforms/ConstantFold.cpp:757">constant-subgraph compilation</a>.</p>
+<h2 id="tensor-type">Q9</h2>
+
+<pre><code class="language-text">        result=TensorType(input.dtype, output_shape, input.device),   =&gt; what is this TensorType does?
+</code></pre>
+<p><strong>A.</strong> <code>TensorType</code> describes the result's <strong>element type, dimensions and device</strong>. The constructor stores this description; it does not allocate the output buffer or fill it with values.</p>
 <table>
 <thead>
 <tr>
-<th>Convention</th>
-<th>Meaning to recognize in these files</th>
-<th>Where it matters</th>
+<th>Constructor argument</th>
+<th>Value in your example</th>
+<th>What it tells the compiler</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Default function argument</td>
-<td>Immutable borrow of the wrapper value.</td>
-<td><code>input</code> can be inspected without copying the allocation.</td>
+<td><code>input.dtype</code></td>
+<td><code>DType.int32</code></td>
+<td>Selected values keep the input's element type.</td>
 </tr>
 <tr>
-<td><code>var</code> in a capture list</td>
-<td>The closure owns its captured wrapper value.</td>
-<td><code>{var input}</code>, <code>{var indices}</code>, <code>{var output}</code>.</td>
+<td><code>output_shape</code></td>
+<td><code>[2,2]</code></td>
+<td>The result has two rows and two columns.</td>
 </tr>
 <tr>
-<td><code>var name = ...</code> in a body</td>
-<td>Declare a local variable.</td>
-<td><code>var data_index = ...</code> stores the ID loaded for this work item.</td>
-</tr>
-<tr>
-<td><code>mut</code></td>
-<td>Mutable access through a reference.</td>
-<td>Allows updating an existing object where an API requests it.</td>
-</tr>
-<tr>
-<td><code>out self</code> in an initializer</td>
-<td>Initialize a previously uninitialized instance.</td>
-<td><code>Axis.__init__</code> sets its <code>axis</code> field; this is not the output activation tensor.</td>
+<td><code>input.device</code></td>
+<td><code>DeviceRef.CPU()</code></td>
+<td>The result belongs on the input's device.</td>
 </tr>
 </tbody>
 </table>
-<p>An immutable borrow of a <strong>wrapper</strong> does not make its pointed-to output storage
-read-only. The output type's write capability governs <code>_lambda_store</code>.
-Likewise, capturing <code>output</code> by value does not allocate a second X buffer.</p>
-<h2 id="accessors">B4 · Follow each accessor into its implementation</h2>
+<p>The indices have dtype <code>int64</code>, but the result has dtype <strong><code>int32</code></strong>, because it contains values selected from <code>x</code>. <code>TensorType</code> is the description; <code>TensorValue</code> is the reference to a specific graph value with that description.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=78" data-source="graph_gather" data-line="78" title="max/python/max/graph/ops/gather.py:78">result type passed to the operation</a> · <a class="source-link" href="../sources.html?file=types&amp;line=358" data-source="types" data-line="358" title="max/python/max/graph/type.py:358">TensorType constructor and to_mlir</a>.</p>
+<h2 id="axis-attribute">Q10</h2>
 
-<h3 id="input-accessor">1. input_fn: read selected embedding channels</h3>
-
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2053" data-source="reg_gather_scatter" data-line="2053" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2053">open full file at L2053</a></p><pre><code>        @inline(.always)
-        def input_fn[
-            width: Int, element_alignment: Int
-        ](coords: Coord) {var input} -&gt; SIMD[output.dtype, width]:
-            return input._lambda_load[
-                width=width, element_alignment=element_alignment
-            ](coords)</code></pre></div>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source="reg_gather_scatter" data-line="2054" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2054">input_fn[W,A](coords)</a>
-├─ IN: source coords=(42,128), W=4 for illustration, A=1 conservative alignment
-├─ <a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source="gather_tensor_access" data-line="1753" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:1753">input._lambda_load[width=W, element_alignment=A](coords)</a>
-│  ├─ check coordinate rank against this tensor's rank
-│  ├─ adapt coordinates to the internal index representation
-│  └─ call in_fusion.load using this tensor's dtype/rank and requested W/A
-└─ OUT: four values, e.g. [0.5, -1, 2, 0.25]
-   WHY: one accessor preserves the compiler-supplied reader expression.
-   For an ordinary dense reader, these are E[42,128], E[42,129], E[42,130], E[42,131].
+<pre><code class="language-text">        axis=builtin.IntegerAttr(builtin.IndexType(), axis),   explain this line??
 </code></pre>
-<p><code>_lambda_load</code> requires the fusion-reader contract and directly invokes its
-<code>load</code>. It does not itself choose a generic fallback load. A supplied reader
-can express a plain load; the method name alone does not prove another graph
-operation was fused into embedding.</p>
-<h3 id="indices-accessor">2. indices_fn: read the ID before reading E</h3>
-
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2061" data-source="reg_gather_scatter" data-line="2061" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2061">open full file at L2061</a></p><pre><code>        @inline(.always)
-        def indices_fn[
-            width: Int
-        ](coords: Coord) {var indices} -&gt; SIMD[indices.dtype, width]:
-            return indices._fused_load[width=width](coords)</code></pre></div>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2062" data-source="reg_gather_scatter" data-line="2062" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2062">indices_fn[1]((1))</a>        explanatory coordinate notation
-└─ <a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=1724" data-source="gather_tensor_access" data-line="1724" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:1724">indices._fused_load[width=1](coords)</a>
-   ├─ if the tensor has an input-fusion accessor → call its load
-   └─ otherwise → ordinary managed-tensor SIMD load
-      OUT: integer vector of width 1, containing 42
-      WHY: one row choice is shared by all channels handled in this work item.
+<p><strong>A.</strong> It turns the Python axis number into a <strong>typed compiler attribute</strong>—metadata attached to the gather operation.</p>
+<pre><code class="language-text">axis = 0                         Python integer
+   │
+   ├─ builtin.IndexType()        Compiler's index type
+   └─ builtin.IntegerAttr(...,0) Integer attribute: type=index, value=0
+                │
+                ▼
+       gather operation's axis attribute
+       &quot;select dimension 0&quot;
 </code></pre>
-<p>This explains the different accessor spelling: <code>_fused_load</code> has a conditional
-accessor/plain-load path; <code>_lambda_load</code> requires the supplied fusion reader.
-In this registered wrapper, <code>indices</code> has the fused-input type, so its call uses
-that reader contract. The fallback branch describes the accessor's general
-capability, not a different route selected for these registered indices.
-Do not infer a matrix multiplication from either name. Both produce values
-through a reading interface.</p>
-<h3 id="output-accessor">3. output_fn: deliver values at the original output coordinate</h3>
+<p><code>IntegerAttr(type, value)</code> needs both the type and the value. Here <code>IndexType()</code> specifies the compiler's type for an index/dimension attribute. <strong>It does not specify the dtype of the <code>indices</code> tensor.</strong> <code>axis=0</code> selects the row dimension; <code>indices=[0,2]</code> selects rows 0 and 2 within that dimension. The axis is fixed in this graph operation, while input tensor contents can vary between executions when supplied as graph inputs.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=81" data-source="graph_gather" data-line="81" title="max/python/max/graph/ops/gather.py:81">IntegerAttr construction</a> · <a class="source-link" href="../sources.html?file=gather_rmo_test&amp;line=12" data-source="gather_rmo_test" data-line="12" title="GraphCompiler/test/mo-opt/RMODialect/MOAnalogue/gather_ops.mlir:12">axis attribute on rmo.mo.gather</a>.</p>
+<h2 id="parameter-declarations">Q11</h2>
 
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2067" data-source="reg_gather_scatter" data-line="2067" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2067">open full file at L2067</a></p><pre><code>        @inline(.always)
-        def output_fn[
-            width: SIMDLength, element_alignment: Int
-        ](coords: Coord, val: SIMD[output.dtype, width]) {var output}:
-            output._lambda_store[
-                width=width, element_alignment=element_alignment
-            ](
-                coords,
-                rebind[SIMD[output.dtype, width]](val),
-            )</code></pre></div>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2068" data-source="reg_gather_scatter" data-line="2068" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2068">output_fn[W,A](coords, val)</a>
-├─ IN: coords=(1,128); val=[0.5,-1,2,0.25]
-├─ rebind[SIMD[output.dtype,W]](val)
-│  WHY: reconcile the expected compile-time SIMD type at this generic boundary.
-│  Values and element encoding remain the same; this is not FP32 → BF16 conversion.
-└─ <a class="source-link" href="../sources.html?file=gather_tensor_access&amp;line=1928" data-source="gather_tensor_access" data-line="1928" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo:1928">output._lambda_store[width=W, element_alignment=A](coords, val)</a>
-   └─ require output-store fusion contract → call out_fusion.store
-      EFFECT for a plain writer: X[1,128:132] becomes [0.5,-1,2,0.25].
-      WHY: the writer can implement storage or an eligible consumer expression.
+<pre><code class="language-text">        output_param_decls=kgen.ParamDeclArrayAttr([]),  what this kgen does?
+    )[0].tensor
 </code></pre>
-<p><strong><code>rebind</code> and <code>.cast[...]()</code> solve different problems.</strong> Here <code>rebind</code> presents
-the already compatible value under the exact type expected by the writer;
-it is not a general numerical conversion. In the numerical index-normalization
-helper, <code>.cast[out_type]()</code> actually converts the integer value's element type.
-Do not use <code>rebind</code> to turn arbitrary BF16 data into FP32 numbers.</p>
-<h2 id="lanes">B5 · What do width, alignment and inline mean?</h2>
+<p><strong>A.</strong> Here <code>kgen</code> is the imported compiler-dialect bindings namespace, used to construct compiler metadata. <strong><code>ParamDeclArrayAttr</code> holds a list of named parameter declarations.</strong> For these graph operations, <code>output_param_decls</code> tracks newly introduced symbolic parameters in output types, such as a symbolic dimension name.</p>
+<p><code>[]</code> creates an <strong>empty declaration list initially</strong>. It does not mean “no output tensor,” “no output dimensions,” or “no numerical result.”</p>
+<pre><code class="language-text">Your result has static shape [2,2]:
+  result type        = TensorType(int32, [2,2], CPU)
+  output_param_decls = []    ← no new symbolic dimension names
+  tensor results     = one  ← the gathered tensor still exists
 
-<p><code>SIMD[dtype, width]</code> is a fixed-width vector value. <code>SIMDLength</code> constrains a
-valid SIMD lane count. Its dtype and width are compile-time type information;
-its lanes hold runtime numbers. A vector can be lowered differently on CPU and
-GPU. <strong>Four lanes do not mean four GPU threads, four tokens or four attention
-heads.</strong></p>
-<pre><code class="language-text">Full tensors remain E[32000,4096] and X[512,4096].
-Zoom into FOUR adjacent channels of ONE selected row:
-
-channel j                  128       129       130       131
-                         +---------+---------+---------+---------+
-E, source row 42         |  0.5    |  -1     |  2      |  0.25   |
-                         +----+----+----+----+----+----+----+----+
-                              |         |         |         |
- input_fn returns SIMD        +---------+---------+---------+
-                              |         |         |         |
-                         +----v----+----v----+----v----+----v----+
-X, output row 1          |  0.5    |  -1     |  2      |  0.25   |
-                         +---------+---------+---------+---------+
-
-One selected ID: 42. Four copied numerical values. No summation across lanes.
+Inside _add_op_generated, after creating the operation:
+└─ _set_output_param_decls(op, self._params)
+   ├─ Inspect symbolic parameters in result tensor/buffer types.
+   ├─ Compare their names with the graph's already-known parameters.
+   └─ Add declarations only for names not already known.
 </code></pre>
-<p><strong>Why a width parameter?</strong> The same accessor can load/store one value or a group,
-as chosen by elementwise traversal and backend constraints. Hard-coding one
-machine's preferred width would make the accessors less reusable. Width 4 here
-only makes the diagram readable; <a href="gather_mojo_execution.html#dispatch">the dispatch lesson</a>
-shows where the source requests its actual target width.</p>
-<p><strong>Why an alignment parameter?</strong> Vector memory instructions can require an
-address alignment. <code>element_alignment</code> describes a guarantee in element units
-passed to the accessor; it does not move data into an aligned buffer. With
-2-byte elements, a guaranteed 4-element alignment means an 8-byte boundary.
-An offset divisible by 8 is insufficient by itself: the allocation's base
-address must also satisfy the alignment. The example uses A=1, making no
-stronger guarantee.</p>
-<pre><code class="language-text">address(E[42,128]) = base(E) + (42*4096+128)*2
-                  = base(E) + 344320 bytes
-
-promise: A=4 elements → the FULL address must be divisible by 8 bytes
-wrong promise       → cannot be repaired by merely writing A=4 in the call
-</code></pre>
-<p><strong>Why <code>@inline(.always)</code>?</strong> These callbacks are small. Inlining lets their bodies
-be incorporated into the caller so type information and coordinate arithmetic
-remain visible to optimization. It does not execute them at compile time, make
-the numbers constant, or establish the number of GPU launches.
-The data-dependent row selection still occurs when work processes the IDs.</p>
-<h2 id="shape">B6 · The numerical call and the separate shape callback</h2>
-
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source="reg_gather_scatter" data-line="2078" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2078">open full file at L2078</a></p><pre><code>        gather[
-            output.dtype,
-            indices.dtype,
-            target=target,
-        ](
-            Axis(axis, input.rank),
-            input.shape(),
-            indices.shape(),
-            output.shape(),
-            input_fn=input_fn,
-            indices_fn=indices_fn,
-            output_fn=output_fn,
-            context=ctx,
-        )</code></pre></div>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source="reg_gather_scatter" data-line="2078" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2078">gather[output.dtype, indices.dtype, target=target](...)</a>
-├─ dtype pair: e.g. BF16 values + int64 token IDs
-│  WHY two types: integer IDs address floating-point rows.
-├─ <a class="source-link" href="../sources.html?file=llama_gather&amp;line=108" data-source="llama_gather" data-line="108" title="max/kernels/src/nn/gather_scatter.mojo:108">Axis(axis, input.rank)</a>
-│  └─ __init__(out self, axis, rank) normalizes/checks the axis
-│     axis=0, rank=2  → 0; axis=-2, rank=2 → 0; axis=2 is invalid.
-│     WHY: later code can use a validated axis, not a vocabulary ID.
-├─ shapes: [32000,4096], [T], [T,4096]
-│  WHY: traversal needs geometry as well as data-access callbacks.
-├─ input_fn / indices_fn / output_fn: function VALUES passed by name
-│  WHY: defining an accessor and handing it off is different from calling it now.
-└─ context=ctx: execution context passed to the numerical implementation
-   Continue with the <a class="source-link" href="../sources.html?file=llama_gather&amp;line=756" data-source="llama_gather" data-line="756" title="max/kernels/src/nn/gather_scatter.mojo:756">callback overload</a> in nn/gather_scatter.mojo.
-</code></pre>
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2095" data-source="reg_gather_scatter" data-line="2095" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2095">open full file at L2095</a></p><pre><code>@extensibility.register_shape_function(&quot;mo.gather&quot;)
-def gather_shape_fn[
-    output_rank: Int,
-    axis: Int,
-](
-    input: Some[TileTensorable], indices: Some[TileTensorable]
-) raises -&gt; IndexList[output_rank]:
-    &quot;&quot;&quot;Computes the output shape for the `mo.gather` graph op.&quot;&quot;&quot;
-    return gather_shape[output_rank=output_rank](
-        input.to_tile_tensor(),
-        indices.to_tile_tensor(),
-        axis,
-    )</code></pre></div>
-<p><strong>Why a second entry?</strong> A caller may need output dimensions for planning before
-it needs output values. This separate registration describes how to calculate
-that shape. Static cases may be resolved earlier; do not assume a new shape
-kernel runs on every token. The <code>execute</code> body above never calls
-<code>gather_shape_fn</code> directly.</p>
-<pre><code class="language-text"><a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2096" data-source="reg_gather_scatter" data-line="2096" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2096">gather_shape_fn[output_rank,axis](input,indices)</a>
-├─ Some[TileTensorable]: accept a concrete type with this capability
-│  WHY: <a class="source-link" href="../sources.html?file=llama_tensor_abi&amp;line=346" data-source="llama_tensor_abi" data-line="346" title="max/kernels/src/graph_compiler/extensibility/tensor_arg_traits.mojo:346">TileTensorable</a> promises to_tile_tensor(); the exact wrapper can vary.
-│  &quot;Some&quot; does not mean optional/None; &quot;trait&quot; is a required interface.
-├─ to_tile_tensor(): expose a tensor view of existing data/layout
-│  WHY: the current shape helper consumes this view API; it does not copy E.
-└─ <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1547" data-source="llama_gather" data-line="1547" title="max/kernels/src/nn/gather_scatter.mojo:1547">gather_shape</a>
-   ├─ output_rank must equal input_rank + indices_rank - 1
-   ├─ normalize axis
-   └─ assemble the dimensions
-      [input axes BEFORE axis] + [ALL indices axes] + [input axes AFTER axis]
-
-Llama axis 0:  [] + [512] + [4096] = [512,4096]
-Decode axis 0: [] + [1]   + [4096] = [1,4096]
-OUT: IndexList[2] containing two dimension values.
-The trained floating-point elements are untouched by this shape computation.
-</code></pre>
-<p>Why does the helper use one compile-time loop with branches rather than three
-variable-bound loops? The source explicitly records an unrolling constraint:
-its KGEN unrolling works with strictly static loop bounds here.</p>
-<div class="mojo-excerpt"><p>Exact pinned source excerpt · <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1587" data-source="llama_gather" data-line="1587" title="max/kernels/src/nn/gather_scatter.mojo:1587">open full file at L1587</a></p><pre><code>    # NOTE it&#x27;s written this way instead of 3 separate for-loops because
-    # currently KGEN unrolling only works for strictly static bounds.
-    comptime for out_dim in range(output_rank):
-        if out_dim &lt; normalized_axis:
-            output_shape[out_dim] = input_shape[out_dim]
-        elif out_dim &lt; normalized_axis + indices_buf.rank:
-            output_shape[out_dim] = indices_shape[out_dim - normalized_axis]
-        else:
-            output_shape[out_dim] = input_shape[out_dim - indices_buf.rank + 1]</code></pre></div>
-<p><code>comptime for</code> unfolds the <strong>two dimension positions</strong>, not 512 tokens or 4096
-channels. Within those positions, conditions involving runtime shape/axis
-values can remain runtime work. <code>IndexList[output_rank]</code> is the representation
-used in this pinned implementation; it is a short dimension list, not an
-allocation for every output element.</p>
-<h2 id="check">Check your understanding before following the numbers</h2>
-
-<table>
-<thead>
-<tr>
-<th>Question</th>
-<th>Answer</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Does defining <code>input_fn</code> load all 32000 rows?</td>
-<td>No. The downstream traversal invokes the accessor for selected coordinates.</td>
-</tr>
-<tr>
-<td>Does <code>{var input}</code> copy the whole trained table?</td>
-<td>No. It captures the wrapper value. The allocation has a separate owner/lifetime.</td>
-</tr>
-<tr>
-<td>Does width 4 change hidden size 4096?</td>
-<td>No. It describes four channels handled by one callback invocation in the illustration.</td>
-</tr>
-<tr>
-<td>Does <code>rebind</code> dequantize or convert values?</td>
-<td>No. It reconciles the type at this boundary.</td>
-</tr>
-<tr>
-<td>Does shape <code>[512,4096]</code> contain actual output numbers?</td>
-<td>The shape is metadata; X's payload contains 2,097,152 numerical elements.</td>
-</tr>
-<tr>
-<td>Where do I follow the next actual call?</td>
-<td><a href="gather_mojo_execution.html">The numerical overload and coordinate walkthrough</a>.</td>
-</tr>
-</tbody>
-</table>
-<p>The explanations and diagrams here are original. The
-<a href="gather_mojo_helpers.html#reading">reading notes</a> credit Modular and independent
-authors for teaching approaches; the linked repository source determines this
-kernel's behavior.</p><nav class="mojo-navigation" aria-label="Gather beginner readers"><a href="gather.html#gather-file-walkthrough">← Gather call tree</a><a href="gather_mojo_basics.html">1 · Read gather’s Mojo syntax</a><a href="gather_mojo_execution.html">2 · Follow one embedding value</a><a href="gather_mojo_helpers.html">3 · Understand the rest of the file</a></nav></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
-<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
-<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
-<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>
+<p>For an embedding result <code>[T,4096]</code>, if <code>T</code> is already declared through an input, it is reused and does not need a new declaration here. Gather normally derives its result dimensions from its inputs. This line builds metadata; it does not generate or launch the numerical kernel. Finally, <code>[0].tensor</code> returns the one graph tensor result as explained in your <code>TensorValue</code> question.</p>
+<p><strong>SOURCE:</strong> <a class="source-link" href="../sources.html?file=graph_gather&amp;line=82" data-source="graph_gather" data-line="82" title="max/python/max/graph/ops/gather.py:82">empty declarations supplied by gather</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=1276" data-source="graph" data-line="1276" title="max/python/max/graph/graph.py:1276">helper called after operation creation</a> · <a class="source-link" href="../sources.html?file=graph&amp;line=523" data-source="graph" data-line="523" title="max/python/max/graph/graph.py:523">how symbolic declarations are filled</a> · <a class="source-link" href="../sources.html?file=graph_value&amp;line=141" data-source="graph_value" data-line="141" title="max/python/max/graph/value.py:141">returned .tensor</a>.</p>
+</main></body></html>

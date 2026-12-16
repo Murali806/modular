@@ -16,16 +16,14 @@ An output position       An ID selects the source row       Copy that channel
                  X[t,j] = E[IDs[t],j]
 ```
 
-Three small companion readers unpack the same steps without assuming Mojo knowledge:
-[1 · Syntax, ownership and callbacks](gather_mojo_basics.html) ·
-[2 · Follow one value through execution](gather_mojo_execution.html) ·
-[3 · Helpers and all 37 operations](gather_mojo_helpers.html).
-Each has call trees, examples, source links and a route back here.
+Companion references:
+[Python gather: your questions answered](gather_mojo_basics.html) ·
+[Helpers and all 37 operations](gather_mojo_helpers.html).
 [Teaching sources: Modular and independent authors](gather_mojo_helpers.html#reading).
 
 <h3 id="gather-file-a">A · Where this file sits</h3>
 
-[Explain A: packaging, registration and when code runs](gather_mojo_basics.html#lifecycle).
+[Q&A: adding the graph operation and resolving its kernel](gather_mojo_basics.html#operation-class).
 
 ```text
 BUILD / GRAPH / EXECUTION — different lifecycle phases
@@ -62,10 +60,6 @@ access to tensors; `MutableInputTensor` permits mutation. The fused variants
 carry readers/writers that can include compiler-selected expressions.
 
 <h3 id="gather-file-b">B · Two separate entry points for mo.gather</h3>
-
-[Explain B: read the exact signature](gather_mojo_basics.html#signature) ·
-[Callbacks and captures](gather_mojo_basics.html#callbacks) ·
-[SIMD, alignment and rebind](gather_mojo_basics.html#lanes).
 
 ```text
 SHAPE ENTRY — [[shape|gather_shape_fn[output_rank, axis](input, indices)]]
@@ -126,10 +120,6 @@ VALUE ENTRY — [[execute|Gather.execute[target, _trace_name, axis](output, inpu
 ```
 
 <h3 id="gather-file-c">C · Follow the numerical call and one real-sized coordinate</h3>
-
-[Explain C: overloads, guards and dispatch](gather_mojo_execution.html#dispatch) ·
-[Trace the coordinate arithmetic](gather_mojo_execution.html#coordinates) ·
-[Understand fusion without assuming it happened](gather_mojo_execution.html#fusion).
 
 ```text
 [[callbacks|nn.gather_scatter.gather(..., input_fn=..., indices_fn=..., output_fn=...)]]

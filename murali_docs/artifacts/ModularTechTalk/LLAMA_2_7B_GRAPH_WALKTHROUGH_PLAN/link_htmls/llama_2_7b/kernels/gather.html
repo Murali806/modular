@@ -22,15 +22,13 @@ The dimensions stay at Llama size; the numerical values below are illustrative.<
 
                  X[t,j] = E[IDs[t],j]
 </code></pre>
-<p>Three small companion readers unpack the same steps without assuming Mojo knowledge:
-<a href="gather_mojo_basics.html">1 · Syntax, ownership and callbacks</a> ·
-<a href="gather_mojo_execution.html">2 · Follow one value through execution</a> ·
-<a href="gather_mojo_helpers.html">3 · Helpers and all 37 operations</a>.
-Each has call trees, examples, source links and a route back here.
+<p>Companion references:
+<a href="gather_mojo_basics.html">Python gather: your questions answered</a> ·
+<a href="gather_mojo_helpers.html">Helpers and all 37 operations</a>.
 <a href="gather_mojo_helpers.html#reading">Teaching sources: Modular and independent authors</a>.</p>
 <h3 id="gather-file-a">A · Where this file sits</h3>
 
-<p><a href="gather_mojo_basics.html#lifecycle">Explain A: packaging, registration and when code runs</a>.</p>
+<p><a href="gather_mojo_basics.html#operation-class">Q&amp;A: adding the graph operation and resolving its kernel</a>.</p>
 <pre><code class="language-text">BUILD / GRAPH / EXECUTION — different lifecycle phases
 ├─ <a class="source-link" href="../sources.html?file=pkg_builtin_kernels_build&amp;line=7" data-source="pkg_builtin_kernels_build" data-line="7" title="max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel:7">builtin_kernels package build</a>
 │  └─ make this registration module available in P1
@@ -64,9 +62,6 @@ access to tensors; <code>MutableInputTensor</code> permits mutation. The fused v
 carry readers/writers that can include compiler-selected expressions.</p>
 <h3 id="gather-file-b">B · Two separate entry points for mo.gather</h3>
 
-<p><a href="gather_mojo_basics.html#signature">Explain B: read the exact signature</a> ·
-<a href="gather_mojo_basics.html#callbacks">Callbacks and captures</a> ·
-<a href="gather_mojo_basics.html#lanes">SIMD, alignment and rebind</a>.</p>
 <pre><code class="language-text">SHAPE ENTRY — <a class="source-link" href="../sources.html?file=reg_gather_scatter&amp;line=2096" data-source="reg_gather_scatter" data-line="2096" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2096">gather_shape_fn[output_rank, axis](input, indices)</a>
 └─ <a class="source-link" href="../sources.html?file=llama_gather&amp;line=1547" data-source="llama_gather" data-line="1547" title="max/kernels/src/nn/gather_scatter.mojo:1547">nn.gather_scatter.gather_shape(...)</a>
    ├─ check output_rank = input_rank + indices_rank - 1
@@ -125,9 +120,6 @@ VALUE ENTRY — <a class="source-link" href="../sources.html?file=reg_gather_sca
 </code></pre>
 <h3 id="gather-file-c">C · Follow the numerical call and one real-sized coordinate</h3>
 
-<p><a href="gather_mojo_execution.html#dispatch">Explain C: overloads, guards and dispatch</a> ·
-<a href="gather_mojo_execution.html#coordinates">Trace the coordinate arithmetic</a> ·
-<a href="gather_mojo_execution.html#fusion">Understand fusion without assuming it happened</a>.</p>
 <pre><code class="language-text"><a class="source-link" href="../sources.html?file=llama_gather&amp;line=756" data-source="llama_gather" data-line="756" title="max/kernels/src/nn/gather_scatter.mojo:756">nn.gather_scatter.gather(..., input_fn=..., indices_fn=..., output_fn=...)</a>
 └─ <a class="source-link" href="../sources.html?file=llama_gather&amp;line=829" data-source="llama_gather" data-line="829" title="max/kernels/src/nn/gather_scatter.mojo:829">_gather_impl(...)</a>
    ├─ <a class="source-link" href="../sources.html?file=llama_gather&amp;line=813" data-source="llama_gather" data-line="813" title="max/kernels/src/nn/gather_scatter.mojo:813">has_prefetch=False; prefetch_fn=_no_prefetch</a>
