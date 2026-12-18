@@ -231,14 +231,28 @@ def standalone_assets(folder, page):
     # compact filename:line tooltips and the provenance attributes in this reader.
     def compact_tag(match):
         tag = match[0]
+        # This standalone reader has no forms; the button type is redundant.
+        if tag.startswith('<button '):
+            tag = tag.replace(' type="button"', '')
+            tag = re.sub(r'aria-label="Expand (?:Mojo )?explanation (\d+)"',
+                         r'aria-label="Explain \1"', tag)
         if tag.startswith('<a ') and 'data-source=' in tag:
             tag = tag.replace(' class="source-link"', '')
-            tag = re.sub(r' title="([^"]+)"',
-                         lambda m: ' title="' + m[1].rsplit('/', 1)[-1] + '"', tag)
+            # The URL already carries the file and highlighted line. Drop the
+            # duplicate tooltip text to preserve the reader's Git size budget.
+            tag = re.sub(r' title="[^"]+"', '', tag)
         # Unquoted identifier-valued HTML attributes are valid and save space;
         # URLs and values with whitespace or other punctuation remain quoted.
         return re.sub(r'([\s\w-]+)="([A-Za-z0-9_-]+)"', r'\1=\2', tag)
-    return re.sub(r'<[A-Za-z][^>]*>', compact_tag, page)
+    page = re.sub(r'<[A-Za-z][^>]*>', compact_tag, page)
+    # Merge adjacent tokens of the same color, preserving all visible text.
+    while True:
+        page, count = re.subn(
+            r'<b class=(\w+)>([^<]*)</b>(\s*)<b class=\1>([^<]*)</b>',
+            r'<b class=\1>\2\3\4</b>', page,
+        )
+        if not count:
+            return page
 
 
 def highlighted_gather_python(code):
@@ -510,9 +524,9 @@ def standalone_qna(body, title, sources):
 </script>
 <style>
 /* Palette: microsoft/vscode, extensions/theme-defaults/themes/2026-dark.json. */
-:root{color-scheme:dark;--bg:#121314;--fg:#BBBEBF;--code:#121314;--border:#2A2B2C;--note:#191A1B;--link:#48A0C7;--keyword:#ff7b72;--type:#ffa657;--call:#d2a8ff;--string:#a5d6ff;--number:#79c0ff;--variable:#c9d1d9;--comment:#8b949e;--focus:#3994BCB3}
-:root[data-theme="light"]{color-scheme:light;--bg:#fff;--fg:#222b38;--code:#f0f2f6;--border:#d2d9e3;--note:#f5f7fa;--link:#0645ad;--keyword:#7628ad;--type:#005c81;--call:#795019;--string:#21663c;--number:#9c3606;--variable:#222b38;--comment:#586777;--focus:#bd3680}
-:root[data-theme="codex"]{color-scheme:dark;--bg:#101216;--fg:#e6edf3;--code:#0d1117;--border:#30363d;--note:#151b23;--link:#58a6ff;--keyword:#ff7b72;--type:#d2a8ff;--call:#7ee787;--string:#a5d6ff;--number:#ffa657;--variable:#e6edf3;--comment:#8b949e;--focus:#f0883e}
+:root{color-scheme:dark;--bg:#121314;--fg:#BBBEBF;--code:#121314;--border:#2A2B2C;--note:#191A1B;--link:#48A0C7;--keyword:#ff7b72;--type:#ffa657;--call:#d2a8ff;--string:#a5d6ff;--number:#79c0ff;--variable:#c9d1d9;--comment:#8b949e;--focus:#3994BCB3;--enqueue-text:#f0f3f6;--enqueue-pink:#ff79b0;--enqueue-green:#a6e3a1}
+:root[data-theme="light"]{color-scheme:light;--bg:#fff;--fg:#222b38;--code:#f0f2f6;--border:#d2d9e3;--note:#f5f7fa;--link:#0645ad;--keyword:#7628ad;--type:#005c81;--call:#795019;--string:#21663c;--number:#9c3606;--variable:#222b38;--comment:#586777;--focus:#bd3680;--enqueue-text:#222b38;--enqueue-pink:#b42367;--enqueue-green:#267a45}
+:root[data-theme="codex"]{color-scheme:dark;--bg:#101216;--fg:#e6edf3;--code:#0d1117;--border:#30363d;--note:#151b23;--link:#58a6ff;--keyword:#ff7b72;--type:#d2a8ff;--call:#7ee787;--string:#a5d6ff;--number:#ffa657;--variable:#e6edf3;--comment:#8b949e;--focus:#f0883e;--enqueue-text:#e6edf3;--enqueue-pink:#ff7b72;--enqueue-green:#7ee787}
 *{box-sizing:border-box}
 html{background:var(--bg);color:var(--fg)}
 body{margin:0;font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -535,6 +549,7 @@ table{border-collapse:collapse;width:100%;min-width:580px;font-size:.94rem}
 th,td{padding:9px 12px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 th{background:var(--code)}
 .py-keyword,.mk,.mo{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call,.mf,.md{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn,.mp{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
+.enqueue-answer{color:var(--enqueue-text)}.enqueue-pink{color:var(--enqueue-pink);font-weight:inherit}.enqueue-green{color:var(--enqueue-green);font-weight:inherit}
 html.js .comment-body[data-expanded="false"]{display:none}
 .theme-picker{position:fixed;top:10px;right:12px;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--code);color:var(--fg);font:12px/1.3 system-ui,sans-serif;z-index:2;box-shadow:0 2px 7px #0002}
 .theme-picker select{max-width:150px;border:0;background:transparent;color:var(--fg);font:inherit;cursor:pointer}

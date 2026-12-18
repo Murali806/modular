@@ -337,10 +337,40 @@ def highlighted_mojo(code):
     return ''.join(out)
 
 
-def annotated_listing(sources, *, alias, notes, intro, links, group, anchor, label):
+def annotated_listing(
+    sources, *, alias, notes, intro, links, group, anchor, label,
+    opening_cell=None, inline_notes=None,
+):
     """Render source-exact Mojo fragments with adjacent expandable notes."""
     source = sources[alias]['text']
     groups, output = [], []
+
+    def opening_html(text, cell_id=None, title='GPU enqueue explanation'):
+        replacements = {}
+
+        def hold(match):
+            token = f'MOJOOPEN{len(replacements)}TOKEN'
+            name, value = match[1], match[2]
+            if name in {'pink', 'green'}:
+                css = {'pink': 'enqueue-pink', 'green': 'enqueue-green'}[name]
+                replacements[token] = f'<b class="{css}">{html.escape(value, quote=False)}</b>'
+            else:
+                replacements[token] = reference(sources, name, value, references)
+            return token
+
+        content = re.sub(r'\[\[([a-z-]+)\|([^\]]+)\]\]', hold, text.strip())
+        content = html.escape('\n'.join(('# ' + line).rstrip() for line in content.splitlines()),
+                              quote=False)
+        for token, replacement in replacements.items():
+            content = content.replace(token, replacement)
+        cell_id = cell_id or f'comment-body-{group}-opening'
+        toggle = (f'<button class="comment-toggle" type="button" aria-expanded="false" '
+                  f'aria-controls="{cell_id}" aria-label="Expand {html.escape(title, quote=True)}" '
+                  'hidden>▶</button>')
+        cell = (f'<span class="comment-body enqueue-answer" id="{cell_id}" '
+                'data-expanded="false"># \'\'\'\'\n' + content
+                + "\n# ''''</span>")
+        return toggle, cell
 
     def note_html(text):
         links = {}
@@ -356,6 +386,18 @@ def annotated_listing(sources, *, alias, notes, intro, links, group, anchor, lab
             result = result.replace(token, link)
         return result
 
+    def fragment(lines, toggle):
+        code = '\n'.join(line for _, line in lines)
+        ranges = []
+        for line, _ in lines:
+            if ranges and line == ranges[-1][-1] + 1:
+                ranges[-1][-1] = line
+            else:
+                ranges.append([line, line])
+        line_numbers = ','.join(str(a) if a == b else f'{a}-{b}' for a, b in ranges)
+        return (f'<span class="mojo-fragment" data-lines="{line_numbers}">'
+                + highlighted_mojo(code) + toggle + '</span>\n\n')
+
     def emit(lines, note):
         while lines and not lines[0][1].strip():
             lines = lines[1:]
@@ -367,16 +409,20 @@ def annotated_listing(sources, *, alias, notes, intro, links, group, anchor, lab
         toggle = (f'<button class="comment-toggle" type="button" '
                   f'aria-expanded="false" aria-controls="{group_id}" '
                   f'aria-label="Expand Mojo explanation {number}" hidden>▶</button>')
-        code = '\n'.join(line for _, line in lines)
-        ranges = []
-        for line, _ in lines:
-            if ranges and line == ranges[-1][-1] + 1:
-                ranges[-1][-1] = line
-            else:
-                ranges.append([line, line])
-        line_numbers = ','.join(str(a) if a == b else f'{a}-{b}' for a, b in ranges)
-        output.append(f'<span class="mojo-fragment" data-lines="{line_numbers}">'
-                      + highlighted_mojo(code) + toggle + '</span>\n\n')
+        start = 0
+        for i, (_, line) in enumerate(lines):
+            cells = (inline_notes or {}).get(line, ())
+            if not cells:
+                continue
+            rendered = [opening_html(text, f'comment-body-{group}-{slug}', title)
+                        for slug, title, text in cells]
+            output.append(fragment(lines[start:i + 1], ''.join(t for t, _ in rendered)))
+            output.extend(cell + '\n\n' for _, cell in rendered)
+            start = i + 1
+        if start < len(lines):
+            output.append(fragment(lines[start:], toggle))
+        else:
+            output.append(toggle + '\n\n')
         link = source_link(sources, alias, lines[0][0], f'SOURCE · L{lines[0][0]}')
         output.append(f'<span class="comment-body py-comment" '
                       f'id="{group_id}" data-expanded="false">'
@@ -404,10 +450,13 @@ def annotated_listing(sources, *, alias, notes, intro, links, group, anchor, lab
         assert not remaining, (name, 'unexplained trailing source')
 
     title = source_link(sources, alias, 1, sources[alias]['path'])
+    header_toggle, cell = opening_html(opening_cell) if opening_cell else ('', '')
     return (f'<pre class="mojo-source unified-source" id="{anchor}">'
             '<code class="language-mojo"><span class="py-comment"># ' + title
             + '\n# ' + html.escape(label) + ' · expand ▶ beside the relevant code.'
-            '</span>\n\n' + ''.join(output) + '</code></pre>')
+            + header_toggle + '</span>\n\n'
+            + (cell + '\n\n' if cell else '') + ''.join(output)
+            + '</code></pre>')
 
 
 def kernel_listing(sources):

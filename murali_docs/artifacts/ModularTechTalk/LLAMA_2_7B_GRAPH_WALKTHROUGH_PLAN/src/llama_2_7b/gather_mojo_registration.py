@@ -1,11 +1,11 @@
 """The registered mo.gather bridge, between the Python op and the Mojo worker."""
 
 from gather_file_walkthrough import REFERENCES
-from gather_mojo_kernel import annotated_listing
+from gather_mojo_kernel import LINKS as KERNEL_LINKS, annotated_listing
 
 
 ALIAS = 'reg_gather_scatter'
-LINKS = REFERENCES | {
+LINKS = REFERENCES | KERNEL_LINKS | {
     'registration-api': ('registration_api', 'def register('),
     'shape-api': ('registration_api', 'def register_shape_function('),
     'resolution': ('mo_map', '      MOGG::getMojoKernelAdaptor(registry, op);'),
@@ -15,6 +15,14 @@ LINKS = REFERENCES | {
     'fused-load': ('gather_tensor_access', '    def _fused_load['),
     'lambda-store': ('gather_tensor_access', '    def _lambda_store['),
     'tile-view': ('gather_tensor_access', '    def to_tile_tensor['),
+    'gpu-kernel': ('llama_elementwise_gpu', 'struct _GridStrideKernel['),
+    'gpu-kernel-call': ('llama_elementwise_gpu', '    def __call__(self):',
+                        'struct _GridStrideKernel['),
+    'gpu-enqueue': ('llama_elementwise_gpu', '        ctx.enqueue_function(',
+                    'def _elementwise_impl_gpu_grid_stride['),
+    'materialization': ('mojo_materialization', "Mojo's compile-time metaprogramming"),
+    'materialize': ('mojo_materialize', 'def materialize['),
+    'copyable': ('mojo_copyable', 'trait ImplicitlyCopyable('),
 }
 
 INTRO = """SOURCE · the ordinary mo.gather registration used for embedding.
@@ -34,6 +42,80 @@ The [[imports|imports]] bring Axis, gather and gather_shape from nn.gather_scatt
 FusedInputTensor/FusedOutputTensor are aliases imported from extensibility.
 This is source inspection, not evidence of a measured GPU launch or fusion.
 """
+
+OPENING_CELL = """When does the GPU work get enqueued?
+Registration and graph compilation prepare and specialize this implementation.
+They do not submit the gather kernel for every request.
+
+At model execution, Gather.execute prepares the callbacks, then:
+
+HOST: compiled model reaches the embedding gather
+└─ [[execute|Gather.execute(...)]]  prepare input_fn, indices_fn, output_fn
+   └─ [[impl|_gather_impl(...)]]
+      └─ [[dispatch|elementwise(...)]]
+         └─ [[gpu|_elementwise_impl_gpu(...)]]
+            ├─ create [[gpu-kernel|k = _GridStrideKernel(...)]], carrying the callback
+            └─ [[pink|ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size)]] [[gpu-enqueue|↗ source]]
+                                                   ▲ GPU WORK IS SUBMITTED HERE
+
+GPU stream, after submission:
+  [[gpu-kernel-call|k.__call__()]] → gather callback for assigned output coordinates
+       ├─ [[green|indices_fn]] reads token ID
+       ├─ [[green|input_fn]]   reads E[token_id,c]
+       └─ [[green|output_fn]]  stores h[t,c]
+
+The three callbacks are used by the launched kernel; they are not three
+separate launches. For Llama, E[32000,4096] and IDs[N] produce h[N,4096].
+enqueue submits asynchronous GPU work; submission can return before h is ready.
+"""
+
+AXIS_NOTES = {
+    '        axis: Int,': [
+        ('axis-materialization', 'materialization', """Can you expand a bit more on materialization?
+SOURCE · [[materialization|Mojo manual]] · [[axis|Axis constructor]]
+
+[[pink|Materialization]] makes a compile-time value available to runtime code.
+For Int, the compiler can insert the known number into the generated program:
+  [[pink|comptime]] axis: Int = 0
+  [[pink|var]] runtime_axis = axis     # implicit materialization
+The original axis remains compile-time; runtime_axis is a separate binding.
+
+Embedding E[32000,4096]: input.rank=2, execute specializes with axis=0.
+  execute[..., axis=0](...)
+    └─ Axis(axis, input.rank) → conceptually Axis(0, 2)
+       ├─ [[green|materialization]]: supply known 0 as an ordinary Int argument
+       └─ [[green|construction]]: validate/normalize; set self.axis=0
+          └─ gather(...) receives that Axis wrapper
+Axis(...) is a temporary value, not a new local declaration named axis.
+An ordinary argument can receive a known constant. No heap allocation is
+required for this Int; optimization may remove the wrapper/temporary.
+This is conceptual flow, not captured machine code.
+"""),
+        ('axis-explicit', 'when materialize() is needed', """For Int this is implicit; when do I need materialize()?
+SOURCE · [[copyable|ImplicitlyCopyable]] · [[materialize|materialize implementation]]
+
+Compile-time value needed at runtime?
+  Int / Bool: [[green|ImplicitlyCopyable]] → automatic; no explicit call needed.
+  List: not implicitly copyable → request its runtime representation.
+Copyable allows explicit copying; ImplicitlyCopyable permits automatic copies.
+The rule is a type permission, not a size threshold (even a tiny List).
+
+  [[pink|comptime]] table: List[Int] = [10, 20, 30]
+  [[pink|var]] values = [[green|materialize]][table]()
+  # table is the compile-time parameter in [...]; () has no input arguments.
+  # values is a runtime List; storage is populated with 10, 20, 30.
+  # runtime idx=1 → values[idx] returns 20.
+
+Only need its length? Compute that at compile time:
+  [[pink|comptime]] count = len(table)
+  [[pink|var]] runtime_count = count   # only Int 3 materializes automatically
+For repeated runtime lookups, materialize the List before the loop to avoid
+repeated allocation/initialization. A List constructed at runtime already has
+a runtime representation. In Axis(axis,input.rank), only the Int is supplied
+from compile time, so explicit materialize() is unnecessary.
+"""),
+    ],
+}
 
 NOTES = [
     ('Gather', 1, [
@@ -159,4 +241,6 @@ def registration_listing(sources):
         sources, alias=ALIAS, notes=NOTES, intro=INTRO, links=LINKS,
         group='registration', anchor='mojo-gather-registration',
         label='Registered mo.gather: tensor accessors → gather callbacks',
+        opening_cell=OPENING_CELL,
+        inline_notes=AXIS_NOTES,
     )

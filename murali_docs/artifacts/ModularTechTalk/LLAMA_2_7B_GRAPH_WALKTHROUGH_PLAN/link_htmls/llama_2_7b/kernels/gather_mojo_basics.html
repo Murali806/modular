@@ -8,38 +8,38 @@
 <label id=theme-picker class=theme-picker hidden>Theme <select id=theme-select aria-label="Choose page theme"><option value=dark>VS Code dark</option><option value=light>Light</option><option value=codex>Codex CLI prompt shell</option></select></label>
 <main>
 <div class=comments-toolbar role=group aria-label="Explanation comments" hidden>
-<button id=collapse-comments type=button>Collapse all comments</button>
-<button id=expand-comments type=button>Expand all comments</button>
+<button id=collapse-comments>Collapse all comments</button>
+<button id=expand-comments>Expand all comments</button>
 </div>
-<pre class="python-source unified-source"><code class=language-python><b class=py-keyword>def</b> <b class=py-call>gather</b>(<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-1 aria-label="Expand explanation 1" hidden>▶</button>
+<pre class="python-source unified-source"><code class=language-python><b class=py-keyword>def</b> <b class=py-call>gather</b>(<button class=comment-toggle aria-expanded=false aria-controls=comment-body-1 aria-label="Explain 1" hidden>▶</button>
     input: <b class=py-type>TensorValueLike</b>, indices: <b class=py-type>TensorValueLike</b>, axis: int
-) <b class=py-keyword>-&gt;</b> <b class=py-type>TensorValue</b>:<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-2 aria-label="Expand explanation 2" hidden>▶</button>
+) <b class=py-keyword>-&gt;</b> <b class=py-type>TensorValue</b>:<button class=comment-toggle aria-expanded=false aria-controls=comment-body-2 aria-label="Explain 2" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-1 data-expanded=false># ''''
 # <span class=source-anchor id=gather></span><span class=source-anchor id=graph-insertion></span>We create the model graph and add the gather op in this path:
 #
-# <a href="../sources.html?file=pipeline&amp;line=208" data-source=pipeline data-line=208 title="text_generation.py:208">TextGenerationPipeline.__init__(...)</a>
-# └─ <a href="../sources.html?file=pipeline&amp;line=305" data-source=pipeline data-line=305 title="text_generation.py:305">self._pipeline_model = pipeline_model(...)</a>
-#    └─ <a href="../sources.html?file=model&amp;line=184" data-source=model data-line=184 title="model.py:184">LlamaModelBase.__init__ → self.load_model(session)</a>
-#       └─ <a href="../sources.html?file=model&amp;line=234" data-source=model data-line=234 title="model.py:234">load_model(...)</a> → <a href="../sources.html?file=model&amp;line=255" data-source=model data-line=255 title="model.py:255">load_graphs(...)</a>
-#          ├─ <a href="../sources.html?file=model&amp;line=287" data-source=model data-line=287 title="model.py:287">graph_specs(...)</a> → <a href="../sources.html?file=model&amp;line=316" data-source=model data-line=316 title="model.py:316">_single_device_spec(...)</a>
+# <a href="../sources.html?file=pipeline&amp;line=208" data-source=pipeline data-line=208>TextGenerationPipeline.__init__(...)</a>
+# └─ <a href="../sources.html?file=pipeline&amp;line=305" data-source=pipeline data-line=305>self._pipeline_model = pipeline_model(...)</a>
+#    └─ <a href="../sources.html?file=model&amp;line=184" data-source=model data-line=184>LlamaModelBase.__init__ → self.load_model(session)</a>
+#       └─ <a href="../sources.html?file=model&amp;line=234" data-source=model data-line=234>load_model(...)</a> → <a href="../sources.html?file=model&amp;line=255" data-source=model data-line=255>load_graphs(...)</a>
+#          ├─ <a href="../sources.html?file=model&amp;line=287" data-source=model data-line=287>graph_specs(...)</a> → <a href="../sources.html?file=model&amp;line=316" data-source=model data-line=316>_single_device_spec(...)</a>
 #          │  └─ Llama3(config) + loaded weights → GraphSpec(name="llama3", ...)
-#          └─ <a href="../sources.html?file=spec&amp;line=183" data-source=spec data-line=183 title="graph_specs.py:183">compile_and_init_graphs(...)</a> → <a href="../sources.html?file=spec&amp;line=114" data-source=spec data-line=114 title="graph_specs.py:114">GraphSpec.trace()</a>
-#             └─ <a href="../sources.html?file=llama&amp;line=273" data-source=llama data-line=273 title="llama3.py:273">Llama3.trace(...)</a>
-#                └─ <a href="../sources.html?file=llama&amp;line=318" data-source=llama data-line=318 title="llama3.py:318">Graph("llama3", forward, input_types=...)</a>
-#                   ├─ <a href="../sources.html?file=graph&amp;line=1145" data-source=graph data-line=1145 title="graph.py:1145">with self: activate this graph as Graph.current</a>
-#                   ├─ <a href="../sources.html?file=graph&amp;line=922" data-source=graph data-line=922 title="graph.py:922">forward(*self.inputs)</a>       ← symbolic model inputs
-#                   │  └─ <a href="../sources.html?file=llama&amp;line=311" data-source=llama data-line=311 title="llama3.py:311">self(tokens.tensor, KV, ...)</a> → <a href="../sources.html?file=transformer&amp;line=657" data-source=transformer data-line=657 title="transformer.py:657">Transformer.__call__</a>
-#                   │     └─ <a href="../sources.html?file=transformer&amp;line=665" data-source=transformer data-line=665 title="transformer.py:665">h = self.embed_tokens(tokens)</a>
-#                   │        └─ <a href="../sources.html?file=llama_embedding&amp;line=110" data-source=llama_embedding data-line=110 title="embedding.py:110">Embedding.__call__(indices)</a>
-#                   │           └─ <a href="../sources.html?file=llama_embedding&amp;line=124" data-source=llama_embedding data-line=124 title="embedding.py:124">ops.gather(weight, indices, axis=0)</a>
-#                   │              └─ <a href="../sources.html?file=graph_gather&amp;line=76" data-source=graph_gather data-line=76 title="gather.py:76">Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
-#                   │                 ├─ <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246 title="graph.py:1246">OpBuilder(current_block.end)</a>
-#                   │                 └─ <a href="../sources.html?file=graph&amp;line=1258" data-source=graph data-line=1258 title="graph.py:1258">op_type(builder, location, ...)</a> ← INSERT HERE
+#          └─ <a href="../sources.html?file=spec&amp;line=183" data-source=spec data-line=183>compile_and_init_graphs(...)</a> → <a href="../sources.html?file=spec&amp;line=114" data-source=spec data-line=114>GraphSpec.trace()</a>
+#             └─ <a href="../sources.html?file=llama&amp;line=273" data-source=llama data-line=273>Llama3.trace(...)</a>
+#                └─ <a href="../sources.html?file=llama&amp;line=318" data-source=llama data-line=318>Graph("llama3", forward, input_types=...)</a>
+#                   ├─ <a href="../sources.html?file=graph&amp;line=1145" data-source=graph data-line=1145>with self: activate this graph as Graph.current</a>
+#                   ├─ <a href="../sources.html?file=graph&amp;line=922" data-source=graph data-line=922>forward(*self.inputs)</a>       ← symbolic model inputs
+#                   │  └─ <a href="../sources.html?file=llama&amp;line=311" data-source=llama data-line=311>self(tokens.tensor, KV, ...)</a> → <a href="../sources.html?file=transformer&amp;line=657" data-source=transformer data-line=657>Transformer.__call__</a>
+#                   │     └─ <a href="../sources.html?file=transformer&amp;line=665" data-source=transformer data-line=665>h = self.embed_tokens(tokens)</a>
+#                   │        └─ <a href="../sources.html?file=llama_embedding&amp;line=110" data-source=llama_embedding data-line=110>Embedding.__call__(indices)</a>
+#                   │           └─ <a href="../sources.html?file=llama_embedding&amp;line=124" data-source=llama_embedding data-line=124>ops.gather(weight, indices, axis=0)</a>
+#                   │              └─ <a href="../sources.html?file=graph_gather&amp;line=76" data-source=graph_gather data-line=76>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
+#                   │                 ├─ <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246>OpBuilder(current_block.end)</a>
+#                   │                 └─ <a href="../sources.html?file=graph&amp;line=1258" data-source=graph data-line=1258>op_type(builder, location, ...)</a> ← INSERT HERE
 #                   │                    E[32000,4096] + IDs[N] → h[N,4096]
 #                   │
-#                   │  <a href="../sources.html?file=transformer&amp;line=670" data-source=transformer data-line=670 title="transformer.py:670">h continues through the transformer and output layers</a>
-#                   └─ <a href="../sources.html?file=graph&amp;line=1396" data-source=graph data-line=1396 title="graph.py:1396">self.output(result)</a>          ← returned decoder outputs
+#                   │  <a href="../sources.html?file=transformer&amp;line=670" data-source=transformer data-line=670>h continues through the transformer and output layers</a>
+#                   └─ <a href="../sources.html?file=graph&amp;line=1396" data-source=graph data-line=1396>self.output(result)</a>          ← returned decoder outputs
 #
 # Every operation created inside `forward`, including the embedding gather, therefore goes
 # into this active model graph.
@@ -65,8 +65,8 @@
 #                                  ▼
 #                    graph/ops/gather.py: gather(...)
 #
-# SOURCE: <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854 title="weight.py:854">Weight._mlir_value</a> · <a href="../sources.html?file=graph_weight&amp;line=938" data-source=graph_weight data-line=938 title="weight.py:938">Graph.add_weight caller</a> ·
-# <a href="../sources.html?file=batch_types&amp;line=567" data-source=batch_types data-line=567 title="batch_processor.py:567">symbolic token type</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038 title="gather_scatter.mojo:2038">Mojo kernel registration</a>.
+# SOURCE: <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854>Weight._mlir_value</a> · <a href="../sources.html?file=graph_weight&amp;line=938" data-source=graph_weight data-line=938>Graph.add_weight caller</a> ·
+# <a href="../sources.html?file=batch_types&amp;line=567" data-source=batch_types data-line=567>symbolic token type</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038>Mojo kernel registration</a>.
 #
 # max/python/max/graph/ops/gather.py
 # ''''
@@ -86,11 +86,11 @@
 #   device = CPU
 #   value  = gather node's result
 #
-# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=24" data-source=graph_gather data-line=24 title="gather.py:24">gather definition</a> · <a href="../sources.html?file=graph_value&amp;line=1348" data-source=graph_value data-line=1348 title="value.py:1348">TensorValueLike alias</a> ·
-# <a href="../sources.html?file=graph_value&amp;line=362" data-source=graph_value data-line=362 title="value.py:362">TensorValue class</a>.
+# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=24" data-source=graph_gather data-line=24>gather definition</a> · <a href="../sources.html?file=graph_value&amp;line=1348" data-source=graph_value data-line=1348>TensorValueLike alias</a> ·
+# <a href="../sources.html?file=graph_value&amp;line=362" data-source=graph_value data-line=362>TensorValue class</a>.
 # ''''
 
-</span><span class=source-anchor id=input-conversion></span>    input, indices <b class=py-keyword>=</b> <b class=py-type>TensorValue</b>(input), <b class=py-type>TensorValue</b>(indices)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-3 aria-label="Expand explanation 3" hidden>▶</button>
+</span><span class=source-anchor id=input-conversion></span>    input, indices <b class=py-keyword>=</b> <b class=py-type>TensorValue</b>(input), <b class=py-type>TensorValue</b>(indices)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-3 aria-label="Explain 3" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-3 data-expanded=false># ''''
 # In the small example, `input` and `indices` were produced by `ops.constant(...)`, which
@@ -117,7 +117,7 @@
     [[<b class=py-number>1</b>, <b class=py-number>2</b>], [<b class=py-number>3</b>, <b class=py-number>4</b>], [<b class=py-number>5</b>, <b class=py-number>6</b>]],
     <b class=py-type>DType</b>.int32,
     device<b class=py-keyword>=</b><b class=py-type>DeviceRef</b>.<b class=py-call>CPU</b>(),
-)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-4 aria-label="Expand explanation 4" hidden>▶</button>
+)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-4 aria-label="Explain 4" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-4 data-expanded=false># ''''
 # For this Python-list input, its implementation follows this path:
@@ -133,12 +133,12 @@
 #       └─ A reference to that operation's tensor result
 #
 # So the numbers become constant data; `x` is the graph reference used by subsequent
-# operations. See <a href="../sources.html?file=graph_constant&amp;line=57" data-source=graph_constant data-line=57 title="constant.py:57">constant.py</a>.
+# operations. See <a href="../sources.html?file=graph_constant&amp;line=57" data-source=graph_constant data-line=57>constant.py</a>.
 #
 # Later, inside `gather()`:
 # ''''
 
-</span>input, indices <b class=py-keyword>=</b> <b class=py-type>TensorValue</b>(input), <b class=py-type>TensorValue</b>(indices)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-5 aria-label="Expand explanation 5" hidden>▶</button>
+</span>input, indices <b class=py-keyword>=</b> <b class=py-type>TensorValue</b>(input), <b class=py-type>TensorValue</b>(indices)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-5 aria-label="Explain 5" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-5 data-expanded=false># ''''
 # Both arguments already came from `ops.constant()`. Consequently, this constructor branch
@@ -146,11 +146,11 @@
 # ''''
 
 </span><b class=py-keyword>elif</b> <b class=py-call>isinstance</b>(value, <b class=py-type>TensorValue</b>):
-    self._mlir_value <b class=py-keyword>=</b> value._mlir_value<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-6 aria-label="Expand explanation 6" hidden>▶</button>
+    self._mlir_value <b class=py-keyword>=</b> value._mlir_value<button class=comment-toggle aria-expanded=false aria-controls=comment-body-6 aria-label="Explain 6" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-6 data-expanded=false># ''''
 # Here `_mlir_value` is the reference to the compiler’s tensor value. See
-# <a href="../sources.html?file=graph_value&amp;line=413" data-source=graph_value data-line=413 title="value.py:413">TensorValue’s constructor</a>.
+# <a href="../sources.html?file=graph_value&amp;line=413" data-source=graph_value data-line=413>TensorValue’s constructor</a>.
 #
 # x: original Python wrapper ─────┐
 #                                ├──► SAME compiler tensor value
@@ -173,12 +173,12 @@
 # `Dim`, `Shape`, or a supported conversion object | Uses a conversion helper; this may create graph operations.
 # Raw number, Python list or ordinary NumPy array | Raises `TypeError`; use `ops.constant()` first.
 #
-# These branches are visible in the <a href="../sources.html?file=graph_value&amp;line=401" data-source=graph_value data-line=401 title="value.py:401">constructor implementation</a>.
+# These branches are visible in the <a href="../sources.html?file=graph_value&amp;line=401" data-source=graph_value data-line=401>constructor implementation</a>.
 #
 # For Llama, there is one relevant extra case: `TensorValue(self.weight)` accesses the
 # weight’s lazy graph reference, which can call `Graph.add_weight()`. By the time `gather()`
 # receives that result, it is an ordinary graph tensor value. See
-# <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854 title="weight.py:854">Weight._mlir_value</a>.
+# <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854>Weight._mlir_value</a>.
 # ''''
 
 </span><span class=source-anchor id=axis></span>    shape <b class=py-keyword>=</b> input.shape
@@ -186,7 +186,7 @@
     <b class=py-keyword>if</b> <b class=py-keyword>not</b> <b class=py-keyword>-</b>input.rank <b class=py-keyword>&lt;=</b> axis <b class=py-keyword>&lt;</b> input.rank:
         <b class=py-keyword>raise</b> <b class=py-call>IndexError</b>(<b class=py-string>f"{axis=} out of range for {input=}"</b>)
     <b class=py-keyword>if</b> axis <b class=py-keyword>&lt;</b> <b class=py-number>0</b>:
-        axis <b class=py-keyword>+=</b> input.rank<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-7 aria-label="Expand explanation 7" hidden>▶</button>
+        axis <b class=py-keyword>+=</b> input.rank<button class=comment-toggle aria-expanded=false aria-controls=comment-body-7 aria-label="Explain 7" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-7 data-expanded=false># ''''
 # `rank` is the number of dimensions. Your `x` has shape `[3,2]`, so `rank = 2`. The check
@@ -207,10 +207,10 @@
 # many dimensions the tensor has. `axis=-1` means the last dimension; `axis=-2` means the
 # second-last.
 #
-# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=69" data-source=graph_gather data-line=69 title="gather.py:69">axis validation and normalization</a> · <a href="../sources.html?file=graph_gather&amp;line=24" data-source=graph_gather data-line=24 title="gather.py:24">gather API: negative axes</a>.
+# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=69" data-source=graph_gather data-line=69>axis validation and normalization</a> · <a href="../sources.html?file=graph_gather&amp;line=24" data-source=graph_gather data-line=24>gather API: negative axes</a>.
 # ''''
 
-</span><span class=source-anchor id=output-shape></span>    output_shape <b class=py-keyword>=</b> [<b class=py-keyword>*</b>shape[:axis], <b class=py-keyword>*</b>indices.shape, <b class=py-keyword>*</b>shape[axis <b class=py-keyword>+</b> <b class=py-number>1</b> :]]<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-8 aria-label="Expand explanation 8" hidden>▶</button>
+</span><span class=source-anchor id=output-shape></span>    output_shape <b class=py-keyword>=</b> [<b class=py-keyword>*</b>shape[:axis], <b class=py-keyword>*</b>indices.shape, <b class=py-keyword>*</b>shape[axis <b class=py-keyword>+</b> <b class=py-number>1</b> :]]<button class=comment-toggle aria-expanded=false aria-controls=comment-body-8 aria-label="Explain 8" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-8 data-expanded=false># ''''
 # Here, `*` means “unpack the elements into the surrounding list.”
@@ -229,7 +229,7 @@
     <b class=py-keyword>*</b>shape[:axis],        <b class=py-comment># Dimensions BEFORE the selected axis</b>
     <b class=py-keyword>*</b>indices.shape,      <b class=py-comment># All dimensions of the indices tensor</b>
     <b class=py-keyword>*</b>shape[axis <b class=py-keyword>+</b> <b class=py-number>1</b> :],   <b class=py-comment># Dimensions AFTER the selected axis</b>
-]<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-9 aria-label="Expand explanation 9" hidden>▶</button>
+]<button class=comment-toggle aria-expanded=false aria-controls=comment-body-9 aria-label="Explain 9" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-9 data-expanded=false># ''''
 # The input dimension at `axis` is removed and replaced by `indices.shape`.
@@ -280,14 +280,14 @@
 # `*indices.shape` contributes the shape dimensions—it does not insert the index values
 # `[0,2]`.
 #
-# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=74" data-source=graph_gather data-line=74 title="gather.py:74">output_shape construction</a>.
+# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=74" data-source=graph_gather data-line=74>output_shape construction</a>.
 # ''''
 
 </span><span class=source-anchor id=tensor-type></span>    <b class=py-call>assert_same_device</b>(input<b class=py-keyword>=</b>input, indices<b class=py-keyword>=</b>indices)
 
     <b class=py-keyword>return</b> <b class=py-type>Graph</b>.current.<b class=py-call>_add_op_generated</b>(
         rmo.<b class=py-type>MoGatherOp</b>,
-        result<b class=py-keyword>=</b><b class=py-type>TensorType</b>(input.dtype, output_shape, input.device),<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-10 aria-label="Expand explanation 10" hidden>▶</button>
+        result<b class=py-keyword>=</b><b class=py-type>TensorType</b>(input.dtype, output_shape, input.device),<button class=comment-toggle aria-expanded=false aria-controls=comment-body-10 aria-label="Explain 10" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-10 data-expanded=false># ''''
 # what is this TensorType does?
@@ -304,12 +304,12 @@
 # values selected from `x`. `TensorType` is the description; `TensorValue` is the reference
 # to a specific graph value with that description.
 #
-# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=78" data-source=graph_gather data-line=78 title="gather.py:78">result type passed to gather</a> · <a href="../sources.html?file=types&amp;line=358" data-source=types data-line=358 title="type.py:358">TensorType class</a>.
+# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=78" data-source=graph_gather data-line=78>result type passed to gather</a> · <a href="../sources.html?file=types&amp;line=358" data-source=types data-line=358>TensorType class</a>.
 # ''''
 
 </span><span class=source-anchor id=axis-attribute></span>        input<b class=py-keyword>=</b>input,
         indices<b class=py-keyword>=</b>indices,
-        axis<b class=py-keyword>=</b>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis),<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-11 aria-label="Expand explanation 11" hidden>▶</button>
+        axis<b class=py-keyword>=</b>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis),<button class=comment-toggle aria-expanded=false aria-controls=comment-body-11 aria-label="Explain 11" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-11 data-expanded=false># ''''
 # Here, “compiler type” means the type recorded in the compiler’s internal representation of
@@ -321,7 +321,7 @@
 # Your line bridges those two representations:
 # ''''
 
-</span>axis<b class=py-keyword>=</b>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-12 aria-label="Expand explanation 12" hidden>▶</button>
+</span>axis<b class=py-keyword>=</b>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-12 aria-label="Explain 12" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-12 data-expanded=false># ''''
 # For `axis = 0`:
@@ -383,7 +383,7 @@
 # which one. (mlir.llvm.org)
 # ''''
 
-</span>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-13 aria-label="Expand explanation 13" hidden>▶</button>
+</span>builtin.<b class=py-type>IntegerAttr</b>(builtin.<b class=py-type>IndexType</b>(), axis)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-13 aria-label="Explain 13" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-13 data-expanded=false># ''''
 # For `axis = 0`, read this as:
@@ -398,10 +398,10 @@
 # type information is different. `IndexType()` preserves that distinction for the compiler.
 # (mlir.llvm.org)
 #
-# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=81" data-source=graph_gather data-line=81 title="gather.py:81">IntegerAttr and IndexType in gather.py</a> · <a href="../sources.html?file=gather_rmo_test&amp;line=12" data-source=gather_rmo_test data-line=12 title="gather_ops.mlir:12">axis attribute in the compiler test</a>.
+# SOURCE: <a href="../sources.html?file=graph_gather&amp;line=81" data-source=graph_gather data-line=81>IntegerAttr and IndexType in gather.py</a> · <a href="../sources.html?file=gather_rmo_test&amp;line=12" data-source=gather_rmo_test data-line=12>axis attribute in the compiler test</a>.
 # ''''
 
-</span><span class=source-anchor id=parameter-declarations></span>        output_param_decls<b class=py-keyword>=</b>kgen.<b class=py-type>ParamDeclArrayAttr</b>([]),<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-14 aria-label="Expand explanation 14" hidden>▶</button>
+</span><span class=source-anchor id=parameter-declarations></span>        output_param_decls<b class=py-keyword>=</b>kgen.<b class=py-type>ParamDeclArrayAttr</b>([]),<button class=comment-toggle aria-expanded=false aria-controls=comment-body-14 aria-label="Explain 14" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-14 data-expanded=false># ''''
 # What does _add_op_generated() add to the empty output_param_decls list? Can you expand
@@ -432,8 +432,8 @@
 # helper replaces the attribute with a new declaration array; it does not append values to
 # the original Python `[]`.
 #
-# SOURCE: <a href="../sources.html?file=graph&amp;line=1276" data-source=graph data-line=1276 title="graph.py:1276">_add_op_generated calls the helper</a> · <a href="../sources.html?file=graph&amp;line=523" data-source=graph data-line=523 title="graph.py:523">collect output parameters</a> ·
-# <a href="../sources.html?file=graph&amp;line=552" data-source=graph data-line=552 title="graph.py:552">construct and install new declarations</a>.
+# SOURCE: <a href="../sources.html?file=graph&amp;line=1276" data-source=graph data-line=1276>_add_op_generated calls the helper</a> · <a href="../sources.html?file=graph&amp;line=523" data-source=graph data-line=523>collect output parameters</a> ·
+# <a href="../sources.html?file=graph&amp;line=552" data-source=graph data-line=552>construct and install new declarations</a>.
 #
 # First, consider your small gather with fixed dimensions.
 #
@@ -482,7 +482,7 @@
 # The output uses `T`, but it does not introduce `T`. The runtime value might be `512`; the
 # helper does not insert `512` into this attribute.
 #
-# SOURCE: <a href="../sources.html?file=graph&amp;line=840" data-source=graph data-line=840 title="graph.py:840">Graph.__init__ records input parameter names</a> · <a href="../sources.html?file=graph_gather&amp;line=82" data-source=graph_gather data-line=82 title="gather.py:82">gather starts with an empty declaration array</a>.
+# SOURCE: <a href="../sources.html?file=graph&amp;line=840" data-source=graph data-line=840>Graph.__init__ records input parameter names</a> · <a href="../sources.html?file=graph_gather&amp;line=82" data-source=graph_gather data-line=82>gather starts with an empty declaration array</a>.
 #
 # For an example where the list becomes nonempty, consider ops.nonzero.
 #
@@ -532,11 +532,11 @@
 # A later operation using shape `[K,4096]` finds `K` already registered, so its own
 # `output_param_decls` can remain empty.
 #
-# SOURCE: <a href="../sources.html?file=graph_nonzero&amp;line=24" data-source=graph_nonzero data-line=24 title="nonzero.py:24">nonzero and its data-dependent output dimension</a> · <a href="../sources.html?file=graph_nonzero&amp;line=62" data-source=graph_nonzero data-line=62 title="nonzero.py:62">nonzero constructs its result type and empty declarations</a> ·
-# <a href="../sources.html?file=graph&amp;line=552" data-source=graph data-line=552 title="graph.py:552">helper updates the graph registry and operation attribute</a>.
+# SOURCE: <a href="../sources.html?file=graph_nonzero&amp;line=24" data-source=graph_nonzero data-line=24>nonzero and its data-dependent output dimension</a> · <a href="../sources.html?file=graph_nonzero&amp;line=62" data-source=graph_nonzero data-line=62>nonzero constructs its result type and empty declarations</a> ·
+# <a href="../sources.html?file=graph&amp;line=552" data-source=graph data-line=552>helper updates the graph registry and operation attribute</a>.
 # ''''
 
-</span><span class=source-anchor id=tensor-result></span>    )[<b class=py-number>0</b>].tensor<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-15 aria-label="Expand explanation 15" hidden>▶</button>
+</span><span class=source-anchor id=tensor-result></span>    )[<b class=py-number>0</b>].tensor<button class=comment-toggle aria-expanded=false aria-controls=comment-body-15 aria-label="Explain 15" hidden>▶</button>
 
 <span class="comment-body py-comment" id=comment-body-15 data-expanded=false># ''''
 # <span class=source-anchor id=operation-class></span>does this look for mojoc or P1(mojo package) and try to find 'mo.gather'?
@@ -567,19 +567,46 @@
 # simplification, so the source registration alone does not establish that the demo launches
 # a gather kernel at runtime.
 #
-# SOURCE: <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246 title="graph.py:1246">operation construction</a> · <a href="../sources.html?file=compiler&amp;line=239" data-source=compiler data-line=239 title="GraphCompiler.cpp:239">RMO legalization</a> ·
-# <a href="../sources.html?file=mo_map&amp;line=707" data-source=mo_map data-line=707 title="MOToMAP.cpp:707">kernel resolution</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038 title="gather_scatter.mojo:2038">registered Gather implementation</a>.
+# SOURCE: <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246>operation construction</a> · <a href="../sources.html?file=compiler&amp;line=239" data-source=compiler data-line=239>RMO legalization</a> ·
+# <a href="../sources.html?file=mo_map&amp;line=707" data-source=mo_map data-line=707>kernel resolution</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038>registered Gather implementation</a>.
 # ''''
 
 </span></code></pre>
-<pre class="mojo-source unified-source" id=mojo-gather-registration><code class=language-mojo><span class=py-comment># <a href="../sources.html?file=reg_gather_scatter&amp;line=1" data-source=reg_gather_scatter data-line=1 title="gather_scatter.mojo:1">max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</a>
-# Registered mo.gather: tensor accessors → gather callbacks · expand ▶ beside the relevant code.</span>
+<pre class="mojo-source unified-source" id=mojo-gather-registration><code class=language-mojo><span class=py-comment># <a href="../sources.html?file=reg_gather_scatter&amp;line=1" data-source=reg_gather_scatter data-line=1>max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo</a>
+# Registered mo.gather: tensor accessors → gather callbacks · expand ▶ beside the relevant code.<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-opening aria-label="Expand GPU enqueue explanation" hidden>▶</button></span>
+
+<span class="comment-body enqueue-answer" id=comment-body-registration-opening data-expanded=false># ''''
+# When does the GPU work get enqueued?
+# Registration and graph compilation prepare and specialize this implementation.
+# They do not submit the gather kernel for every request.
+#
+# At model execution, Gather.execute prepares the callbacks, then:
+#
+# HOST: compiled model reaches the embedding gather
+# └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>Gather.execute(...)</a>  prepare input_fn, indices_fn, output_fn
+#    └─ <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>_gather_impl(...)</a>
+#       └─ <a href="../sources.html?file=llama_functional&amp;line=238" data-source=llama_functional data-line=238>elementwise(...)</a>
+#          └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828>_elementwise_impl_gpu(...)</a>
+#             ├─ create <a href="../sources.html?file=llama_elementwise_gpu&amp;line=392" data-source=llama_elementwise_gpu data-line=392>k = _GridStrideKernel(...)</a>, carrying the callback
+#             └─ <b class=enqueue-pink>ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size)</b> <a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" data-source=llama_elementwise_gpu data-line=561>↗ source</a>
+#                                                    ▲ GPU WORK IS SUBMITTED HERE
+#
+# GPU stream, after submission:
+#   <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" data-source=llama_elementwise_gpu data-line=425>k.__call__()</a> → gather callback for assigned output coordinates
+#        ├─ <b class=enqueue-green>indices_fn</b> reads token ID
+#        ├─ <b class=enqueue-green>input_fn</b>   reads E[token_id,c]
+#        └─ <b class=enqueue-green>output_fn</b>  stores h[t,c]
+#
+# The three callbacks are used by the launched kernel; they are not three
+# separate launches. For Llama, E[32000,4096] and IDs[N] produce h[N,4096].
+# enqueue submits asynchronous GPU work; submission can return before h is ready.
+# ''''</span>
 
 <span class=mojo-fragment data-lines=2038-2039><b class=md>@extensibility.register</b>(<b class=ms>"mo.gather"</b>)
-<b class=mk>struct</b> <b class=mt>Gather</b>:<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-1 aria-label="Expand Mojo explanation 1" hidden>▶</button></span>
+<b class=mk>struct</b> <b class=mt>Gather</b>:<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-1 aria-label="Explain 1" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-1 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038 title="gather_scatter.mojo:2038">SOURCE · L2038</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038>SOURCE · L2038</a>
 # SOURCE · the ordinary mo.gather registration used for embedding.
 # The Gather and gather_shape_fn definitions below are copied in source order;
 # their API docstrings, imports and unrelated operations are omitted.
@@ -593,13 +620,13 @@
 #                ▼
 # nn.gather_scatter.gather               supplies iteration + coordinate math
 #
-# The <a href="../sources.html?file=reg_gather_scatter&amp;line=44" data-source=reg_gather_scatter data-line=44 title="gather_scatter.mojo:44">imports</a> bring Axis, gather and gather_shape from nn.gather_scatter.
+# The <a href="../sources.html?file=reg_gather_scatter&amp;line=44" data-source=reg_gather_scatter data-line=44>imports</a> bring Axis, gather and gather_shape from nn.gather_scatter.
 # FusedInputTensor/FusedOutputTensor are aliases imported from extensibility.
 # This is source inspection, not evidence of a measured GPU launch or fusion.
 #
 # What does this registration do?
-# <a href="../sources.html?file=registration_api&amp;line=46" data-source=registration_api data-line=46 title="decorators.mojo:46">@extensibility.register</a> associates the name "mo.gather" with this
-# implementation type. <a href="../sources.html?file=mo_map&amp;line=707" data-source=mo_map data-line=707 title="MOToMAP.cpp:707">Compiler kernel resolution</a> uses that association.
+# <a href="../sources.html?file=registration_api&amp;line=46" data-source=registration_api data-line=46>@extensibility.register</a> associates the name "mo.gather" with this
+# implementation type. <a href="../sources.html?file=mo_map&amp;line=707" data-source=mo_map data-line=707>Compiler kernel resolution</a> uses that association.
 # The Python block above adds an operation to Graph; it does not run this body
 # or search the .mojo file at each request.
 #
@@ -607,20 +634,68 @@
 # It does not construct the Llama model or allocate its embedding weights.
 # ''''
 
-</span><span class=mojo-fragment data-lines=2042-2052>    <b class=md>@staticmethod</b>
+</span><span class=mojo-fragment data-lines=2042-2046>    <b class=md>@staticmethod</b>
     <b class=mk>def</b> <b class=mf>execute</b>[
         <b class=mp>target</b>: <b class=mt>StaticString</b>,
         <b class=mp>_trace_name</b>: <b class=mt>StaticString</b>,
-        <b class=mp>axis</b>: <b class=mt>Int</b>,
-    ](
+        <b class=mp>axis</b>: <b class=mt>Int</b>,<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-axis-materialization aria-label="Expand materialization" hidden>▶</button><button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-axis-explicit aria-label="Expand when materialize() is needed" hidden>▶</button></span>
+
+<span class="comment-body enqueue-answer" id=comment-body-registration-axis-materialization data-expanded=false># ''''
+# Can you expand a bit more on materialization?
+# SOURCE · <a href="../sources.html?file=mojo_materialization&amp;line=7" data-source=mojo_materialization data-line=7>Mojo manual</a> · <a href="../sources.html?file=llama_gather&amp;line=108" data-source=llama_gather data-line=108>Axis constructor</a>
+#
+# <b class=enqueue-pink>Materialization</b> makes a compile-time value available to runtime code.
+# For Int, the compiler can insert the known number into the generated program:
+#   <b class=enqueue-pink>comptime</b> axis: Int = 0
+#   <b class=enqueue-pink>var</b> runtime_axis = axis     # implicit materialization
+# The original axis remains compile-time; runtime_axis is a separate binding.
+#
+# Embedding E[32000,4096]: input.rank=2, execute specializes with axis=0.
+#   execute[..., axis=0](...)
+#     └─ Axis(axis, input.rank) → conceptually Axis(0, 2)
+#        ├─ <b class=enqueue-green>materialization</b>: supply known 0 as an ordinary Int argument
+#        └─ <b class=enqueue-green>construction</b>: validate/normalize; set self.axis=0
+#           └─ gather(...) receives that Axis wrapper
+# Axis(...) is a temporary value, not a new local declaration named axis.
+# An ordinary argument can receive a known constant. No heap allocation is
+# required for this Int; optimization may remove the wrapper/temporary.
+# This is conceptual flow, not captured machine code.
+# ''''</span>
+
+<span class="comment-body enqueue-answer" id=comment-body-registration-axis-explicit data-expanded=false># ''''
+# For Int this is implicit; when do I need materialize()?
+# SOURCE · <a href="../sources.html?file=mojo_copyable&amp;line=109" data-source=mojo_copyable data-line=109>ImplicitlyCopyable</a> · <a href="../sources.html?file=mojo_materialize&amp;line=67" data-source=mojo_materialize data-line=67>materialize implementation</a>
+#
+# Compile-time value needed at runtime?
+#   Int / Bool: <b class=enqueue-green>ImplicitlyCopyable</b> → automatic; no explicit call needed.
+#   List: not implicitly copyable → request its runtime representation.
+# Copyable allows explicit copying; ImplicitlyCopyable permits automatic copies.
+# The rule is a type permission, not a size threshold (even a tiny List).
+#
+#   <b class=enqueue-pink>comptime</b> table: List[Int] = [10, 20, 30]
+#   <b class=enqueue-pink>var</b> values = <b class=enqueue-green>materialize</b>[table]()
+#   # table is the compile-time parameter in [...]; () has no input arguments.
+#   # values is a runtime List; storage is populated with 10, 20, 30.
+#   # runtime idx=1 → values[idx] returns 20.
+#
+# Only need its length? Compute that at compile time:
+#   <b class=enqueue-pink>comptime</b> count = len(table)
+#   <b class=enqueue-pink>var</b> runtime_count = count   # only Int 3 materializes automatically
+# For repeated runtime lookups, materialize the List before the loop to avoid
+# repeated allocation/initialization. A List constructed at runtime already has
+# a runtime representation. In Axis(axis,input.rank), only the Int is supplied
+# from compile time, so explicit materialize() is unnecessary.
+# ''''</span>
+
+<span class=mojo-fragment data-lines=2047-2052>    ](
         <b class=mp>output</b>: <b class=mt>FusedOutputTensor</b>,
         <b class=mp>input</b>: <b class=mt>FusedInputTensor</b>[dtype<b class=mo>=</b>output.dtype, <b class=mo>...</b>],
         <b class=mp>indices</b>: <b class=mt>FusedInputTensor</b>,
         <b class=mp>ctx</b>: <b class=mt>DeviceContext</b>,
-    ) <b class=mk>raises</b>:<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-2 aria-label="Expand Mojo explanation 2" hidden>▶</button></span>
+    ) <b class=mk>raises</b>:<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-2 aria-label="Explain 2" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-2 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2042" data-source=reg_gather_scatter data-line=2042 title="gather_scatter.mojo:2042">SOURCE · L2042</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2042" data-source=reg_gather_scatter data-line=2042>SOURCE · L2042</a>
 # How do I read the signature?
 # @staticmethod: call Gather.execute without a Gather instance or self.
 # execute[...] contains compile-time parameters used to specialize the code:
@@ -637,20 +712,20 @@
 # input: FusedInputTensor[dtype=output.dtype, ...] fixes its element dtype to
 # the output's dtype; the remaining type parameters are left unspecified here.
 # It does not cast IDs to the embedding dtype. raises allows errors to propagate.
-# The <a href="../sources.html?file=gather_tensor_access&amp;line=1120" data-source=gather_tensor_access data-line=1120 title="managed_tensor_slice.mojo:1120">fused tensor aliases</a> use <a href="../sources.html?file=gather_tensor_access&amp;line=1172" data-source=gather_tensor_access data-line=1172 title="managed_tensor_slice.mojo:1172">ManagedTensorSlice</a>, a non-owning
+# The <a href="../sources.html?file=gather_tensor_access&amp;line=1120" data-source=gather_tensor_access data-line=1120>fused tensor aliases</a> use <a href="../sources.html?file=gather_tensor_access&amp;line=1172" data-source=gather_tensor_access data-line=1172>ManagedTensorSlice</a>, a non-owning
 # view. These arguments do not contain copies of all 32000*4096 values.
 # ''''
 
 </span><span class=mojo-fragment data-lines=2053-2059>        <b class=md>@inline</b>(.always)
         <b class=mk>def</b> <b class=mf>input_fn</b>[
             <b class=mp>width</b>: <b class=mt>Int</b>, <b class=mp>element_alignment</b>: <b class=mt>Int</b>
-        ](<b class=mp>coords</b>: <b class=mt>Coord</b>) <b class=mo>{</b><b class=mk>var</b> input<b class=mo>}</b> <b class=mo>-&gt;</b> <b class=mt>SIMD</b>[output.dtype, width]:
+        ](<b class=mp>coords</b>: <b class=mt>Coord</b>) <b class=mo>{</b><b class=mk>var</b> input<b class=mo>} -&gt;</b> <b class=mt>SIMD</b>[output.dtype, width]:
             <b class=mk>return</b> input.<b class=mf>_lambda_load</b>[
                 width<b class=mo>=</b>width, element_alignment<b class=mo>=</b>element_alignment
-            ](coords)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-3 aria-label="Expand Mojo explanation 3" hidden>▶</button></span>
+            ](coords)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-3 aria-label="Explain 3" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-3 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2053" data-source=reg_gather_scatter data-line=2053 title="gather_scatter.mojo:2053">SOURCE · L2053</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2053" data-source=reg_gather_scatter data-line=2053>SOURCE · L2053</a>
 # input_fn: given an embedding coordinate, read its values.
 # def input_fn[...] defines a nested callable; it does not read E immediately.
 # width and element_alignment specialize the load; coords arrives at runtime.
@@ -661,7 +736,7 @@
 # The accessor is a non-owning view; its capture does not copy the matrix or
 # extend the allocation's lifetime. The surrounding execution owns the storage.
 #
-# <a href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source=gather_tensor_access data-line=1753 title="managed_tensor_slice.mojo:1753">_lambda_load</a> requires a compiler-provided input-load callback:
+# <a href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source=gather_tensor_access data-line=1753>_lambda_load</a> requires a compiler-provided input-load callback:
 #   input_fn(coords) → input.in_fusion.load(coords) → embedding values
 # It can express a fused producer. The callback's existence alone does not
 # prove that a neighboring model operation was fused with this gather.
@@ -670,20 +745,20 @@
 </span><span class=mojo-fragment data-lines=2061-2065>        <b class=md>@inline</b>(.always)
         <b class=mk>def</b> <b class=mf>indices_fn</b>[
             <b class=mp>width</b>: <b class=mt>Int</b>
-        ](<b class=mp>coords</b>: <b class=mt>Coord</b>) <b class=mo>{</b><b class=mk>var</b> indices<b class=mo>}</b> <b class=mo>-&gt;</b> <b class=mt>SIMD</b>[indices.dtype, width]:
-            <b class=mk>return</b> indices.<b class=mf>_fused_load</b>[width<b class=mo>=</b>width](coords)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-4 aria-label="Expand Mojo explanation 4" hidden>▶</button></span>
+        ](<b class=mp>coords</b>: <b class=mt>Coord</b>) <b class=mo>{</b><b class=mk>var</b> indices<b class=mo>} -&gt;</b> <b class=mt>SIMD</b>[indices.dtype, width]:
+            <b class=mk>return</b> indices.<b class=mf>_fused_load</b>[width<b class=mo>=</b>width](coords)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-4 aria-label="Explain 4" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-4 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2061" data-source=reg_gather_scatter data-line=2061 title="gather_scatter.mojo:2061">SOURCE · L2061</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2061" data-source=reg_gather_scatter data-line=2061>SOURCE · L2061</a>
 # indices_fn: read a token ID, before deciding which embedding row to read.
 # {var indices} captures the indices accessor. SIMD[indices.dtype,width]
 # preserves the integer ID type, rather than using the embedding element type.
-# The <a href="../sources.html?file=llama_gather&amp;line=697" data-source=llama_gather data-line=697 title="gather_scatter.mojo:697">coordinate worker</a> calls indices_fn[1] to obtain one ID.
+# The <a href="../sources.html?file=llama_gather&amp;line=697" data-source=llama_gather data-line=697>coordinate worker</a> calls indices_fn[1] to obtain one ID.
 #
 # Example: IDs=[0,2], coords=[1] → SIMD[int64,1](2).
 # That 2 selects row 2; this callback has not loaded the embedding row yet.
 #
-# <a href="../sources.html?file=gather_tensor_access&amp;line=1724" data-source=gather_tensor_access data-line=1724 title="managed_tensor_slice.mojo:1724">_fused_load</a> chooses at specialization time:
+# <a href="../sources.html?file=gather_tensor_access&amp;line=1724" data-source=gather_tensor_access data-line=1724>_fused_load</a> chooses at specialization time:
 #   input fusion available? → call in_fusion.load
 #                          → otherwise load directly from the tensor view
 # This differs from _lambda_load above, which requires the load callback.
@@ -698,13 +773,13 @@
             ](
                 coords,
                 <b class=mf>rebind</b>[<b class=mt>SIMD</b>[output.dtype, width]](val),
-            )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-5 aria-label="Expand Mojo explanation 5" hidden>▶</button></span>
+            )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-5 aria-label="Explain 5" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-5 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2067" data-source=reg_gather_scatter data-line=2067 title="gather_scatter.mojo:2067">SOURCE · L2067</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2067" data-source=reg_gather_scatter data-line=2067>SOURCE · L2067</a>
 # output_fn: write the selected values at their OUTPUT coordinates.
 # coords names positions in h; val carries width values of output.dtype.
-# {var output} captures the output accessor. <a href="../sources.html?file=gather_tensor_access&amp;line=1928" data-source=gather_tensor_access data-line=1928 title="managed_tensor_slice.mojo:1928">_lambda_store</a> delegates
+# {var output} captures the output accessor. <a href="../sources.html?file=gather_tensor_access&amp;line=1928" data-source=gather_tensor_access data-line=1928>_lambda_store</a> delegates
 # to the compiler-provided output-store callback, self.out_fusion.store.
 #
 # rebind[SIMD[output.dtype,width]](val) reconciles the compiler's type view.
@@ -737,14 +812,14 @@
             indices_fn<b class=mo>=</b>indices_fn,
             output_fn<b class=mo>=</b>output_fn,
             context<b class=mo>=</b>ctx,
-        )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-6 aria-label="Expand Mojo explanation 6" hidden>▶</button></span>
+        )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-6 aria-label="Explain 6" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-6 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078 title="gather_scatter.mojo:2078">SOURCE · L2078</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078>SOURCE · L2078</a>
 # This calls the CALLBACK overload in nn.gather_scatter.mojo below.
 # gather[output.dtype, indices.dtype, target=target] specializes element types
 # and backend; (...) supplies shapes, Axis, access callbacks and context.
-# <a href="../sources.html?file=llama_gather&amp;line=108" data-source=llama_gather data-line=108 title="gather_scatter.mojo:108">Axis(axis,input.rank)</a> validates/normalizes the selected dimension.
+# <a href="../sources.html?file=llama_gather&amp;line=108" data-source=llama_gather data-line=108>Axis(axis,input.rank)</a> validates/normalizes the selected dimension.
 # .shape() returns extents; it does not copy tensor contents.
 #
 # For E[32000,4096] and IDs[N], pass:
@@ -753,8 +828,8 @@
 #   indices_fn read the ID that selects that input row
 #   output_fn  store the returned values at the worker's output coordinate
 #
-# <a href="../sources.html?file=llama_gather&amp;line=756" data-source=llama_gather data-line=756 title="gather_scatter.mojo:756">gather(callbacks)</a> → <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829 title="gather_scatter.mojo:829">_gather_impl</a> → elementwise → coordinate worker.
-# This route passes <a href="../sources.html?file=llama_gather&amp;line=813" data-source=llama_gather data-line=813 title="gather_scatter.mojo:813">has_prefetch=False</a>; the direct TileTensor overload
+# <a href="../sources.html?file=llama_gather&amp;line=756" data-source=llama_gather data-line=756>gather(callbacks)</a> → <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>_gather_impl</a> → elementwise → coordinate worker.
+# This route passes <a href="../sources.html?file=llama_gather&amp;line=813" data-source=llama_gather data-line=813>has_prefetch=False</a>; the direct TileTensor overload
 # elsewhere in that file has different prefetch setup.
 # The worker chooses when to invoke these callbacks. This wrapper contains no
 # weight download, host-to-device copy or output-buffer allocation.
@@ -771,17 +846,17 @@
         input.<b class=mf>to_tile_tensor</b>(),
         indices.<b class=mf>to_tile_tensor</b>(),
         axis,
-    )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-registration-7 aria-label="Expand Mojo explanation 7" hidden>▶</button></span>
+    )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-registration-7 aria-label="Explain 7" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-registration-7 data-expanded=false># ''''
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2095" data-source=reg_gather_scatter data-line=2095 title="gather_scatter.mojo:2095">SOURCE · L2095</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2095" data-source=reg_gather_scatter data-line=2095>SOURCE · L2095</a>
 # A second registration supplies SHAPE computation for the same operation.
-# <a href="../sources.html?file=registration_api&amp;line=130" data-source=registration_api data-line=130 title="decorators.mojo:130">register_shape_function</a> associates this helper with "mo.gather".
+# <a href="../sources.html?file=registration_api&amp;line=130" data-source=registration_api data-line=130>register_shape_function</a> associates this helper with "mo.gather".
 # output_rank and axis are compile-time parameters; tensor views are arguments.
 # Some[TileTensorable] accepts a value implementing the TileTensorable trait.
-# <a href="../sources.html?file=gather_tensor_access&amp;line=2263" data-source=gather_tensor_access data-line=2263 title="managed_tensor_slice.mojo:2263">to_tile_tensor()</a> exposes a tensor view for the shared shape helper.
+# <a href="../sources.html?file=gather_tensor_access&amp;line=2263" data-source=gather_tensor_access data-line=2263>to_tile_tensor()</a> exposes a tensor view for the shared shape helper.
 #
-# <a href="../sources.html?file=llama_gather&amp;line=1547" data-source=llama_gather data-line=1547 title="gather_scatter.mojo:1547">gather_shape</a> computes:
+# <a href="../sources.html?file=llama_gather&amp;line=1547" data-source=llama_gather data-line=1547>gather_shape</a> computes:
 #   input dimensions before axis + indices dimensions + input dimensions after axis
 #   [32000,4096] with IDs shape [N], axis=0 → [N,4096]
 #   output_rank=2 → return IndexList[2] containing N and 4096
@@ -793,7 +868,7 @@
 # ''''
 
 </span></code></pre>
-<pre class="mojo-source unified-source" id=mojo-gather-kernel><code class=language-mojo><span class=py-comment># <a href="../sources.html?file=llama_gather&amp;line=1" data-source=llama_gather data-line=1 title="gather_scatter.mojo:1">max/kernels/src/nn/gather_scatter.mojo</a>
+<pre class="mojo-source unified-source" id=mojo-gather-kernel><code class=language-mojo><span class=py-comment># <a href="../sources.html?file=llama_gather&amp;line=1" data-source=llama_gather data-line=1>max/kernels/src/nn/gather_scatter.mojo</a>
 # Gather implementation · expand ▶ beside the relevant code.</span>
 
 <span class=mojo-fragment data-lines=52-59><b class=md>@inline</b>(.always)
@@ -803,21 +878,21 @@
     <b class=mk>return</b> idx.<b class=mf>lt</b>(<b class=mn>0</b>).<b class=mf>select</b>(
         idx.<b class=mf>cast</b>[out_type]() <b class=mo>+</b> <b class=mt>Scalar</b>[out_type](dim_size),
         idx.<b class=mf>cast</b>[out_type](),
-    )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-1 aria-label="Expand Mojo explanation 1" hidden>▶</button></span>
+    )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-1 aria-label="Explain 1" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-1 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=52" data-source=llama_gather data-line=52 title="gather_scatter.mojo:52">SOURCE · L52</a>
+# <a href="../sources.html?file=llama_gather&amp;line=52" data-source=llama_gather data-line=52>SOURCE · L52</a>
 # SOURCE · ordinary gather used by the Llama embedding path.
 # The displayed definitions are copied from this checkout, in file order.
 # Imports, long API docstrings and unrelated operations are omitted;
 # source links open the full file.
 #
 # Execution order (different from definition order below):
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043 title="gather_scatter.mojo:2043">registered Gather.execute</a>
-# └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source=reg_gather_scatter data-line=2054 title="gather_scatter.mojo:2054">build input_fn / indices_fn / output_fn</a>
-#    └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078 title="gather_scatter.mojo:2078">call the callback overload of gather</a>
-#       └─ <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829 title="gather_scatter.mojo:829">_gather_impl</a> → elementwise over output_shape
-#          └─ <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600 title="gather_scatter.mojo:600">gather_elementwise_fn_wrapper</a>
+# <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>registered Gather.execute</a>
+# └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source=reg_gather_scatter data-line=2054>build input_fn / indices_fn / output_fn</a>
+#    └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078>call the callback overload of gather</a>
+#       └─ <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>_gather_impl</a> → elementwise over output_shape
+#          └─ <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600>gather_elementwise_fn_wrapper</a>
 #             └─ read ID → form input coordinate → load values → store output
 #
 # input_fn   = how to read embedding/input values at a coordinate
@@ -831,7 +906,7 @@
 # Llama:         E[32000,4096], IDs[N], axis=0 → h[N,4096]
 #                h[t,c] = E[IDs[t],c]; N=512 for a single 512-token prefill.
 #
-# There is also a <a href="../sources.html?file=llama_gather&amp;line=436" data-source=llama_gather data-line=436 title="gather_scatter.mojo:436">direct TileTensor overload of gather</a> earlier in the file.
+# There is also a <a href="../sources.html?file=llama_gather&amp;line=436" data-source=llama_gather data-line=436>direct TileTensor overload of gather</a> earlier in the file.
 # It builds its own load/store callbacks and passes has_prefetch=True.
 # The registered model route uses the callback overload shown below and passes
 # has_prefetch=False. Its definition is later in the file, after the worker.
@@ -853,7 +928,7 @@
 <b class=mk>def</b> <b class=mf>normalize_neg_index</b>[
     <b class=mp>dtype</b>: <b class=mt>DType</b>, <b class=mp>width</b>: <b class=mt>SIMDLength</b>, <b class=mp>out_type</b>: <b class=mt>DType</b> <b class=mo>=</b> .int
 ](<b class=mp>idx</b>: <b class=mt>SIMD</b>[dtype, width], <b class=mp>dim_size</b>: <b class=mt>Int</b>) <b class=mk>raises</b> <b class=mo>-&gt;</b> <b class=mt>SIMD</b>[out_type, width]:
-    <b class=mk>comptime</b> <b class=mk>assert</b> (
+    <b class=mk>comptime assert</b> (
         dtype.<b class=mf>is_integral</b>()
     ), <b class=ms>"normalize_neg_index expects index to be an integral dtype"</b>
 
@@ -862,10 +937,10 @@
     <b class=mk>if</b> <b class=mf>all</b>(indices.<b class=mf>ge</b>(<b class=mo>-</b>bounds) <b class=mo>&amp;</b> indices.<b class=mf>lt</b>(bounds)):
         <b class=mk>return</b> <b class=mf>_unsafe_normalize_neg_index</b>[out_type<b class=mo>=</b>out_type](idx, dim_size)
 
-    <b class=mk>raise</b> <b class=mt>Error</b>(<b class=ms>"indices must be in range [-dim_size, dim_size)"</b>)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-2 aria-label="Expand Mojo explanation 2" hidden>▶</button></span>
+    <b class=mk>raise</b> <b class=mt>Error</b>(<b class=ms>"indices must be in range [-dim_size, dim_size)"</b>)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-2 aria-label="Explain 2" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-2 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=62" data-source=llama_gather data-line=62 title="gather_scatter.mojo:62">SOURCE · L62</a>
+# <a href="../sources.html?file=llama_gather&amp;line=62" data-source=llama_gather data-line=62>SOURCE · L62</a>
 # This checked helper also validates the original index range.
 # comptime assert checks the element type during specialization.
 # all(...) requires every SIMD lane to satisfy -dim_size &lt;= idx &lt; dim_size.
@@ -886,16 +961,16 @@
 
     <b class=md>@inline</b>(.always)
     <b class=mk>def</b> <b class=mf>__init__</b>(<b class=mk>out</b> self, <b class=mp>axis</b>: <b class=mt>Int</b>, <b class=mp>rank</b>: <b class=mt>Int</b>) <b class=mk>raises</b>:
-        self.axis <b class=mo>=</b> <b class=mf>normalize_neg_index</b>(axis, rank)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-3 aria-label="Expand Mojo explanation 3" hidden>▶</button></span>
+        self.axis <b class=mo>=</b> <b class=mf>normalize_neg_index</b>(axis, rank)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-3 aria-label="Explain 3" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-3 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=94" data-source=llama_gather data-line=94 title="gather_scatter.mojo:94">SOURCE · L94</a>
+# <a href="../sources.html?file=llama_gather&amp;line=94" data-source=llama_gather data-line=94>SOURCE · L94</a>
 # Axis is a small struct containing one Int, not the indices tensor.
 # var declares its stored field. out self means the constructor initializes a
 # new object. The one-argument constructor stores the number directly;
 # Axis(axis,rank) validates and normalizes it through normalize_neg_index.
 #
-# The <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078 title="gather_scatter.mojo:2078">registered caller</a> uses Axis(axis,input.rank), so the downstream
+# The <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078>registered caller</a> uses Axis(axis,input.rank), so the downstream
 # gather path receives a nonnegative axis. For Llama, Axis(0,2) stores 0.
 # Indexer / Intable permit indexing and Int(axis); TrivialRegisterPassable
 # lets this small value be passed and copied by value without owning a buffer.
@@ -905,13 +980,13 @@
     <b class=mk>def</b> <b class=mf>__int__</b>(self) <b class=mo>-&gt;</b> <b class=mt>Int</b>:
         <b class=mk>return</b> self.axis
 
-    <b class=md>@doc_hidden</b>
-    <b class=md>@inline</b>(.nodebug)
+    <b class=md>@doc_hidden
+    @inline</b>(.nodebug)
     <b class=mk>def</b> <b class=mf>__mlir_index__</b>(self) <b class=mo>-&gt;</b> __mlir_type.<b class=mp>index</b>:
-        <b class=mk>return</b> self.axis.<b class=mf>__mlir_index__</b>()<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-4 aria-label="Expand Mojo explanation 4" hidden>▶</button></span>
+        <b class=mk>return</b> self.axis.<b class=mf>__mlir_index__</b>()<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-4 aria-label="Explain 4" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-4 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=111" data-source=llama_gather data-line=111 title="gather_scatter.mojo:111">SOURCE · L111</a>
+# <a href="../sources.html?file=llama_gather&amp;line=111" data-source=llama_gather data-line=111>SOURCE · L111</a>
 # Int(axis) calls __int__; __mlir_index__ supplies the compiler index value
 # when the language needs an index. Both expose the stored axis number.
 # The omitted API docstrings are available in the full source.
@@ -928,26 +1003,26 @@
     <b class=mk>for</b> i <b class=mk>in</b> <b class=mf>range</b>(axis):
         <b class=mk>if</b> <b class=mf>output_shape</b>[i] <b class=mo>!=</b> <b class=mf>input_shape</b>[i]:
             <b class=mk>raise</b> <b class=mt>Error</b>(
-                <b class=ms>"gather: output_shape[0:axis] does not match"</b>
-                <b class=ms>" input_shape[0:axis]"</b>
+                <b class=ms>"gather: output_shape[0:axis] does not match"
+                " input_shape[0:axis]"</b>
             )
     <b class=mk>for</b> i <b class=mk>in</b> <b class=mf>range</b>(<b class=mt>Int</b>(axis), <b class=mt>Int</b>(axis) <b class=mo>+</b> indices_shape.size):
         <b class=mk>if</b> <b class=mf>output_shape</b>[i] <b class=mo>!=</b> <b class=mf>indices_shape</b>[i <b class=mo>-</b> <b class=mt>Int</b>(axis)]:
             <b class=mk>raise</b> <b class=mt>Error</b>(
-                <b class=ms>"gather: output_shape[axis:axis+indices_rank] does not"</b>
-                <b class=ms>" match indices_shape"</b>
+                <b class=ms>"gather: output_shape[axis:axis+indices_rank] does not"
+                " match indices_shape"</b>
             )
     <b class=mk>for</b> i <b class=mk>in</b> <b class=mf>range</b>(<b class=mt>Int</b>(axis) <b class=mo>+</b> indices_shape.size, output_shape.size):
         <b class=mk>if</b> <b class=mf>output_shape</b>[i] <b class=mo>!=</b> <b class=mf>input_shape</b>[i <b class=mo>-</b> indices_shape.size <b class=mo>+</b> <b class=mn>1</b>]:
             <b class=mk>raise</b> <b class=mt>Error</b>(
-                <b class=ms>"gather: output_shape[axis + indices_rank:] does not match"</b>
-                <b class=ms>" input_shape[axis:]"</b>
+                <b class=ms>"gather: output_shape[axis + indices_rank:] does not match"
+                " input_shape[axis:]"</b>
             )
     <b class=mk>if</b> <b class=mt>Int</b>(axis) <b class=mo>&gt;=</b> input_shape.<b class=mp>size</b>:
-        <b class=mk>raise</b> <b class=mt>Error</b>(<b class=ms>"gather: axis must be less than input rank"</b>)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-5 aria-label="Expand Mojo explanation 5" hidden>▶</button></span>
+        <b class=mk>raise</b> <b class=mt>Error</b>(<b class=ms>"gather: axis must be less than input rank"</b>)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-5 aria-label="Explain 5" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-5 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=555" data-source=llama_gather data-line=555 title="gather_scatter.mojo:555">SOURCE · L555</a>
+# <a href="../sources.html?file=llama_gather&amp;line=555" data-source=llama_gather data-line=555>SOURCE · L555</a>
 # Why check three groups of output dimensions?
 # This checks the same shape rule used in gather.py:
 # output_shape = input_shape[:axis] + indices_shape + input_shape[axis+1:]
@@ -994,10 +1069,10 @@
     <b class=mp>output_shape</b>: <b class=mt>IndexList</b>,
     <b class=mp>coords</b>: <b class=mt>Coord</b>,
     <b class=mp>error_index_ptr</b>: <b class=mt>OptionalReg</b>[<b class=mt>MutPointer</b>[<b class=mt>Int</b>, <b class=mt>MutAnyOrigin</b>]] <b class=mo>=</b> <b class=mn>None</b>,
-):<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-6 aria-label="Expand Mojo explanation 6" hidden>▶</button></span>
+):<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-6 aria-label="Explain 6" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-6 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=599" data-source=llama_gather data-line=599 title="gather_scatter.mojo:599">SOURCE · L599</a>
+# <a href="../sources.html?file=llama_gather&amp;line=599" data-source=llama_gather data-line=599>SOURCE · L599</a>
 # This worker processes an output coordinate and a group of adjacent lanes.
 # InputFnType / IndicesFnType / OutputFnType describe callable objects.
 # The '&amp;' combines requirements: copyable, register-passable, and callable with
@@ -1010,29 +1085,29 @@
 # coords is the output position; error_index_ptr is an optional CPU error slot.
 # ''''
 
-</span><span class=mojo-fragment data-lines=675-694>    <b class=mk>comptime</b> <b class=mk>assert</b> coords.rank <b class=mo>==</b> output_shape.size
-    <b class=mk>comptime</b> <b class=mk>assert</b> (
+</span><span class=mojo-fragment data-lines=675-694>    <b class=mk>comptime assert</b> coords.rank <b class=mo>==</b> output_shape.size
+    <b class=mk>comptime assert</b> (
         output_shape.size <b class=mo>==</b> input_shape.size <b class=mo>+</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b>
     )
 
-    <b class=mc># out_coords consists of 3 chunks:</b>
-    <b class=mc>#   out_coords[0:axis] = input coords[0:axis]</b>
-    <b class=mc>#   out_coords[axis:axis+indices_rank] = indices_coords</b>
-    <b class=mc>#   out_coords[axis + indices_rank:] = input_coords[axis + 1:]</b>
-    <b class=mc># and input_coords[axis] = indices[indices_coords]</b>
+    <b class=mc># out_coords consists of 3 chunks:
+    #   out_coords[0:axis] = input coords[0:axis]
+    #   out_coords[axis:axis+indices_rank] = indices_coords
+    #   out_coords[axis + indices_rank:] = input_coords[axis + 1:]
+    # and input_coords[axis] = indices[indices_coords]</b>
     <b class=mk>var</b> indices_index <b class=mo>=</b> <b class=mt>DynamicCoord</b>[.int64, indices_shape.size]()
 
-    <b class=mc># Get the indices of the index. `axis` is a runtime value, so the source</b>
-    <b class=mc># position is picked by a runtime predicate over comptime positions; a</b>
-    <b class=mc># dynamic subscript would force `coords` out of registers and through</b>
-    <b class=mc># memory.</b>
-    <b class=mk>comptime</b> <b class=mk>for</b> i <b class=mk>in</b> <b class=mf>range</b>(indices_shape.size):
-        <b class=mk>comptime</b> <b class=mk>for</b> j <b class=mk>in</b> <b class=mf>range</b>(coords.rank):
+    <b class=mc># Get the indices of the index. `axis` is a runtime value, so the source
+    # position is picked by a runtime predicate over comptime positions; a
+    # dynamic subscript would force `coords` out of registers and through
+    # memory.</b>
+    <b class=mk>comptime for</b> i <b class=mk>in</b> <b class=mf>range</b>(indices_shape.size):
+        <b class=mk>comptime for</b> j <b class=mk>in</b> <b class=mf>range</b>(coords.rank):
             <b class=mk>if</b> j <b class=mo>==</b> i <b class=mo>+</b> <b class=mt>Int</b>(axis):
-                indices_index.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[j].<b class=mf>value</b>()))<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-7 aria-label="Expand Mojo explanation 7" hidden>▶</button></span>
+                indices_index.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[j].<b class=mf>value</b>()))<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-7 aria-label="Explain 7" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-7 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=675" data-source=llama_gather data-line=675 title="gather_scatter.mojo:675">SOURCE · L675</a>
+# <a href="../sources.html?file=llama_gather&amp;line=675" data-source=llama_gather data-line=675>SOURCE · L675</a>
 # Which ID belongs to this output position?
 # The output coordinate has three chunks:
 #   [input prefix | indices coordinate | input suffix]
@@ -1055,10 +1130,10 @@
     <b class=mc># Update the indices with the new data index.</b>
     <b class=mk>var</b> data_indices <b class=mo>=</b> <b class=mt>DynamicCoord</b>[.int64, input_shape.size]()
 
-    <b class=mk>comptime</b> skip_factor <b class=mo>=</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b><button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-8 aria-label="Expand Mojo explanation 8" hidden>▶</button></span>
+    <b class=mk>comptime</b> skip_factor <b class=mo>=</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b><button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-8 aria-label="Explain 8" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-8 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=696" data-source=llama_gather data-line=696 title="gather_scatter.mojo:696">SOURCE · L696</a>
+# <a href="../sources.html?file=llama_gather&amp;line=696" data-source=llama_gather data-line=696>SOURCE · L696</a>
 # Keep the coordinate of the ID separate from the ID value:
 # indices_index=[1] → indices_fn[1]([1]) → data_index=indices[1]=2.
 # The [1] on indices_fn requests one SIMD lane; it is not an array subscript.
@@ -1069,44 +1144,44 @@
 # For indices_rank=1 it is 0; rank=2 → 1; scalar/rank=0 → -1.
 # ''''
 
-</span><span class=mojo-fragment data-lines=704-738>    <b class=mc># Build the indices for the input. We have replaced in index in 'axis'</b>
-    <b class=mc># with an index from the indices tensor. `Coord` subscripts are checked</b>
-    <b class=mc># at compile time, so the `comptime if`s skip positions that rank-0</b>
-    <b class=mc># indices make out of range; the runtime `axis` test never reaches them.</b>
-    <b class=mk>comptime</b> <b class=mk>for</b> i <b class=mk>in</b> <b class=mf>range</b>(input_shape.size):
+</span><span class=mojo-fragment data-lines=704-738>    <b class=mc># Build the indices for the input. We have replaced in index in 'axis'
+    # with an index from the indices tensor. `Coord` subscripts are checked
+    # at compile time, so the `comptime if`s skip positions that rank-0
+    # indices make out of range; the runtime `axis` test never reaches them.</b>
+    <b class=mk>comptime for</b> i <b class=mk>in</b> <b class=mf>range</b>(input_shape.size):
         <b class=mk>if</b> i <b class=mo>==</b> <b class=mt>Int</b>(axis):
             <b class=mk>var</b> normalized_coords <b class=mo>=</b> <b class=mf>_unsafe_normalize_neg_index</b>(
                 data_index, <b class=mf>input_shape</b>[axis]
             )
             data_indices.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(normalized_coords))
 
-            <b class=mc># Do a real bounds check and provide a nice message on CPU.</b>
-            <b class=mc># Use debug_assert to validate normalized index is within bounds</b>
-            <b class=mc># on GPU and trap, as more detailed checking is costly on GPU.</b>
-            <b class=mk>comptime</b> <b class=mk>if</b> <b class=mf>is_cpu</b>[target]():
-                <b class=mk>if</b> <b class=mk>not</b> (<b class=mn>0</b> <b class=mo>&lt;=</b> <b class=mt>Int</b>(normalized_coords) <b class=mo>&lt;</b> <b class=mf>input_shape</b>[axis]):
+            <b class=mc># Do a real bounds check and provide a nice message on CPU.
+            # Use debug_assert to validate normalized index is within bounds
+            # on GPU and trap, as more detailed checking is costly on GPU.</b>
+            <b class=mk>comptime if</b> <b class=mf>is_cpu</b>[target]():
+                <b class=mk>if not</b> (<b class=mn>0</b> <b class=mo>&lt;=</b> <b class=mt>Int</b>(normalized_coords) <b class=mo>&lt;</b> <b class=mf>input_shape</b>[axis]):
                     error_index_ptr.<b class=mf>value</b>()[] <b class=mo>=</b> <b class=mt>Int</b>(data_index)
                     <b class=mk>return</b>  <b class=mc># Early return on bounds error</b>
 
             <b class=mf>debug_assert</b>[assert_mode<b class=mo>=</b><b class=ms>"safe"</b>](
                 <b class=mn>0</b> <b class=mo>&lt;=</b> <b class=mt>Int</b>(normalized_coords) <b class=mo>&lt;</b> <b class=mf>input_shape</b>[axis],
                 (
-                    <b class=ms>"Gather index out of bounds. Run on CPU for more"</b>
-                    <b class=ms>" detailed error checking."</b>
+                    <b class=ms>"Gather index out of bounds. Run on CPU for more"
+                    " detailed error checking."</b>
                 ),
             )
         <b class=mk>elif</b> i <b class=mo>&gt;</b> <b class=mt>Int</b>(axis):
             <b class=mc># Skip over any extra indices dimensions. These are essentially new dimensions.</b>
-            <b class=mk>comptime</b> <b class=mk>if</b> i <b class=mo>+</b> skip_factor <b class=mo>&gt;=</b> <b class=mn>0</b>:
+            <b class=mk>comptime if</b> i <b class=mo>+</b> skip_factor <b class=mo>&gt;=</b> <b class=mn>0</b>:
                 data_indices.<b class=mf>replace_dynamic</b>[i](
                     <b class=mt>Int64</b>(<b class=mf>coords</b>[i <b class=mo>+</b> skip_factor].<b class=mf>value</b>())
                 )
         <b class=mk>else</b>:
-            <b class=mk>comptime</b> <b class=mk>if</b> i <b class=mo>&lt;</b> coords.<b class=mp>rank</b>:
-                data_indices.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[i].<b class=mf>value</b>()))<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-9 aria-label="Expand Mojo explanation 9" hidden>▶</button></span>
+            <b class=mk>comptime if</b> i <b class=mo>&lt;</b> coords.<b class=mp>rank</b>:
+                data_indices.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[i].<b class=mf>value</b>()))<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-9 aria-label="Explain 9" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-9 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=704" data-source=llama_gather data-line=704 title="gather_scatter.mojo:704">SOURCE · L704</a>
+# <a href="../sources.html?file=llama_gather&amp;line=704" data-source=llama_gather data-line=704>SOURCE · L704</a>
 # The loop constructs every component of the input coordinate:
 #   before axis → preserve the output component
 #   at axis     → replace it with the normalized ID
@@ -1130,15 +1205,15 @@
 # ''''
 
 </span><span class=mojo-fragment data-lines=740-746>    <b class=mc># Load the data.</b>
-    <b class=mk>comptime</b> <b class=mk>if</b> <b class=mp>has_prefetch</b>:
+    <b class=mk>comptime if</b> <b class=mp>has_prefetch</b>:
         <b class=mf>prefetch_fn</b>(data_indices, indices_index)
     <b class=mk>var</b> data <b class=mo>=</b> <b class=mf>input_fn</b>[simd_width, element_alignment](data_indices)
 
     <b class=mc># Store it to the original index.</b>
-    <b class=mf>output_fn</b>[simd_width, element_alignment](coords, data)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-10 aria-label="Expand Mojo explanation 10" hidden>▶</button></span>
+    <b class=mf>output_fn</b>[simd_width, element_alignment](coords, data)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-10 aria-label="Explain 10" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-10 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=740" data-source=llama_gather data-line=740 title="gather_scatter.mojo:740">SOURCE · L740</a>
+# <a href="../sources.html?file=llama_gather&amp;line=740" data-source=llama_gather data-line=740>SOURCE · L740</a>
 # This is the numerical copy: input_fn loads values; output_fn stores them
 # at the ORIGINAL output coordinate. The worker returns no result tensor;
 # output_fn writes through the output access supplied by the caller.
@@ -1153,10 +1228,10 @@
 
 </span><span class=mojo-fragment data-lines=749-751><b class=md>@inline</b>(.always)
 <b class=mk>def</b> <b class=mf>_no_prefetch</b>(<b class=mp>input_coords</b>: <b class=mt>Coord</b>, <b class=mp>indices_coords</b>: <b class=mt>Coord</b>):
-    <b class=mk>pass</b><button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-11 aria-label="Expand Mojo explanation 11" hidden>▶</button></span>
+    <b class=mk>pass</b><button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-11 aria-label="Explain 11" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-11 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=749" data-source=llama_gather data-line=749 title="gather_scatter.mojo:749">SOURCE · L749</a>
+# <a href="../sources.html?file=llama_gather&amp;line=749" data-source=llama_gather data-line=749>SOURCE · L749</a>
 # A do-nothing callback satisfies the shared implementation's function
 # signature. The model path also sets has_prefetch=False, so specialization
 # removes the conditional call to this callback.
@@ -1189,11 +1264,11 @@
     <b class=mp>indices_fn</b>: <b class=mt>IndicesFnType</b>,
     <b class=mp>output_fn</b>: <b class=mt>OutputFnType</b>,
     <b class=mp>context</b>: <b class=mt>DeviceContext</b>,
-) <b class=mk>raises</b>:<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-12 aria-label="Expand Mojo explanation 12" hidden>▶</button></span>
+) <b class=mk>raises</b>:<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-12 aria-label="Explain 12" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-12 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=755" data-source=llama_gather data-line=755 title="gather_scatter.mojo:755">SOURCE · L755</a>
-# This is the overload selected by <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078 title="gather_scatter.mojo:2078">Gather.execute</a>.
+# <a href="../sources.html?file=llama_gather&amp;line=755" data-source=llama_gather data-line=755>SOURCE · L755</a>
+# This is the overload selected by <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078>Gather.execute</a>.
 # gather has multiple definitions: argument types/signatures select the overload.
 # This one accepts shapes and callback objects; the earlier overload accepts
 # TileTensor objects directly. The registered wrapper supplies the callbacks.
@@ -1218,10 +1293,10 @@
         output_fn<b class=mo>=</b>output_fn,
         prefetch_fn<b class=mo>=</b>_no_prefetch,
         context<b class=mo>=</b>context,
-    )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-13 aria-label="Expand Mojo explanation 13" hidden>▶</button></span>
+    )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-13 aria-label="Explain 13" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-13 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=810" data-source=llama_gather data-line=810 title="gather_scatter.mojo:810">SOURCE · L810</a>
+# <a href="../sources.html?file=llama_gather&amp;line=810" data-source=llama_gather data-line=810>SOURCE · L810</a>
 # All arguments reach _gather_impl, with has_prefetch=False and the no-op
 # prefetch callback. 'target="cpu"' is a DEFAULT, not a forced CPU route:
 # the registered wrapper explicitly forwards its selected target.
@@ -1259,10 +1334,10 @@
     <b class=mp>output_fn</b>: <b class=mt>OutputFnType</b>,
     <b class=mp>prefetch_fn</b>: <b class=mt>PrefetchFnType</b>,
     <b class=mp>context</b>: <b class=mt>DeviceContext</b>,
-) <b class=mk>raises</b>:<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-14 aria-label="Expand Mojo explanation 14" hidden>▶</button></span>
+) <b class=mk>raises</b>:<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-14 aria-label="Explain 14" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-14 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=828" data-source=llama_gather data-line=828 title="gather_scatter.mojo:828">SOURCE · L828</a>
+# <a href="../sources.html?file=llama_gather&amp;line=828" data-source=llama_gather data-line=828>SOURCE · L828</a>
 # This shared implementation chooses execution policy and drives iteration.
 # The callback types are inferred from the supplied functions. PrefetchFnType
 # adds a fourth callable contract; has_prefetch controls whether it is used.
@@ -1283,10 +1358,10 @@
             input_shape.<b class=mf>flattened_length</b>() <b class=mo>==</b> <b class=mn>0</b>
             <b class=mk>or</b> indices_shape.<b class=mf>flattened_length</b>() <b class=mo>==</b> <b class=mn>0</b>
         ):
-            <b class=mk>return</b><button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-15 aria-label="Expand Mojo explanation 15" hidden>▶</button></span>
+            <b class=mk>return</b><button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-15 aria-label="Explain 15" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-15 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=861" data-source=llama_gather data-line=861 title="gather_scatter.mojo:861">SOURCE · L861</a>
+# <a href="../sources.html?file=llama_gather&amp;line=861" data-source=llama_gather data-line=861>SOURCE · L861</a>
 # target_simd_width is chosen for the data dtype and compilation target:
 # CPU queries the current compilation target; GPU uses context.target.
 # Shape guards run before work is scheduled. Trace records this gather operation;
@@ -1295,15 +1370,15 @@
 # ''''
 
 </span><span class=mojo-fragment data-lines=877-883>        <b class=mc># Create an error reporting location since we cannot raise from an elementwise lambda.</b>
-        <b class=mk>var</b> <b class=mp>error_index</b>: <b class=mt>Int</b> <b class=mo>=</b> <b class=mo>-</b><b class=mn>1</b>
+        <b class=mk>var</b> <b class=mp>error_index</b>: <b class=mt>Int</b> <b class=mo>= -</b><b class=mn>1</b>
         <b class=mk>var</b> error_index_ptr <b class=mo>=</b> <b class=mt>OptionalReg</b>[<b class=mt>MutPointer</b>[<b class=mt>Int</b>, <b class=mt>MutAnyOrigin</b>]](<b class=mn>None</b>)
-        <b class=mk>comptime</b> <b class=mk>if</b> <b class=mf>is_cpu</b>[target]():
+        <b class=mk>comptime if</b> <b class=mf>is_cpu</b>[target]():
             error_index_ptr <b class=mo>=</b> <b class=mt>OptionalReg</b>[<b class=mt>MutPointer</b>[<b class=mt>Int</b>, <b class=mt>MutAnyOrigin</b>]](
                 <b class=mt>MutPointer</b>[<b class=mt>Int</b>, <b class=mt>MutAnyOrigin</b>](to<b class=mo>=</b>error_index)
-            )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-16 aria-label="Expand Mojo explanation 16" hidden>▶</button></span>
+            )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-16 aria-label="Explain 16" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-16 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=877" data-source=llama_gather data-line=877 title="gather_scatter.mojo:877">SOURCE · L877</a>
+# <a href="../sources.html?file=llama_gather&amp;line=877" data-source=llama_gather data-line=877>SOURCE · L877</a>
 # The elementwise callback cannot raise a normal Error from inside its work.
 # CPU therefore keeps error_index=-1 as a sentinel and passes a pointer to it.
 # OptionalReg holds either that pointer or None; .value() unwraps it and []
@@ -1344,10 +1419,10 @@
                 output_shape.<b class=mf>canonicalize</b>(),
                 idx,
                 error_index_ptr,
-            )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-17 aria-label="Expand Mojo explanation 17" hidden>▶</button></span>
+            )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-17 aria-label="Explain 17" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-17 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=885" data-source=llama_gather data-line=885 title="gather_scatter.mojo:885">SOURCE · L885</a>
+# <a href="../sources.html?file=llama_gather&amp;line=885" data-source=llama_gather data-line=885>SOURCE · L885</a>
 # This nested function is the body that elementwise will call.
 # Its capture list {var axis, var input_shape, ...} retains the values/accessors
 # needed by that body. Capturing an accessor does not copy the embedding matrix.
@@ -1379,10 +1454,10 @@
                 gather_elementwise_fn,
                 <b class=mt>Coord</b>(output_shape),
                 context,
-            )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-18 aria-label="Expand Mojo explanation 18" hidden>▶</button></span>
+            )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-18 aria-label="Explain 18" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-18 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=919" data-source=llama_gather data-line=919 title="gather_scatter.mojo:919">SOURCE · L919</a>
+# <a href="../sources.html?file=llama_gather&amp;line=919" data-source=llama_gather data-line=919>SOURCE · L919</a>
 # Why use width 1 when gathering along the LAST dimension?
 # Adjacent output lanes can then select unrelated input positions:
 #   input=[[10,20,30]], indices=[2,0], axis=1 → output=[[30,10]].
@@ -1390,24 +1465,24 @@
 #
 # For axis=0 in E[32000,4096], adjacent output channels stay in the selected
 # embedding row, so the implementation requests target_simd_width instead.
-# <a href="../sources.html?file=llama_functional&amp;line=238" data-source=llama_functional data-line=238 title="functional.mojo:238">elementwise dispatch</a> sends work to the <a href="../sources.html?file=llama_elementwise_cpu&amp;line=33" data-source=llama_elementwise_cpu data-line=33 title="elementwise.mojo:33">CPU</a> or <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828 title="elementwise.mojo:828">GPU</a> backend.
+# <a href="../sources.html?file=llama_functional&amp;line=238" data-source=llama_functional data-line=238>elementwise dispatch</a> sends work to the <a href="../sources.html?file=llama_elementwise_cpu&amp;line=33" data-source=llama_elementwise_cpu data-line=33>CPU</a> or <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828>GPU</a> backend.
 # It assigns output coordinates and handles vector tails; this function does
 # not assume exactly one token per thread. The GPU backend enqueues device work.
 # ''''
 
 </span><span class=mojo-fragment data-lines=941-950>        <b class=mc># Check for bounds errors after elementwise operation completes (CPU only)</b>
-        <b class=mk>comptime</b> <b class=mk>if</b> <b class=mf>is_cpu</b>[target]():
-            <b class=mk>if</b> error_index <b class=mo>!=</b> <b class=mo>-</b><b class=mn>1</b>:
+        <b class=mk>comptime if</b> <b class=mf>is_cpu</b>[target]():
+            <b class=mk>if</b> error_index <b class=mo>!= -</b><b class=mn>1</b>:
                 <b class=mk>var</b> invalid_index <b class=mo>=</b> error_index
                 <b class=mk>raise</b> <b class=mt>Error</b>(
                     <b class=mt>String</b>(
-                        <b class=ms>"gather index {} is out of bounds for axis {} with"</b>
-                        <b class=ms>" size {}"</b>
+                        <b class=ms>"gather index {} is out of bounds for axis {} with"
+                        " size {}"</b>
                     ).<b class=mf>format</b>(invalid_index, <b class=mt>Int</b>(axis), <b class=mf>input_shape</b>[axis])
-                )<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-19 aria-label="Expand Mojo explanation 19" hidden>▶</button></span>
+                )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-19 aria-label="Explain 19" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-19 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=941" data-source=llama_gather data-line=941 title="gather_scatter.mojo:941">SOURCE · L941</a>
+# <a href="../sources.html?file=llama_gather&amp;line=941" data-source=llama_gather data-line=941>SOURCE · L941</a>
 # After CPU elementwise work completes, a recorded invalid ID becomes a
 # descriptive Error containing the ID, axis and dimension size.
 # The GPU specialization has no host error-slot check here and its enqueue
@@ -1431,11 +1506,11 @@
         )
 
     <b class=mc># extract hyper parameter</b>
-    <b class=mk>var</b> normalized_axis <b class=mo>=</b> <b class=mf>normalize_neg_index</b>(axis, input_buf.rank)<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-20 aria-label="Expand Mojo explanation 20" hidden>▶</button></span>
+    <b class=mk>var</b> normalized_axis <b class=mo>=</b> <b class=mf>normalize_neg_index</b>(axis, input_buf.rank)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-20 aria-label="Explain 20" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-20 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=1546" data-source=llama_gather data-line=1546 title="gather_scatter.mojo:1546">SOURCE · L1546</a>
-# This is the separately <a href="../sources.html?file=reg_gather_scatter&amp;line=2096" data-source=reg_gather_scatter data-line=2096 title="gather_scatter.mojo:2096">registered shape helper</a>.
+# <a href="../sources.html?file=llama_gather&amp;line=1546" data-source=llama_gather data-line=1546>SOURCE · L1546</a>
+# This is the separately <a href="../sources.html?file=reg_gather_scatter&amp;line=2096" data-source=reg_gather_scatter data-line=2096>registered shape helper</a>.
 # It computes dimensions when that shape-function route is needed; it is not
 # an extra invocation of the numerical gather worker for every output value.
 # TileTensor supplies shape/layout information. output_rank is a parameter;
@@ -1448,9 +1523,9 @@
     <b class=mk>var</b> input_shape <b class=mo>=</b> <b class=mf>coord_to_index_list</b>(input_buf.layout.<b class=mf>shape_coord</b>())
     <b class=mk>var</b> indices_shape <b class=mo>=</b> <b class=mf>coord_to_index_list</b>(indices_buf.layout.<b class=mf>shape_coord</b>())
 
-    <b class=mc># NOTE it's written this way instead of 3 separate for-loops because</b>
-    <b class=mc># currently KGEN unrolling only works for strictly static bounds.</b>
-    <b class=mk>comptime</b> <b class=mk>for</b> out_dim <b class=mk>in</b> <b class=mf>range</b>(output_rank):
+    <b class=mc># NOTE it's written this way instead of 3 separate for-loops because
+    # currently KGEN unrolling only works for strictly static bounds.</b>
+    <b class=mk>comptime for</b> out_dim <b class=mk>in</b> <b class=mf>range</b>(output_rank):
         <b class=mk>if</b> out_dim <b class=mo>&lt;</b> <b class=mp>normalized_axis</b>:
             <b class=mf>output_shape</b>[out_dim] <b class=mo>=</b> <b class=mf>input_shape</b>[out_dim]
         <b class=mk>elif</b> out_dim <b class=mo>&lt;</b> normalized_axis <b class=mo>+</b> indices_buf.<b class=mp>rank</b>:
@@ -1458,10 +1533,10 @@
         <b class=mk>else</b>:
             <b class=mf>output_shape</b>[out_dim] <b class=mo>=</b> <b class=mf>input_shape</b>[out_dim <b class=mo>-</b> indices_buf.rank <b class=mo>+</b> <b class=mn>1</b>]
 
-    <b class=mk>return</b> output_shape<button class=comment-toggle type=button aria-expanded=false aria-controls=comment-body-mojo-21 aria-label="Expand Mojo explanation 21" hidden>▶</button></span>
+    <b class=mk>return</b> output_shape<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-21 aria-label="Explain 21" hidden>▶</button></span>
 
 <span class="comment-body py-comment" id=comment-body-mojo-21 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=1581" data-source=llama_gather data-line=1581 title="gather_scatter.mojo:1581">SOURCE · L1581</a>
+# <a href="../sources.html?file=llama_gather&amp;line=1581" data-source=llama_gather data-line=1581>SOURCE · L1581</a>
 # This reproduces the Python output_shape expression in a Mojo loop:
 #   input prefix + indices dimensions + input suffix
 # The loop bound output_rank is static; tests involving normalized_axis use

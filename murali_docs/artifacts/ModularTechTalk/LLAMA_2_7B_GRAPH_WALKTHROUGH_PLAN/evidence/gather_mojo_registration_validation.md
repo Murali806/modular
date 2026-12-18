@@ -65,3 +65,43 @@ Chromium `156.0.8078.4` verified:
 Inspected screenshots of the collapsed listing, expanded signature and
 worked example. Temporary browser checks, reports and screenshots are under
 `/tmp/llama-gather-registration-review/` and are not committed.
+
+## December 18, 2026 follow-up: enqueue and axis comments
+
+SOURCE: the opening comment now traces model execution to
+`ctx.enqueue_function` and identifies the three callbacks used by the launched
+gather kernel. Two independent comment controls on `Gather.execute`'s
+`axis: Int,` line explain materialization and when `materialize()` is required.
+The notes include the `Axis(0, 2)` flow, implicit integer materialization,
+explicit list storage, `Copyable` versus `ImplicitlyCopyable`, computing only
+the length at compile time, and avoiding repeated list materialization in loops.
+Pink/green/white comment highlighting matches the opening cell. The manual,
+materialize implementation and copying traits are available in the offline
+source viewer, pinned and verified against the catalog revision.
+
+CPU-RUN: checked on the documentation host; no inference model or accelerator
+was executed. Teaching context: `meta-llama/Llama-2-7b-hf`, embedding shape
+`[32000, 4096]`. Documentation base commit: `675cba3926`; source revision:
+`610f7111836d9a950d45ba52ec9b3e0ed589fe3f`.
+
+```bash
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/build.py
+python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/verify.py
+NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /tmp/llama-axis-comment-review/check.cjs
+git diff --check
+```
+
+Validation passed: 314 complete sources, 8,613 local links, 825 generated files.
+The reader is 102,266 bytes, below 102,400 bytes. Repeated button metadata and
+adjacent highlighting spans were compacted without changing source text.
+
+Chromium `156.0.8078.4` checked 122 source links, all 31 Mojo comment controls,
+both new controls attached exactly to `axis: Int,`, and independent keyboard
+activation. All three themes, widths 1440/768/390/320, offline navigation and
+JavaScript-disabled rendering passed, with no page errors, external requests
+or document overflow. Existing Python and lower-level Mojo source/explanations
+are preserved; all 61 registration and 373 lower-level source lines still
+match the repository. Inspected the expanded comments screenshot. Temporary
+browser scripts, reports and screenshots are in `/tmp/llama-axis-comment-review/`.
+The final text-only clarification spells the instance field as `self.axis`;
+the documentation was rebuilt and revalidated after that clarification.
