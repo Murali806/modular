@@ -587,6 +587,13 @@ html.js .comment-body[data-expanded="false"]{display:none}
 })();
 (function () {
   const toggles = Array.from(document.querySelectorAll('.comment-toggle'));
+  // Keep inter-cell line breaks inside the cell so collapsing hides them too.
+  document.querySelectorAll('.comment-body').forEach(function (body) {
+    const gap = body.nextSibling;
+    if (gap && gap.nodeType === Node.TEXT_NODE && /^[\\r\\n]+$/.test(gap.data)) {
+      body.appendChild(gap);
+    }
+  });
   function setExpanded(toggle, expanded) {
     const body = document.getElementById(toggle.getAttribute('aria-controls'));
     body.hidden = !expanded;
