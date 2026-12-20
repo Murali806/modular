@@ -192,6 +192,8 @@ def build():
     build_llama_kernel_pages(CHAPTERS, sources, REPO, OUT, header, footer, md)
     from kernel_pages import build_pages as build_kernel_guides
     build_kernel_guides(CHAPTERS, sources, OUT, header, footer, md)
+    from gather_gpu_walkthrough import build_page as build_gather_gpu_walkthrough
+    build_gather_gpu_walkthrough(sources, OUT)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
     for name in ('reader.css','reader.js','model.js','labs.js','README.md','startup.css','startup_navigation.js') + ASSETS + QNA_ASSETS:
         shutil.copyfile(HERE/name,OUT/name)

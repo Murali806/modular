@@ -192,6 +192,7 @@
 # │              │     │  255 is a sizing assumption, not measured registers used by this kernel.
 # │              │     │
 # │              │     │  <b class=enqueue-pink>B · Count output work → choose number of blocks (G).</b>
+# │              │     │  <a href="gather_gpu_walkthrough.html#sizing">OPEN VISUAL GUIDE → diagrams, block sizing and an execution replay</a>
 # │              │     │  Sizing example: BF16/FP16 E, axis=0, H[512,4096], default defines.
 # │              │     │  <a href="../../../../../../../Mojo/stdlib/std/sys/info.mojo">SIMD width rule</a>: target's 128 bits / 16 bits per value → W=8.
 # │              │     │  W means values per callback in ONE thread; warp_size counts threads.
@@ -242,6 +243,7 @@
 # │              │        └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=482" data-source=llama_elementwise_gpu data-line=482>_elementwise_impl_gpu_grid_stride</a>
 # │              │           ├─ k = _GridStrideKernel(func, shape, iteration metadata)
 # │              │           │  k.func retains gather_elementwise_fn and its captures.
+# │              │           │  <a href="gather_gpu_walkthrough.html#kernel-object">SEE INSIDE k → nested object and buffer diagrams</a>
 # │              │           │  <b class=enqueue-pink>What exactly is k? A callable Mojo struct value built on the host.</b>
 # │              │           │  <a href="../sources.html?file=llama_elementwise_gpu&amp;line=392" data-source=llama_elementwise_gpu data-line=392>_GridStrideKernel definition</a> · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=547" data-source=llama_elementwise_gpu data-line=547>constructor call</a>
 # │              │           │  It combines the traversal code with the data that code needs.
@@ -330,6 +332,7 @@
 # │              │                    Traversal handles vector tails and alignment.
 # │              │
 # │              └─ Otherwise → CompilationTarget.unsupported_target_error(...)
+# │                 <a href="gather_gpu_walkthrough.html#dispatch">SEE DISPATCH DIAGRAM → CPU / plugin / GPU / unsupported examples</a>
 # │
 # └─ [RUN] — shared callback body, expanded once for the selected route above
 #    └─ <a href="../sources.html?file=llama_gather&amp;line=886" data-source=llama_gather data-line=886>gather_elementwise_fn</a>[W,A](idx)

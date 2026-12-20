@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>See the gather GPU launch · Llama 2 7B</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel="stylesheet" href="gather_gpu_walkthrough.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to explanation</a>
+<header class="topbar"><a href="gather_mojo_basics.html#comment-body-mojo-caller">← Return to the original call tree</a><label class="theme">Theme <select id="theme-select"><option value="dark">Dark</option><option value="light">Light</option><option value="codex">Terminal</option></select></label></header>
+<main id="main">
+<div class="eyebrow">SOURCE · GPU embedding gather · visual companion</div>
+<h1>From 512 token IDs to GPU threads</h1>
+<p class="lead">Follow one slice of eight embedding values. First choose the work, then package the callback, then watch a GPU thread copy that slice.</p>
+<p class="note">Example: ordinary dense BF16/FP16 embedding, <code>E[32000,4096]</code>, <code>IDs[512]</code>, <code>axis=0</code>. Diagrams follow the source; the replay is a teaching animation, not a GPU run. All diagrams remain readable offline.</p>
+<nav class="toc" aria-label="Walkthrough sections"><a href="#buffers">1 · What is copied?</a><a href="#units">2 · Values / threads / blocks</a><a href="#sizing">3 · Choose the grid</a><a href="#replay">4 · Step through execution</a><a href="#kernel-object">5 · Inside k</a><a href="#handoff">6 · Host → GPU</a><a href="#grid-stride">7 · Why stride?</a><a href="#variations">8 · Tails &amp; other paths</a><a href="#dispatch">9 · Unsupported target?</a></nav>
+
+<section class="lesson" id="buffers">
+<span class="num">01 / THE OPERATION</span><h2>An ID selects a row; a thread copies part of that row.</h2>
+<div class="equation">H[token, channel] = E[IDs[token], channel]</div>
+<figure>
+<div class="three">
+  <div class="box"><h3>① Read the token ID</h3><div class="buffer"><div class="buffer-title">IDs · 512 integers</div><div class="ellipsis">positions 0 … 4</div><div class="window math">position 5 → <b>42</b></div><div class="ellipsis">positions 6 … 511</div></div><small>5 is the prompt position.<br>42 is the vocabulary row number.</small></div>
+  <div class="box"><h3>② Select the embedding row</h3><div class="buffer"><div class="buffer-title">E · 32,000 rows × 4,096 channels</div><div class="ellipsis">rows 0 … 41</div><div class="window"><b>row 42</b><div class="math">… channels 128–135 …</div><div class="lanes selected"><span>e₀</span><span>e₁</span><span>e₂</span><span>e₃</span><span>e₄</span><span>e₅</span><span>e₆</span><span>e₇</span></div></div><div class="ellipsis">rows 43 … 31,999</div></div></div>
+  <div class="box"><h3>③ Write the prompt row</h3><div class="buffer"><div class="buffer-title">H · 512 rows × 4,096 channels</div><div class="ellipsis">rows 0 … 4</div><div class="window"><b>row 5</b><div class="math">… channels 128–135 …</div><div class="lanes selected"><span>e₀</span><span>e₁</span><span>e₂</span><span>e₃</span><span>e₄</span><span>e₅</span><span>e₆</span><span>e₇</span></div></div><div class="ellipsis">rows 6 … 511</div></div></div>
+</div><figcaption>e₀…e₇ stand for the actual values in <code>E[42,128:136]</code>; they are symbolic labels, not invented checkpoint values. The slice ends before channel 136. Only a small window of each full-sized tensor is drawn.</figcaption>
+</figure>
+<p><b>No matrix multiplication here.</b> Gather reads an ID, reads the selected embedding values and writes them into H. Other threads cover the remaining channels and tokens.</p>
+<div class="source-refs">@@ref:chain-accessors|Gather.execute: read/write accessors@@ @@ref:gather|Gather coordinate math, loads and stores@@</div>
+</section>
+
+<section class="lesson" id="units">
+<span class="num">02 / THE UNITS</span><h2>Eight values are work for one thread.</h2>
+<figure class="hierarchy">
+<b class="blue">GRID · G = 1,024 blocks in the H100 prefill launch</b>
+<div class="hierarchy"><b class="pink">ONE BLOCK · B = 256 threads = 8 NVIDIA warps</b><p class="note">One warp contains 32 threads. Every block runs on one SM; blocks need not run simultaneously.</p>
+<div class="hierarchy"><b class="green">ONE THREAD · one callback with W = 8 values</b><div class="lanes"><span>v₀</span><span>v₁</span><span>v₂</span><span>v₃</span><span>v₄</span><span>v₅</span><span>v₆</span><span>v₇</span></div><code>input_fn[8,A](...) → SIMD[BF16,8]</code></div></div>
+<figcaption>The target's 128-bit vector width divided by 16-bit values gives W=8. This is per-thread work; it does not create eight threads or imply one particular physical machine instruction.</figcaption>
+</figure>
+<div class="flow"><div class="box"><b>W = 8</b><small>values per full-width callback</small></div><span class="arrow" aria-hidden="true">×</span><div class="box"><b>B = 256</b><small>threads per block</small></div><span class="arrow" aria-hidden="true">×</span><div class="box"><b>G = 1,024</b><small>blocks in the launch</small></div><span class="arrow" aria-hidden="true">=</span><div class="box"><b>2,097,152</b><small>values covered in this example</small></div></div>
+<p class="note">That equality works here because the row length divides evenly by W and the grid covers all packed groups in one pass. <a href="#grid-stride">A capped grid lets each thread do more work.</a></p>
+<div class="source-refs">@@ref:chain-width|Gather chooses SIMD width@@ <a href="../../../../../../../Mojo/stdlib/std/sys/info.mojo">simd_width_of</a> @@ref:chain-gpu-call|GPU thread traversal@@</div>
+</section>
+
+<section class="lesson" id="sizing">
+<span class="num">03 / CHOOSE B, THEN G</span><h2>Count output values → pack them → divide them into blocks.</h2>
+<div class="flow"><div class="box"><small>Output shape</small><b>512 × 4,096</b><div class="math">length = 2,097,152</div></div><span class="arrow" aria-hidden="true">→</span><div class="box"><small>8 values per packed group</small><b>length ÷ W</b><div class="math">P = 262,144; tail = 0</div></div><span class="arrow" aria-hidden="true">→</span><div class="box"><small>256 threads per H100 block</small><b>ceil(P ÷ B)</b><div class="math">1,024 blocks needed</div></div></div>
+<div class="two">
+<div class="box"><h3>Where B comes from</h3><div class="math">register budget = 65,536<br>assumed registers/thread = 255<br>65,536 // 255 = 257<br>round down to 32-thread warps<br><b>H100 B = 256</b></div><p>B200 takes an explicit source special case: <b>B = 128</b>.</p><p class="note">255 is the helper's sizing assumption. Actual register use comes from compiled code.</p></div>
+<div class="box"><h3>Where the cap comes from</h3><div class="math">cap = SMs × (threads/SM // B) × 32<br><b>G = clamp(ceil(P / B), 1, cap)</b></div><p>Use enough blocks for the output, but stop at this policy limit. If more work remains, threads use the grid-stride loop.</p><p class="note"><code>num_waves=32</code> multiplies the cap. It does not mean 32-thread warps, nor prove that all these blocks fit simultaneously.</p></div>
+</div>
+<figure><div class="table-wrap"><table><caption>Target records + default grid-stride policy</caption><thead><tr><th>Source field / calculation</th><th>H100</th><th>B200</th></tr></thead><tbody>
+<tr><td>Architecture / SM count</td><td>sm_90a / 132</td><td>sm_100a / 148</td></tr>
+<tr><td>Warp size / thread limit per SM</td><td>32 / 2,048</td><td>32 / 2,048</td></tr>
+<tr><td>Register budget per block</td><td>65,536</td><td>65,536</td></tr>
+<tr><td>B · threads per block</td><td>256</td><td>128</td></tr>
+<tr><td>Cap calculation</td><td>132 × 8 × 32 = <b>33,792</b></td><td>148 × 16 × 32 = <b>75,776</b></td></tr>
+<tr><td>Prefill H[512,4096], P=262,144</td><td>G=<b>1,024</b></td><td>G=<b>2,048</b></td></tr>
+<tr><td>Decode H[1,4096], P=512</td><td>G=<b>2</b></td><td>G=<b>4</b></td></tr>
+</tbody></table></div><figcaption>Defaults from this repository, not measurements of every GPU SKU. Both prefill examples launch 262,144 threads; E remains [32000,4096] in prefill and decode.</figcaption></figure>
+<details><summary>Read the arithmetic as a short text diagram</summary><pre>512 token positions
+  └─ each needs 4096 embedding values
+       └─ split each row into 512 groups of 8
+            └─ 512 × 512 = 262144 groups in the entire output
+                 ├─ H100: 256 threads/block → 1024 blocks
+                 └─ B200: 128 threads/block → 2048 blocks
+
+One thread initially owns one group.
+The cap is not reached here → one valid group per thread.</pre></details>
+<div class="source-refs">@@ref:chain-hw-info|Context target metadata@@ <a href="../../../../../../../max/mojo/max/_plugin/cuda/targets.mojo">H100/B200 target records</a> @@ref:chain-launch-policy|Block policy@@ @@ref:chain-grid-count|Grid formula@@</div>
+</section>
+
+<section class="lesson" id="replay" aria-label="Step through one gather callback">
+<span class="num">04 / FOLLOW ONE THREAD</span><h2>Build → enqueue → select coordinates → copy eight values.</h2>
+<p class="note">The controls change this workbench only. The fixed diagrams elsewhere use H100 prefill unless labelled otherwise. E, IDs and H are already allocated device buffers in this view.</p>
+<div class="controls interactive-controls"><label>Target <select id="target"><option>H100</option><option>B200</option></select></label><label>Example <select id="workload"><option value="prefill">512-token prefill · row 5</option><option value="decode">One-token decode</option><option value="capped">Packed batch · second stride group</option></select></label></div>
+<div class="metrics"><div class="metric"><span>P · groups of 8</span><b id="metric-packed">262,144</b></div><div class="metric"><span>B · threads/block</span><b id="metric-block">256</b></div><div class="metric"><span>G · blocks</span><b id="metric-grid">1,024</b></div><div class="metric"><span>stride · B × G</span><b id="metric-stride">262,144</b></div></div>
+<div class="focus-strip" id="focus-label">H100 · H[512,4096] · block 10 / thread 16 → group 2,576 → H[5,128:136]. Assume IDs[5]=42.</div>
+<div class="controls interactive-controls"><button id="reset">Reset</button><button id="back" disabled>← Back</button><button id="play" aria-pressed="false">Play</button><button id="step">Step →</button><label>Event <input id="seek" aria-label="Choose event" type="range" min="0" max="6" value="0"></label><output id="progress">1 / 7</output></div>
+<div class="stage-nav interactive-controls" aria-label="Jump to event"><button data-step="0" aria-current="step">1<br>Size</button><button data-step="1">2<br>Build k</button><button data-step="2">3<br>Enqueue</button><button data-step="3">4<br>Coordinate</button><button data-step="4">5<br>Read ID</button><button data-step="5">6<br>Load E</button><button data-step="6">7<br>Store H</button></div>
+<div class="event" aria-live="polite" aria-atomic="true"><strong id="event-title">1 · Host computes the launch dimensions</strong><p id="event-detail">512 × 4096 values / 8 = 262144 groups. On H100, 256 threads per block gives 1024 blocks. No embedding values have been read by this launch yet.</p></div>
+<div class="scene">
+ <div class="actor active" id="actor-host"><span class="badge">HOST · launch preparation</span><h3>The k object</h3><output id="host-state">B=256, G=1024, W=8
+k not constructed yet</output></div>
+ <div class="actor" id="actor-queue"><span class="badge">RUNTIME / DEVICE QUEUE</span><h3>Launch handoff →</h3><output id="queue-state">No launch submitted</output></div>
+ <div class="actor" id="actor-thread"><span class="badge">GPU · one selected thread</span><h3>k.__call__ → k.func</h3><output id="thread-state">Waiting for a submitted launch</output><div class="lanes" id="thread-values" aria-label="Eight values held by the selected callback"><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span></div></div>
+ <div class="scene-memory"><div class="actor" id="actor-ids"><span class="badge">GPU MEMORY · IDs</span><h3 id="ids-title">IDs[512]</h3><output id="ids-state">position 5 contains 42
+not read yet</output></div><div class="actor" id="actor-e"><span class="badge">GPU MEMORY · E</span><h3>E[32000,4096]</h3><output id="e-state">E[42,128:136]
+8 trained values in device memory</output><div class="lanes selected"><span>e₀</span><span>e₁</span><span>e₂</span><span>e₃</span><span>e₄</span><span>e₅</span><span>e₆</span><span>e₇</span></div></div><div class="actor" id="actor-h"><span class="badge">GPU MEMORY · H</span><h3 id="h-title">H[512,4096]</h3><output id="h-state">H[5,128:136]
+not written by this callback yet</output><div class="lanes" id="output-values"><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span><span>·</span></div></div></div>
+</div>
+<p class="note">e₀…e₇ keep the same identity when loaded and stored. The replay follows one callback; completing this replay does not claim every GPU thread has finished.</p>
+<div class="table-wrap"><table class="attempts"><caption>One loop iteration: idx = base_idx + e × stride</caption><thead><tr><th>e</th><th>Group idx</th><th>idx &lt; P?</th><th>Output slice</th></tr></thead><tbody id="attempt-body"><tr class="current"><td>0 · selected</td><td>2,576</td><td>Yes</td><td>H[5,128:136]</td></tr><tr><td>1</td><td>264,720</td><td>No · skip</td><td>—</td></tr><tr><td>2</td><td>526,864</td><td>No · skip</td><td>—</td></tr><tr><td>3</td><td>789,008</td><td>No · skip</td><td>—</td></tr></tbody></table></div>
+<p class="note" id="loop-note">elems_per_thread=4 creates four candidate groups in the loop body. Only e=0 is valid here. The next base_idx is 2576 + 4×262144, also past P.</p>
+<noscript><p>The interactive controls require JavaScript. The complete event transcript below and all static diagrams remain available.</p></noscript>
+<details open id="event-transcript"><summary>Read all seven events without playing</summary><ol>
+<li><b>Size:</b> length=2,097,152; W=8; P=262,144; B=256; G=1,024.</li>
+<li><b>Build k:</b> store the callback, [512,4096], P, tail=0 and packed length in the struct.</li>
+<li><b>Enqueue:</b> submit k with grid=1024 and block=256; the runtime passes its state to the device entry.</li>
+<li><b>Coordinate:</b> block 10 / thread 16 → tid=2576 → offset=20608 → row 5, channel 128.</li>
+<li><b>Read ID:</b> indices_fn[1]([5]) reads 42; row 42 in E is the source.</li>
+<li><b>Load:</b> input_fn[8,8]([42,128]) returns the eight values at channels 128–135.</li>
+<li><b>Store:</b> output_fn[8,8]([5,128], values) writes them into H. The callback returns None.</li>
+</ol></details>
+<div class="source-refs">@@ref:chain-kernel-build|Construct k and enqueue@@ @@ref:chain-gpu-call|Device loop@@ @@ref:chain-unflatten|Flat offset → coordinates@@ @@ref:gather|Read ID → load → store@@</div>
+</section>
+
+<section class="lesson" id="kernel-object">
+<span class="num">05 / OPEN THE OBJECT</span><h2>k carries a callback; the callback carries tensor access.</h2>
+<p>The struct is callable because it defines <code>__call__</code>. Its <code>func</code> field is another callable: the closure built by <code>_gather_impl</code>.</p>
+<figure class="ownership">
+<div class="object"><h3 class="pink">k · _GridStrideKernel</h3><p class="note">Conceptual state for H100 prefill. No physical memory layout is implied.</p>
+<div class="box"><b>Compile-time specialization</b><div class="math">rank=2 · shape_dtype=uint32<br>W=8 · B=256 · elems_per_thread=4<br>handle_uneven_simd=False<br>trace_description="gather"</div><small>FuncType and shape_types are inferred types. These parameters specialize the code.</small></div>
+<h3>Five runtime fields</h3><dl class="fields"><div><dt>func</dt><dd>gather_elementwise_fn + captures ↓</dd></div><div><dt>shape</dt><dd>[512,4096], uint32 IndexList</dd></div><div><dt>num_packed_elems</dt><dd>262,144 groups</dd></div><div><dt>unpacked_tail_length</dt><dd>0 scalar leftovers</dd></div><div><dt>packed_region_length</dt><dd>2,097,152 scalar values</dd></div></dl>
+<div class="captures"><h3 class="green">k.func · closure</h3><div class="math">axis = Axis(0,2)<br>input_shape = [32000,4096]<br>indices_shape = [512]<br>output_shape = [512,4096]</div><div class="flow"><span class="pill">input_fn → E</span><span class="pill">indices_fn → IDs</span><span class="pill">output_fn → H</span></div><p class="note">Also captured: prefetch_fn=_no_prefetch and error_index_ptr=None on this GPU route. dtype=BF16, indices_type=int64, target="gpu" specialize the body; W and A arrive at each callback invocation.</p></div>
+</div>
+<div><div class="box"><h3>GPU storage already exists</h3><div class="buffer"><b>E_device[32000,4096]</b><small>The trained numerical values</small></div><div class="buffer"><b>IDs_device[512]</b><small>Integer row selectors</small></div><div class="buffer"><b>H_device[512,4096]</b><small>Destination for gathered values</small></div><p>Each accessor carries the information needed to access its buffer. Retaining it does not duplicate the full matrix.</p></div>
+<div class="box"><h3>Why these fields?</h3><p><b>func</b> knows <em>what</em> one output position means.</p><p><b>shape + counts</b> tell traversal <em>which</em> positions exist.</p><p><b>__call__</b> gets positions from GPU thread/block indices and calls func for them.</p><p class="note">G is a launch argument, not one of the five fields. Device code reads it as grid_dim.x.</p></div></div>
+<figcaption>Registered accessors also support fusion. The arrows show the ordinary dense case. Buffers must remain valid throughout GPU use.</figcaption>
+</figure>
+<pre aria-label="Closure ownership diagram">k  (_GridStrideKernel value)
+├─ __call__  : traverse assigned output groups
+├─ shape + counts
+└─ func     : gather_elementwise_fn closure
+   ├─ axis + input/indices/output shapes
+   ├─ input_fn   → input accessor   → E device storage
+   ├─ indices_fn → indices accessor → IDs device storage
+   └─ output_fn  → output accessor  → H device storage
+
+GPU calls k.__call__()
+  → self.func[8,8](Coord(...))
+    → gather_elementwise_fn_wrapper(...)
+      → read ID → load eight values → store eight values</pre>
+<div class="two"><details><summary>Exact source: struct and its five fields</summary><pre><code>@@excerpt:fields@@</code></pre></details><details><summary>Exact source: construct k, then enqueue it</summary><pre><code>@@excerpt:construct@@</code></pre></details></div>
+<p><code>@fieldwise_init</code> supplies the field-initializing constructor. Constructing k stores its state; it does not execute the gather callback.</p>
+<div class="source-refs">@@ref:chain-kernel-fields|Struct definition@@ @@ref:chain-kernel-build|Constructor@@ @@ref:chain-closure|Closure capture list@@ @@ref:chain-accessors|Accessor closures@@</div>
+</section>
+
+<section class="lesson" id="handoff">
+<span class="num">06 / THE HANDOFF</span><h2>Host code packages the launch. GPU threads execute the callback.</h2>
+<figure><div class="table-wrap"><table class="sequence"><thead><tr><th>Host caller</th><th>DeviceContext / runtime</th><th>GPU threads</th><th>Later consumer</th></tr></thead><tbody>
+<tr><td>Build k and choose B/G</td><td></td><td>Device buffers exist</td><td></td></tr>
+<tr><td>enqueue_function(k) →</td><td>Select device entry + pack k</td><td></td><td></td></tr>
+<tr><td>Enqueue returns</td><td>Queue launch →</td><td>Wait for required dependencies</td><td></td></tr>
+<tr><td>May continue host work</td><td></td><td>k.__call__ → k.func → stores to H</td><td></td></tr>
+<tr><td></td><td></td><td>Required work completes →</td><td>Read H after ordering dependency</td></tr>
+</tbody></table></div><figcaption>Logical handoffs, not a timing trace. A fast GPU could finish before the host observes enqueue return; the return itself does not prove completion.</figcaption></figure>
+<div class="flow"><div class="box"><b>Outer callable</b><code>type_of(k).__call__</code><small>Kernel entry chosen by enqueue overload</small></div><span class="arrow" aria-hidden="true">+</span><div class="box"><b>Argument state</b><code>host_args=(k,)</code><small>Runtime fields, including the captured callback</small></div><span class="arrow" aria-hidden="true">→</span><div class="box"><b>Many device invocations</b><code>self = passed k state</code><small>Each thread gets its own thread/block indices</small></div></div>
+<p>Inside that entry, <code>self.func</code> is the closure stored in <code>k.func</code>. Passing this state does not move all embedding values again: the accessors refer to device storage.</p>
+<div class="source-refs">@@ref:chain-callable-enqueue|Callable-struct enqueue overload@@ @@ref:enqueue-body|host_args=(func,)@@ @@ref:chain-gpu-call|__call__ on the GPU@@</div>
+</section>
+
+<section class="lesson" id="grid-stride">
+<span class="num">07 / REUSE THE SAME THREADS</span><h2>Stride means “jump by one whole grid's thread count.”</h2>
+<div class="equation">tid = block_idx × B + thread_idx<br>stride = B × G<br>idx = base_idx + e × stride, for e = 0,1,2,3<br>next base_idx = base_idx + 4 × stride</div>
+<div class="two">
+<figure class="box"><h3>Prefill: the grid already covers P</h3><div class="math">P = 262,144<br>stride = 256 × 1,024 = 262,144</div><div class="range-strip"><div class="green">e=0: group 2,576<br>inside [0,P) ✓</div><div>e=1: group 264,720<br>past P → skip</div><div>e=2: group 526,864<br>past P → skip</div><div>e=3: group 789,008<br>past P → skip</div></div><figcaption>Only one full-width callback runs in this thread. elems_per_thread=4 is four candidates, not a promise of 32 values per thread.</figcaption></figure>
+<figure class="box"><h3>Larger packed batch: the cap is reached</h3><div class="math">H[32768,4096] across requests<br>P = 16,777,216<br>needed G=65,536 → cap G=33,792<br>stride = 256 × 33,792 = 8,650,752</div><div class="range-strip"><div class="green">tid=0, e=0 → group 0<br>H[0,0:8]</div><div class="green">tid=0, e=1 → group 8,650,752<br>H[16896,0:8]</div><div>e=2 → 17,301,504<br>past P → skip</div><div>e=3 → 25,952,256<br>past P → skip</div></div><figcaption>Same thread, same launch, another distant slice. This is a packed output size across requests, not a single 32K-token Llama 2 prompt.</figcaption></figure>
+</div>
+<pre aria-label="Stride diagram">All launched threads collectively cover:
+
+first groups       [0 .................... stride-1]
+next groups        [stride ............... 2*stride-1]
+later groups       [2*stride ............. 3*stride-1] ...
+                    ↑
+Thread tid=0        0 → stride → 2*stride → 3*stride → ...
+Thread tid=1        1 → stride+1 → 2*stride+1 → ...
+
+Stop each candidate at idx &lt; P.
+After four candidates, advance base_idx by 4*stride.
+No new kernel launch is needed for those later groups.</pre>
+<div class="two"><div class="box"><h3>Turn one flat group into a row/column</h3><div class="math">block=10, thread=16, B=256<br>tid = 10×256+16 = 2,576<br>scalar offset = 2,576×8 = 20,608<br>20,608 // 4,096 = <b>row 5</b><br>20,608 % 4,096 = <b>channel 128</b></div><p><code>self.func[8,8](Coord(...))</code> receives [5,128]. It uses IDs[5] to find E's source row.</p></div><div class="box"><h3>Why not divide G by four?</h3><p>This grid-stride helper sizes G from <code>ceil(P/B)</code>. The factor four unrolls work <em>inside</em> each thread's loop.</p><p>Dividing G by four would reduce the launched grid. It is not what this helper's formula does.</p><p class="note">The separate <a href="#clc">CLC path</a> does include that factor when sizing its tiles.</p></div></div>
+<details><summary>Exact source: thread ID, stride, loop, coordinate conversion</summary><pre><code>@@excerpt:loop@@</code></pre></details>
+<div class="source-refs">@@ref:chain-gpu-call|_GridStrideKernel.__call__@@ @@ref:chain-grid-count|Grid sizing comment and formula@@ @@ref:chain-unflatten|Unflatten helper@@</div>
+</section>
+
+<section class="lesson" id="variations">
+<span class="num">08 / WHEN NUMBERS OR CALLBACK WIDTHS CHANGE</span><h2>Separate the common case from tails and alternate policies.</h2>
+<div class="three"><div class="box"><h3>Different element type</h3><div class="math">BF16 / FP16 → 128/16 → W=8<br>FP32 → 128/32 → W=4</div><p>Same output shape, different number of packed groups. Gathering the last input axis requests W=1 instead.</p></div><div class="box"><h3>Empty output</h3><div class="math">length = 0<br>↓<br>return without launching</div><p>There is no group to assign. The nonempty grid's minimum of one block does not apply.</p></div><div class="box"><h3>Index size</h3><div class="math">length ≤ 4,294,967,295<br>→ uint32 shape indexing<br>otherwise → uint64</div><p>This selects traversal indexing. IDs can still be int64, and E can still be BF16.</p></div></div>
+<h3>Whole-output tail and crossing a row are different cases.</h3>
+<figure><div class="two"><div class="box"><b>Small 1D teaching shape: [10], W=8</b><div class="token-grid"><span class="wide">0</span><span class="wide">1</span><span class="wide">2</span><span class="wide">3</span><span class="wide">4</span><span class="wide">5</span><span class="wide">6</span><span class="wide">7</span><span class="tail">8</span><span class="tail">9</span></div><p><span class="blue">One packed group of 8</span> + <span class="green">two leftover scalars</span>.</p><code>divmod(10,8) = (1,2)</code></div>
+<div class="box"><b>Small 2D teaching shape: [2,10], W=8</b><div class="token-grid"><span class="wide">0</span><span class="wide">1</span><span class="wide">2</span><span class="wide">3</span><span class="wide">4</span><span class="wide">5</span><span class="wide">6</span><span class="wide">7</span><span class="cross">8</span><span class="cross">9</span><span class="cross">10</span><span class="cross">11</span><span class="cross">12</span><span class="cross">13</span><span class="cross">14</span><span class="cross">15</span><span class="tail">16</span><span class="tail">17</span><span class="tail">18</span><span class="tail">19</span></div><p><span class="blue">Group 0: one width-8 callback.</span><br><span class="pink">Group 1 crosses the row → eight width-1 callbacks.</span><br><span class="green">Four tail positions → width-1 callbacks.</span></p></div></div><figcaption>The numbers are flat positions, not tensor values. These small tail illustrations explain the generic traversal; the actual embedding's 4,096-channel rows divide evenly by 8.</figcaption></figure>
+<p><code>unswitch(shape[last] % W != 0, launch)</code> selects a specialization. For 4096 % 8 == 0 it selects <code>handle_uneven_simd=False</code>; <code>self.func[8,8]</code> supplies width 8 and element-alignment factor 8.</p>
+<div class="source-refs">@@ref:chain-launch-branch|Select even/uneven specialization@@ @@ref:chain-gpu-call|Row crossings and scalar tail loop@@ @@ref:gpu|Empty and uint32/uint64 branches@@</div>
+
+<div id="clc"><h3>Optional CLC route on SM100+ · off by default</h3>
+<figure class="decision"><div class="box test">CLC flag enabled <b>and</b> SM100+?</div><div class="box result">No → ordinary grid-stride</div><div class="box test">Yes → packed groups/row &lt; 9<br><b>or</b> tile count ≤ 1?</div><div class="box result">Yes → short-work grid-stride<br>B200 uses B=64</div><div class="box test">Neither small-work condition holds</div><div class="box result">Use CLC tile work stealing<br>G = ceil(P / (B × 4))</div><figcaption>The CLC helper has a different scheduling policy. The interactive replay deliberately follows grid-stride with the CLC flag off.</figcaption></figure>
+<div class="table-wrap"><table><thead><tr><th>B200 case, W=8</th><th>CLC off</th><th>CLC enabled</th></tr></thead><tbody><tr><td>512-token prefill</td><td>G=2048, B=128</td><td>512 groups/row; 512 tiles → CLC G=512, B=128</td></tr><tr><td>One-token decode</td><td>G=4, B=128</td><td>1 tile → grid-stride fallback G=8, B=64</td></tr></tbody></table></div>
+<p class="note">Compile-time overrides can change the defaults: <code>MOJO_ELEMENTWISE_BLOCK_SIZE</code>, <code>MOJO_ELEMENTWISE_NUM_WAVES</code>, <code>MOJO_ELEMENTWISE_ELEMS_PER_THREAD</code>, <code>MOJO_ELEMENTWISE_SHORT_ROW_BLOCK_SIZE</code> and <code>MOJO_ELEMENTWISE_CLC_MIN_PACKED_PER_ROW</code>.</p>
+<div class="source-refs">@@ref:chain-clc-flag|CLC flag default@@ @@ref:chain-clc-choice|Eligibility and fallback@@ @@ref:chain-launch-policy|Launch overrides@@</div></div>
+</section>
+
+<section class="lesson" id="dispatch">
+<span class="num">09 / THE FINAL “OTHERWISE”</span><h2>unsupported_target_error means no dispatch branch was selected.</h2>
+<p>These choices happen while specializing the code. The error is a compilation constraint failure. It does not mean the GPU ran out of memory or an individual token ID was invalid.</p>
+<figure class="decision"><div class="box test">① Is target="cpu"?</div><div class="box result">Yes → CPU traversal</div><div class="box test">② Otherwise: accelerator arch set<br>and plugin handles elementwise?</div><div class="box result">Yes → plugin traversal</div><div class="box test">③ Otherwise: is target="gpu"?</div><div class="box result">Yes → shared GPU traversal</div><div class="box test">④ None of the above</div><div class="box result">unsupported_target_error<br>→ compile-time assertion fails</div><figcaption>Evaluate in this order. A selected plugin owns traversal; the shared GPU helper is then skipped.</figcaption></figure>
+<div class="table-wrap"><table><thead><tr><th>Example configuration</th><th>Selected branch</th><th>What happens</th></tr></thead><tbody><tr><td>target="cpu", even in an accelerator build</td><td>① CPU</td><td>Run the body with CPU work distribution</td></tr><tr><td>target="gpu", plugin does not handle this operation</td><td>③ GPU</td><td>The launch-sizing and k path on this page</td></tr><tr><td>Non-CPU, accelerator arch present, plugin opted in</td><td>② Plugin</td><td>Call plugin.elementwise_fn</td></tr><tr><td>Illustrative target="unsupported-demo", no eligible plugin</td><td>④ Error</td><td>No matching CPU/plugin/GPU implementation</td></tr></tbody></table></div>
+<pre aria-label="Unsupported target example">specialize _elementwise_impl(target="unsupported-demo")
+  ├─ is_cpu?                  no
+  ├─ eligible plugin?         no
+  ├─ is_gpu?                  no
+  └─ unsupported_target_error
+       └─ comptime assert False → stop compilation
+
+No launch is enqueued from this branch.
+This is not a retry/fallback after a GPU launch fails.</pre>
+<p class="note">Here target is a kind label, while context.target holds richer hardware information. The context's device API can be CUDA; the predicate's GPU kind label is still <code>"gpu"</code>.</p>
+<div class="source-refs">@@ref:chain-branches|Dispatch order@@ <a href="../../../../../../../Mojo/stdlib/std/_gpu/host/info.mojo">is_cpu / is_gpu predicates</a> <a href="../../../../../../../Mojo/stdlib/std/sys/info.mojo">CompilationTarget.unsupported_target_error</a></div>
+</section>
+<footer class="footer"><b>SOURCE:</b> pinned reader sources at <code>@@revision@@</code>; target-record links open the repository files. Figures show logical objects and coordinates, not machine-code layout or measured GPU occupancy. <a href="gather_mojo_basics.html#comment-body-mojo-caller">Return to the full original call tree →</a></footer>
+</main>
+<script src="gather_gpu_model.js"></script><script src="gather_gpu_walkthrough.js"></script>
+</body></html>
