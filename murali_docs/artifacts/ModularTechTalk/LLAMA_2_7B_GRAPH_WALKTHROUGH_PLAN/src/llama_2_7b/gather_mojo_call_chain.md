@@ -7,12 +7,19 @@ inlining can combine instructions. The examples are illustrative.
   modular/                              repository root
   └─ max/                               MAX project
      ├─ python/max/                     Python orchestration and graph APIs
+     │    [[green|WHY: describe models, build graphs and orchestrate serving in Python.]]
+     │    Heavy tensor operations can then use compiled implementations.
      │    └─ nn/embedding.py            builds ops.gather(weight, IDs, axis=0)
      │
      ├─ kernels/src/                    model-operation implementations in Mojo
+     │    [[green|WHY: keep optimized operation code reusable across model architectures.]]
      │    ├─ graph_compiler/builtin_kernels/gather_scatter.mojo
      │    │    └─ Gather.execute        registered graph-op entry and accessors
+     │    │       [[green|WHY: adapt the compiler's mo.gather contract to kernel callbacks.]]
+     │    │       Registration/accessor handling stays beside the graph interface.
      │    └─ nn/gather_scatter.mojo
+     │         [[green|WHY: keep gather's coordinate/selection math in the NN library.]]
+     │         The graph adapter and direct kernel callers can reuse this math.
      │         ├─ gather                accepts the accessors/callbacks
      │         ├─ _gather_impl          prepares the gather body and work shape
      │         └─ gather_elementwise_fn_wrapper
@@ -20,13 +27,21 @@ inlining can combine instructions. The examples are illustrative.
      │
      └─ mojo/                           source root for MAX's Mojo package
           └─ max/                       import name: max
+             [[green|WHY: provide shared Mojo library APIs to kernels and other Mojo users.]]
              ├─ algorithm/              reusable data-parallel algorithms
+             │    [[green|WHY: share traversal, SIMD and work distribution across operations.]]
+             │    gather supplies the body; elementwise supplies output positions.
              │    ├─ __init__.mojo      exports elementwise to max.algorithm
+             │    │    [[green|WHY: expose a package entry point while organizing code in modules.]]
+             │    │    Callers import max.algorithm; implementation is in functional.mojo.
              │    ├─ functional.mojo
              │    │    ├─ elementwise   public entry point
              │    │    └─ _elementwise_impl
              │    │         └─ common target dispatcher
+             │    │            [[green|WHY: centralize target selection behind the shared API.]]
              │    └─ backend/           execution-specific implementations
+             │         [[green|WHY: tune CPU scheduling and GPU launches independently.]]
+             │         Both invoke the supplied body with positions and SIMD widths.
              │         ├─ cpu/
              │         │    ├─ __init__.mojo  re-exports CPU implementations
              │         │    ├─ elementwise.mojo
@@ -39,13 +54,34 @@ inlining can combine instructions. The examples are illustrative.
              │                   ├─ _elementwise_impl_gpu
              │                   └─ launch helpers + callable GPU kernels
              ├─ gpu/host/               host-side device-context interfaces
+             │    [[green|WHY: host code must manage device contexts, buffers and queued work.]]
+             │    The host submits a launch; GPU threads execute its kernel body.
              └─ _plugin/                target-specific MAX plugin hooks
+                  [[green|WHY: let a selected target supply specialized behavior through hooks.]]
+                  The dispatcher can use that hook while preserving the gather API.
 
 [[green|kernels/src/nn answers WHAT to compute; mojo/max/algorithm answers HOW to traverse it.]]
 The gather worker maps an output position to an input position. The reusable
 algorithm supplies positions and execution policy on the selected backend.
 The Python and Mojo packages both use the name max, in their own languages;
 this Mojo import does not invoke Python's max package.
+
+[[pink|Why does max appear twice in some paths?]]
+  max/python/max/  → project / Python source root / Python package named max
+  max/mojo/max/    → project / Mojo source root   / Mojo package named max
+Language/source roots organize development; the inner max supplies the
+import namespace. __init__.mojo exposes selected names from its modules.
+SOURCE · [[chain-api-export|algorithm package documentation and exports]]
+
+[[pink|How do these folders become build packages?]]
+[[chain-builtin-build|builtin_kernels/BUILD.bazel]] selects its Mojo sources and declares
+library dependencies, including //max:nn, //max:algorithm and //max:max_mojo.
+The folder layout groups responsibilities; build rules specify package inputs
+and dependencies. The function calls below specify the execution order.
+
+Example benefit: tuning GPU traversal in backend/gpu/elementwise.mojo can
+benefit multiple elementwise callers while preserving their operation math.
+SOURCE · [[chain-elementwise|shared elementwise API]] · [[gpu|GPU implementation]]
 
 [[pink|2 · One call tree: follow preparation, dispatch, then the callback.]]
 Example: E[32000,4096], IDs[512] → H[512,4096], axis=0.

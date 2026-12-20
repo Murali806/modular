@@ -25,6 +25,7 @@ LINKS = {
     'chain-gpu-coord': ('llama_elementwise_gpu', '                                self.func[Self.simd_width, alignment](', 'struct _GridStrideKernel['),
 }
 READING_LINKS = {
+    'chain-builtin-build': '../../../../../../../max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel',
     'chain-api-export': '../../../../../../../max/mojo/max/algorithm/__init__.mojo',
     'chain-cpu-export': '../../../../../../../max/mojo/max/algorithm/backend/cpu/__init__.mojo',
     'chain-gpu-export': '../../../../../../../max/mojo/max/algorithm/backend/gpu/__init__.mojo',
