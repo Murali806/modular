@@ -49,8 +49,33 @@
 <div class="flow"><div class="box"><small>Output shape</small><b>512 × 4,096</b><div class="math">length = 2,097,152</div></div><span class="arrow" aria-hidden="true">→</span><div class="box"><small>8 values per packed group</small><b>length ÷ W</b><div class="math">P = 262,144; tail = 0</div></div><span class="arrow" aria-hidden="true">→</span><div class="box"><small>256 threads per H100 block</small><b>ceil(P ÷ B)</b><div class="math">1,024 blocks needed</div></div></div>
 <div class="two">
 <div class="box"><h3>Where B comes from</h3><div class="math">register budget = 65,536<br>assumed registers/thread = 255<br>65,536 // 255 = 257<br>round down to 32-thread warps<br><b>H100 B = 256</b></div><p>B200 takes an explicit source special case: <b>B = 128</b>.</p><p class="note">255 is the helper's sizing assumption. Actual register use comes from compiled code.</p></div>
-<div class="box"><h3>Where the cap comes from</h3><div class="math">cap = SMs × (threads/SM // B) × 32<br><b>G = clamp(ceil(P / B), 1, cap)</b></div><p>Use enough blocks for the output, but stop at this policy limit. If more work remains, threads use the grid-stride loop.</p><p class="note"><code>num_waves=32</code> multiplies the cap. It does not mean 32-thread warps, nor prove that all these blocks fit simultaneously.</p></div>
+<div class="box" id="cap-calculation"><h3>Where the cap comes from</h3>
+<p><b>H100 · 512-token prefill · BF16/FP16, W=8</b></p>
+<div class="math">P = (512 × 4,096) / 8<br>&nbsp; = <b>262,144 packed groups</b><br>B = <b>256 threads/block</b><br>SMs = <b>132</b><br>threads/SM = <b>2,048</b> (thread limit)<br>num_waves = <b>32</b> (policy default)</div>
+<div class="equation">cap = 132 × (2,048 // 256) × 32<br>&nbsp;&nbsp;&nbsp; = 132 × 8 × 32<br>&nbsp;&nbsp;&nbsp; = <b>33,792 blocks</b><br><br>G = clamp(ceil(P / B), 1, cap)<br>&nbsp; = clamp(ceil(262,144 / 256), 1, 33,792)<br>&nbsp; = clamp(1,024, 1, 33,792)<br>&nbsp; = <b>1,024 blocks</b></div>
+<p><b>The cap does not bind here:</b> 1,024 requested blocks are below 33,792. This launch uses 1,024 × 256 = 262,144 threads; each initially handles one group of eight values.</p>
+<p class="note">P is <code>num_packed_elems</code>, not the token count. B is <code>block_size</code>, and G is <code>num_blocks</code>.</p>
+<p><b>General formula</b></p><div class="math">cap = SMs × (threads/SM // B) × 32<br><b>G = clamp(ceil(P / B), 1, cap)</b></div><p>Use enough blocks for the output, but stop at this policy limit. If more work remains, threads use the grid-stride loop.</p><p class="note"><code>num_waves=32</code> multiplies the cap. It does not mean 32-thread warps, nor prove that all these blocks fit simultaneously.</p></div>
 </div>
+<figure id="cap-factors">
+<h3>Read the cap as three factors, all measured in the right units.</h3>
+<div class="flow"><div class="box"><small>① Per-SM thread-limit estimate</small><b>2,048 // 256 = 8</b><p>Eight block-sized groups of threads per SM, considering the thread limit alone.</p></div><span class="arrow" aria-hidden="true">×</span><div class="box"><small>② Scale across the GPU</small><b>132 SMs</b><p>132 × 8 = <b>1,056 blocks</b> in this baseline estimate.</p></div><span class="arrow" aria-hidden="true">×</span><div class="box"><small>③ Apply the scheduling policy</small><b>num_waves = 32</b><p>1,056 × 32 = <b>33,792 blocks</b> as the maximum grid size for this helper.</p></div></div>
+<figcaption>SM means streaming multiprocessor. <code>//</code> is integer division rounded down. The 1,056-block estimate considers thread capacity only; it is not an occupancy measurement.</figcaption>
+</figure>
+<div class="two"><div class="box"><h3>Why multiply by 32?</h3><p>The helper permits a grid up to <b>32 times the baseline estimate</b>. For a large output, this provides more blocks for the GPU to schedule as earlier blocks finish, while still bounding the grid size.</p><p>The source chooses 32 as a tuning default through <code>MOJO_ELEMENTWISE_NUM_WAVES</code>; it does not derive 32 from the H100's SM count or prove it is optimal for every kernel.</p><p class="note">“Waves” here does not instruct hardware to run exactly 32 synchronized rounds. NVIDIA's 32-thread warp is a separate concept.</p></div>
+<div class="box"><h3>What does clamp do?</h3><div class="math">clamp(requested, 1, cap)<br>= min(max(requested, 1), cap)</div><p><b>requested = ceil(P / B)</b> counts blocks needed if every thread initially handles one packed group. The ceiling rounds a partial block up.</p><p>Keep the result between one block and the policy cap. The helper returns before this calculation when the output is empty.</p><p class="note">The cap limits the launch's total block count. Actual simultaneous residency also depends on the compiled kernel's resource usage, including registers and shared memory.</p></div></div>
+<pre aria-label="H100 cap comparison">H100 prefill: P = 262,144
+  requested = ceil(262,144 / 256) = 1,024 blocks
+  1,024 is within [1, 33,792]
+  └─ G = 1,024 → cap does not reduce the launch
+
+H100 larger packed batch: H[32768,4096], P = 16,777,216
+  requested = ceil(16,777,216 / 256) = 65,536 blocks
+  65,536 exceeds 33,792
+  └─ G = 33,792 → cap limits the launch
+       └─ stride = 33,792 × 256 = 8,650,752 groups
+            └─ threads revisit later groups until all P groups are covered</pre>
+<p class="note">The larger batch combines positions across requests. Remaining groups are processed by the <a href="#grid-stride">same launch's grid-stride loop</a>; they are not dropped. Source: @@ref:chain-grid-count|clamp and cap formula@@ · @@ref:chain-launch-policy|num_waves default and override@@.</p>
 <figure><div class="table-wrap"><table><caption>Target records + default grid-stride policy</caption><thead><tr><th>Source field / calculation</th><th>H100</th><th>B200</th></tr></thead><tbody>
 <tr><td>Architecture / SM count</td><td>sm_90a / 132</td><td>sm_100a / 148</td></tr>
 <tr><td>Warp size / thread limit per SM</td><td>32 / 2,048</td><td>32 / 2,048</td></tr>
