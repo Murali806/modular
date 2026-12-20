@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Why SIMD chunks instead of a whole-row DMA copy?</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-row-copy># ''''
+# <strong>Why read only SIMD-width elements at a time?</strong>
+# Why not the entire row of 4096 elements? Would a whole-row DMA gather
+# be more efficient?
+#
+# SOURCE · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=392" data-source=llama_elementwise_gpu data-line=392>GPU traversal</a> · <a href="../sources.html?file=llama_gather&amp;line=861" data-source=llama_gather data-line=861>target-dependent SIMD width</a>
+# GPU-LAB · the alternative mappings below are illustrative; no speedup measured.
+#
+# <a href="../../driver_hardware/nvidia/memory_access_for_kernels.html#memory-map">Open: NVIDIA global/shared memory, transfers, coalescing and synchronization →</a>
+#
+# <em>A whole-row copy is a sensible optimization to consider.</em>
+# But simd_width describes the work of ONE callback invocation; many GPU
+# threads process those groups concurrently. It does not mean the GPU copies
+# four values, waits, then starts the next four. The current backend distributes
+# these groups across threads.
+#
+# Assume a contiguous embedding table with FP16/BF16 values:
+#
+#   IDs[5] = 42
+#
+#   Logical operation:
+#       h[5, 0:4096] = E[42, 0:4096]
+#
+#   Entire row:
+#       <em>4096 elements x 2 bytes = 8192 bytes = 8 KiB</em>
+#
+# The question is how to distribute that 8 KiB copy across the hardware.
+#
+# <strong>Small SIMD groups can collectively copy the entire row.</strong>
+# For illustration, consider a specialized implementation using 256 threads,
+# with each thread copying four elements per iteration:
+#
+#   One block cooperatively copies one selected row
+#   ─────────────────────────────────────────────────
+#
+#   Iteration 0:
+#       Thread   0 → columns    0..3
+#       Thread   1 → columns    4..7
+#       Thread   2 → columns    8..11
+#           ...
+#       Thread 255 → columns 1020..1023
+#
+#   Iteration 1: collectively copy columns 1024..2047
+#   Iteration 2: collectively copy columns 2048..3071
+#   Iteration 3: collectively copy columns 3072..4095
+#
+#   <em>256 threads x 4 elements x 4 iterations = 4096 elements</em>
+#
+# This is an illustrative mapping, not a claim about this checkout's exact
+# launch configuration. Adjacent threads accessing adjacent columns allows
+# the GPU to combine their requests into efficient memory transactions,
+# called coalescing. A small per-thread vector can therefore contribute
+# to a large, efficient transfer.
+# SOURCE · <a href="https://developer.nvidia.com/blog/unlock-gpu-performance-global-memory-access-in-cuda/">NVIDIA: global-memory access and coalescing</a> (online)
+#
+# <strong>Setting simd_width=4096 describes a different implementation from DMA.</strong>
+# It asks one callback to handle a logical vector containing the entire row.
+# That does not create one 8 KiB hardware load instruction. The compiler must
+# implement it using supported operations; a very large live vector can
+# increase register requirements, reduce the number of concurrently active
+# threads, or cause spilling. Modest vector widths balance instruction count
+# against those resource costs.
+# SOURCE · <a href="https://developer.nvidia.com/blog/cuda-pro-tip-increase-performance-with-vectorized-memory-access/">NVIDIA: vectorized memory access and its tradeoffs</a> (online)
+#
+#   <em>SIMD width</em>
+#       How many values one callback handles together.
+#
+#   <em>Thread/block distribution</em>
+#       How many callbacks can make progress concurrently.
+#
+#   <em>DMA transfer size</em>
+#       How many bytes a copy operation asks a transfer engine to move.
+#
+# <strong>Your DMA proposal could avoid much of that per-thread work.</strong>
+# For example, NVIDIA Hopper's Tensor Memory Accelerator, or TMA, can move
+# large regions between global and shared memory, with a single thread
+# initiating the operation. It reduces per-element address calculation and
+# allows other work to overlap the transfer.
+# SOURCE · <a href="https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/">NVIDIA: Hopper Tensor Memory Accelerator</a> (online)
+#
+# For this embedding, a possible TMA design would look like:
+#
+#   Read token ID: IDs[5] = 42
+#              │
+#              ▼
+#   Describe selected row E[42,:]
+#              │
+#              ▼
+#   TMA: global embedding memory → shared-memory row
+#              │
+#              ▼
+#   Wait for transfer completion
+#              │
+#              ├─ consume row inside this kernel
+#              │
+#              └─ or copy/store it to global output h[5,:]
+#
+# That diagram is a proposed design. For a standalone gather whose result
+# must be written to another global-memory buffer, staging through shared
+# memory introduces another stage and synchronization. If a following
+# computation can consume the row directly in shared memory, the tradeoff
+# can become more attractive.
+#
+# <em>Whether it wins requires measuring the complete path</em>, including setup
+# and waiting, not just the bulk transfer. This assessment follows from TMA's
+# transfer and synchronization model; it is not a measured result here.
+# SOURCE · <a href="https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/">NVIDIA: TMA transfers and synchronization</a> (online)
+#
+# <strong>The existing gather uses a general coordinate-based implementation.</strong>
+# It supports different axes and shapes, chooses a target-dependent SIMD
+# width, and delegates scheduling to elementwise. Its worker then calls the
+# supplied input/output accessors. It does not implement the specialized
+# row-DMA design above.
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>_gather_impl</a> · <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600>gather_elementwise_fn_wrapper</a>
+#
+# For this Llama embedding, the useful comparison would be:
+#
+#   Existing gather  |  Cooperative whole-row copy  |  Hardware bulk copy
+#
+# Your proposed specialization may improve performance; the small SIMD
+# width alone does not establish that the existing implementation is inefficient.
+#
+# ''''</span></code></pre></main></body></html>

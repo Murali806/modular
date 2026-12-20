@@ -1,12 +1,12 @@
 """A standalone gather Q&A and the retained Mojo helper reference."""
 import html
 from html.parser import HTMLParser
+import json
 import re
 import shutil
 import textwrap
 from pathlib import Path
 
-from gather_mojo_call_chain import externalize_call_chain
 from gather_mojo_comment_assets import externalize_comment
 
 from gather_file_walkthrough import (
@@ -209,6 +209,8 @@ def build_pages(folder, sources, md, shell):
             # Keep this page standalone and independent of course navigation.
             page = standalone_qna(body, title, sources)
             page = standalone_assets(folder, page)
+            from gather_mojo_retained_comments import curate_reader
+            page = curate_reader(page, sources)
         else:
             page = shell(title, subtitle, '<article class="gather-mojo">' + nav + body + nav + '</article>')
             page = page.replace('</head>', '<link rel="stylesheet" href="gather_mojo.css"></head>')
@@ -219,14 +221,41 @@ def build_pages(folder, sources, md, shell):
 
 def standalone_assets(folder, page):
     """Keep the reader below 100 KiB with small, offline theme/control assets."""
+    assert not re.search(r'\[\[[a-z-]+\|', page), 'Unresolved comment color/source markup'
     styles = list(re.finditer(r'<style>(.*?)</style>', page, flags=re.S))
     scripts = list(re.finditer(r'<script>(.*?)</script>', page, flags=re.S))
     assert len(styles) == 1 and len(scripts) == 2
     assets = [(styles[0], 'gather_mojo_basics.css', 'style'),
               (scripts[0], 'gather_mojo_theme.js', 'script'),
               (scripts[1], 'gather_mojo_comments.js', 'script')]
+    # Compact HTML phrasing tags carry token colors without repeating a class
+    # on every token. Keep all source text and link provenance intact.
+    token_elements = {
+        **dict.fromkeys(('mk', 'mo', 'py-keyword'), 'b'),
+        **dict.fromkeys(('mt', 'py-type'), 'i'),
+        **dict.fromkeys(('mf', 'md', 'py-call'), 'em'),
+        **dict.fromkeys(('mn', 'mp', 'py-number', 'py-constant'), 'var'),
+        **dict.fromkeys(('ms', 'py-string'), 'samp'),
+        **dict.fromkeys(('mc', 'py-comment'), 'small'),
+        'enqueue-pink': 'strong',
+        'enqueue-green': 'em',
+    }
+    token_styles = (
+        '.unified-source :is(b,i,em,var,samp,small,strong){font:inherit}'
+        '.unified-source b:not([class]){color:var(--keyword)}'
+        '.unified-source i{color:var(--type)}'
+        '.unified-source em{color:var(--call)}'
+        '.unified-source var{color:var(--number)}'
+        '.unified-source samp{color:var(--string)}'
+        '.unified-source small{color:var(--comment)}'
+        '.enqueue-answer strong{color:var(--enqueue-pink)}'
+        '.enqueue-answer em{color:var(--enqueue-green)}'
+    )
     for match, filename, kind in assets:
-        (folder / filename).write_text(match[1].strip() + '\n')
+        content = match[1].strip()
+        if kind == 'style':
+            content += '\n' + token_styles
+        (folder / filename).write_text(content + '\n')
         replacement = (f'<link rel="stylesheet" href="{filename}">' if kind == 'style'
                        else f'<script src="{filename}"></script>')
         page = page.replace(match[0], replacement, 1)
@@ -237,6 +266,9 @@ def standalone_assets(folder, page):
         # This standalone reader has no forms; the button type is redundant.
         if tag.startswith('<button '):
             tag = tag.replace(' type="button"', '')
+            # Controls are hidden without JS; initialization supplies this
+            # default before exposing them, saving repeated attribute bytes.
+            tag = tag.replace(' aria-expanded="false"', '')
             tag = re.sub(r'aria-label="Expand (?:Mojo )?explanation (\d+)"',
                          r'aria-label="Explain \1"', tag)
         if tag.startswith('<a ') and 'data-source=' in tag:
@@ -255,15 +287,52 @@ def standalone_assets(folder, page):
             r'<b class=\1>\2\3\4</b>', page,
         )
         if not count:
-            page = externalize_call_chain(folder, page)
-            # Keep the original overview verbatim in a small offline asset so
-            # the expanded caller tree fits the reader's 100-KiB file budget.
-            return externalize_comment(
-                folder, page, marker=None, cell_id='comment-body-mojo-1',
-                filename='gather_mojo_overview',
-                title='Gather overview and index normalization',
-                summary='Gather overview and index normalization.',
-            )
+            break
+
+    def compact_token(match):
+        tag = token_elements.get(match[1])
+        return f'<{tag}>{match[2]}</{tag}>' if tag else match[0]
+
+    page = re.sub(r'<b class=([\w-]+)>([^<]*)</b>', compact_token, page)
+    page = externalize_comment(
+        folder, page, marker='GATHERFUSION',
+        cell_id='comment-body-registration-fusion-load',
+        filename='gather_mojo_fusion',
+        title='Gather input loads and fusion: combined explanation',
+        summary='Input loads and fusion selection: combined Q&A with worked examples.',
+    )
+    page = externalize_comment(
+        folder, page, marker='GATHERAPI', cell_id='comment-body-mojo-12',
+        filename='gather_mojo_api', title='Gather API and ABI: worked examples',
+        summary='Gather API/ABI: callback types, copying, arguments and worked examples.',
+    )
+    page = externalize_comment(
+        folder, page, marker='GATHERCLOSURES', cell_id='comment-body-mojo-closures',
+        filename='gather_mojo_closures', title='RegisterPassable and closures',
+        summary='RegisterPassable and closures: examples, captures and tensor views.',
+    )
+    from gather_mojo_call_chain import externalize_call_chain
+    page = externalize_call_chain(folder, page)
+    from gather_mojo_traversal import CELLS, marker
+    for _, slug, title, _ in CELLS:
+        # These worker notes are replaced by its single opening walkthrough.
+        if slug in {'errors', 'coords', 'index-loop', 'caller', 'dispatch'}:
+            continue
+        page = externalize_comment(
+            folder, page, marker=marker(slug), cell_id=f'comment-body-mojo-{slug}',
+            filename='gather_mojo_' + slug.replace('-', '_'), title=title,
+            summary=title + '.',
+        )
+    # Preserve these existing notes verbatim while making room for new buttons
+    # within the reader's 100-KiB limit. All notes still open inline, offline.
+    for number, slug, title in (
+        (1, 'overview', 'Gather overview and index normalization'),
+    ):
+        page = externalize_comment(
+            folder, page, marker=None, cell_id=f'comment-body-mojo-{number}',
+            filename='gather_mojo_' + slug, title=title, summary=title + '.',
+        )
+    return page
 
 
 def highlighted_gather_python(code):
@@ -617,6 +686,7 @@ html.js .comment-body[data-expanded="false"]{display:none}
     toggle.title = label;
   }
   toggles.forEach(function (toggle) {
+    if (!toggle.hasAttribute('aria-expanded')) toggle.setAttribute('aria-expanded', 'false');
     toggle.hidden = false;
     toggle.addEventListener('click', function () {
       setExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true');

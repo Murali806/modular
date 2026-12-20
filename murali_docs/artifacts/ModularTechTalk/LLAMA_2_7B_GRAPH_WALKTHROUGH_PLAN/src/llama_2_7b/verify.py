@@ -110,6 +110,9 @@ def main():
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
     pages = {p.resolve(): Page(p) for p in OUT.rglob('*.html')}
+    hardware_memory = (TASK/'link_htmls/driver_hardware/nvidia/memory_access_for_kernels.html').resolve()
+    pages[hardware_memory] = Page(hardware_memory)
+    assert hardware_memory.stat().st_size < 100 * 1024
     from embedding_call_stack import leaf_source_specs, node_source_specs
     _, embedding_leaf_refs = leaf_source_specs(
         (HERE/'embedding_call_stack.md').read_text(), sources)
@@ -233,6 +236,21 @@ def main():
             parsed = urlsplit(href)
             # Optional research citations are navigation, never page resources.
             # Keep every script/style/image and all source-reader links local.
+            if (path == hardware_memory and tag == 'a' and attr == 'href'
+                    and parsed.scheme == 'https'):
+                assert parsed.netloc in {'docs.nvidia.com', 'developer.nvidia.com'}, (
+                    'unexpected hardware reading reference', href)
+                reading_links += 1
+                continue
+            if (path == (OUT/'kernels/gather_mojo_row_copy.html').resolve()
+                    and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
+                assert href in {
+                    'https://developer.nvidia.com/blog/unlock-gpu-performance-global-memory-access-in-cuda/',
+                    'https://developer.nvidia.com/blog/cuda-pro-tip-increase-performance-with-vectorized-memory-access/',
+                    'https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/',
+                }, ('unexpected row-copy reading reference', href)
+                reading_links += 1
+                continue
             if (path == (OUT/'kernels/gather_mojo_helpers.html').resolve()
                     and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
                 assert parsed.netloc in {

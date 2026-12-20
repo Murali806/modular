@@ -6,27 +6,27 @@
 <script src="gather_mojo_theme.js"></script>
 <link rel=stylesheet href="gather_mojo_basics.css">
 </head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-caller># ''''
-# <b class=enqueue-pink>Gather: caller → backend → enqueue → callback</b>
+# <strong>Gather: caller → backend → enqueue → callback</strong>
 # SOURCE · registered Llama embedding gather. These are logical source calls;
 # inlining can combine instructions. The examples are illustrative.
 #
-# <b class=enqueue-pink>1 · Read the folder structure from the repository root.</b>
+# <strong>1 · Read the folder structure from the repository root.</strong>
 #
 #   modular/                              repository root
 #   └─ max/                               MAX project
 #      ├─ python/max/                     Python orchestration and graph APIs
-#      │    <b class=enqueue-green>WHY: describe models, build graphs and orchestrate serving in Python.</b>
+#      │    <em>WHY: describe models, build graphs and orchestrate serving in Python.</em>
 #      │    Heavy tensor operations can then use compiled implementations.
 #      │    └─ nn/embedding.py            builds ops.gather(weight, IDs, axis=0)
 #      │
 #      ├─ kernels/src/                    model-operation implementations in Mojo
-#      │    <b class=enqueue-green>WHY: keep optimized operation code reusable across model architectures.</b>
+#      │    <em>WHY: keep optimized operation code reusable across model architectures.</em>
 #      │    ├─ graph_compiler/builtin_kernels/gather_scatter.mojo
 #      │    │    └─ Gather.execute        registered graph-op entry and accessors
-#      │    │       <b class=enqueue-green>WHY: adapt the compiler's mo.gather contract to kernel callbacks.</b>
+#      │    │       <em>WHY: adapt the compiler's mo.gather contract to kernel callbacks.</em>
 #      │    │       Registration/accessor handling stays beside the graph interface.
 #      │    └─ nn/gather_scatter.mojo
-#      │         <b class=enqueue-green>WHY: keep gather's coordinate/selection math in the NN library.</b>
+#      │         <em>WHY: keep gather's coordinate/selection math in the NN library.</em>
 #      │         The graph adapter and direct kernel callers can reuse this math.
 #      │         ├─ gather                accepts the accessors/callbacks
 #      │         ├─ _gather_impl          prepares the gather body and work shape
@@ -35,20 +35,20 @@
 #      │
 #      └─ mojo/                           source root for MAX's Mojo package
 #           └─ max/                       import name: max
-#              <b class=enqueue-green>WHY: provide shared Mojo library APIs to kernels and other Mojo users.</b>
+#              <em>WHY: provide shared Mojo library APIs to kernels and other Mojo users.</em>
 #              ├─ algorithm/              reusable data-parallel algorithms
-#              │    <b class=enqueue-green>WHY: share traversal, SIMD and work distribution across operations.</b>
+#              │    <em>WHY: share traversal, SIMD and work distribution across operations.</em>
 #              │    gather supplies the body; elementwise supplies output positions.
 #              │    ├─ __init__.mojo      exports elementwise to max.algorithm
-#              │    │    <b class=enqueue-green>WHY: expose a package entry point while organizing code in modules.</b>
+#              │    │    <em>WHY: expose a package entry point while organizing code in modules.</em>
 #              │    │    Callers import max.algorithm; implementation is in functional.mojo.
 #              │    ├─ functional.mojo
 #              │    │    ├─ elementwise   public entry point
 #              │    │    └─ _elementwise_impl
 #              │    │         └─ common target dispatcher
-#              │    │            <b class=enqueue-green>WHY: centralize target selection behind the shared API.</b>
+#              │    │            <em>WHY: centralize target selection behind the shared API.</em>
 #              │    └─ backend/           execution-specific implementations
-#              │         <b class=enqueue-green>WHY: tune CPU scheduling and GPU launches independently.</b>
+#              │         <em>WHY: tune CPU scheduling and GPU launches independently.</em>
 #              │         Both invoke the supplied body with positions and SIMD widths.
 #              │         ├─ cpu/
 #              │         │    ├─ __init__.mojo  re-exports CPU implementations
@@ -62,26 +62,26 @@
 #              │                   ├─ _elementwise_impl_gpu
 #              │                   └─ launch helpers + callable GPU kernels
 #              ├─ gpu/host/               host-side device-context interfaces
-#              │    <b class=enqueue-green>WHY: host code must manage device contexts, buffers and queued work.</b>
+#              │    <em>WHY: host code must manage device contexts, buffers and queued work.</em>
 #              │    The host submits a launch; GPU threads execute its kernel body.
 #              └─ _plugin/                target-specific MAX plugin hooks
-#                   <b class=enqueue-green>WHY: let a selected target supply specialized behavior through hooks.</b>
+#                   <em>WHY: let a selected target supply specialized behavior through hooks.</em>
 #                   The dispatcher can use that hook while preserving the gather API.
 #
-# <b class=enqueue-green>kernels/src/nn answers WHAT to compute; mojo/max/algorithm answers HOW to traverse it.</b>
+# <em>kernels/src/nn answers WHAT to compute; mojo/max/algorithm answers HOW to traverse it.</em>
 # The gather worker maps an output position to an input position. The reusable
 # algorithm supplies positions and execution policy on the selected backend.
 # The Python and Mojo packages both use the name max, in their own languages;
 # this Mojo import does not invoke Python's max package.
 #
-# <b class=enqueue-pink>Why does max appear twice in some paths?</b>
+# <strong>Why does max appear twice in some paths?</strong>
 #   max/python/max/  → project / Python source root / Python package named max
 #   max/mojo/max/    → project / Mojo source root   / Mojo package named max
 # Language/source roots organize development; the inner max supplies the
 # import namespace. __init__.mojo exposes selected names from its modules.
 # SOURCE · <a href="../../../../../../../max/mojo/max/algorithm/__init__.mojo">algorithm package documentation and exports</a>
 #
-# <b class=enqueue-pink>How do these folders become build packages?</b>
+# <strong>How do these folders become build packages?</strong>
 # <a href="../../../../../../../max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel">builtin_kernels/BUILD.bazel</a> selects its Mojo sources and declares
 # library dependencies, including //max:nn, //max:algorithm and //max:max_mojo.
 # The folder layout groups responsibilities; build rules specify package inputs
@@ -91,7 +91,7 @@
 # benefit multiple elementwise callers while preserving their operation math.
 # SOURCE · <a href="../sources.html?file=llama_functional&amp;line=125" data-source=llama_functional data-line=125>shared elementwise API</a> · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828>GPU implementation</a>
 #
-# <b class=enqueue-pink>2 · One call tree: follow preparation, dispatch, then the callback.</b>
+# <strong>2 · One call tree: follow preparation, dispatch, then the callback.</strong>
 # Example: E[32000,4096], IDs[512] → H[512,4096], axis=0.
 # W = SIMD width chosen by traversal; A = element-alignment factor.
 # Every branch marked [RUN] reaches the shared callback body shown once below.
@@ -143,7 +143,7 @@
 # │              │  context: runtime execution/queue handle; target is not GPU ID 0.
 # │              │  Compatible targets are required; this is not retry-on-error.
 # │              │
-# │              ├─ <b class=enqueue-pink>CPU</b>: is_cpu[target]() — takes priority, even in accelerator builds
+# │              ├─ <strong>CPU</strong>: is_cpu[target]() — takes priority, even in accelerator builds
 # │              │  ├─ func_wrap_cpu[width,alignment](coords) forwards to func
 # │              │  └─ <a href="../sources.html?file=llama_elementwise_cpu&amp;line=33" data-source=llama_elementwise_cpu data-line=33>_elementwise_impl_cpu</a>(func_wrap_cpu, shape, CPU context)
 # │              │     │  Import: .backend.cpu → <a href="../../../../../../../max/mojo/max/algorithm/backend/cpu/__init__.mojo">backend/cpu/__init__.mojo</a>
@@ -151,28 +151,28 @@
 # │              │     ├─ rank=1: 1D traversal; otherwise <a href="../sources.html?file=llama_elementwise_cpu&amp;line=103" data-source=llama_elementwise_cpu data-line=103>ND traversal</a>
 # │              │     │  [512,4096]: distribute outer positions, vectorize channels.
 # │              │     ├─ <a href="../sources.html?file=llama_elementwise_cpu&amp;line=157" data-source=llama_elementwise_cpu data-line=157>func</a>[W](Coord(indices.canonicalize()))
-# │              │     │  → func_wrap_cpu → [RUN] <b class=enqueue-green>on CPU workers</b>
+# │              │     │  → func_wrap_cpu → [RUN] <em>on CPU workers</em>
 # │              │     └─ <a href="../sources.html?file=llama_elementwise_cpu&amp;line=171" data-source=llama_elementwise_cpu data-line=171>join CPU work</a>; outer gather then checks its error slot
 # │              │        A recorded invalid ID becomes a descriptive CPU Error.
 # │              │
-# │              ├─ <b class=enqueue-pink>PLUGIN</b>: non-CPU + accelerator arch set + _handles_elementwise=True
+# │              ├─ <strong>PLUGIN</strong>: non-CPU + accelerator arch set + _handles_elementwise=True
 # │              │  └─ <a href="../../../../../../../max/mojo/max/_plugin/_impl.mojo">MaxPluginForTarget</a>[context.target].elementwise_fn(
 # │              │     │     adapter, shape_list, context)
 # │              │     │  Hook contract: <a href="../../../../../../../max/mojo/max/_plugin/_trait.mojo">max/mojo/max/_plugin/_trait.mojo</a>.
 # │              │     │  Default flag=False; selected plugin must opt in.
 # │              │     └─ plugin traversal supplies IndexList coordinates
 # │              │        └─ <a href="../sources.html?file=llama_functional&amp;line=202" data-source=llama_functional data-line=202>_CoordToIndexListAdapter.__call__</a>
-# │              │           → func[W,A](Coord(indices)) → [RUN] <b class=enqueue-green>on plugin's backend</b>
+# │              │           → func[W,A](Coord(indices)) → [RUN] <em>on plugin's backend</em>
 # │              │           Converts coordinate representation; gather math is the same.
 # │              │           Plugin owns its scheduling; shared GPU code below is skipped.
 # │              │
-# │              ├─ <b class=enqueue-pink>GPU</b>: is_gpu[target](), with no earlier route selected
+# │              ├─ <strong>GPU</strong>: is_gpu[target](), with no earlier route selected
 # │              │  └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828>_elementwise_impl_gpu</a>(func, shape, GPU context)
 # │              │     │  Import: .backend.gpu → <a href="../../../../../../../max/mojo/max/algorithm/backend/gpu/__init__.mojo">backend/gpu/__init__.mojo</a>
 # │              │     │  → backend/gpu/elementwise.mojo; under max/mojo/max/algorithm/.
-# │              │     │  <b class=enqueue-green>HOST: select traversal and prepare the launch.</b>
+# │              │     │  <em>HOST: select traversal and prepare the launch.</em>
 # │              │     ├─ choose block/work sizes using target info and output shape
-# │              │     │  <b class=enqueue-pink>A · Read target info → choose threads per block (B).</b>
+# │              │     │  <strong>A · Read target info → choose threads per block (B).</strong>
 # │              │     │  <a href="../sources.html?file=llama_device_context&amp;line=4185" data-source=llama_device_context data-line=4185>ctx.default_device_info</a> comes from the context's compile target.
 # │              │     │  These are repository target records, not live utilization readings.
 # │              │     │  SOURCE · <a href="../../../../../../../max/mojo/max/_plugin/cuda/targets.mojo">CUDA target records and architecture families</a>
@@ -186,12 +186,12 @@
 # │              │     │  Each block executes on one SM; many blocks cover the output.
 # │              │     │  <a href="../sources.html?file=llama_elementwise_gpu&amp;line=855" data-source=llama_elementwise_gpu data-line=855>This helper&#x27;s default sizing rule</a> uses registers_per_thread=255:
 # │              │     │    unrounded = 65536 // 255 = 257
-# │              │     │    H100: round down to whole warps → 257 - (257 % 32) = <b class=enqueue-green>B=256</b>
-# │              │     │    B200: explicit source special case → <b class=enqueue-green>B=128</b> (4 warps)
+# │              │     │    H100: round down to whole warps → 257 - (257 % 32) = <em>B=256</em>
+# │              │     │    B200: explicit source special case → <em>B=128</em> (4 warps)
 # │              │     │  WHY: use a register-budget heuristic and whole warps; B200 has a tuned default.
 # │              │     │  255 is a sizing assumption, not measured registers used by this kernel.
 # │              │     │
-# │              │     │  <b class=enqueue-pink>B · Count output work → choose number of blocks (G).</b>
+# │              │     │  <strong>B · Count output work → choose number of blocks (G).</strong>
 # │              │     │  <a href="gather_gpu_walkthrough.html#why-four">WHY FOUR? → SIMD width, unrolled groups and the H100 example</a>
 # │              │     │  Sizing example: BF16/FP16 E, axis=0, H[512,4096], default defines.
 # │              │     │  <a href="../../../../../../../Mojo/stdlib/std/sys/info.mojo">SIMD width rule</a>: target's 128 bits / 16 bits per value → W=8.
@@ -206,14 +206,14 @@
 # │              │     │  cap is a launch policy limit, not measured simultaneous residency.
 # │              │     │    H100 cap = 132 * (2048 // 256) * 32 = 33,792
 # │              │     │    B200 cap = 148 * (2048 // 128) * 32 = 75,776
-# │              │     │  <b class=enqueue-green>512-token prefill</b>:
+# │              │     │  <em>512-token prefill</em>:
 # │              │     │    H100: G=ceildiv(262144,256)=1024 → grid_dim=1024, block_dim=256
 # │              │     │    B200: G=ceildiv(262144,128)=2048 → grid_dim=2048, block_dim=128
 # │              │     │  Both are below cap; both launch 262,144 threads for these groups.
-# │              │     │  <b class=enqueue-green>One-token decode</b>: H[1,4096] → P=512 → H100 G=2; B200 G=4.
+# │              │     │  <em>One-token decode</em>: H[1,4096] → P=512 → H100 G=2; B200 G=4.
 # │              │     │  WHY shape matters: fewer tokens need fewer blocks; E is still [32000,4096].
 # │              │     │
-# │              │     │  <b class=enqueue-pink>C · Connect those numbers to the actual gather callback.</b>
+# │              │     │  <strong>C · Connect those numbers to the actual gather callback.</strong>
 # │              │     │  H100 prefill, first pass (W=8, B=256):
 # │              │     │    block 0, thread 0   → group 0   → H[0,0:8]       ← E[IDs[0],0:8]
 # │              │     │    block 0, thread 255 → group 255 → H[0,2040:2048]
@@ -227,7 +227,7 @@
 # │              │     │  If P exceeds the grid cap's coverage, threads revisit further groups.
 # │              │     │  Do NOT divide G by elems_per_thread in this grid-stride formula.
 # │              │     │
-# │              │     │  <b class=enqueue-pink>D · Know when this example's launch numbers change.</b>
+# │              │     │  <strong>D · Know when this example's launch numbers change.</strong>
 # │              │     │  Compile-time overrides: MOJO_ELEMENTWISE_BLOCK_SIZE,
 # │              │     │  MOJO_ELEMENTWISE_NUM_WAVES, MOJO_ELEMENTWISE_ELEMS_PER_THREAD.
 # │              │     │  Different dtype → different W; uneven rows/tails use narrower callbacks.
@@ -244,7 +244,7 @@
 # │              │           ├─ k = _GridStrideKernel(func, shape, iteration metadata)
 # │              │           │  k.func retains gather_elementwise_fn and its captures.
 # │              │           │  <a href="gather_gpu_walkthrough.html#annotated-code">READ THE CODE → _GridStrideKernel.__call__ with inline explanations</a>
-# │              │           │  <b class=enqueue-pink>What exactly is k? A callable Mojo struct value built on the host.</b>
+# │              │           │  <strong>What exactly is k? A callable Mojo struct value built on the host.</strong>
 # │              │           │  <a href="../sources.html?file=llama_elementwise_gpu&amp;line=392" data-source=llama_elementwise_gpu data-line=392>_GridStrideKernel definition</a> · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=547" data-source=llama_elementwise_gpu data-line=547>constructor call</a>
 # │              │           │  It combines the traversal code with the data that code needs.
 # │              │           │  @fieldwise_init supplies a constructor for the five fields below.
@@ -268,7 +268,7 @@
 # │              │           │  <a href="../sources.html?file=llama_elementwise_gpu&amp;line=568" data-source=llama_elementwise_gpu data-line=568>unswitch</a> selects launch[False] because 4096 % 8 == 0.
 # │              │           │  That selects the version without uneven-row handling.
 # │              │           │
-# │              │           │  <b class=enqueue-pink>What does k.func look like? The closure made in _gather_impl.</b>
+# │              │           │  <strong>What does k.func look like? The closure made in _gather_impl.</strong>
 # │              │           │  <a href="../sources.html?file=llama_gather&amp;line=886" data-source=llama_gather data-line=886>Source capture list</a> (conceptual contents; not a physical layout dump):
 # │              │           │    k.func = gather_elementwise_fn[W,A](idx: Coord)
 # │              │           │    ├─ axis=Axis(0,2)       → choose vocabulary rows from rank-2 E
@@ -292,7 +292,7 @@
 # │              │           │  the callback still needs the axis, shapes and correct tensor accessors.
 # │              │           │  Buffer lifetimes must cover GPU use; capturing an accessor is not a copy of E.
 # │              │           └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" data-source=llama_elementwise_gpu data-line=561>ctx.enqueue_function</a>(k, grid_dim=..., block_dim=...)
-# │              │              │  <b class=enqueue-pink>ENQUEUE: submit traversal plus the gather callback.</b>
+# │              │              │  <strong>ENQUEUE: submit traversal plus the gather callback.</strong>
 # │              │              │  Here: ctx.enqueue_function(k, grid_dim=1024, block_dim=256).
 # │              │              │  <a href="../sources.html?file=llama_device_context&amp;line=5220" data-source=llama_device_context data-line=5220>Callable-struct overload</a> selects FuncType.__call__ as device entry
 # │              │              │  and passes host_args=(k,) to the launch argument pack.
@@ -303,10 +303,10 @@
 # │              │              │  Enqueue return does not mean all GPU stores finished;
 # │              │              │  later consumers need the appropriate dependency.
 # │              │              │  <a href="gather_gpu_walkthrough.html#pdl">PDL DEPENDENCIES → launch attribute, predecessor wait and successor signal</a>
-# │              │              ▼ <b class=enqueue-green>GPU: run the submitted kernel after its dependencies.</b>
+# │              │              ▼ <em>GPU: run the submitted kernel after its dependencies.</em>
 # │              │              <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" data-source=llama_elementwise_gpu data-line=425>_GridStrideKernel.__call__</a>
 # │              │              └─ thread/block indices → assigned output coordinate
-# │              │                 │  <b class=enqueue-pink>Expand the grid-stride loop for one real output position.</b>
+# │              │                 │  <strong>Expand the grid-stride loop for one real output position.</strong>
 # │              │                 │  Use block_idx.x=10, thread_idx.x=16 (same H100 prefill).
 # │              │                 │  tid = 16 + 256*10 = 2576; stride = 256*1024 = 262144.
 # │              │                 │  Source loop: base_idx in range(tid, P, stride*4).
@@ -329,7 +329,7 @@
 # │              │                 │    P=16777216; H100 G=33792 (cap); stride=8650752.
 # │              │                 │    Thread tid=0 visits groups 0 and 8650752 in e=0 and e=1;
 # │              │                 │    those map to H[0,0:8] and H[16896,0:8]. No extra enqueue.
-# │              │                 └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=462" data-source=llama_elementwise_gpu data-line=462>self.func</a>[W,A](idx) → [RUN] <b class=enqueue-green>on GPU threads</b>
+# │              │                 └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=462" data-source=llama_elementwise_gpu data-line=462>self.func</a>[W,A](idx) → [RUN] <em>on GPU threads</em>
 # │              │                    Traversal handles vector tails and alignment.
 # │              │
 # │              └─ Otherwise → CompilationTarget.unsupported_target_error(...)

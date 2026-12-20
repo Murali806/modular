@@ -1,5 +1,7 @@
 """The registered mo.gather bridge, between the Python op and the Mojo worker."""
 
+from pathlib import Path
+
 from gather_file_walkthrough import REFERENCES
 from gather_mojo_kernel import LINKS as KERNEL_LINKS, annotated_listing
 
@@ -23,6 +25,23 @@ LINKS = REFERENCES | KERNEL_LINKS | {
     'materialization': ('mojo_materialization', "Mojo's compile-time metaprogramming"),
     'materialize': ('mojo_materialize', 'def materialize['),
     'copyable': ('mojo_copyable', 'trait ImplicitlyCopyable('),
+    'view-init': ('gather_tensor_access', '    def _make_runtime_layout('),
+    'fusion-types': ('gather_tensor_access', 'trait OutputFusion('),
+    'input-contract': ('gather_tensor_access', 'trait InputFusion('),
+    'tile-contracts': ('gather_tensor_access', 'trait ComputeOutputFusionTile('),
+    'raw-load': ('gather_tensor_access', 'def simd_load_from_tensor_pointer['),
+    'load-helper': ('gather_tensor_access', 'def simd_load_from_managed_tensor_slice['),
+    'bind-input': ('gather_tensor_access', '    def _bind_to_fused_input['),
+    'fusion-flags': ('gather_tensor_access', '    # Fusion query aliases.'),
+    'emit-prologue': ('gather_mogg_ops', 'LogicalResult TensorCreatePrologueOp::emitMojo('),
+    'emit-functor': ('gather_mogg_ops', 'emitMapFusionFunctor(EmitMojoState &state,'),
+    'bind-placeholder': ('gather_mogg_ops', '  // Bind the functor onto a type-only dangling base slice:'),
+    'input-prologue': ('mo_map', 'MAP::IterPrologueOp buildLoadPrologue('),
+    'output-epilogue': ('mo_map', 'MAP::IterEpilogueOp buildStoreEpilogue('),
+    'prologue-fuser': ('fusion_prologue', '// Input-fusion wrapper for a sole-use'),
+    'sole-use': ('fusion_prologue', '    // Only a sole-use producer fuses into a prologue.'),
+    'kernel-args': ('gather_kernel_args', '    return IOSpec::FusedInputTensor;'),
+    'epilogue-kind': ('gather_epilogue_kind', 'classifyEpilogueLambdaKind('),
 }
 
 INTRO = """SOURCE · the ordinary mo.gather registration used for embedding.
@@ -114,6 +133,130 @@ repeated allocation/initialization. A List constructed at runtime already has
 a runtime representation. In Axis(axis,input.rank), only the Int is supplied
 from compile time, so explicit materialize() is unnecessary.
 """),
+    ],
+}
+
+TENSOR_NOTES = {
+    '        output: FusedOutputTensor,': [
+        ('output-view', 'FusedOutputTensor and non-owning views', """What is [[pink|FusedOutputTensor]]? Earlier the result was [[pink|TensorValue]], correct?
+SOURCE · [[tensor-view|ManagedTensorSlice definition, ownership and fields]]
+
+Python graph building:
+  result = [[green|ops.gather]](weight, indices, axis=0)
+  result: [[pink|TensorValue]] describes H[N,4096], its dtype and device.
+       | compile: resolve implementation, arrange accessors/callbacks
+       v
+  [[green|Gather.execute]](output: [[pink|FusedOutputTensor]], ...)
+  output provides the interface used to write the computed values.
+These are different representation stages, not a Python object cast.
+[[pink|FusedOutputTensor]] aliases [[pink|ManagedTensorSlice]][io_spec=[[pink|IOSpec.FusedOutput]], ...].
+
+[[pink|Non-owning view]] = access information; a separate owner manages storage.
+The view contains no independent copy of all the numerical tensor values.
+Here is a small [[pink|float32]] example (addresses are illustrative):
+
+  Owner: runtime allocation manager
+     | keeps storage alive; eventually releases/reuses it
+     v
+  Address:  0x1000  0x1004  0x1008  0x100C  0x1010  0x1014
+  Storage: [ 10.0 | 20.0 | 30.0 | 40.0 | 50.0 | 60.0 ]
+               ^
+               | points to existing storage
+  +---------------------------------------------------+
+  | View A: pointer=0x1000                             |
+  | Logical shape=[3,2], strides=[2,1] in ELEMENTS      |
+  | Type information: [[pink|float32]], rank=2                  |
+  +---------------------------------------------------+
+  A exposes [[10,20], [30,40], [50,60]].
+  A[1,1]: element offset=1*2+1*1=3; byte offset=3*4=12.
+          0x1000+12=0x100C -> value 40.
+
+  View B: pointer=0x1008, shape=[2,2], strides=[2,1]
+          exposes [[30,40], [50,60]] in the SAME allocation.
+  A permitted write through B changes that shared storage.
+  Write permission and allocation ownership are separate properties.
+
+  Owner allocates -> create A and B -> destroy A -> B still usable
+                  -> finish all uses of B -> owner releases storage.
+  Destroying a view does not free storage. Keeping a view does not keep
+  storage alive. Early owner release leaves remaining views dangling.
+  GPU allocations must survive pending device accesses as well.
+  [[view-init|Constructors/layout code]] take pointer + shape (+ optional strides).
+
+What does the struct contain? Logical sketch, not a byte-accurate layout:
+  TYPE: dtype, rank, access role, static_spec, concrete fusion types.
+  FIELDS:
+    _ptr                 pointer field
+    _runtime_layout      shape/strides; fixed parts can live in the type
+    [[green|in_fusion]]            load(coords) returns input values
+    [[green|out_fusion]]           store(coords,val) performs output access/store
+    [[green|compute_fusion]]       compute(coords,val) returns transformed SIMD
+    [[green|compute_fusion_tile]]  compute(...) returns a transformed tile
+    [[green|output_fusion_tile]]   store(...) performs the final tile store
+
+Example contracts: [[green|compute_fusion]] could return val+bias; its caller stores
+the result. [[green|compute_fusion_tile]] could add bias across a tile and return it;
+[[green|output_fusion_tile]] performs the store itself. These are illustrations, not
+observed Llama fusions. Concrete types and no-fusion sentinels select active
+modes; the presence of five fields does not execute five transformations.
+[[fusion-types|Fusion interfaces and sentinel types]] define these contracts.
+"""),
+    ],
+    '        input: FusedInputTensor[dtype=output.dtype, ...],': [
+        ('input-view', 'FusedInputTensor, dtype and gather reads', """What does input: [[pink|FusedInputTensor]][dtype=output.dtype, ...] mean?
+SOURCE · [[fused-aliases|FusedInputTensor alias]] · [[execute|Gather.execute signature]]
+
+[[pink|FusedInputTensor]] aliases [[pink|ManagedTensorSlice]][io_spec=[[pink|IOSpec.FusedInput]], ...].
+It supplies read access using a non-owning view and a load callback.
+For contiguous [[pink|float16]] embedding values, the logical description is:
+  pointer/access behavior -> separately owned E storage
+  dtype=[[pink|float16]], rank=2, shape=[32000,4096], strides=[4096,1]
+The trained values live in storage, not in this shape/stride description.
+See the output declaration's comment for concrete addresses and lifetimes.
+
+[[pink|dtype=output.dtype]] requires matching element types; it does not cast.
+The remaining type parameters are unspecified here (...), determined by
+specialization. dtype comes from the specialized type even though input
+and output themselves are ordinary arguments.
+
+  argument | logical tensor      | example dtype | role
+  input    | E[32000,4096]       | [[pink|float16]]       | read trained values
+  indices  | IDs[N]              | [[pink|int64]]         | read row selections
+  output   | H[N,4096]           | [[pink|float16]]       | write selected values
+  ctx      | [[pink|DeviceContext]]       | --            | execution/device context
+indices has its own integer dtype, independent of the embedding dtype.
+
+Why Fused? Reads/writes can go through compiler-supplied access behavior:
+  [[green|input_fn]](coords)
+    -> [[green|input._lambda_load]](coords) -> [[green|in_fusion.load]](coords)
+  [[green|output_fn]](coords,val)
+    -> [[green|output._lambda_store]](coords,val) -> [[green|out_fusion.store]](coords,val)
+[[lambda-load|Load implementation]] / [[lambda-store|store implementation]] require these callbacks.
+Access may use callback captures; the view's _ptr is not necessarily the
+pointer directly dereferenced by every fused read/write.
+
+Illustrative load behavior: return E[r,c], or compute 2*E[r,c] when an
+eligible scaling producer is fused. The type name alone does not prove
+that a neighboring Llama operation was fused; inspect generated callbacks.
+
+Actual gather coordinate mapping, with illustrative IDs=[7,42]:
+  Need H[1,10]
+    | [[green|indices_fn]]([1])   -> IDs[1] = 42
+    | [[green|input_fn]]([42,10]) -> value from E[42,10]
+    ` [[green|output_fn]]([1,10],value) -> output store callback
+  H[1,10] = E[42,10]. These callbacks are passed to the lower gather kernel.
+Copying the view does not copy the whole matrix. Executing gather still
+reads selected values and produces outputs through these access interfaces.
+"""),
+    ],
+}
+
+FUSION_NOTES = {
+    '            ](coords)': [
+        ('fusion-load', 'input loads and fusion selection: worked examples',
+         'GATHERFUSIONSTART\n'
+         + Path(__file__).with_name('gather_mojo_fusion.md').read_text()
+         + '\nGATHERFUSIONEND'),
     ],
 }
 
@@ -242,5 +385,5 @@ def registration_listing(sources):
         group='registration', anchor='mojo-gather-registration',
         label='Registered mo.gather: tensor accessors → gather callbacks',
         opening_cell=OPENING_CELL,
-        inline_notes=AXIS_NOTES,
+        inline_notes=AXIS_NOTES | TENSOR_NOTES | FUSION_NOTES,
     )

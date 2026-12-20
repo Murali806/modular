@@ -30,6 +30,7 @@
     toggle.title = label;
   }
   toggles.forEach(function (toggle) {
+    if (!toggle.hasAttribute('aria-expanded')) toggle.setAttribute('aria-expanded', 'false');
     toggle.hidden = false;
     toggle.addEventListener('click', function () {
       setExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true');

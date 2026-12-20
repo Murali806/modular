@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Why elementwise? SIMD width and alignment</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-elementwise># ''''
+# <strong>Why is gather_elementwise_fn called elementwise?</strong>
+# SOURCE · <a href="../sources.html?file=llama_functional&amp;line=125" data-source=llama_functional data-line=125>elementwise</a> · <a href="../sources.html?file=llama_gather&amp;line=886" data-source=llama_gather data-line=886>gather_elementwise_fn</a>
+#
+# Gather selects rows, but this implementation produces the output by visiting
+# its coordinates. Each callback computes one output scalar or a SIMD group.
+# The traversal decides which coordinates to visit; gather decides where each
+# group's input values come from.
+#
+#   <em>E: 32000 x 4096</em>       IDs: 512 entries        h: 512 x 4096
+#   trained embeddings       IDs[5] = 42            output embeddings
+#             │                   │                         ▲
+#             └── read E[42,c] ◄───┘ ─── write h[5,c] ───────┘
+#
+#   For one scalar: <em>h</em>[t,c] = <em>E</em>[IDs[t],c]
+#   t selects an entry in IDs; c selects a component of its embedding vector.
+#   Different output coordinates can reuse the same input row.
+#
+# <strong>Elementwise describes the output traversal, not identical input indices.</strong>
+# Unlike a pointwise h[t,c] = f(E[t,c]), gather remaps the row via IDs[t].
+# There is no dot product, reduction, or matrix multiplication in this copy.
+# The generic traversal already handles CPU parallelism or GPU scheduling,
+# SIMD widths and boundary cases. Gather supplies the coordinate remapping.
+#
+# <strong>simd_width is how many adjacent data values this call handles.</strong>
+# An illustrative width of 4, starting at idx=[5,128]:
+#
+#   indices_fn[1]([5]) ──► one ID: 42
+#                              │
+#   input_fn[4,alignment]([42,128])
+#       │  E[42,128]  E[42,129]  E[42,130]  E[42,131]
+#       ▼
+#   output_fn[4,alignment]([5,128], data)
+#          h[5,128]   h[5,129]   h[5,130]   h[5,131]
+#
+# The four values above are four SIMD lanes, not four dimensions.
+# coords.rank is still 2. Width 4 is an example, not a measured Llama setting.
+# The backend specializes this parameter and may use scalar calls for tails.
+# On a GPU, one worker can handle multiple values; the name does not imply
+# one GPU thread per scalar or a separate kernel launch per output value.
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=697" data-source=llama_gather data-line=697>read one ID</a> · <a href="../sources.html?file=llama_gather&amp;line=743" data-source=llama_gather data-line=743>load and store the data group</a>
+#
+# <strong>Why does alignment default to 1?</strong>
+# It is a compile-time alignment factor passed to the tensor accessors as
+# element_alignment=alignment. A factor of 1 is the conservative default;
+# the traversal may supply a stronger guarantee. It is not the SIMD width,
+# a byte address, or a request to realign/copy the tensor.
+# SOURCE · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=246" data-source=llama_elementwise_gpu data-line=246>backend supplies width and alignment</a>
+#
+# <strong>Why is a last-axis gather forced to width 1?</strong>
+# This implementation vectorizes the innermost output dimension. With the
+# gather axis last, adjacent outputs may select unrelated input locations:
+#
+#   input: [2,5]    IDs=[4,0,2]    axis=1    output: [2,3]
+#   h[0,0]=input[0,4]   h[0,1]=input[0,0]   h[0,2]=input[0,2]
+#                 not one contiguous three-value input load
+#
+# For Llama axis=0, the contiguous 4096-component dimension remains last,
+# so SIMD copies along that dimension are eligible in this path.
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=919" data-source=llama_gather data-line=919>scalar-versus-vector dispatch</a>
+#
+# @inline(.always) requests that the compiler fold this small callback into
+# its caller, avoiding a separate call boundary. It does not itself launch
+# GPU work or choose the number of threads.
+#
+# ''''</span></code></pre></main></body></html>

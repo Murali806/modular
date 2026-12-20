@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Gather input loads and fusion: combined explanation</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-registration-fusion-load># ''''
+# input._lambda_load(coords) -&gt; in_fusion.load(coords)
+# Can you expand the implementation, explain how the five fusion interfaces
+# are chosen, and give examples throughout the explanation?
+#
+# SOURCE · <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>Gather.execute</a> · <a href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source=gather_tensor_access data-line=1753>_lambda_load implementation</a>
+# The source proves the implementation paths. Numerical values, SIMD width,
+# storage dtype and fused graphs below are illustrative, not a measured Llama
+# launch or a claim that these particular fusions occurred in the model.
+#
+# <em>input._lambda_load</em>(coords) requests values at some coordinates.
+# <em>input.in_fusion.load</em>(coords) supplies those values, either by reading
+# memory or by reading memory and performing fused computation.
+#
+# Start with this embedding lookup:
+#
+#   Embedding E:  [32000,4096]
+#   Token IDs:    [512]
+#   Output H:     [512,4096]
+#   Gather axis:  0
+#
+#   Suppose IDs[5] = 42.
+#   Then H[5,:] = E[42,:].
+#   The sixth input token is token 42; embedding row 42 becomes output row 5.
+#
+# Follow four values, assuming FP16 storage and illustrative SIMD width four:
+#
+#   E[42,128:132] = [1.0,-2.0,3.0,-4.0]
+#   H[5,128:132]  = [1.0,-2.0,3.0,-4.0]
+#
+# <strong>First: the gather algorithm asks its input callback for values.</strong>
+# The <a href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source=reg_gather_scatter data-line=2054>registered wrapper</a> defines this source excerpt:
+#
+#   <strong>def</strong> <em>input_fn</em>[
+#       width: <strong>Int</strong>, element_alignment: <strong>Int</strong>
+#   ](coords: <strong>Coord</strong>) {<strong>var</strong> input} -&gt; <strong>SIMD</strong>[output.dtype, width]:
+#       <strong>return</strong> <em>input._lambda_load</em>[
+#           width=width, element_alignment=element_alignment
+#       ](coords)
+#
+#   input_fn
+#   ├─ Captured object:
+#   │    input = wrapper describing access to embedding values
+#   ├─ Compile-time parameters:
+#   │    width = 4
+#   │    element_alignment = alignment information for the access
+#   ├─ Runtime argument:
+#   │    coords = [42,128]
+#   └─ Result:
+#        SIMD containing [1.0,-2.0,3.0,-4.0]
+#
+# {var input} captures input so this nested function can use it. Capturing the
+# wrapper does not copy all 32000 embedding rows or own their allocation.
+# The surrounding execution must keep the underlying storage alive.
+#
+# [42,128] is the SOURCE location; [5,128] is the OUTPUT location:
+#
+#   H[5,128] -- read IDs[5]=42 --&gt; E[42,128]
+#
+# <strong>Next: _lambda_load adapts coordinates and calls the attached implementation.</strong>
+# The <a href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source=gather_tensor_access data-line=1753>two overloads</a> accept Coord and IndexList respectively:
+#
+#   <em>input._lambda_load</em>(coords: <strong>Coord</strong>)
+#   ├─ Check at compile time: coords.rank == input.rank
+#   │    E has rank 2.
+#   │    [42,128] has rank 2 -&gt; accepted.
+#   │    [42] has rank 1     -&gt; rank check fails.
+#   ├─ <em>coord_to_index_list</em>(coords)
+#   │    Coord representing (42,128) -&gt; IndexList containing [42,128].
+#   ├─ <em>rebind</em>[IndexList[Self.rank]](...)
+#   │    Reconcile the compiler-visible type; numbers stay [42,128].
+#   └─ <em>_lambda_load</em>(index: <strong>IndexList</strong>)
+#      ├─ Check rank and require an input-fusion callback.
+#      └─ <em>self.in_fusion.load</em>[
+#             Self.dtype, Self.rank, width, element_alignment
+#         ](index)
+#
+# The rank check verifies the number of coordinates. It is not, by itself,
+# a check that row 42 lies within the embedding table.
+#
+#   Item               Example       Meaning
+#   Self.dtype         float16       Type of each returned value
+#   Self.rank          2             Number of tensor dimensions
+#   width              4             Values in the returned SIMD
+#   element_alignment  caller value  Alignment guarantee used by the helper
+#   index              [42,128]      Location requested by this call
+#
+# The [...] parameters specialize the implementation; (...) supplies runtime
+# arguments. Width four means four values, not four token IDs or a warp size.
+#
+#   One specialization: float16, rank 2, width 4
+#   Runtime accesses:   load([42,128])
+#                       load([42,132])
+#                       load([99,128])
+#   Same kind of operation; different source locations.
+#
+# <strong>Where does in_fusion.load get its implementation?</strong>
+# The <a href="../sources.html?file=gather_tensor_access&amp;line=270" data-source=gather_tensor_access data-line=270>InputFusion trait</a> declares the interface, not a memory read:
+#
+#   <strong>def</strong> <em>load</em>[
+#       dtype: <strong>DType</strong>, rank: <strong>Int</strong>, simd_width: <strong>Int</strong>,
+#       element_alignment: <strong>Int</strong> = 1,
+#   ](self, idx: <strong>IndexList</strong>[rank]) -&gt; <strong>SIMD</strong>[dtype, simd_width]:
+#       ...
+#
+# The ... means a concrete implementation must provide this method.
+# Two implementations can satisfy the same interface:
+#
+#   Implementation A: plain embedding access
+#   load([row,col])
+#   └─ Read E[row,col:col+width]; return those values.
+#
+#   Implementation B: fused addition
+#   load([row,col])
+#   ├─ Read A[row,col:col+width].
+#   ├─ Read B[row,col:col+width].
+#   ├─ Add the two SIMD values.
+#   └─ Return the sum.
+#
+# Gather can use either interface implementation; it needs the selected values.
+# <a href="../sources.html?file=gather_mogg_ops&amp;line=3763" data-source=gather_mogg_ops data-line=3763>TensorCreatePrologueOp::emitMojo</a> uses
+# <a href="../sources.html?file=gather_mogg_ops&amp;line=2363" data-source=gather_mogg_ops data-line=2363>emitMapFusionFunctor</a> to generate the concrete load functor.
+# A functor is an object containing a method and the information it needs:
+#
+#   Plain embedding functor              Fused-add functor
+#   ├─ Pointer to existing E storage     ├─ Pointer/shape/strides for A
+#   ├─ E shape: [32000,4096]              ├─ Pointer/shape/strides for B
+#   ├─ E strides: [4096,1]               └─ load(coords)
+#   └─ load(coords)                         └─ Read A and B; add; return.
+#      └─ Read E using pointer/layout.
+#
+#   COMPILER PREPARATION
+#   ├─ Inspect the input-access region: which loads/computation are required?
+#   ├─ Generate a concrete PrologueLoadFunctor type and its load method.
+#   └─ Emit code to construct its captures and bind it to the input wrapper.
+#
+#   GENERATED PROGRAM
+#   ├─ Construct the instance using the relevant pointers and layout values.
+#   ├─ <a href="../sources.html?file=gather_tensor_access&amp;line=2068" data-source=gather_tensor_access data-line=2068>_bind_to_fused_input(functor)</a> attaches it to the wrapper.
+#   └─ Kernel access: input._lambda_load(coords) -&gt; functor.load(coords).
+#
+# The compiler generates the method/type. Actual storage addresses need not be
+# known while compiling; the generated program supplies the relevant pointers.
+#
+# <strong>Where are the actual numbers and pointers?</strong>
+# In this generated FusedInputTensor path, the compiler binds the callback to
+# a <a href="../sources.html?file=gather_mogg_ops&amp;line=3860" data-source=gather_mogg_ops data-line=3860>slice with a placeholder base pointer</a>. The actual source access uses
+# the functor's captures. Do not assume input._ptr is E's actual data pointer.
+#
+#   input: <strong>FusedInputTensor</strong>
+#   ├─ Logical dtype/rank/shape
+#   └─ in_fusion
+#      ├─ E pointer -----------------------------+
+#      ├─ E shape                                |
+#      ├─ E strides                              |
+#      └─ load(...)                              v
+#                                  Existing embedding allocation
+#                                  +----------------------------+
+#                                  | Row 0                      |
+#                                  | ...                        |
+#                                  | Row 42: ...1,-2,3,-4...    |
+#                                  | ...                        |
+#                                  | Row 31999                  |
+#                                  +----------------------------+
+#
+# For gather(A+B,IDs), the input may be a computed expression:
+#
+#   input.in_fusion
+#   ├─ A pointer -&gt; existing A allocation
+#   ├─ B pointer -&gt; existing B allocation
+#   └─ load(coords) computes A[coords] + B[coords]
+#
+# No separate fully materialized A+B table is needed for that fused access.
+# This is why a fused input is not always one pointer to one stored tensor.
+#
+# <strong>How does a plain callback reach the numerical memory load?</strong>
+# The <a href="../sources.html?file=gather_tensor_access&amp;line=987" data-source=gather_tensor_access data-line=987>raw-pointer helper</a> delegates to the <a href="../sources.html?file=gather_tensor_access&amp;line=1033" data-source=gather_tensor_access data-line=1033>tensor-view load helper</a>:
+#
+#   <em>in_fusion.load</em>([42,128])
+#   └─ <em>simd_load_from_tensor_pointer</em>(E_pointer, shape, strides, coordinates)
+#      ├─ Create a temporary InputTensor view over existing storage.
+#      └─ <em>simd_load_from_managed_tensor_slice</em>(...)
+#         ├─ Calculate element offset.
+#         ├─ Select access using stride/alignment.
+#         └─ Contiguous path: pointer.unsafe_load[width=4](offset)
+#
+# For contiguous E[32000,4096], with strides [4096,1]:
+#
+#   Element offset = 42*4096 + 128*1 = 172160 elements
+#   FP16 byte offset = 172160*2 = 344320 bytes
+#   Read four elements there -&gt; [1.0,-2.0,3.0,-4.0]
+#
+# A view with last-dimension stride two instead accesses element offsets:
+#   offset, offset+2, offset+4, offset+6
+# The helper has strided-load handling. Four logical SIMD values do not promise
+# one particular hardware instruction.
+#
+# <strong>How are _lambda_load and _fused_load different?</strong>
+# <a href="../sources.html?file=gather_tensor_access&amp;line=1753" data-source=gather_tensor_access data-line=1753>_lambda_load</a> requires an attached callback.
+# <a href="../sources.html?file=gather_tensor_access&amp;line=1724" data-source=gather_tensor_access data-line=1724>_fused_load</a> has a compile-time fallback for ordinary views:
+#
+#   _lambda_load                  _fused_load
+#   ├─ Require input callback.    ├─ Callback available in this specialization?
+#   └─ Call that callback.        │    yes -&gt; invoke in_fusion.load
+#                                └─ no  -&gt; ordinary tensor-view load helper
+#
+# Example: _lambda_load on an ordinary unfused input fails its compile-time
+# assertion. _fused_load can handle that same ordinary input by direct loading.
+# In this registered gather, indices is declared FusedInputTensor, so its
+# _fused_load uses the callback path for this specialization.
+#
+# <strong>What changes when arithmetic is fused into the input access?</strong>
+# <a href="../sources.html?file=fusion_prologue&amp;line=14" data-source=fusion_prologue data-line=14>PrologueFuser</a> explicitly describes H = gather(A+B,IDs).
+#
+#   Without this fusion:
+#   A ----+
+#         +-- ADD --&gt; temporary T --&gt; GATHER --&gt; H
+#   B ----+                             ^
+#                                       |
+#                                      IDs
+#
+#   T = A+B; H[5,:] = T[42,:].
+#
+#   With eligible input fusion:
+#   GATHER requests [42,128].
+#   └─ <em>in_fusion.load</em>([42,128])
+#      ├─ Read A: [1.0,-2.0,3.0,-4.0]
+#      ├─ Read B: [0.5, 0.5,0.5, 0.5]
+#      ├─ Add:    [1.5,-1.5,3.5,-3.5]
+#      └─ Return the SIMD directly to gather.
+#
+# Addition becomes part of satisfying the gather's access; the intermediate
+# table T need not be written and read for this fused path. This illustrates
+# compiler support, not a claim that Llama adds two embedding tables.
+#
+# <strong>What do the five fusion fields do?</strong>
+# SOURCE · <a href="../sources.html?file=gather_tensor_access&amp;line=270" data-source=gather_tensor_access data-line=270>input contract</a> · <a href="../sources.html?file=gather_tensor_access&amp;line=302" data-source=gather_tensor_access data-line=302>SIMD output contracts</a> · <a href="../sources.html?file=gather_tensor_access&amp;line=391" data-source=gather_tensor_access data-line=391>tile contracts</a>
+#
+#   Field                 Receives                 Produces/performs
+#   in_fusion             coordinates              loaded/computed SIMD
+#   out_fusion            coordinates + SIMD       processing + final store
+#   compute_fusion        coordinates + SIMD       transformed SIMD
+#   compute_fusion_tile   tile coords/tile/copier   transformed tile
+#   output_fusion_tile    tile coords/tile/copiers  processing + tile store
+#
+# <em>in_fusion</em>: the kernel has not yet obtained its input values.
+#
+#   Kernel: "Give me input values at [42,128]."
+#   load:
+#     A = [1,-2,3,-4]
+#     B = [0.5,0.5,0.5,0.5]
+#     return A+B
+#   Kernel receives [1.5,-1.5,3.5,-3.5].
+#
+# <em>out_fusion</em>: the kernel already produced values; the callback stores them.
+# Suppose eligible output processing is ReLU:
+#
+#   Kernel produces val = [1,-2,3,-4].
+#   out_fusion.store(output_coords,val)
+#   ├─ ReLU(val) -&gt; [1,0,3,0]
+#   └─ Store [1,0,3,0] into output memory.
+#   The callback owns the final store.
+#
+# <em>compute_fusion</em>: the callback returns values; the kernel stores them.
+#
+#   Kernel produces val = [1,-2,3,-4].
+#   compute_fusion.compute(output_coords,val)
+#   └─ Return ReLU(val) -&gt; [1,0,3,0].
+#   Kernel stores the returned [1,0,3,0].
+#
+# The key distinction is WHO performs the final memory write.
+#
+# For tile interfaces, display a 2x2 WINDOW of a larger tile for readable math.
+# This is not a claim about the kernel's actual tile size:
+#
+#   Produced window       Column bias       After adding bias
+#   [ 1  -2 ]             [ 10  20 ]         [ 11  18 ]
+#   [ 3  -4 ]                               [ 13  16 ]
+#
+# <em>compute_fusion_tile</em>:
+#   Kernel supplies its tile.
+#   └─ compute_fusion_tile.compute(...)
+#      ├─ Access required bias values using the supplied copier.
+#      ├─ Add bias to the tile.
+#      └─ Return transformed tile.
+#         └─ Kernel performs the final store.
+#
+# <em>output_fusion_tile</em>:
+#   Kernel supplies its tile.
+#   └─ output_fusion_tile.store(...)
+#      ├─ Access required bias values using the supplied copier.
+#      ├─ Add bias to the tile.
+#      └─ Write the result using the supplied store copier.
+#   The callback performs the final store.
+#
+# The tile-store contract takes separate copiers for auxiliary input access
+# and the final output store; these are chosen by the calling kernel.
+#
+# <strong>How are the five interfaces chosen?</strong>
+# First, the kernel author declares supported argument interfaces.
+# <a href="../sources.html?file=gather_kernel_args&amp;line=103" data-source=gather_kernel_args data-line=103>KernelDeclAdaptor</a> recognizes the argument categories.
+# Your gather declares:
+#
+#   output: <strong>FusedOutputTensor</strong>,
+#   input: <strong>FusedInputTensor</strong>[dtype=output.dtype, ...],
+#   indices: <strong>FusedInputTensor</strong>,
+#
+#   input   -&gt; input-load interface
+#   indices -&gt; input-load interface
+#   output  -&gt; output-store interface
+#
+# Adding a ReLU after gather does not automatically turn its output argument
+# into compute_fusion_tile. If legal, its existing output-store interface can
+# express "apply ReLU, then store".
+#
+# Next, the compiler decides which operations belong inside the callbacks.
+# <a href="../sources.html?file=mo_map&amp;line=98" data-source=mo_map data-line=98>MO-to-MAP input preparation</a> and <a href="../sources.html?file=mo_map&amp;line=75" data-source=mo_map data-line=75>output preparation</a> initially create:
+#
+#   Input prologue:   load E[coords]; return loaded value.
+#   Output epilogue:  store val at output_coords.
+#
+# "Prologue" means input processing associated with an access;
+# "epilogue" means processing associated with the produced output.
+#
+#   Graph                         Input callback       Output callback
+#   gather(E,IDs)                 read E               store result
+#   gather(A+B,IDs), if fused     read A/B; add         store result
+#   ReLU(gather(E,IDs)), if fused read E               ReLU; store result
+#
+# These are callback-behavior examples, not observed combinations in the model.
+# A FusedInputTensor can contain ONLY a load: its name does not prove that
+# neighboring arithmetic was fused.
+#
+# Eligibility matters: this <a href="../sources.html?file=fusion_prologue&amp;line=48" data-source=fusion_prologue data-line=48>input-fusion pass requires a sole-use producer</a>.
+#
+#   T = A+B                        T = A+B
+#   H = gather(T,IDs)              H = gather(T,IDs)
+#                                  Z = another_operation(T)
+#
+#   One consumer of T.            Another consumer also needs T.
+#
+# The pass's do-not-duplicate rule prevents treating these graphs identically.
+# Other legality checks still apply; sole use alone is not a fusion guarantee.
+#
+# <strong>For a compute-capable output, is returning a value enough?</strong>
+# <a href="../sources.html?file=gather_epilogue_kind&amp;line=345" data-source=gather_epilogue_kind data-line=345>classifyEpilogueLambdaKind</a> chooses compute versus store fallback:
+#
+#   Processing                         Why it matters
+#   FP16 -&gt; ReLU -&gt; FP16, same coords   Can return a value for kernel to store.
+#   FP32 value -&gt; FP16 output          This compute interface preserves dtype;
+#                                       changing dtype needs store fallback.
+#   Transformed destination coords     Returning a value loses that mapping.
+#   Multiple destination stores        One returned value/one store is not enough.
+#
+# Coordinate example:
+#   Kernel's output coordinates:       [5,128]
+#   Required transformed destination:  [128,5]
+#
+#   compute(...) returning only val
+#   └─ Kernel would still store at its own [5,128].
+#
+#   store(...) owning the write
+#   └─ Callback can use the required [128,5].
+#
+# The classifier also has a switch that can disable compute lambdas.
+# This MAP-driven epilogue path explicitly rejects tile fused-output arguments.
+# Tile interfaces exist elsewhere; this does not mean this path can select them.
+#
+# <strong>When is the choice fixed, and what do inactive fields contain?</strong>
+# <a href="../sources.html?file=gather_tensor_access&amp;line=2068" data-source=gather_tensor_access data-line=2068>The binding helpers</a> install concrete callbacks and no-fusion sentinels.
+#
+#   input wrapper
+#   ├─ in_fusion           = generated input functor
+#   ├─ out_fusion          = _NoFusionOut
+#   ├─ compute_fusion      = _NoComputeFusion
+#   ├─ compute_fusion_tile = _NoComputeFusionTile
+#   └─ output_fusion_tile  = _NoOutputFusionTile
+#
+# <a href="../sources.html?file=gather_tensor_access&amp;line=1231" data-source=gather_tensor_access data-line=1231>Compile-time flags</a> derive from the specialized access role and callback types.
+# The compute-output binding also has a store-fallback overload: its actual
+# callback type matters, not just the access-role name.
+#
+#   Plain-load specialization: load(coords) reads E.
+#   Add specialization:        load(coords) reads A/B and adds.
+#   Within either: coordinates vary at runtime; callback code is determined.
+#
+# The kernel does not inspect all five fields for every element to decide what
+# to do. Input and output interfaces can be used together by the same gather.
+#
+# <strong>Complete logical execution flow for this gather.</strong>
+# SOURCE · <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>registered callbacks</a> · <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600>coordinate worker</a>
+#
+#   Goal: H[5,128:132] = E[IDs[5],128:132]
+#   Example: IDs[5]=42; E[42,128:132]=[1,-2,3,-4]
+#
+#   Gather processes output beginning at [5,128].
+#   ├─ Obtain the selected row.
+#   │  └─ <em>indices_fn</em>(...)
+#   │     └─ <em>indices._fused_load</em>(...)
+#   │        └─ <em>indices.in_fusion.load</em>(...)
+#   │           └─ Return token ID 42.
+#   ├─ Form source coordinates [42,128].
+#   ├─ Obtain embedding values.
+#   │  └─ <em>input_fn</em>[width=4](...)
+#   │     └─ <em>input._lambda_load</em>(...)
+#   │        ├─ Adapt coordinates to IndexList.
+#   │        └─ <em>input.in_fusion.load</em>(...)
+#   │           ├─ Plain case: read E[42,128:132].
+#   │           └─ Return [1,-2,3,-4].
+#   └─ Write output values.
+#      └─ <em>output_fn</em>([5,128],[1,-2,3,-4])
+#         └─ <em>output._lambda_store</em>(...)
+#            └─ <em>output.out_fusion.store</em>(...)
+#               └─ Plain case: H[5,128:132] = [1,-2,3,-4].
+#
+# This is a logical source flow; inlining can remove individual call boundaries.
+# <em>_lambda_load</em> is a value-access operation inside the kernel's work.
+# It does not enqueue a separate GPU kernel. This gather uses input-load and
+# output-store callbacks; it does not call the compute-output or tile-output
+# interfaces. See the existing GPU-enqueue cell for the separate launch path.
+#
+# ''''</span></code></pre></main></body></html>

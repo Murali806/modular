@@ -2,12 +2,14 @@
 
 import html
 import re
+from pathlib import Path
 
 from gather_file_walkthrough import reference, source_link
 from gather_mojo_call_chain import (
     ANCHOR_LINE as CALL_CHAIN_LINE, CELL as CALL_CHAIN_CELL,
     LINKS as CALL_CHAIN_LINKS, READING_LINKS as CALL_CHAIN_READING_LINKS,
 )
+from gather_mojo_traversal import INLINE_NOTES, LINKS as TRAVERSAL_LINKS, READING_LINKS
 
 
 ALIAS = 'llama_gather'
@@ -25,6 +27,23 @@ LINKS = {
     'dispatch': ('llama_functional', 'def _elementwise_impl['),
     'cpu': ('llama_elementwise_cpu', 'def _elementwise_impl_cpu['),
     'gpu': ('llama_elementwise_gpu', 'def _elementwise_impl_gpu['),
+    'api-overload': (ALIAS, 'def gather[', 'def _no_prefetch('),
+    'api-copyable': ('mojo_copyable', 'trait ImplicitlyCopyable('),
+    'api-register': ('mojo_materialize', 'trait RegisterPassable('),
+    'api-abi': ('mojo_register_abi', '# Life of Mojo reg-passable arguments'),
+    'api-captures': (ALIAS, '        def gather_elementwise_fn[', 'def _gather_impl['),
+    'api-indices': (ALIAS, '    var data_index = indices_fn[1](indices_index)'),
+    'api-read-store': (ALIAS, '    var data = input_fn[simd_width, element_alignment](data_indices)'),
+    'api-output': ('reg_gather_scatter', '        def output_fn[', 'struct Gather:'),
+    'api-width': ('mojo_simd_length', 'struct SIMDLength('),
+    'api-keyword': ('mojo_fn_declarations', '### Keyword-only marker'),
+    'api-context': ('llama_device_context', 'struct DeviceContextBase['),
+    'closure-guide': ('mojo_closures', 'A *closure* is a function bundled'),
+    'closure-trivial': ('mojo_materialize', 'trait TrivialRegisterPassable('),
+    'closure-axis': (ALIAS, 'struct Axis('),
+    'closure-view': ('gather_tensor_access', 'struct ManagedTensorSlice['),
+    'closure-fields': ('gather_tensor_access', '    var _ptr: Pointer['),
+    **TRAVERSAL_LINKS,
 }
 
 INTRO = """SOURCE · ordinary gather used by the Llama embedding path.
@@ -219,15 +238,9 @@ removes the conditional call to this callback.
 """),
     ]),
     ('gather', 2, [
-        ('    _gather_impl[', """This is the overload selected by [[model-call|Gather.execute]].
-gather has multiple definitions: argument types/signatures select the overload.
-This one accepts shapes and callback objects; the earlier overload accepts
-TileTensor objects directly. The registered wrapper supplies the callbacks.
-
-[...] specializes dtype, indices_type and target. Shape extents, Axis, callbacks
-and DeviceContext arrive via (...). In (...) the '*' requires callback/context
-arguments to be named. No output allocation happens in this forwarding function.
-"""),
+        ('    _gather_impl[', 'GATHERAPISTART\n'
+         + Path(__file__).with_name('gather_mojo_api.md').read_text()
+         + '\nGATHERAPIEND'),
         (None, """All arguments reach _gather_impl, with has_prefetch=False and the no-op
 prefetch callback. 'target="cpu"' is a DEFAULT, not a forced CPU route:
 the registered wrapper explicitly forwards its selected target.
@@ -374,7 +387,7 @@ def highlighted_mojo(code):
 
 def annotated_listing(
     sources, *, alias, notes, intro, links, group, anchor, label,
-    opening_cell=None, inline_notes=None, function_openings=None, reading_links=None,
+    opening_cell=None, inline_notes=None, reading_links=None, function_openings=None,
 ):
     """Render source-exact Mojo fragments with adjacent expandable notes."""
     source = sources[alias]['text']
@@ -462,10 +475,17 @@ def annotated_listing(
         else:
             output.append(toggle + '\n\n')
         link = source_link(sources, alias, lines[0][0], f'SOURCE · L{lines[0][0]}')
-        output.append(f'<span class="comment-body py-comment" '
-                      f'id="{group_id}" data-expanded="false">'
-                      "# ''''\n# " + link + '\n' + note_html(note)
-                      + "\n# ''''\n\n</span>")
+        if '[[pink|' in note or '[[green|' in note:
+            # Keep this note's existing toggle/anchor, using the same colored
+            # renderer as the inline tensor and fusion explanation cells.
+            _, cell = opening_html(note, group_id)
+            output.append(cell.replace("# ''''\n", "# ''''\n# " + link + '\n', 1)
+                          + '\n\n')
+        else:
+            output.append(f'<span class="comment-body py-comment" '
+                          f'id="{group_id}" data-expanded="false">'
+                          "# ''''\n# " + link + '\n' + note_html(note)
+                          + "\n# ''''\n\n</span>")
         groups.append((lines, note))
 
     references = links
@@ -517,8 +537,13 @@ def kernel_listing(sources):
     return annotated_listing(
         sources, alias=ALIAS, notes=NOTES, intro=INTRO, links=LINKS,
         group='mojo', anchor='mojo-gather-kernel', label='Gather implementation',
-        reading_links=CALL_CHAIN_READING_LINKS,
-        inline_notes={CALL_CHAIN_LINE: [CALL_CHAIN_CELL]},
         function_openings={('gather_elementwise_fn_wrapper', 1): (
             'gather_elementwise_fn_wrapper walkthrough', 5)},
+        reading_links={**READING_LINKS, **CALL_CHAIN_READING_LINKS},
+        inline_notes={**INLINE_NOTES, CALL_CHAIN_LINE: [CALL_CHAIN_CELL], 'def gather[': [(
+            'closures', 'RegisterPassable and closures',
+            'GATHERCLOSURESSTART\n'
+            + Path(__file__).with_name('gather_mojo_closures.md').read_text()
+            + '\nGATHERCLOSURESEND',
+        )]},
     )

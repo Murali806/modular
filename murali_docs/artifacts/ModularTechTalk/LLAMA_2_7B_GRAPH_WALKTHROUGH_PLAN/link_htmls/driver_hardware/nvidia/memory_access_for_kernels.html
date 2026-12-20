@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>NVIDIA GPU memory access for kernels · Llama embedding gather</title>
+<script src="../../llama_2_7b/kernels/gather_mojo_theme.js"></script>
+<link rel="stylesheet" href="../../llama_2_7b/kernels/gather_mojo_basics.css">
+<style>
+h1{font-size:clamp(1.5rem,3vw,2.2rem);line-height:1.3;color:var(--enqueue-text);margin:16px 0}
+h2{color:var(--enqueue-pink);font-size:1.15rem;scroll-margin-top:60px}
+main{max-width:1320px;color:var(--enqueue-text)}section{min-width:0}p{max-width:1080px}
+.intro{color:var(--enqueue-text)}.evidence,.source-note,footer{font-size:.86rem}
+.evidence{border-left:3px solid var(--enqueue-green);padding:9px 14px;background:var(--note)}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+nav a{padding:6px 10px;border:1px solid var(--border);border-radius:5px;background:var(--note);font-size:.9rem}
+pre code{color:var(--enqueue-text)}pre .pink{color:var(--enqueue-pink)}pre .green{color:var(--enqueue-green)}
+.takeaway{color:var(--enqueue-green)}.back{display:inline-block;margin:8px 0}
+footer{border-top:1px solid var(--border);margin-top:28px;padding-top:18px}
+@media print{nav,.back{display:none}a{overflow-wrap:anywhere}.evidence{break-inside:avoid}}
+</style>
+</head>
+<body>
+<label id="theme-picker" class="theme-picker" hidden>Theme
+  <select id="theme-select" aria-label="Color theme">
+    <option value="dark">VS Code dark</option>
+    <option value="light">Light</option>
+    <option value="codex">Codex dark</option>
+  </select>
+</label>
+<main id="main">
+<a class="back" href="../../llama_2_7b/kernels/gather_mojo_basics.html#comment-body-mojo-row-copy">← Return to the SIMD / whole-row DMA comment</a>
+<h1>NVIDIA GPU memory access for kernels</h1>
+<p class="intro">Follow one Llama embedding row from GPU global memory to its output. See what shared memory changes, how nearby requests coalesce, and when producers and consumers must synchronize.</p>
+<p class="evidence"><strong>SOURCE</strong> · pinned MAX gather and NVIDIA documentation. The sizes below are calculated from the stated shapes and dtypes. <strong>GPU-LAB</strong> · row mappings and TMA alternatives are teaching examples; no GPU performance was measured.</p>
+<nav aria-label="Memory lesson sections">
+  <a href="#memory-map">Memory map</a>
+  <a href="#transfers">Host / device transfers</a>
+  <a href="#gather">Gather loads and stores</a>
+  <a href="#coalescing">Coalescing</a>
+  <a href="#shared-memory">Shared-memory reuse</a>
+  <a href="#synchronization">Synchronization</a>
+  <a href="#tma">TMA copies</a>
+  <a href="#streams">Streams and lifetimes</a>
+  <a href="#source-links">Source links</a>
+</nav>
+
+<section id="memory-map">
+<h2>01 · Global memory holds the tensors; shared memory holds temporary working data</h2>
+<p>In this embedding example, global memory holds the embedding table and the output tensor. Shared memory is a small, temporary workspace that cooperating GPU threads can use while processing a row. The kernel chooses whether to use it.</p>
+<pre><code><span class="pink">Assumptions for every example on this page</span>
+
+Embedding table: E[32000,4096]     FP16/BF16: 2 bytes per element
+Token IDs:      IDs[512]          int64: 8 bytes per element
+Output:         h[512,4096]       FP16/BF16
+
+If IDs[5] = 42:
+
+    <span class="green">h[5, :] = E[42, :]</span>
+
+Copy the selected 4096-element embedding row.</code></pre>
+<div class="table-scroll" role="region" aria-label="GPU memory comparison" tabindex="0">
+<table>
+<thead><tr><th>Memory</th><th>Where it lives</th><th>Who normally uses it</th><th>Role in this gather</th></tr></thead>
+<tbody>
+<tr><td><strong>Global memory</strong></td><td>GPU-attached DRAM: HBM or GDDR</td><td>GPU threads with access to the allocation</td><td>Stores <code>E</code>, <code>IDs</code> and <code>h</code></td></tr>
+<tr><td><strong>Shared memory</strong></td><td>On-chip storage associated with an SM</td><td>Cooperating threads within a block</td><td>Could temporarily stage one selected row</td></tr>
+<tr><td><strong>Registers</strong></td><td>On-chip register storage</td><td>Each thread's working values</td><td>Coordinates, token ID, and values being copied</td></tr>
+</tbody>
+</table>
+</div>
+<p>An <strong>SM — Streaming Multiprocessor — executes GPU thread blocks</strong>. A block's threads can communicate through their shared-memory allocation. This page uses ordinary block-local shared memory. Host RAM is the CPU's memory; GPU shared memory is a workspace for GPU threads.</p>
+<pre><code>GPU device
+│
+├─ <span class="pink">GLOBAL MEMORY: large, persistent allocations</span>
+│
+│    E[32000,4096]     = 32000 × 4096 × 2 bytes = 250 MiB
+│    IDs[512]         =   512 × 8 bytes        =   4 KiB
+│    h[512,4096]      =   512 × 4096 × 2 bytes =   4 MiB
+│
+└─ SM: executes thread blocks
+     │
+     └─ Example block processing token 5
+          │
+          ├─ <span class="pink">SHARED MEMORY: optional temporary workspace</span>
+          │    selected_row[4096] = 4096 × 2 bytes = 8 KiB
+          │
+          └─ <span class="green">THREAD REGISTERS</span>
+               thread 0: coordinate, ID, copied values
+               thread 1: coordinate, ID, copied values
+               ...</code></pre>
+<p>The 250 MiB embedding table remains in global memory in this example. A shared-memory implementation would stage selected rows or tiles. Its allocation is temporary; the embedding allocation can persist across inference requests.</p>
+<p class="source-note">SOURCE · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html">NVIDIA programming model</a> · <a href="https://developer.nvidia.com/blog/using-shared-memory-cuda-cc/">Shared memory and thread blocks</a> (online)</p>
+</section>
+
+<section id="transfers">
+<h2>02 · Host-to-device transfer and gather's GPU-local accesses are different movements</h2>
+<p>Host-to-device transfer moves data from CPU memory into GPU memory. Gather then selects values from GPU-resident buffers. Host memory and device memory are distinct locations in the usual discrete-GPU setup.</p>
+<pre><code><span class="pink">Model loading: simplified conventional path</span>
+
+Checkpoint on disk
+      │ load/map checkpoint data
+      ▼
+CPU RAM: E_host
+      │ host-to-device transfer
+      ▼
+<span class="green">GPU global memory: E_device</span>
+      │ retained while the loaded model needs it
+      ▼
+Many subsequent inference requests can use E_device
+
+<span class="pink">Request input</span>
+
+CPU token IDs ── transfer/stage input ──► GPU token-ID buffer
+                                              │
+                                              ▼
+                                    gather selects rows of E</code></pre>
+<p>After the weights and IDs are ready on the GPU, the ordinary gather below can run entirely on the GPU. Its embedding reads do not require the CPU to resend the full table for each token.</p>
+<p class="source-note">SOURCE · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/understanding-memory.html">Host and device memory</a> · <a href="../../llama_2_7b/kernels/embedding.html">MAX embedding startup and weight lifetime</a></p>
+</section>
+
+<section id="gather">
+<h2>03 · An ordinary gather loads selected values, then stores them at the output coordinate</h2>
+<p>Assume the input and output accessors address ordinary GPU buffers. A callback handling four values at <code>coords=[5,128]</code> follows this conceptual path:</p>
+<pre><code><span class="pink">GPU global memory</span>                  <span class="green">Thread working values</span>
+─────────────────                  ─────────────────────
+
+IDs[5] ─────── load ──────────────► token_id = 42
+
+E[42,128:132] ─ load ─────────────► four embedding values
+                                           │
+h[5,128:132] ◄────── store ──────────────────┘
+
+Logical result:
+  h[5,128] = E[42,128]
+  h[5,129] = E[42,129]
+  h[5,130] = E[42,130]
+  h[5,131] = E[42,131]</code></pre>
+<p>The worker reads an ID through <code>indices_fn</code>, constructs the corresponding input coordinate, reads values through <code>input_fn</code>, and writes them through <code>output_fn</code>. There is no explicit shared-memory staging step in the shown worker. The accessor implementations and compiler still determine the final instructions.</p>
+<pre><code><span class="pink">Source excerpt: copy one SIMD group</span>
+
+<span class="pink">var</span> data = <span class="green">input_fn</span>[simd_width, element_alignment](data_indices)
+<span class="green">output_fn</span>[simd_width, element_alignment](coords, data)
+
+data_indices = [42,128]     selected position in E
+coords       = [5,128]      original position in h
+simd_width   = 4            illustrative width, not a measured setting</code></pre>
+<p><strong>A global-memory load does not necessarily fetch from DRAM every time.</strong> GPU caches can satisfy requests for recently accessed data. Shared memory supplies explicitly managed storage; cache placement is a separate mechanism.</p>
+<p class="source-note">SOURCE · <a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=695" data-source="llama_gather" data-line="695">Read the gather ID</a> · <a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=743" data-source="llama_gather" data-line="743">Load/store callbacks</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/l2-cache-control.html">Global-memory caching</a> (online)</p>
+</section>
+
+<section id="coalescing">
+<h2>04 · Coalescing combines nearby requests from threads in a warp</h2>
+<p>An NVIDIA warp contains 32 threads. During a memory instruction, their requested addresses determine how many memory sectors are needed. Neighboring columns of one contiguous embedding row give a useful access pattern.</p>
+<pre><code><span class="pink">One FP16 value per thread, to make the address pattern clear</span>
+
+A warp cooperatively reads consecutive columns of row 42.
+
+Thread        Requested element          Byte offset within row
+──────        ─────────────────          ──────────────────────
+   0             E[42,0]                          0
+   1             E[42,1]                          2
+   2             E[42,2]                          4
+  ...               ...                          ...
+  31             E[42,31]                        62
+
+                   <span class="green">contiguous 64-byte region</span>
+                 ┌─────────────────────────┐
+                 │ 32 useful FP16 values   │
+                 └─────────────────────────┘
+
+32-byte sectors:  [ bytes 0..31 ][ bytes 32..63 ]
+                    16 values      16 values</code></pre>
+<p>Under the common 32-byte-sector model, that aligned 64-byte region occupies <strong>two sectors</strong>. This is an address calculation, not a measurement of this kernel.</p>
+<pre><code><span class="pink">Compare: neighboring threads read widely separated rows</span>
+
+Thread 0 → E[42,0]
+Thread 1 → E[900,0]
+Thread 2 → E[17,0]
+...
+Thread 31 → E[other_row,0]
+
+Each request may touch a different 32-byte sector.
+
+Useful data:                 32 × 2 bytes  =   64 bytes
+Sectors touched, worst case: 32 × 32 bytes = 1024 bytes</code></pre>
+<p>The second calculation assumes distinct sectors and ignores cache reuse. It illustrates the cost of spreading a warp's addresses. Actual DRAM traffic also depends on caches, alignment and the generated instructions.</p>
+<p class="takeaway"><strong>Irregular token IDs can select distant rows while accesses within each selected row remain coalesced.</strong></p>
+<p><code>simd_width</code> adds another level: one callback may handle several adjacent values. Coalescing considers how requests from the warp fit together. Neither mechanism requires the whole 8 KiB row to become one hardware transaction. The current GPU traversal distributes SIMD groups across threads; its exact mapping depends on the target and launch configuration.</p>
+<p class="source-note">SOURCE · <a href="https://developer.nvidia.com/blog/unlock-gpu-performance-global-memory-access-in-cuda/">Global-memory access and coalescing</a> · <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">Memory-transaction guidance</a> (online) · <a href="../../llama_2_7b/sources.html?file=llama_elementwise_gpu&amp;line=392" data-source="llama_elementwise_gpu" data-line="392">MAX GPU traversal</a></p>
+</section>
+
+<section id="shared-memory">
+<h2>05 · Shared memory is useful when threads exchange or reuse values</h2>
+<p>Consider a hypothetical kernel that stages one selected row. Each thread loads a portion; after the required synchronization, other threads can read that portion from shared memory.</p>
+<pre><code><span class="pink">GLOBAL MEMORY</span>                      <span class="green">SHARED MEMORY</span>
+E[42,:]                            selected_row[4096]
+    │                                      ▲
+    └──── cooperative loads/stores ────────┘
+                                           │
+                                  wait until row is ready
+                                           │
+                                           ▼
+                                threads reuse the row
+                                           │
+                                           ▼
+                                GLOBAL output buffer</code></pre>
+<p>The shared allocation lasts for the block's execution. Results needed by later kernels must be retained elsewhere, usually in global memory. Allocating shared storage does not automatically populate it with values from <code>E</code>.</p>
+<pre><code><span class="pink">Standalone copy</span>
+  direct:       global → registers → global
+  with staging: global → shared → registers → global
+                           + coordination
+
+The arrows describe storage stages. Ordinary cooperative global-to-shared
+loads/stores pass through registers; supported asynchronous copies can
+avoid that intermediate register staging.
+
+<span class="green">Possible fused embedding + RMSNorm</span>
+  stage selected row
+       │
+       ├─ threads compute and combine partial sums of squares
+       │
+       └─ threads reuse row values to normalize them
+              │
+              ▼
+         store normalized output</code></pre>
+<p>The fused example supplies a reason for reuse; it is an optimization opportunity, not a claim about the current gather. For a plain copy, shared-memory staging adds work unless its other benefits compensate.</p>
+<p class="source-note">SOURCE · <a href="https://developer.nvidia.com/blog/using-shared-memory-cuda-cc/">Shared-memory cooperation and lifetime</a> · <a href="https://developer.nvidia.com/blog/controlling-data-movement-to-boost-performance-on-ampere-architecture/">Asynchronous global-to-shared movement</a> (online)</p>
+</section>
+
+<section id="synchronization">
+<h2>06 · Synchronization establishes when a consumer may read a producer's result</h2>
+<p>The right mechanism depends on who produces the data, who consumes it, and whether the transfer itself is asynchronous.</p>
+<div class="table-scroll" role="region" aria-label="Synchronization choices" tabindex="0">
+<table>
+<thead><tr><th>Situation</th><th>Required guarantee</th><th>Typical mechanism</th></tr></thead>
+<tbody>
+<tr><td>One thread loads values and stores those same values</td><td>Its store uses the completed load result</td><td>Ordinary instruction/data dependencies</td></tr>
+<tr><td>Threads fill shared memory that other threads read</td><td>Required writes are complete and visible</td><td>Block barrier such as <code>__syncthreads()</code></td></tr>
+<tr><td>TMA copies a row into shared memory</td><td>The asynchronous transfer has completed</td><td>Associated asynchronous barrier/completion protocol</td></tr>
+<tr><td>A later kernel consumes gather output</td><td>Producer output is ready</td><td>Stream ordering or an explicit event dependency</td></tr>
+<tr><td>CPU reads a result copied back from GPU</td><td>The device-to-host copy is complete</td><td>Wait on the relevant event or stream</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code>Thread 0          Thread 1          Thread 2
+────────          ────────          ────────
+write part A      write part B      write part C
+     │                 │                 │
+     └─────────────────┼─────────────────┘
+                  <span class="pink">BLOCK BARRIER</span>
+                       │
+     ┌─────────────────┼─────────────────┐
+     ▼                 ▼                 ▼
+read needed       read needed       read needed
+shared values     shared values     shared values</code></pre>
+<p>Without the required coordination, a thread could read a shared location before its producer writes it. Before reusing the same buffer for another row, consumers must also finish reading the previous row.</p>
+<p><strong>A block barrier coordinates its participating block; it does not synchronize every block in the GPU.</strong> Block arrival and asynchronous-copy completion are distinct conditions. An ordinary block barrier alone is not a substitute for the required TMA completion protocol.</p>
+<p class="source-note">SOURCE · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html">SIMT kernels and block synchronization</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/async-barriers.html">Asynchronous barriers</a> (online)</p>
+</section>
+
+<section id="tma">
+<h2>07 · TMA changes who performs the copy; consumers still wait for completion</h2>
+<p>On supported NVIDIA GPUs, the Tensor Memory Accelerator can perform a bulk global-to-shared transfer initiated by a thread. Other useful work may overlap it. The consumers wait for the transfer's completion signal before using its destination.</p>
+<pre><code>Producer                   TMA engine                  Consumers
+────────                   ──────────                  ─────────
+issue E[42,:] copy ───────► transfer 8 KiB
+do independent work             │
+                                ▼
+                         <span class="pink">signal completion</span> ──────────► wait satisfied
+                                                             │
+                                                             ▼
+                                                      <span class="green">use shared row</span></code></pre>
+<p>Here “asynchronous” means initiating the copy does not mean its data is already ready. The transfer and barrier protocol must agree about what completion means. Reusing the destination requires consumers to have finished with the previous data as well.</p>
+<p>For a standalone gather, global-to-shared staging followed by a global output store is an alternative design to benchmark. If a subsequent computation consumes the shared row directly, the transfer may support useful reuse. Neither diagram establishes a speedup.</p>
+<p class="source-note">SOURCE · <a href="https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/">Hopper and TMA</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/async-copies.html">Asynchronous copies and completion</a> (online)</p>
+</section>
+
+<section id="streams">
+<h2>08 · Streams order GPU operations while the CPU can continue working</h2>
+<p>With ordinary CUDA stream ordering, the CPU can enqueue a copy and dependent kernels without waiting after every operation. Work in another stream needs an appropriate dependency when it consumes these results.</p>
+<pre><code><span class="pink">One CUDA stream</span>
+
+    copy token IDs → gather → next dependent kernel
+         │             │               │
+         └──────── ordered work ───────┘
+
+<span class="green">CPU</span>
+    enqueue work → continue other work → wait when a result is needed
+
+<span class="pink">Buffer lifetime</span>
+    enqueue copy ───── copy still uses source ───── copy complete
+         │                        │                      │
+         └──── keep source valid and unchanged ─────────┘
+
+    GPU input/output allocations remain valid until their users finish.</code></pre>
+<p>Submission can return before execution completes. Stream ordering or explicit dependencies enforce the required producer/consumer order. Buffer ownership must also outlast outstanding work; an early-returning enqueue call does not mean the buffer can immediately be reused.</p>
+<p>For this standalone gather, coalesced global loads and stores may already be efficient. Shared staging should be assessed together with its reuse, extra transfers, synchronization and resource costs.</p>
+<p class="source-note">SOURCE · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html">Streams, events and asynchronous execution</a> · <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">CUDA performance guidance</a> (online)</p>
+</section>
+
+<section id="source-links">
+<h2>09 · Follow the source from the gather callback to GPU traversal</h2>
+<pre><code><a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=828" data-source="llama_gather" data-line="828">_gather_impl</a>
+├─ <a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=861" data-source="llama_gather" data-line="861">select target-dependent SIMD width</a>
+└─ elementwise schedules the output coordinate space
+   └─ <a href="../../llama_2_7b/sources.html?file=llama_elementwise_gpu&amp;line=392" data-source="llama_elementwise_gpu" data-line="392">GPU traversal distributes SIMD groups across threads</a>
+      └─ gather_elementwise_fn → gather_elementwise_fn_wrapper
+         ├─ <a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=695" data-source="llama_gather" data-line="695">read selected ID and construct input coordinates</a>
+         └─ <a href="../../llama_2_7b/sources.html?file=llama_gather&amp;line=743" data-source="llama_gather" data-line="743">input_fn loads values → output_fn writes values</a></code></pre>
+<p>The local source explorer works offline. The NVIDIA references above open online documentation only when selected.</p>
+</section>
+<footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code> · ordinary Llama embedding gather · illustrative hardware mappings, not captured GPU execution.<br>
+<a class="back" href="../../llama_2_7b/kernels/gather_mojo_basics.html#comment-body-mojo-row-copy">Return to the SIMD / whole-row DMA comment →</a></footer>
+</main>
+<script>
+(function () {
+  const root = document.documentElement;
+  const picker = document.getElementById('theme-picker');
+  const select = document.getElementById('theme-select');
+  select.value = root.dataset.theme;
+  select.addEventListener('change', function () {
+    root.dataset.theme = select.value;
+    try { localStorage.setItem('llama-gather-theme-vscode-2026', select.value); } catch (_) {}
+  });
+  picker.hidden = false;
+})();
+</script>
+</body>
+</html>
