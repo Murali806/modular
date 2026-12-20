@@ -6,6 +6,9 @@ import shutil
 import textwrap
 from pathlib import Path
 
+from gather_mojo_call_chain import externalize_call_chain
+from gather_mojo_comment_assets import externalize_comment
+
 from gather_file_walkthrough import (
     ALIAS, GROUPS, REFERENCES, inventory, reference, source_link,
 )
@@ -252,7 +255,15 @@ def standalone_assets(folder, page):
             r'<b class=\1>\2\3\4</b>', page,
         )
         if not count:
-            return page
+            page = externalize_call_chain(folder, page)
+            # Keep the original overview verbatim in a small offline asset so
+            # the expanded caller tree fits the reader's 100-KiB file budget.
+            return externalize_comment(
+                folder, page, marker=None, cell_id='comment-body-mojo-1',
+                filename='gather_mojo_overview',
+                title='Gather overview and index normalization',
+                summary='Gather overview and index normalization.',
+            )
 
 
 def highlighted_gather_python(code):

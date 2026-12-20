@@ -4,6 +4,10 @@ import html
 import re
 
 from gather_file_walkthrough import reference, source_link
+from gather_mojo_call_chain import (
+    ANCHOR_LINE as CALL_CHAIN_LINE, CELL as CALL_CHAIN_CELL,
+    LINKS as CALL_CHAIN_LINKS, READING_LINKS as CALL_CHAIN_READING_LINKS,
+)
 
 
 ALIAS = 'llama_gather'
@@ -15,6 +19,7 @@ LINKS = {
     'callback': (ALIAS, 'def gather[', 'def _no_prefetch('),
     'impl': (ALIAS, 'def _gather_impl['),
     'worker': (ALIAS, 'def gather_elementwise_fn_wrapper['),
+    **CALL_CHAIN_LINKS,
     'worker-bounds': (ALIAS, '            var normalized_coords = _unsafe_normalize_neg_index('),
     'shape-registration': ('reg_gather_scatter', 'def gather_shape_fn['),
     'dispatch': ('llama_functional', 'def _elementwise_impl['),
@@ -369,7 +374,7 @@ def highlighted_mojo(code):
 
 def annotated_listing(
     sources, *, alias, notes, intro, links, group, anchor, label,
-    opening_cell=None, inline_notes=None, function_openings=None,
+    opening_cell=None, inline_notes=None, function_openings=None, reading_links=None,
 ):
     """Render source-exact Mojo fragments with adjacent expandable notes."""
     source = sources[alias]['text']
@@ -384,6 +389,9 @@ def annotated_listing(
             if name in {'pink', 'green'}:
                 css = {'pink': 'enqueue-pink', 'green': 'enqueue-green'}[name]
                 replacements[token] = f'<b class="{css}">{html.escape(value, quote=False)}</b>'
+            elif name in (reading_links or {}):
+                url = html.escape(reading_links[name], quote=True)
+                replacements[token] = f'<a href="{url}">{html.escape(value)}</a>'
             else:
                 replacements[token] = reference(sources, name, value, references)
             return token
@@ -509,6 +517,8 @@ def kernel_listing(sources):
     return annotated_listing(
         sources, alias=ALIAS, notes=NOTES, intro=INTRO, links=LINKS,
         group='mojo', anchor='mojo-gather-kernel', label='Gather implementation',
+        reading_links=CALL_CHAIN_READING_LINKS,
+        inline_notes={CALL_CHAIN_LINE: [CALL_CHAIN_CELL]},
         function_openings={('gather_elementwise_fn_wrapper', 1): (
             'gather_elementwise_fn_wrapper walkthrough', 5)},
     )

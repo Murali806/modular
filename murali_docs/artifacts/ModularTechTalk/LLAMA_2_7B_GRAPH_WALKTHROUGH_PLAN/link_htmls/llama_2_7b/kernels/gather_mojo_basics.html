@@ -880,51 +880,8 @@
         idx.<b class=mf>cast</b>[out_type](),
     )<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-1 aria-label="Explain 1" hidden>▶</button></span>
 
-<span class="comment-body py-comment" id=comment-body-mojo-1 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=52" data-source=llama_gather data-line=52>SOURCE · L52</a>
-# SOURCE · ordinary gather used by the Llama embedding path.
-# The displayed definitions are copied from this checkout, in file order.
-# Imports, long API docstrings and unrelated operations are omitted;
-# source links open the full file.
-#
-# Execution order (different from definition order below):
-# <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>registered Gather.execute</a>
-# └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source=reg_gather_scatter data-line=2054>build input_fn / indices_fn / output_fn</a>
-#    └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2078" data-source=reg_gather_scatter data-line=2078>call the callback overload of gather</a>
-#       └─ <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>_gather_impl</a> → elementwise over output_shape
-#          └─ <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600>gather_elementwise_fn_wrapper</a>
-#             └─ read ID → form input coordinate → load values → store output
-#
-# input_fn   = how to read embedding/input values at a coordinate
-# indices_fn = how to read an integer ID at an indices coordinate
-# output_fn  = how to write result values at an output coordinate
-# The registered wrapper supplies these callbacks, including its fused tensor
-# accessors. This file supplies the shared coordinate math and iteration policy.
-#
-# Small example: input=[[1,2],[3,4],[5,6]], indices=[0,2], axis=0
-#                input_shape=[3,2], indices_shape=[2], output_shape=[2,2]
-# Llama:         E[32000,4096], IDs[N], axis=0 → h[N,4096]
-#                h[t,c] = E[IDs[t],c]; N=512 for a single 512-token prefill.
-#
-# There is also a <a href="../sources.html?file=llama_gather&amp;line=436" data-source=llama_gather data-line=436>direct TileTensor overload of gather</a> earlier in the file.
-# It builds its own load/store callbacks and passes has_prefetch=True.
-# The registered model route uses the callback overload shown below and passes
-# has_prefetch=False. Its definition is later in the file, after the worker.
-#
-# How do these brackets and vector operations work?
-# def f[...] declares compile-time parameters; f(...) takes runtime arguments.
-# SIMD[dtype,width] is a vector of width values of that element type; width=1
-# is one scalar lane. out_type=.int is the default result element type.
-#
-# idx.lt(0) makes a per-lane mask. select(a,b) chooses a for a true lane, b otherwise.
-# dim_size=3:  idx=-1 → -1+3=2; idx=-3 → 0; idx=2 → 2.
-# cast[out_type]() converts the numerical index to the requested element type.
-# This helper only adjusts negatives. idx=-4 becomes -1, still invalid;
-# its caller must check bounds. These are index VALUES, not the axis number.
-# @inline(.always) requests inlining so this small helper can be folded into callers.
-# ''''
-
-</span><span class=mojo-fragment data-lines="62-65,82-91"><b class=md>@inline</b>(.always)
+<span class="comment-body py-comment" id=comment-body-mojo-1 data-expanded=false># Gather overview and index normalization.
+# <a href="gather_mojo_overview.html#comment-body-mojo-1">Open the complete explanation</a> (also available without JavaScript).</span><span class=mojo-fragment data-lines="62-65,82-91"><b class=md>@inline</b>(.always)
 <b class=mk>def</b> <b class=mf>normalize_neg_index</b>[
     <b class=mp>dtype</b>: <b class=mt>DType</b>, <b class=mp>width</b>: <b class=mt>SIMDLength</b>, <b class=mp>out_type</b>: <b class=mt>DType</b> <b class=mo>=</b> .int
 ](<b class=mp>idx</b>: <b class=mt>SIMD</b>[dtype, width], <b class=mp>dim_size</b>: <b class=mt>Int</b>) <b class=mk>raises</b> <b class=mo>-&gt;</b> <b class=mt>SIMD</b>[out_type, width]:
@@ -1403,7 +1360,7 @@
 # An invalid ID can be reported later; the code does not promise the first bad ID.
 # ''''
 
-</span><span class=mojo-fragment data-lines=885-917>        <b class=md>@inline</b>(.always)
+</span><span class=mojo-fragment data-lines=885-899>        <b class=md>@inline</b>(.always)
         <b class=mk>def</b> <b class=mf>gather_elementwise_fn</b>[
             <b class=mp>simd_width</b>: <b class=mt>Int</b>, <b class=mp>alignment</b>: <b class=mt>Int</b> <b class=mo>=</b> <b class=mn>1</b>
         ](<b class=mp>idx</b>: <b class=mt>Coord</b>) <b class=mo>{</b>
@@ -1417,8 +1374,14 @@
             <b class=mk>var</b> prefetch_fn,
             <b class=mk>var</b> error_index_ptr,
         <b class=mo>}</b>:
-            <b class=mf>gather_elementwise_fn_wrapper</b>[
-                dtype,
+            <b class=mf>gather_elementwise_fn_wrapper</b>[<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-caller aria-label="Expand Gather caller, backend dispatch, enqueue and callback" hidden>▶</button></span>
+
+<span class="comment-body enqueue-answer" id=comment-body-mojo-caller data-expanded=false># ''''
+# One call tree: preparation, CPU/plugin/GPU dispatch, enqueue and callback.
+# <a href="gather_mojo_caller.html#comment-body-mojo-caller">Open the complete explanation</a> (also available without JavaScript).
+# ''''</span>
+
+<span class=mojo-fragment data-lines=900-917>                dtype,
                 indices_type,
                 simd_width<b class=mo>=</b>simd_width,
                 has_prefetch<b class=mo>=</b>has_prefetch,
@@ -1567,5 +1530,7 @@
 
 </span></code></pre>
 </main>
+<script src="gather_mojo_caller.js"></script>
+<script src="gather_mojo_overview.js"></script>
 <script src="gather_mojo_comments.js"></script>
 </body></html>
