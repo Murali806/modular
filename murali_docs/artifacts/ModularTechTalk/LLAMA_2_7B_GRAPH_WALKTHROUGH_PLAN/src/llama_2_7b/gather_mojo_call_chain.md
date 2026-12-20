@@ -184,7 +184,7 @@ Every branch marked [RUN] reaches the shared callback body shown once below.
 │              │     │  255 is a sizing assumption, not measured registers used by this kernel.
 │              │     │
 │              │     │  [[pink|B · Count output work → choose number of blocks (G).]]
-│              │     │  [[chain-visual-sizing|OPEN VISUAL GUIDE → diagrams, block sizing and an execution replay]]
+│              │     │  [[chain-visual-sizing|WHY FOUR? → SIMD width, unrolled groups and the H100 example]]
 │              │     │  Sizing example: BF16/FP16 E, axis=0, H[512,4096], default defines.
 │              │     │  [[chain-simd-width|SIMD width rule]]: target's 128 bits / 16 bits per value → W=8.
 │              │     │  W means values per callback in ONE thread; warp_size counts threads.
@@ -235,7 +235,7 @@ Every branch marked [RUN] reaches the shared callback body shown once below.
 │              │        └─ [[chain-grid|_elementwise_impl_gpu_grid_stride]]
 │              │           ├─ k = _GridStrideKernel(func, shape, iteration metadata)
 │              │           │  k.func retains gather_elementwise_fn and its captures.
-│              │           │  [[chain-visual-object|SEE INSIDE k → nested object and buffer diagrams]]
+│              │           │  [[chain-visual-object|READ THE CODE → _GridStrideKernel.__call__ with inline explanations]]
 │              │           │  [[pink|What exactly is k? A callable Mojo struct value built on the host.]]
 │              │           │  [[chain-kernel-fields|_GridStrideKernel definition]] · [[chain-kernel-build|constructor call]]
 │              │           │  It combines the traversal code with the data that code needs.
@@ -294,6 +294,7 @@ Every branch marked [RUN] reaches the shared callback body shown once below.
 │              │              │  One launch covers many output positions.
 │              │              │  Enqueue return does not mean all GPU stores finished;
 │              │              │  later consumers need the appropriate dependency.
+│              │              │  [[chain-visual-dispatch|PDL DEPENDENCIES → launch attribute, predecessor wait and successor signal]]
 │              │              ▼ [[green|GPU: run the submitted kernel after its dependencies.]]
 │              │              [[chain-gpu-call|_GridStrideKernel.__call__]]
 │              │              └─ thread/block indices → assigned output coordinate
@@ -324,7 +325,6 @@ Every branch marked [RUN] reaches the shared callback body shown once below.
 │              │                    Traversal handles vector tails and alignment.
 │              │
 │              └─ Otherwise → CompilationTarget.unsupported_target_error(...)
-│                 [[chain-visual-dispatch|SEE DISPATCH DIAGRAM → CPU / plugin / GPU / unsupported examples]]
 │
 └─ [RUN] — shared callback body, expanded once for the selected route above
    └─ [[chain-closure|gather_elementwise_fn]][W,A](idx)

@@ -241,6 +241,16 @@ def main():
                 }, ('unexpected reading reference', href)
                 reading_links += 1
                 continue
+            if (path == (OUT/'kernels/gather_gpu_walkthrough.html').resolve()
+                    and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
+                assert href in {
+                    'https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/programmatic-dependent-launch.html',
+                    'https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/programmatic-dependent-launch.html#use-in-cuda-graphs',
+                    'https://max.modular.com/api/mojo/max/gpu/primitives/grid_controls/PDL/',
+                    'https://docs.nvidia.com/cutlass/latest/media/docs/cpp/dependent_kernel_launch.html',
+                }, ('unexpected grid-stride reading reference', href)
+                reading_links += 1
+                continue
             assert not parsed.scheme and not parsed.netloc, (path.name, 'nonportable link', href)
             target = (path.parent/unquote(parsed.path)).resolve() if parsed.path else path
             assert target.is_file(), (path.name, 'missing target', href)

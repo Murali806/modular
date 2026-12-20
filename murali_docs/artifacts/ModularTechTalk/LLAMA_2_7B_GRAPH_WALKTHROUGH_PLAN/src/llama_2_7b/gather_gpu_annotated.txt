@@ -1,0 +1,291 @@
+def __call__(self):
+
+    # EXAMPLE USED BELOW: 512-token embedding gather
+    #
+    # E:   [32000, 4096]     trained embedding table
+    # IDs: [512]            requested token IDs
+    # H:   [512, 4096]      output embeddings
+    #
+    # Self.block_size       = 256 threads/block
+    # grid_dim.x            = 1024 blocks
+    # Self.simd_width       = 8 values per callback
+    # Self.elems_per_thread = 4 candidate groups per loop iteration
+    #
+    # self.num_packed_elems = (512 * 4096) / 8 = 262144 groups
+    # self.shape            = [512, 4096]
+    #
+    # "Packed group" means 8 consecutive output values here.
+    # It does not mean the weights were compressed or quantized.
+    #
+    # Self.<name> = a parameter of this specialized kernel type.
+    # self.<name> = data stored in this particular kernel object.
+
+
+    # 1. FIND THIS THREAD'S GLOBAL NUMBER.
+    #
+    # Within each block: thread_idx.x = 0...255.
+    # Across the grid:   block_idx.x  = 0...1023.
+    #
+    # Follow ONE thread:
+    #   block_idx.x = 10, thread_idx.x = 16
+    #   tid = 16 + 256 * 10 = 2576
+    #
+    # Initially, this thread owns packed group 2576.
+    var tid = thread_idx.x + Self.block_size * block_idx.x
+
+
+    # 2. FIND THE DISTANCE BETWEEN THIS THREAD'S GROUPS.
+    #
+    # stride = total threads in the LAUNCHED grid
+    #        = 256 * 1024 = 262144 groups.
+    #
+    # Thread 2576 can visit:
+    #
+    #   group 2576 ── +262144 ──> group 264720 ──> ...
+    #
+    # This uses all launched threads, regardless of how many blocks
+    # can reside on the GPU simultaneously.
+    var stride = Self.block_size * grid_dim.x
+
+
+    # 3. ENTER THE PROGRAMMATIC DEPENDENCY LAUNCH SCOPE.
+    #
+    # On supported/configured GPUs:
+    #   enter -> wait for predecessor grids before dependent work
+    #   exit  -> signal that dependent grids may be scheduled
+    #
+    # This coordinates kernel dependencies; it is not a block loop.
+    with PDL():
+
+        # 4. PROCESS THIS THREAD'S WORK IN BATCHES OF FOUR GROUPS.
+        #
+        # range(start, stop, step):
+        #   start = tid
+        #   stop  = P, exclusive
+        #   step  = stride * 4
+        #
+        # One outer iteration considers:
+        #   base_idx + 0 * stride
+        #   base_idx + 1 * stride
+        #   base_idx + 2 * stride
+        #   base_idx + 3 * stride
+        #
+        # Next outer iteration starts at base_idx + 4 * stride.
+        # Thus it continues with the next four groups, without overlap.
+        #
+        # OUR EXAMPLE:
+        #   range(2576, 262144, 1048576)
+        #   -> only base_idx = 2576 enters the body.
+        #
+        # These iterations belong to ONE GPU thread.
+        # They do not launch additional blocks.
+        for base_idx in range(
+            tid,
+            self.num_packed_elems,
+            stride * Self.elems_per_thread,
+        ):
+
+            # 5. EXPAND FOUR CANDIDATE OPERATIONS AT COMPILE TIME.
+            #
+            # With elems_per_thread=4, the compiler expands the body
+            # for e=0, e=1, e=2 and e=3.
+            #
+            # The loads/stores in those bodies still run on the GPU.
+            # Only the loop expansion happens during compilation.
+            #
+            # WHY? Multiple independent operations can give the
+            # compiler opportunities to overlap instruction execution
+            # when a thread actually has several groups to process.
+            comptime for e in range(Self.elems_per_thread):
+
+                var idx = base_idx + e * stride
+
+                # OUR THREAD:
+                #
+                # e   idx                  Within P=262144?
+                # 0   2576                 YES
+                # 1   264720               NO
+                # 2   526864               NO
+                # 3   789008               NO
+                #
+                # Therefore this thread processes only ONE group.
+                # elems_per_thread=4 does not force four valid groups.
+                if idx < self.num_packed_elems:
+
+                    # 6. CONVERT GROUP NUMBER INTO OUTPUT COORDINATES.
+                    #
+                    # idx is measured in groups.
+                    # Multiply by SIMD width to get an element offset:
+                    #
+                    #   group 2576
+                    #       |
+                    #       x 8
+                    #       v
+                    #   flat element offset 20608
+                    #       |
+                    #       divmod(20608, 4096)
+                    #       v
+                    #   row=5, column=128
+                    #
+                    # start_indices = [5, 128]
+                    #
+                    # This is an OUTPUT coordinate in H.
+                    # The gather callback later chooses the row of E.
+                    #
+                    # Self.shape_types tells the helper which shape
+                    # dimensions are known at compile time, allowing
+                    # division by known extents to be optimized.
+                    var start_indices = _start_indices_of_nth_element[
+                        Self.shape_types
+                    ](idx * Self.simd_width, self.shape)
+
+
+                    # 7. SELECT WHETHER ROW-BOUNDARY HANDLING IS NEEDED.
+                    #
+                    # "comptime if" selects a branch during compilation.
+                    #
+                    # OUR EXAMPLE:
+                    #   row width = 4096
+                    #   SIMD width = 8
+                    #   4096 % 8 = 0
+                    #
+                    # handle_uneven_simd=False.
+                    # Therefore our example uses the final ELSE below.
+                    comptime if Self.handle_uneven_simd:
+
+                        # This branch supports shapes whose rows do
+                        # not divide evenly into SIMD groups.
+                        #
+                        # alignment is measured in ELEMENTS here.
+                        # Rank 1: packed starts are multiples of W.
+                        # Higher ranks: conservatively promise only 1.
+                        comptime alignment = (
+                            Self.simd_width if Self.rank == 1 else 1
+                        )
+
+                        # Would this W-value group cross a row boundary?
+                        #
+                        # SEPARATE SMALL EXAMPLE: shape=[2,9], W=8
+                        #
+                        # A group starts at [0,8]:
+                        #   column + W = 8 + 8 = 16 > row width 9
+                        #
+                        # Its eight values cross into the next row:
+                        #
+                        #   row 0: ... [8]
+                        #              |
+                        #   row 1: [0][1][2][3][4][5][6] ...
+                        #
+                        # A single row-based vector callback would be
+                        # unsuitable, so use scalar callbacks.
+                        if (
+                            start_indices[Self.rank - 1] + Self.simd_width
+                            > self.shape[Self.rank - 1]
+                        ):
+
+                            # Process the FIRST scalar: [0,8].
+                            #
+                            # [1] means callback width = one value.
+                            # canonicalize() converts coordinate
+                            # components to int64.
+                            # Coord(...) wraps them for the callback.
+                            self.func[1](
+                                Coord(start_indices.canonicalize())
+                            )
+
+                            # Keep a movable coordinate for the other
+                            # seven scalar values in this full group.
+                            var si = start_indices
+
+                            comptime for _off in range(1, Self.simd_width):
+
+                                # Advance one element in row-major order.
+                                # Wrap to the next row when necessary:
+                                #
+                                # [0,8] -> [1,0] -> [1,1] -> ... -> [1,6]
+                                _advance_indices(si, self.shape)
+
+                                self.func[1](Coord(si.canonicalize()))
+
+                        else:
+
+                            # Uneven rows exist, but THIS group fits
+                            # entirely inside its current row.
+                            #
+                            # Example: shape=[2,9], start=[0,0], W=8
+                            #   0 + 8 <= 9 -> process columns 0...7.
+                            #
+                            # Use a vector callback with the conservative
+                            # alignment selected above.
+                            self.func[Self.simd_width, alignment](
+                                Coord(start_indices.canonicalize())
+                            )
+
+                    else:
+
+                        # 8. OUR H100 EXAMPLE TAKES THIS PATH.
+                        #
+                        # Rows divide evenly by W, so process 8 values
+                        # with element alignment 8:
+                        #
+                        #   self.func[8,8](Coord(5,128))
+                        #             | |
+                        #             | +-- alignment: 8 elements
+                        #             +---- width: 8 values
+                        #
+                        # self.func is the captured gather callback:
+                        #
+                        #   output coordinate [5,128]
+                        #              |
+                        #              v
+                        #   IDs[5] -> suppose token ID is 42
+                        #              |
+                        #              v
+                        #   read  E[42,128:136]   -> 8 trained values
+                        #              |
+                        #              v
+                        #   write H[5,128:136]    -> 8 output values
+                        #
+                        # This is a device-side callback in the running
+                        # kernel, not another GPU enqueue.
+                        self.func[Self.simd_width, Self.simd_width](
+                            Coord(start_indices.canonicalize())
+                        )
+
+        # Exiting "with PDL()" signals dependent-grid scheduling.
+        # It does not mean all threads or all output stores have finished.
+        # Tail work below remains part of this kernel.
+
+
+    # 9. PROCESS VALUES LEFT OVER AFTER ALL FULL SIMD GROUPS.
+    #
+    # OUR EXAMPLE:
+    #   total values = 2097152
+    #   2097152 % 8 = 0
+    #   unpacked_tail_length = 0
+    #   -> no thread enters this branch.
+    #
+    # SEPARATE SMALL EXAMPLE: shape=[2,9], total=18, W=8
+    #
+    #   packed groups = 18 // 8 = 2
+    #   packed_region_length = 2 * 8 = 16 values
+    #   unpacked_tail_length = 18 % 8 = 2 values
+    #
+    #   [ first 16 values: handled above ][ last 2: handled here ]
+    #
+    #   tid=0 -> flat offset 16 -> coordinate [1,7]
+    #   tid=1 -> flat offset 17 -> coordinate [1,8]
+    #   tid>=2 -> skip
+    #
+    # Row-boundary handling above and tail handling here solve
+    # different problems:
+    #   above: a FULL group crosses a row boundary
+    #   here:  too few values remain to form a full group
+    if tid < self.unpacked_tail_length:
+        self.func[1](
+            Coord(
+                _start_indices_of_nth_element[Self.shape_types](
+                    Int(self.packed_region_length + tid), self.shape
+                ).canonicalize()
+            )
+        )

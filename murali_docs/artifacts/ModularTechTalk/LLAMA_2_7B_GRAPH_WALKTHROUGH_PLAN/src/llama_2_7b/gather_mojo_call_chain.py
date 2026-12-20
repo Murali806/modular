@@ -36,9 +36,9 @@ LINKS = {
     'chain-gpu-coord': ('llama_elementwise_gpu', '                                self.func[Self.simd_width, alignment](', 'struct _GridStrideKernel['),
 }
 READING_LINKS = {
-    'chain-visual-sizing': 'gather_gpu_walkthrough.html#sizing',
-    'chain-visual-object': 'gather_gpu_walkthrough.html#kernel-object',
-    'chain-visual-dispatch': 'gather_gpu_walkthrough.html#dispatch',
+    'chain-visual-sizing': 'gather_gpu_walkthrough.html#why-four',
+    'chain-visual-object': 'gather_gpu_walkthrough.html#annotated-code',
+    'chain-visual-dispatch': 'gather_gpu_walkthrough.html#pdl',
     'chain-cuda-targets': '../../../../../../../max/mojo/max/_plugin/cuda/targets.mojo',
     'chain-simd-width': '../../../../../../../Mojo/stdlib/std/sys/info.mojo',
     'chain-builtin-build': '../../../../../../../max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel',
