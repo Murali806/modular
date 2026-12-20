@@ -1035,9 +1035,108 @@
 # This function checks shape/axis metadata. Actual ID bounds are checked later.
 # ''''
 
-</span><span class=mojo-fragment data-lines=599-633><b class=md>@inline</b>(.always)
-<b class=mk>def</b> <b class=mf>gather_elementwise_fn_wrapper</b>[
-    <b class=mp>dtype</b>: <b class=mt>DType</b>,
+</span><span class=mojo-fragment data-lines=599-600><b class=md>@inline</b>(.always)
+<b class=mk>def</b> <b class=mf>gather_elementwise_fn_wrapper</b>[<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-6 aria-label="Expand gather_elementwise_fn_wrapper walkthrough" hidden>▶</button></span>
+
+<span class="comment-body enqueue-answer" id=comment-body-mojo-6 data-expanded=false># ''''
+# <b class=enqueue-pink>Walk through gather_elementwise_fn_wrapper: one output position</b>
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=600" data-source=llama_gather data-line=600>function</a> · <a href="../sources.html?file=llama_gather&amp;line=829" data-source=llama_gather data-line=829>caller and iteration</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2054" data-source=reg_gather_scatter data-line=2054>tensor callbacks</a>
+# Given a destination coordinate: find the input, read it, write the output.
+#
+# axis=0, simd_width=1; zero-based positions:
+#
+#   E / input [3,4]       IDs / indices [2]      H / output [2,4]
+#   [10 11 12 13]        [2, 0]                 [30 31 32 33]
+#   [20 21 22 23]                              [10 11 12 13]
+#   [30 31 32 33]        IDs select rows 2, 0   (completed result)
+#
+# Follow just <b class=enqueue-green>coords=[1,2</b>]: second output row, third column.
+#
+# <b class=enqueue-pink>1 · Read the signature: what is fixed, what arrives?</b>
+#   [...] parameters: dtype, indices_type, callback TYPES, simd_width,
+#                     has_prefetch, target, element_alignment.
+#   (...) arguments:  callback VALUES, axis, shapes, coords, error pointer.
+# Parameters specialize the function at compile time. Int(axis) reads the
+# runtime argument's validated axis: 0.
+#
+#   input_fn   : read E        indices_fn : read IDs
+#   output_fn  : write H       prefetch_fn: optional prefetch action
+#
+# The '&amp;' requires a copyable, register-passable, callable type.
+# Tensor accessors refer to storage; copying them does not copy E.
+# SIMD[dtype,W] holds W values. element_alignment passes to the accessors.
+# '*' makes following parameters keyword-only; @inline(.always) requests inlining.
+#
+# <b class=enqueue-pink>2 · comptime assert: check the ranks</b>
+#   coords.rank == output_shape.size                    → 2 == 2
+#   output rank == input rank + indices rank - 1        → 2 == 2 + 1 - 1
+# Here .size counts dimensions: indices_shape=[2] has .size=1.
+# The gathered axis becomes the indices dimensions.
+#
+# <b class=enqueue-pink>3 · Build indices_index: WHERE inside IDs should we read?</b>
+#   var indices_index = DynamicCoord[.int64, indices_shape.size]()
+# One runtime-valued coordinate component.
+# The nested comptime loops test j == i + Int(axis):
+#   i=0, j=0: 0 == 0+0 → copy coords[0]=1 into indices_index[0]
+#   i=0, j=1: 1 == 0+0 → false
+#   <b class=enqueue-green>indices_index=[1</b>]
+# replace_dynamic[i] sets component i; .value() reads a component;
+# Int64(...) converts its integer type.
+# The loops unroll dimensions; the caller iterates output positions.
+# Static i/j subscripts avoid spilling Coord to memory for dynamic indexing.
+# The ordinary if selects using runtime axis.
+#
+# <b class=enqueue-pink>4 · Read WHICH input row to select</b>
+#   data_index = indices_fn[1](indices_index)
+#              = IDs[1] = <b class=enqueue-green>0</b>
+# [1] requests one SIMD lane: location=[1], stored ID value=0.
+#
+# <b class=enqueue-pink>5 · Build data_indices: WHERE inside E should we read?</b>
+#   DynamicCoord[.int64, input_shape.size]() → two input components
+#   skip_factor = indices_shape.size - 1 = 1 - 1 = 0
+#
+#   input component   branch                 value
+#   i=0 (row)         i == axis               normalized ID = 0
+#   i=1 (column)      i &gt; axis                coords[1+0] = 2
+#                                                ↓
+#                                   <b class=enqueue-green>data_indices=[0,2</b>]
+#
+# Before axis → keep coordinate; at axis → use ID;
+# after axis → use coords[i + skip_factor]. Rank-2 indices give +1;
+# scalar/rank-0 gives -1. The comptime if guards avoid invalid Coord
+# subscripts when scalar indices remove a dimension.
+#
+# <b class=enqueue-pink>6 · Normalize and check the ID before reading E</b>
+# <a href="../sources.html?file=llama_gather&amp;line=710" data-source=llama_gather data-line=710>Bounds branch</a>: for 3 rows, -1 becomes 2; 0 stays 0; 3 is invalid.
+# CPU: error_index_ptr.value()[] writes the original bad ID into the
+# caller's error slot, then returns before load/store. The caller reports it.
+# GPU: debug_assert[assert_mode="safe"] checks bounds when enabled by
+# the build settings.
+# ID=0 passes; proceed to load.
+#
+# <b class=enqueue-pink>7 · Optional prefetch → input load → output store</b>
+# comptime if has_prefetch includes the call only when enabled.
+# The <a href="../sources.html?file=llama_gather&amp;line=756" data-source=llama_gather data-line=756>registered model&#x27;s callback overload</a> passes has_prefetch=False.
+#
+#   input_fn[simd_width, element_alignment](data_indices)
+#        E[0,2] → <b class=enqueue-green>data = 12</b>
+#   output_fn[simd_width, element_alignment](coords, data)
+#        <b class=enqueue-green>data = 12</b> → H[1,2]
+#
+# The destination stays coords. Return: None; output_fn writes H.
+#
+# <b class=enqueue-pink>8 · Same mapping with the Llama embedding dimensions</b>
+#   E[32000,4096], IDs[512] → H[512,4096]    (512-token example)
+#   coords=[5,128], IDs[5]=42, illustrative simd_width=4:
+#
+#   [5,128] → IDs[5]=42 → [42,128]
+#                            └─ E[42,128:132] → H[5,128:132]
+#
+# One ID selects a row; four lanes copy four adjacent channels.
+# The caller/backend selects the actual width and visits other positions.
+# ''''</span>
+
+<span class=mojo-fragment data-lines="601-633,675-746">    <b class=mp>dtype</b>: <b class=mt>DType</b>,
     <b class=mp>indices_type</b>: <b class=mt>DType</b>,
     <b class=mt>InputFnType</b>: <b class=mt>ImplicitlyCopyable</b>
     <b class=mo>&amp;</b> <b class=mt>RegisterPassable</b>
@@ -1069,23 +1168,8 @@
     <b class=mp>output_shape</b>: <b class=mt>IndexList</b>,
     <b class=mp>coords</b>: <b class=mt>Coord</b>,
     <b class=mp>error_index_ptr</b>: <b class=mt>OptionalReg</b>[<b class=mt>MutPointer</b>[<b class=mt>Int</b>, <b class=mt>MutAnyOrigin</b>]] <b class=mo>=</b> <b class=mn>None</b>,
-):<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-6 aria-label="Explain 6" hidden>▶</button></span>
-
-<span class="comment-body py-comment" id=comment-body-mojo-6 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=599" data-source=llama_gather data-line=599>SOURCE · L599</a>
-# This worker processes an output coordinate and a group of adjacent lanes.
-# InputFnType / IndicesFnType / OutputFnType describe callable objects.
-# The '&amp;' combines requirements: copyable, register-passable, and callable with
-# the stated signature. The actual input_fn, indices_fn and output_fn are
-# runtime arguments; their types and allowed SIMD widths are specialized.
-#
-# In [...] the '*' makes following parameters keyword-only; it does not unpack.
-# simd_width=W means load/store W data values. indices_fn[1] will read ONE ID.
-# element_alignment is an alignment factor forwarded to the tensor accessors.
-# coords is the output position; error_index_ptr is an optional CPU error slot.
-# ''''
-
-</span><span class=mojo-fragment data-lines=675-694>    <b class=mk>comptime assert</b> coords.rank <b class=mo>==</b> output_shape.size
+):
+    <b class=mk>comptime assert</b> coords.rank <b class=mo>==</b> output_shape.size
     <b class=mk>comptime assert</b> (
         output_shape.size <b class=mo>==</b> input_shape.size <b class=mo>+</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b>
     )
@@ -1104,47 +1188,17 @@
     <b class=mk>comptime for</b> i <b class=mk>in</b> <b class=mf>range</b>(indices_shape.size):
         <b class=mk>comptime for</b> j <b class=mk>in</b> <b class=mf>range</b>(coords.rank):
             <b class=mk>if</b> j <b class=mo>==</b> i <b class=mo>+</b> <b class=mt>Int</b>(axis):
-                indices_index.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[j].<b class=mf>value</b>()))<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-7 aria-label="Explain 7" hidden>▶</button></span>
+                indices_index.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[j].<b class=mf>value</b>()))
 
-<span class="comment-body py-comment" id=comment-body-mojo-7 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=675" data-source=llama_gather data-line=675>SOURCE · L675</a>
-# Which ID belongs to this output position?
-# The output coordinate has three chunks:
-#   [input prefix | indices coordinate | input suffix]
-# The indices coordinate is coords[axis : axis+indices_rank].
-#
-# Example output coords=[1,1], axis=0, indices_rank=1:
-#   indices_index=[coords[0]]=[1] → read the SECOND entry of indices next.
-# Llama output coords=[t,c] → indices_index=[t].
-#
-# DynamicCoord[.int64,rank] stores that many runtime coordinate components.
-# comptime for unrolls the small rank loops. j is therefore a static subscript;
-# the ordinary if selects the matching component using runtime axis.
-# replace_dynamic[i](...) writes component i; .value() extracts a component.
-# This avoids a dynamically selected Coord subscript that would spill it to memory.
-# ''''
-
-</span><span class=mojo-fragment data-lines=696-702>    <b class=mc># The index we are gathering.</b>
+    <b class=mc># The index we are gathering.</b>
     <b class=mk>var</b> data_index <b class=mo>=</b> <b class=mf>indices_fn</b>[<b class=mn>1</b>](indices_index)
 
     <b class=mc># Update the indices with the new data index.</b>
     <b class=mk>var</b> data_indices <b class=mo>=</b> <b class=mt>DynamicCoord</b>[.int64, input_shape.size]()
 
-    <b class=mk>comptime</b> skip_factor <b class=mo>=</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b><button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-8 aria-label="Explain 8" hidden>▶</button></span>
+    <b class=mk>comptime</b> skip_factor <b class=mo>=</b> indices_shape.size <b class=mo>-</b> <b class=mn>1</b>
 
-<span class="comment-body py-comment" id=comment-body-mojo-8 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=696" data-source=llama_gather data-line=696>SOURCE · L696</a>
-# Keep the coordinate of the ID separate from the ID value:
-# indices_index=[1] → indices_fn[1]([1]) → data_index=indices[1]=2.
-# The [1] on indices_fn requests one SIMD lane; it is not an array subscript.
-# data_indices will hold the corresponding coordinate in the INPUT tensor.
-#
-# skip_factor = indices_rank - 1 tells us how many extra output dimensions
-# were inserted in place of the one gathered input dimension.
-# For indices_rank=1 it is 0; rank=2 → 1; scalar/rank=0 → -1.
-# ''''
-
-</span><span class=mojo-fragment data-lines=704-738>    <b class=mc># Build the indices for the input. We have replaced in index in 'axis'
+    <b class=mc># Build the indices for the input. We have replaced in index in 'axis'
     # with an index from the indices tensor. `Coord` subscripts are checked
     # at compile time, so the `comptime if`s skip positions that rank-0
     # indices make out of range; the runtime `axis` test never reaches them.</b>
@@ -1178,55 +1232,17 @@
                 )
         <b class=mk>else</b>:
             <b class=mk>comptime if</b> i <b class=mo>&lt;</b> coords.<b class=mp>rank</b>:
-                data_indices.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[i].<b class=mf>value</b>()))<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-9 aria-label="Explain 9" hidden>▶</button></span>
+                data_indices.<b class=mf>replace_dynamic</b>[i](<b class=mt>Int64</b>(<b class=mf>coords</b>[i].<b class=mf>value</b>()))
 
-<span class="comment-body py-comment" id=comment-body-mojo-9 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=704" data-source=llama_gather data-line=704>SOURCE · L704</a>
-# The loop constructs every component of the input coordinate:
-#   before axis → preserve the output component
-#   at axis     → replace it with the normalized ID
-#   after axis  → take output component i + skip_factor
-#
-# Tiny example, shown one lane at a time:
-# output coords | indices_index | data_index | data_indices | copied value
-#       [0,0]   | [0]           | 0          | [0,0]        | 1
-#       [0,1]   | [0]           | 0          | [0,1]        | 2
-#       [1,0]   | [1]           | 2          | [2,0]        | 5
-#       [1,1]   | [1]           | 2          | [2,1]        | 6
-#
-# With indices=[-1,0], the first output row selects input row 2.
-# With indices=[3], row 3 is invalid for input_shape[0]=3:
-# CPU writes the original bad ID into the error slot and returns before loading.
-# The wrapper also contains debug_assert[assert_mode="safe"] for the bounds check;
-# the GPU path uses that assertion instead of the CPU error-reporting slot.
-#
-# For scalar indices, skip_factor=-1. The comptime if guards prevent forming
-# impossible Coord subscripts, even for runtime branches that cannot be taken.
-# ''''
-
-</span><span class=mojo-fragment data-lines=740-746>    <b class=mc># Load the data.</b>
+    <b class=mc># Load the data.</b>
     <b class=mk>comptime if</b> <b class=mp>has_prefetch</b>:
         <b class=mf>prefetch_fn</b>(data_indices, indices_index)
     <b class=mk>var</b> data <b class=mo>=</b> <b class=mf>input_fn</b>[simd_width, element_alignment](data_indices)
 
     <b class=mc># Store it to the original index.</b>
-    <b class=mf>output_fn</b>[simd_width, element_alignment](coords, data)<button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-10 aria-label="Explain 10" hidden>▶</button></span>
+    <b class=mf>output_fn</b>[simd_width, element_alignment](coords, data)</span>
 
-<span class="comment-body py-comment" id=comment-body-mojo-10 data-expanded=false># ''''
-# <a href="../sources.html?file=llama_gather&amp;line=740" data-source=llama_gather data-line=740>SOURCE · L740</a>
-# This is the numerical copy: input_fn loads values; output_fn stores them
-# at the ORIGINAL output coordinate. The worker returns no result tensor;
-# output_fn writes through the output access supplied by the caller.
-#
-# For Llama: IDs[t]=42, coords=[t,c] → data_indices=[42,c].
-# With an illustrative width W=4:
-#   E[42,c:c+4] → SIMD of four embedding values → h[t,c:c+4]
-# The actual W comes from dispatch below. One ID selects adjacent channels;
-# SIMD width is neither the number of token IDs nor the GPU warp size.
-# has_prefetch=False in the registered route removes this optional prefetch call.
-# ''''
-
-</span><span class=mojo-fragment data-lines=749-751><b class=md>@inline</b>(.always)
+<span class=mojo-fragment data-lines=749-751><b class=md>@inline</b>(.always)
 <b class=mk>def</b> <b class=mf>_no_prefetch</b>(<b class=mp>input_coords</b>: <b class=mt>Coord</b>, <b class=mp>indices_coords</b>: <b class=mt>Coord</b>):
     <b class=mk>pass</b><button class=comment-toggle aria-expanded=false aria-controls=comment-body-mojo-11 aria-label="Explain 11" hidden>▶</button></span>
 

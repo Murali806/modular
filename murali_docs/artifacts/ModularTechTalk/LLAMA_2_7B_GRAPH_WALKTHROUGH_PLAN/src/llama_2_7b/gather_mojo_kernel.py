@@ -15,6 +15,7 @@ LINKS = {
     'callback': (ALIAS, 'def gather[', 'def _no_prefetch('),
     'impl': (ALIAS, 'def _gather_impl['),
     'worker': (ALIAS, 'def gather_elementwise_fn_wrapper['),
+    'worker-bounds': (ALIAS, '            var normalized_coords = _unsafe_normalize_neg_index('),
     'shape-registration': ('reg_gather_scatter', 'def gather_shape_fn['),
     'dispatch': ('llama_functional', 'def _elementwise_impl['),
     'cpu': ('llama_elementwise_cpu', 'def _elementwise_impl_cpu['),
@@ -109,72 +110,101 @@ This function checks shape/axis metadata. Actual ID bounds are checked later.
 """),
     ]),
     ('gather_elementwise_fn_wrapper', 1, [
-        ('    comptime assert coords.rank', """This worker processes an output coordinate and a group of adjacent lanes.
-InputFnType / IndicesFnType / OutputFnType describe callable objects.
-The '&' combines requirements: copyable, register-passable, and callable with
-the stated signature. The actual input_fn, indices_fn and output_fn are
-runtime arguments; their types and allowed SIMD widths are specialized.
+        (None, """[[pink|Walk through gather_elementwise_fn_wrapper: one output position]]
+SOURCE · [[worker|function]] · [[impl|caller and iteration]] · [[loaders|tensor callbacks]]
+Given a destination coordinate: find the input, read it, write the output.
 
-In [...] the '*' makes following parameters keyword-only; it does not unpack.
-simd_width=W means load/store W data values. indices_fn[1] will read ONE ID.
-element_alignment is an alignment factor forwarded to the tensor accessors.
-coords is the output position; error_index_ptr is an optional CPU error slot.
-"""),
-        ('    # The index we are gathering.', """Which ID belongs to this output position?
-The output coordinate has three chunks:
-  [input prefix | indices coordinate | input suffix]
-The indices coordinate is coords[axis : axis+indices_rank].
+axis=0, simd_width=1; zero-based positions:
 
-Example output coords=[1,1], axis=0, indices_rank=1:
-  indices_index=[coords[0]]=[1] → read the SECOND entry of indices next.
-Llama output coords=[t,c] → indices_index=[t].
+  E / input [3,4]       IDs / indices [2]      H / output [2,4]
+  [10 11 12 13]        [2, 0]                 [30 31 32 33]
+  [20 21 22 23]                              [10 11 12 13]
+  [30 31 32 33]        IDs select rows 2, 0   (completed result)
 
-DynamicCoord[.int64,rank] stores that many runtime coordinate components.
-comptime for unrolls the small rank loops. j is therefore a static subscript;
-the ordinary if selects the matching component using runtime axis.
-replace_dynamic[i](...) writes component i; .value() extracts a component.
-This avoids a dynamically selected Coord subscript that would spill it to memory.
-"""),
-        ('    # Build the indices for the input.', """Keep the coordinate of the ID separate from the ID value:
-indices_index=[1] → indices_fn[1]([1]) → data_index=indices[1]=2.
-The [1] on indices_fn requests one SIMD lane; it is not an array subscript.
-data_indices will hold the corresponding coordinate in the INPUT tensor.
+Follow just [[green|coords=[1,2]]]: second output row, third column.
 
-skip_factor = indices_rank - 1 tells us how many extra output dimensions
-were inserted in place of the one gathered input dimension.
-For indices_rank=1 it is 0; rank=2 → 1; scalar/rank=0 → -1.
-"""),
-        ('    # Load the data.', """The loop constructs every component of the input coordinate:
-  before axis → preserve the output component
-  at axis     → replace it with the normalized ID
-  after axis  → take output component i + skip_factor
+[[pink|1 · Read the signature: what is fixed, what arrives?]]
+  [...] parameters: dtype, indices_type, callback TYPES, simd_width,
+                    has_prefetch, target, element_alignment.
+  (...) arguments:  callback VALUES, axis, shapes, coords, error pointer.
+Parameters specialize the function at compile time. Int(axis) reads the
+runtime argument's validated axis: 0.
 
-Tiny example, shown one lane at a time:
-output coords | indices_index | data_index | data_indices | copied value
-      [0,0]   | [0]           | 0          | [0,0]        | 1
-      [0,1]   | [0]           | 0          | [0,1]        | 2
-      [1,0]   | [1]           | 2          | [2,0]        | 5
-      [1,1]   | [1]           | 2          | [2,1]        | 6
+  input_fn   : read E        indices_fn : read IDs
+  output_fn  : write H       prefetch_fn: optional prefetch action
 
-With indices=[-1,0], the first output row selects input row 2.
-With indices=[3], row 3 is invalid for input_shape[0]=3:
-CPU writes the original bad ID into the error slot and returns before loading.
-The wrapper also contains debug_assert[assert_mode="safe"] for the bounds check;
-the GPU path uses that assertion instead of the CPU error-reporting slot.
+The '&' requires a copyable, register-passable, callable type.
+Tensor accessors refer to storage; copying them does not copy E.
+SIMD[dtype,W] holds W values. element_alignment passes to the accessors.
+'*' makes following parameters keyword-only; @inline(.always) requests inlining.
 
-For scalar indices, skip_factor=-1. The comptime if guards prevent forming
-impossible Coord subscripts, even for runtime branches that cannot be taken.
-"""),
-        (None, """This is the numerical copy: input_fn loads values; output_fn stores them
-at the ORIGINAL output coordinate. The worker returns no result tensor;
-output_fn writes through the output access supplied by the caller.
+[[pink|2 · comptime assert: check the ranks]]
+  coords.rank == output_shape.size                    → 2 == 2
+  output rank == input rank + indices rank - 1        → 2 == 2 + 1 - 1
+Here .size counts dimensions: indices_shape=[2] has .size=1.
+The gathered axis becomes the indices dimensions.
 
-For Llama: IDs[t]=42, coords=[t,c] → data_indices=[42,c].
-With an illustrative width W=4:
-  E[42,c:c+4] → SIMD of four embedding values → h[t,c:c+4]
-The actual W comes from dispatch below. One ID selects adjacent channels;
-SIMD width is neither the number of token IDs nor the GPU warp size.
-has_prefetch=False in the registered route removes this optional prefetch call.
+[[pink|3 · Build indices_index: WHERE inside IDs should we read?]]
+  var indices_index = DynamicCoord[.int64, indices_shape.size]()
+One runtime-valued coordinate component.
+The nested comptime loops test j == i + Int(axis):
+  i=0, j=0: 0 == 0+0 → copy coords[0]=1 into indices_index[0]
+  i=0, j=1: 1 == 0+0 → false
+  [[green|indices_index=[1]]]
+replace_dynamic[i] sets component i; .value() reads a component;
+Int64(...) converts its integer type.
+The loops unroll dimensions; the caller iterates output positions.
+Static i/j subscripts avoid spilling Coord to memory for dynamic indexing.
+The ordinary if selects using runtime axis.
+
+[[pink|4 · Read WHICH input row to select]]
+  data_index = indices_fn[1](indices_index)
+             = IDs[1] = [[green|0]]
+[1] requests one SIMD lane: location=[1], stored ID value=0.
+
+[[pink|5 · Build data_indices: WHERE inside E should we read?]]
+  DynamicCoord[.int64, input_shape.size]() → two input components
+  skip_factor = indices_shape.size - 1 = 1 - 1 = 0
+
+  input component   branch                 value
+  i=0 (row)         i == axis               normalized ID = 0
+  i=1 (column)      i > axis                coords[1+0] = 2
+                                               ↓
+                                  [[green|data_indices=[0,2]]]
+
+Before axis → keep coordinate; at axis → use ID;
+after axis → use coords[i + skip_factor]. Rank-2 indices give +1;
+scalar/rank-0 gives -1. The comptime if guards avoid invalid Coord
+subscripts when scalar indices remove a dimension.
+
+[[pink|6 · Normalize and check the ID before reading E]]
+[[worker-bounds|Bounds branch]]: for 3 rows, -1 becomes 2; 0 stays 0; 3 is invalid.
+CPU: error_index_ptr.value()[] writes the original bad ID into the
+caller's error slot, then returns before load/store. The caller reports it.
+GPU: debug_assert[assert_mode="safe"] checks bounds when enabled by
+the build settings.
+ID=0 passes; proceed to load.
+
+[[pink|7 · Optional prefetch → input load → output store]]
+comptime if has_prefetch includes the call only when enabled.
+The [[callback|registered model's callback overload]] passes has_prefetch=False.
+
+  input_fn[simd_width, element_alignment](data_indices)
+       E[0,2] → [[green|data = 12]]
+  output_fn[simd_width, element_alignment](coords, data)
+       [[green|data = 12]] → H[1,2]
+
+The destination stays coords. Return: None; output_fn writes H.
+
+[[pink|8 · Same mapping with the Llama embedding dimensions]]
+  E[32000,4096], IDs[512] → H[512,4096]    (512-token example)
+  coords=[5,128], IDs[5]=42, illustrative simd_width=4:
+
+  [5,128] → IDs[5]=42 → [42,128]
+                           └─ E[42,128:132] → H[5,128:132]
+
+One ID selects a row; four lanes copy four adjacent channels.
+The caller/backend selects the actual width and visits other positions.
 """),
     ]),
     ('_no_prefetch', 1, [
@@ -339,7 +369,7 @@ def highlighted_mojo(code):
 
 def annotated_listing(
     sources, *, alias, notes, intro, links, group, anchor, label,
-    opening_cell=None, inline_notes=None,
+    opening_cell=None, inline_notes=None, function_openings=None,
 ):
     """Render source-exact Mojo fragments with adjacent expandable notes."""
     source = sources[alias]['text']
@@ -433,6 +463,22 @@ def annotated_listing(
     references = links
     for name, occurrence, section_notes in notes:
         remaining = function_lines(source, name, occurrence)
+        opening = (function_openings or {}).get((name, occurrence))
+        if opening:
+            title, reserved_slots = opening
+            assert len(section_notes) == 1 and section_notes[0][0] is None
+            note = section_notes[0][1]
+            split = next(i + 1 for i, (_, line) in enumerate(remaining)
+                         if line.startswith(f'def {name}['))
+            toggle, cell = opening_html(
+                note, f'comment-body-{group}-{len(groups) + 1}', title)
+            output.append(fragment(remaining[:split], toggle))
+            output.append(cell + '\n\n')
+            # A consolidated opening replaces all inline/fragment notes for
+            # this function. Preserve the exact source and all later cell IDs.
+            output.append(fragment(remaining[split:], ''))
+            groups.extend([(remaining, note)] * reserved_slots)
+            continue
         for boundary, note in section_notes:
             if boundary is None:
                 split = len(remaining)
@@ -463,4 +509,6 @@ def kernel_listing(sources):
     return annotated_listing(
         sources, alias=ALIAS, notes=NOTES, intro=INTRO, links=LINKS,
         group='mojo', anchor='mojo-gather-kernel', label='Gather implementation',
+        function_openings={('gather_elementwise_fn_wrapper', 1): (
+            'gather_elementwise_fn_wrapper walkthrough', 5)},
     )
