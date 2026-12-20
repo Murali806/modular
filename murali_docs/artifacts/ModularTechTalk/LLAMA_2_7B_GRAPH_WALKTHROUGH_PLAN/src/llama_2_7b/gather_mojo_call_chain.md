@@ -164,19 +164,160 @@ Every branch marked [RUN] reaches the shared callback body shown once below.
 │              │     │  → backend/gpu/elementwise.mojo; under max/mojo/max/algorithm/.
 │              │     │  [[green|HOST: select traversal and prepare the launch.]]
 │              │     ├─ choose block/work sizes using target info and output shape
+│              │     │  [[pink|A · Read target info → choose threads per block (B).]]
+│              │     │  [[chain-hw-info|ctx.default_device_info]] comes from the context's compile target.
+│              │     │  These are repository target records, not live utilization readings.
+│              │     │  SOURCE · [[chain-cuda-targets|CUDA target records and architecture families]]
+│              │     │  Field / meaning                       H100       B200
+│              │     │  architecture                          sm_90a    sm_100a
+│              │     │  sm_count: processing units            132       148
+│              │     │  warp_size: threads per warp           32        32
+│              │     │  threads_per_multiprocessor: limit/SM   2048      2048
+│              │     │  max_registers_per_block: 32-bit regs   65536     65536
+│              │     │  One block = a group of GPU threads; one grid = all launch blocks.
+│              │     │  Each block executes on one SM; many blocks cover the output.
+│              │     │  [[chain-launch-policy|This helper's default sizing rule]] uses registers_per_thread=255:
+│              │     │    unrounded = 65536 // 255 = 257
+│              │     │    H100: round down to whole warps → 257 - (257 % 32) = [[green|B=256]]
+│              │     │    B200: explicit source special case → [[green|B=128]] (4 warps)
+│              │     │  WHY: use a register-budget heuristic and whole warps; B200 has a tuned default.
+│              │     │  255 is a sizing assumption, not measured registers used by this kernel.
+│              │     │
+│              │     │  [[pink|B · Count output work → choose number of blocks (G).]]
+│              │     │  Sizing example: BF16/FP16 E, axis=0, H[512,4096], default defines.
+│              │     │  [[chain-simd-width|SIMD width rule]]: target's 128 bits / 16 bits per value → W=8.
+│              │     │  W means values per callback in ONE thread; warp_size counts threads.
+│              │     │  length = 512 * 4096 = 2,097,152 output values (not all E rows).
+│              │     │  P, tail = divmod(length, W) → P=262,144 packed groups, tail=0.
+│              │     │  Each group covers 8 channels; 4096 / 8 = 512 groups per token.
+│              │     │  [[chain-grid-count|Grid-stride formulas]] (ceildiv rounds up; clamp limits the result):
+│              │     │    cap = sm_count * (threads_per_multiprocessor // B) * num_waves
+│              │     │    G = clamp(ceildiv(P, B), 1, cap); default num_waves=32
+│              │     │  num_waves is a grid-cap multiplier; it is not warp_size or W.
+│              │     │  cap is a launch policy limit, not measured simultaneous residency.
+│              │     │    H100 cap = 132 * (2048 // 256) * 32 = 33,792
+│              │     │    B200 cap = 148 * (2048 // 128) * 32 = 75,776
+│              │     │  [[green|512-token prefill]]:
+│              │     │    H100: G=ceildiv(262144,256)=1024 → grid_dim=1024, block_dim=256
+│              │     │    B200: G=ceildiv(262144,128)=2048 → grid_dim=2048, block_dim=128
+│              │     │  Both are below cap; both launch 262,144 threads for these groups.
+│              │     │  [[green|One-token decode]]: H[1,4096] → P=512 → H100 G=2; B200 G=4.
+│              │     │  WHY shape matters: fewer tokens need fewer blocks; E is still [32000,4096].
+│              │     │
+│              │     │  [[pink|C · Connect those numbers to the actual gather callback.]]
+│              │     │  H100 prefill, first pass (W=8, B=256):
+│              │     │    block 0, thread 0   → group 0   → H[0,0:8]       ← E[IDs[0],0:8]
+│              │     │    block 0, thread 255 → group 255 → H[0,2040:2048]
+│              │     │    block 1, thread 0   → group 256 → H[0,2048:2056]
+│              │     │    block 2, thread 0   → group 512 → H[1,0:8]       ← E[IDs[1],0:8]
+│              │     │  Thread t in block b starts at group b*B+t, scalar offset (b*B+t)*W.
+│              │     │  [[chain-gpu-call|Grid-stride loop]]: stride=B*G; next groups are separated by stride.
+│              │     │  Default elems_per_thread=4 on NVIDIA (1 on other targets):
+│              │     │    up to 4 packed groups per loop iteration, if those groups exist.
+│              │     │  Here B*G=P: only the first group per thread is valid, so 8 values/thread.
+│              │     │  If P exceeds the grid cap's coverage, threads revisit further groups.
+│              │     │  Do NOT divide G by elems_per_thread in this grid-stride formula.
+│              │     │
+│              │     │  [[pink|D · Know when this example's launch numbers change.]]
+│              │     │  Compile-time overrides: MOJO_ELEMENTWISE_BLOCK_SIZE,
+│              │     │  MOJO_ELEMENTWISE_NUM_WAVES, MOJO_ELEMENTWISE_ELEMS_PER_THREAD.
+│              │     │  Different dtype → different W; uneven rows/tails use narrower callbacks.
+│              │     │  length=0 → no launch; length <= UInt32.MAX → 32-bit shape indexing.
+│              │     │  [[chain-clc-flag|CLC work stealing defaults OFF]]; examples above use grid-stride.
+│              │     │  [[chain-clc-choice|If enabled on SM100+]], rows/tiles select CLC or a small-work fallback:
+│              │     │    B200 prefill: 512 packed groups/row >= 9; tiles=262144/(128*4)=512.
+│              │     │    CLC then uses G=512, B=128; its grid formula includes the factor 4.
+│              │     │    B200 one-token decode: tiles=1 → grid-stride fallback B=64, G=8.
+│              │     │  SOURCE-derived arithmetic, not GPU timings or measured occupancy.
 │              │     └─ choose grid-stride or eligible work-stealing implementation
 │              │        │  Expand the grid-stride route here:
 │              │        └─ [[chain-grid|_elementwise_impl_gpu_grid_stride]]
 │              │           ├─ k = _GridStrideKernel(func, shape, iteration metadata)
 │              │           │  k.func retains gather_elementwise_fn and its captures.
+│              │           │  [[pink|What exactly is k? A callable Mojo struct value built on the host.]]
+│              │           │  [[chain-kernel-fields|_GridStrideKernel definition]] · [[chain-kernel-build|constructor call]]
+│              │           │  It combines the traversal code with the data that code needs.
+│              │           │  @fieldwise_init supplies a constructor for the five fields below.
+│              │           │  Example continues with H100, BF16, IDs int64, H[512,4096].
+│              │           │  Object sketch (named values for reading, not executable Mojo):
+│              │           │
+│              │           │    k : _GridStrideKernel specialized with
+│              │           │      rank=2, shape_dtype=uint32, simd_width=8,
+│              │           │      block_size=256, elems_per_thread=4,
+│              │           │      handle_uneven_simd=False, trace_description="gather"
+│              │           │      FuncType = compiler-inferred type of gather_elementwise_fn
+│              │           │      shape_types = Coord's static/dynamic dimension types
+│              │           │    ├─ func                 = gather_elementwise_fn + captures
+│              │           │    ├─ shape                = [512,4096] (uint32 IndexList)
+│              │           │    ├─ num_packed_elems     = 262144     (number of 8-value groups)
+│              │           │    ├─ unpacked_tail_length = 0          (leftover scalar values)
+│              │           │    └─ packed_region_length = 2097152    (scalar values in full groups)
+│              │           │
+│              │           │  Parameters above specialize code; the five fields carry runtime state.
+│              │           │  G=1024 is passed separately to enqueue; k reads grid_dim.x on GPU.
+│              │           │  [[chain-launch-branch|unswitch]] selects launch[False] because 4096 % 8 == 0.
+│              │           │  That selects the version without uneven-row handling.
+│              │           │
+│              │           │  [[pink|What does k.func look like? The closure made in _gather_impl.]]
+│              │           │  [[chain-closure|Source capture list]] (conceptual contents; not a physical layout dump):
+│              │           │    k.func = gather_elementwise_fn[W,A](idx: Coord)
+│              │           │    ├─ axis=Axis(0,2)       → choose vocabulary rows from rank-2 E
+│              │           │    ├─ input_shape          = [32000,4096]
+│              │           │    ├─ indices_shape        = [512]
+│              │           │    ├─ output_shape         = [512,4096]
+│              │           │    ├─ input_fn             → captures input tensor accessor for E
+│              │           │    ├─ indices_fn           → captures indices accessor for IDs
+│              │           │    ├─ output_fn            → captures output accessor for H
+│              │           │    ├─ prefetch_fn          = _no_prefetch (has_prefetch=False)
+│              │           │    └─ error_index_ptr      = None (GPU route)
+│              │           │  dtype=BF16, indices_type=int64, target="gpu" specialize the body.
+│              │           │  W and A are supplied by traversal when it calls this closure.
+│              │           │  [[chain-accessors|Accessor closures]] carry access to buffers; they do not contain E's values.
+│              │           │  For the ordinary dense example, think device pointers + layout metadata:
+│              │           │    k → func → input_fn   → E_device[32000,4096]
+│              │           │             indices_fn → IDs_device[512]
+│              │           │             output_fn  → H_device[512,4096]
+│              │           │  Actual accessors support fusion; the arrows show the unfused case.
+│              │           │  WHY retain captures? GPU execution happens after host preparation;
+│              │           │  the callback still needs the axis, shapes and correct tensor accessors.
+│              │           │  Buffer lifetimes must cover GPU use; capturing an accessor is not a copy of E.
 │              │           └─ [[chain-enqueue|ctx.enqueue_function]](k, grid_dim=..., block_dim=...)
 │              │              │  [[pink|ENQUEUE: submit traversal plus the gather callback.]]
+│              │              │  Here: ctx.enqueue_function(k, grid_dim=1024, block_dim=256).
+│              │              │  [[chain-callable-enqueue|Callable-struct overload]] selects FuncType.__call__ as device entry
+│              │              │  and passes host_args=(k,) to the launch argument pack.
+│              │              │  The outer FuncType here is type_of(k); its .func field has the closure type.
+│              │              │  k's launch state reaches the device entry; E's data stays in its buffer.
+│              │              │  Creating k does not run k.func. The GPU entry later executes k.__call__().
 │              │              │  One launch covers many output positions.
 │              │              │  Enqueue return does not mean all GPU stores finished;
 │              │              │  later consumers need the appropriate dependency.
 │              │              ▼ [[green|GPU: run the submitted kernel after its dependencies.]]
 │              │              [[chain-gpu-call|_GridStrideKernel.__call__]]
 │              │              └─ thread/block indices → assigned output coordinate
+│              │                 │  [[pink|Expand the grid-stride loop for one real output position.]]
+│              │                 │  Use block_idx.x=10, thread_idx.x=16 (same H100 prefill).
+│              │                 │  tid = 16 + 256*10 = 2576; stride = 256*1024 = 262144.
+│              │                 │  Source loop: base_idx in range(tid, P, stride*4).
+│              │                 │  First base_idx=2576; unrolled e=0,1,2,3 tries:
+│              │                 │    e=0 → idx=2576           < P → run callback
+│              │                 │    e=1 → idx=2576+262144    > P → skip (e=2,3 also skip)
+│              │                 │  Next base_idx=2576+4*262144 exceeds P → loop ends.
+│              │                 │  [[chain-unflatten|Unflatten scalar offset]]: idx*8=20608; divmod(20608,4096)=(5,128).
+│              │                 │  Therefore self.func[8,8](Coord(5,128)) runs on this GPU thread.
+│              │                 │  The second 8 is element_alignment; this is the evenly divided path.
+│              │                 │  k.func = self.func = the captured gather_elementwise_fn value.
+│              │                 │  Suppose IDs[5]=42; this call follows the shared [RUN] body below:
+│              │                 │    indices_fn[1]([5]) → 42
+│              │                 │    input_fn[8,8]([42,128]) → E[42,128:136] (8 trained values)
+│              │                 │    output_fn[8,8]([5,128], values) → H[5,128:136]; return None.
+│              │                 │  Coordinates/slices above are explanatory notation for Coord loads/stores.
+│              │                 │  WHY grid-stride? If capped G cannot cover every group in one pass,
+│              │                 │  the same threads process groups farther along by adding stride.
+│              │                 │  Larger packed batch example: H[32768,4096] (across requests).
+│              │                 │    P=16777216; H100 G=33792 (cap); stride=8650752.
+│              │                 │    Thread tid=0 visits groups 0 and 8650752 in e=0 and e=1;
+│              │                 │    those map to H[0,0:8] and H[16896,0:8]. No extra enqueue.
 │              │                 └─ [[chain-gpu-coord|self.func]][W,A](idx) → [RUN] [[green|on GPU threads]]
 │              │                    Traversal handles vector tails and alignment.
 │              │
