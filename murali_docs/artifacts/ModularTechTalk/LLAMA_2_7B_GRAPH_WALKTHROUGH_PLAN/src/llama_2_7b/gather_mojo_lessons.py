@@ -639,9 +639,9 @@ th{background:var(--code)}
 .py-keyword,.mk,.mo{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call,.mf,.md{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn,.mp{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
 .enqueue-answer{color:var(--enqueue-text)}.enqueue-pink{color:var(--enqueue-pink);font-weight:inherit}.enqueue-green{color:var(--enqueue-green);font-weight:inherit}
 /* Buffer paths: amber panels distinguish ownership/copies from ordinary notes. */
-:root{--buffer-bg:#493914;--buffer-fg:#fff2cc;--buffer-edge:#f0c45b;--buffer-link:#87ceff}
-:root[data-theme="light"]{--buffer-bg:#f5dc92;--buffer-fg:#392a08;--buffer-edge:#9b6900;--buffer-link:#0645ad}
-:root[data-theme="codex"]{--buffer-bg:#4a321b;--buffer-fg:#ffebca;--buffer-edge:#f0ad62;--buffer-link:#91cfff}
+:root{--buffer-bg:#493914bf;--buffer-fg:#fff2cc;--buffer-edge:#f0c45b;--buffer-link:#87ceff}
+:root[data-theme="light"]{--buffer-bg:#f5dc92bf;--buffer-fg:#392a08;--buffer-edge:#9b6900;--buffer-link:#0645ad}
+:root[data-theme="codex"]{--buffer-bg:#4a321bbf;--buffer-fg:#ffebca;--buffer-edge:#f0ad62;--buffer-link:#91cfff}
 .unified-source .buffer-handling{display:inline-block;min-width:100%;vertical-align:top;background:var(--buffer-bg);color:var(--buffer-fg);box-shadow:inset 3px 0 var(--buffer-edge);font:inherit}
 .unified-source .buffer-handling a,.unified-source .buffer-handling a:visited{color:var(--buffer-link);font-weight:700}
 html.js .comment-body[data-expanded="false"]{display:none}
