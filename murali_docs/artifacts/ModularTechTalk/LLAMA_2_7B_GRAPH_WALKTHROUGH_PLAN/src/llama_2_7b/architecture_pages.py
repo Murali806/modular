@@ -11,6 +11,16 @@ from architecture_qna import link as qna_link
 ASSETS = ('architecture.css', 'architecture_model.js', 'architecture_costs.js',
           'architecture_tensor.js', 'architecture_math.js')
 
+STAGE_KERNELS = {
+    'tokenizer': 'tokenizer', 'embedding': 'embedding', 'norm1': 'rmsnorm',
+    'q': 'weight_join', 'k': 'weight_join', 'v': 'weight_join', 'rope': 'rope',
+    'kv': 'kv_address', 'qk': 'qk', 'softmax': 'causal_softmax', 'pv': 'pv',
+    'o': 'matmul', 'add1': 'residual_add', 'norm2': 'rmsnorm',
+    'gate': 'weight_join', 'up': 'weight_join', 'swiglu': 'gate_product',
+    'down': 'matmul', 'add2': 'residual_add', 'gather': 'last_row',
+    'finalnorm': 'rmsnorm', 'head': 'lm_head', 'sample': 'sampling',
+}
+
 
 @lru_cache(maxsize=1)
 def reports():
@@ -54,20 +64,33 @@ def source_refs(sources, refs_html):
     return refs_html([resolve(sources, alias, needle) for alias, needle in specs])
 
 
-def ledger(report, mode='prefill'):
+def ledger(report, mode='prefill', *, include_links=False):
     rows = []
+    columns = 5 if include_links else 4
     destination = f'architecture_0{1 if mode == "prefill" else 2}_{mode}.html'
     for row in report['rows']:
         if row['id'] == 'attention': continue  # This is a cost-accounting group, not another model operation.
         if row['id'] == 'norm1':
-            rows.append('<tr class="layer-band"><th colspan="4">Repeat stages 02–18 × 32 decoder layers · independent weights and KV slice per layer</th></tr>')
+            rows.append(f'<tr class="layer-band"><th colspan="{columns}">Repeat stages 02–18 × 32 decoder layers · independent weights and KV slice per layer</th></tr>')
         if row['id'] == 'gather':
-            rows.append('<tr class="layer-band"><th colspan="4">End of decoder stack · LAST_TOKEN output path</th></tr>')
+            rows.append(f'<tr class="layer-band"><th colspan="{columns}">End of decoder stack · LAST_TOKEN output path</th></tr>')
         weight = f'<small>Resident weight payload: {size(row["weight"])}.</small>' if row['weight'] else ''
+        links = ''
+        if include_links:
+            stage = row['id']
+            links = (
+                '<td><div class="ledger-stage-links">'
+                f'<a href="architecture_math.html?stage={stage}&amp;pass={mode}#model-overview">↑ Full model diagram</a>'
+                f'{qna_link(stage, mode, label="Original Q&A for this block ↗")}'
+                f'<a href="kernels/{STAGE_KERNELS[stage]}.html">Kernel implementation for this block ↗</a>'
+                '</div></td>'
+            )
         rows.append(f'<tr><th scope="row"><a href="{destination}#cost-{row["id"]}" title="Calculate this stage">{row["num"]} {esc(row["title"])}</a></th>'
                     f'<td><code>{esc(row["ins"])}</code></td><td><code>{esc(row["out"])}</code></td>'
-                    f'<td>{esc(row["operation"])}{weight} {qna_link(row["id"],mode)}</td></tr>')
-    return '<div class="table-scroll"><table class="architecture-ledger"><caption>Every stage in one pass · select a stage for its calculation</caption><thead><tr><th>Stage</th><th>Input shape</th><th>Output shape</th><th>Key weight / mathematical operation</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+                    f'<td>{esc(row["operation"])}{weight} {qna_link(row["id"],mode)}</td>{links}</tr>')
+    table_class = 'architecture-ledger ledger-with-links' if include_links else 'architecture-ledger'
+    links_header = '<th scope="col">Explore this stage</th>' if include_links else ''
+    return f'<div class="table-scroll"><table class="{table_class}"><caption>Every stage in one pass · select a stage for its calculation</caption><thead><tr><th>Stage</th><th>Input shape</th><th>Output shape</th><th>Key weight / mathematical operation</th>{links_header}</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
 
 
 def intro(mode):
@@ -127,7 +150,7 @@ No prefix sharing, offload, eviction, page padding or quantization metadata is i
 
 def overview(report, sources, refs_html):
     return (navigation() + '<section id="architecture-at-a-glance"><h2>The full architecture, in one pass</h2>' +
-            intro('prefill') + ledger(report) +
+            intro('prefill') + ledger(report, include_links=True) +
             '<p class="architecture-note">The table shows semantic stages. MAX can stack Q/K/V and gate/up projections; '
             'RoPE, split and KV store are fused on this route. Paged attention consumes tiles without requiring the full score tensor in device memory.</p>' +
             compatibility() + cache_explainer('prefill') + source_refs(sources, refs_html) + '</section>')

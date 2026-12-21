@@ -129,3 +129,13 @@
 #math-event{scroll-margin-top:8rem}
 @media(max-width:650px){.model-overview{margin:.7rem .5rem}.model-overview>summary{font-size:.82rem}.model-map-toolbar{padding:.5rem .7rem}.model-map-toolbar p{font-size:.7rem}.model-overview,#math-event{scroll-margin-top:1rem}}
 @media print{.math-page{padding:0}.model-overview{border:0;margin:0;break-inside:avoid}.model-map-scroll{overflow:visible}#model-map{min-width:0;width:100%}.model-map-toolbar a,.model-return,#model-map-enlarge,.model-map-size{display:none}.model-map-footer,.model-map-note{font-size:8pt}.model-portable{break-inside:auto}#model-map .model-node.active rect{stroke:#6a7e89;stroke-width:1.5}}
+
+/* Direct stage resources in the overview ledger. */
+.architecture-ledger.ledger-with-links{min-width:1060px}
+.ledger-with-links th[scope=row]{width:16%}
+.ledger-with-links td:nth-child(2),.ledger-with-links td:nth-child(3){width:16%}
+.architecture-ledger.ledger-with-links td:nth-child(4){width:27%}
+.ledger-with-links td:nth-child(5){width:25%;min-width:14rem}
+.ledger-stage-links{display:flex;flex-direction:column;align-items:flex-start;gap:.4rem}
+.ledger-stage-links a{font-size:.78rem;line-height:1.5;font-weight:600;margin:0}
+@media print{.architecture-ledger.ledger-with-links{min-width:0}.ledger-with-links td:nth-child(5){min-width:0}.ledger-stage-links a{font-size:8pt}}
