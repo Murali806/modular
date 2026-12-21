@@ -21,6 +21,12 @@ STAGE_KERNELS = {
     'finalnorm': 'rmsnorm', 'head': 'lm_head', 'sample': 'sampling',
 }
 
+# Detailed code lessons are separate from the call-stack walkthrough pages.
+STAGE_IMPLEMENTATIONS = {
+    'embedding': 'gather_mojo_basics',
+    'gather': 'gather_mojo_basics',
+}
+
 
 @lru_cache(maxsize=1)
 def reports():
@@ -66,7 +72,7 @@ def source_refs(sources, refs_html):
 
 def ledger(report, mode='prefill', *, include_links=False):
     rows = []
-    columns = 5 if include_links else 4
+    columns = 6 if include_links else 4
     destination = f'architecture_0{1 if mode == "prefill" else 2}_{mode}.html'
     for row in report['rows']:
         if row['id'] == 'attention': continue  # This is a cost-accounting group, not another model operation.
@@ -78,18 +84,27 @@ def ledger(report, mode='prefill', *, include_links=False):
         links = ''
         if include_links:
             stage = row['id']
+            implementation = STAGE_IMPLEMENTATIONS.get(stage)
+            implementation_link = (
+                f'<a href="kernels/{implementation}.html">Kernel implementation for this block</a>'
+                if implementation else
+                '<span class="ledger-placeholder">Kernel implementation for this block'
+                '<small>Not yet available</small></span>'
+            )
             links = (
                 '<td><div class="ledger-stage-links">'
                 f'<a href="architecture_math.html?stage={stage}&amp;pass={mode}#model-overview">↑ Full model diagram</a>'
                 f'{qna_link(stage, mode, label="Original Q&A for this block ↗")}'
-                f'<a href="kernels/{STAGE_KERNELS[stage]}.html">Kernel implementation for this block ↗</a>'
+                f'<a href="kernels/{STAGE_KERNELS[stage]}.html">Call stack tree</a>'
                 '</div></td>'
+                f'<td><div class="ledger-stage-links">{implementation_link}</div></td>'
             )
         rows.append(f'<tr><th scope="row"><a href="{destination}#cost-{row["id"]}" title="Calculate this stage">{row["num"]} {esc(row["title"])}</a></th>'
                     f'<td><code>{esc(row["ins"])}</code></td><td><code>{esc(row["out"])}</code></td>'
                     f'<td>{esc(row["operation"])}{weight} {qna_link(row["id"],mode)}</td>{links}</tr>')
     table_class = 'architecture-ledger ledger-with-links' if include_links else 'architecture-ledger'
-    links_header = '<th scope="col">Explore this stage</th>' if include_links else ''
+    links_header = ('<th scope="col">Explore this stage</th>'
+                    '<th scope="col">Kernel implementation</th>') if include_links else ''
     return f'<div class="table-scroll"><table class="{table_class}"><caption>Every stage in one pass · select a stage for its calculation</caption><thead><tr><th>Stage</th><th>Input shape</th><th>Output shape</th><th>Key weight / mathematical operation</th>{links_header}</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
 
 
