@@ -7,6 +7,15 @@ main{max-width:none;overflow-wrap:anywhere}main>*{min-width:0}.kernel-summary{fo
 #embedding-call-stack-body>.embedding-scope{font-size:.9rem;color:#465963}
 #embedding-call-stack-body pre{font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;max-width:100%}
 #embedding-call-stack-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
+#tokenizer-full-stack-body{padding:0 1rem 1rem;min-width:0}
+#tokenizer-full-call-stack>p{margin:.8rem 1rem}
+#tokenizer-full-stack-body pre{max-width:100%;overflow-x:auto;white-space:pre;font:12px/1.75 ui-monospace,SFMono-Regular,monospace}
+#tokenizer-full-stack-body pre code{font:inherit;white-space:inherit;overflow-wrap:normal}
+#tokenizer-full-stack-body pre a{font:inherit;text-decoration:underline}
+#tokenizer-full-stack-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none}
+#tokenizer-full-stack-body h3{margin-top:1.5rem}
+@media(max-width:650px){#tokenizer-full-stack-body{padding:0 .6rem .6rem}}
+@media print{#tokenizer-full-stack-body pre{white-space:pre-wrap;overflow-wrap:anywhere}}
 #embedding-call-stack-body a,#embedding-call-stack-body a:visited,#embedding-call-stack-body a:hover,#embedding-call-stack-body a:focus{color:#0645ad;font-weight:700}
 #embedding-call-stack-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none}
 #embedding-call-stack-body .embedding-step-label{color:var(--pink);font-weight:700}

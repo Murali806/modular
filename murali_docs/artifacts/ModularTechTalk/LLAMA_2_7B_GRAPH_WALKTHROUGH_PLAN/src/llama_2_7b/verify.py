@@ -224,6 +224,15 @@ def main():
     tokenizer_text = (OUT/'kernels/tokenizer.html').read_text()
     for row in tokenizer_examples['text_cases']:
         assert html.escape(str(row['ids'])) in tokenizer_text
+    from build import md
+    from gather_pipeline import embedded_script
+    from tokenizer_call_stack import build_body as tokenizer_body, cell as tokenizer_cell
+    combined_tokenizer = tokenizer_body(sources, md)
+    assert tokenizer_cell() in tokenizer_text
+    assert tokenizer_text.index('id="tokenizer-full-call-stack"') < tokenizer_text.index('id="tokenizer-startup"')
+    assert combined_tokenizer in (OUT/'kernels/tokenizer_call_stack.html').read_text()
+    assert (OUT/'kernels/tokenizer_call_stack_content.js').read_text() == embedded_script(
+        combined_tokenizer, 'tokenizer-full-stack-content')
     links = inline_refs = reading_links = 0
     for path, page in list(pages.items()):
         if path.parent == OUT.resolve() and path.stem in slugs:
@@ -236,6 +245,14 @@ def main():
             parsed = urlsplit(href)
             # Optional research citations are navigation, never page resources.
             # Keep every script/style/image and all source-reader links local.
+            if (path == (OUT/'kernels/tokenizer_call_stack.html').resolve()
+                    and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
+                assert href in {
+                    'https://huggingface.co/docs/transformers/v4.50.0/en/main_classes/tokenizer',
+                    'https://huggingface.co/docs/tokenizers/v0.23.3/api/decoders',
+                }, ('unexpected tokenizer reading reference', href)
+                reading_links += 1
+                continue
             if (path == hardware_memory and tag == 'a' and attr == 'href'
                     and parsed.scheme == 'https'):
                 assert parsed.netloc in {'docs.nvidia.com', 'developer.nvidia.com'}, (

@@ -1,0 +1,250 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>00 · Full detailed tokenizer call stack · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>00 · Full detailed tokenizer call stack</h1><p class="subtitle">Startup → prompt encoding → CPU buffers → model handoff → streamed text</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><p><a href="tokenizer.html#tokenizer-full-call-stack">← Tokenizer lesson and focused trees</a></p><article id="tokenizer-full-stack-body"><p><strong>SOURCE · ordinary Llama text-generation route.</strong> Read A once at startup,
+B–C for each new request, then D–F for scheduled generation and streamed output.
+Branches show alternatives; queue handoffs are labelled explicitly. Select any
+linked node for the exact repository file and line. External tokenizer internals
+are marked <strong>BOUNDARY</strong>.</p>
+<pre><code class="language-text">Tokenizer lifecycle: checkpoint assets → request IDs → model → response text
+│
+├─ <a href="../sources.html?file=registry&amp;line=711" title="max/python/max/pipelines/lib/registry.py:711" class="source-link" data-source="registry" data-line="711">A · STARTUP — PipelineRegistry.retrieve_factory(pipeline_config)</a>
+│  ├─ <a href="../sources.html?file=arch&amp;line=42" title="max/python/max/pipelines/architectures/llama3/arch.py:42" class="source-link" data-source="arch" data-line="42">Llama architecture registration chooses TextTokenizer</a>
+│  │  Vocabulary size here: 32000; hidden width 4096 belongs to the model.
+│  └─ <a href="../sources.html?file=registry&amp;line=957" title="max/python/max/pipelines/lib/registry.py:957" class="source-link" data-source="registry" data-line="957">arch.tokenizer(model_path, pipeline_config, revision, max_length, trust, template)</a>
+│     └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=630" title="max/python/max/pipelines/lib/tokenizer.py:630" class="source-link" data-source="kernel_tokenizer" data-line="630">TextTokenizer.__init__ — CPU tokenizer object, retained across requests</a>
+│        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=633" title="max/python/max/pipelines/lib/tokenizer.py:633" class="source-link" data-source="kernel_tokenizer" data-line="633">AutoTokenizer.from_pretrained(model_path, revision=..., trust_remote_code=...)</a>
+│        │  BOUNDARY: Transformers chooses/loads its delegate from tokenizer assets.
+│        │  Retains vocabulary, encoding rules and special-token policy.
+│        │  This loads text-processing resources; embedding weights have a separate loader.
+│        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=654" title="max/python/max/pipelines/lib/tokenizer.py:654" class="source-link" data-source="kernel_tokenizer" data-line="654">Store optional chat-template override; install it on the delegate</a>
+│        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=661" title="max/python/max/pipelines/lib/tokenizer.py:661" class="source-link" data-source="kernel_tokenizer" data-line="661">max_length = caller limit OR delegate.model_max_length</a>
+│        ├─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=90" title="max/python/max/pipelines/lib/_chat_encoder.py:90" class="source-link" data-source="kernel_chat_encoder" data-line="90">load_chat_encoder(pipeline_config.tokenizer_impl, delegate, model_path, revision)</a>
+│        │  ├─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=90" title="max/python/max/pipelines/lib/_chat_encoder.py:90" class="source-link" data-source="kernel_chat_encoder" data-line="90">Flag unset → return None; use the Hugging Face delegate</a>
+│        │  └─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=108" title="max/python/max/pipelines/lib/_chat_encoder.py:108" class="source-link" data-source="kernel_chat_encoder" data-line="108">Flag module.path:ClassName → import module → construct class()</a>
+│        │     ├─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=63" title="max/python/max/pipelines/lib/_chat_encoder.py:63" class="source-link" data-source="kernel_chat_encoder" data-line="63">_why_not_eligible: protocol, checkpoint SHA-256 and loaded-tokenizer checks</a>
+│        │     │  <a href="../sources.html?file=kernel_chat_encoder&amp;line=39" title="max/python/max/pipelines/lib/_chat_encoder.py:39" class="source-link" data-source="kernel_chat_encoder" data-line="39">Compare added_tokens, normalizer, pre_tokenizer and model sections.</a>
+│        │     ├─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=90" title="max/python/max/pipelines/lib/_chat_encoder.py:90" class="source-link" data-source="kernel_chat_encoder" data-line="90">Import/build/check failure → log reason → return None</a>
+│        │     └─ <a href="../sources.html?file=kernel_chat_encoder&amp;line=43" title="max/python/max/pipelines/lib/_chat_encoder.py:43" class="source-link" data-source="kernel_chat_encoder" data-line="43">Success → retain custom ChatEncoder; encode(text) returns little-endian u32 bytes</a>
+│        │        BOUNDARY: the imported encoder supplies its own implementation.
+│        │        This hook alone does not identify any Mojo function or GPU launch.
+│        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=675" title="max/python/max/pipelines/lib/tokenizer.py:675" class="source-link" data-source="kernel_tokenizer" data-line="675">Configure optional single-token whitespace workaround</a>
+│        │  Llama's ordinary registry branch leaves its enable flag False.
+│        │  <a href="../sources.html?file=kernel_tokenizer&amp;line=1005" title="max/python/max/pipelines/lib/tokenizer.py:1005" class="source-link" data-source="kernel_tokenizer" data-line="1005">Initialize dummy-token decode metadata even when the workaround is disabled.</a>
+│        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=476" title="max/python/max/pipelines/lib/tokenizer.py:476" class="source-link" data-source="kernel_tokenizer" data-line="476">resolve_eos_token_ids → retained tokenizer/model/generation stop-ID defaults</a>
+│        └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=513" title="max/python/max/pipelines/lib/tokenizer.py:513" class="source-link" data-source="kernel_tokenizer" data-line="513">resolve_token_id_bound → model embedding row count; here valid IDs are 0…31999</a>
+│           <a href="../sources.html?file=registry&amp;line=1003" title="max/python/max/pipelines/lib/registry.py:1003" class="source-link" data-source="registry" data-line="1003">Registry returns the tokenizer and a pipeline factory.</a>
+│           <a href="tokenizer.html#tokenizer-startup" title="01 · Startup + worked examples">Open 01 for concrete startup examples and checkpoint details.</a>
+│
+├─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=320" title="max/python/max/serve/pipelines/llm.py:320" class="source-link" data-source="kernel_serve_tokens" data-line="320">B · REQUEST — API coroutine: await TokenGeneratorPipeline.next_token_chunk(request)</a>
+│  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=927" title="max/python/max/pipelines/lib/tokenizer.py:927" class="source-link" data-source="kernel_tokenizer" data-line="927">await tokenizer.new_context(request) — make state for this request</a>
+│     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=815" title="max/python/max/pipelines/lib/tokenizer.py:815" class="source-link" data-source="kernel_tokenizer" data-line="815">await _generate_prompt_and_token_ids(prompt, messages, tools, template options)</a>
+│     │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=752" title="max/python/max/pipelines/lib/tokenizer.py:752" class="source-link" data-source="kernel_tokenizer" data-line="752">B1 · prompt is text → await encode(text, add_special_tokens=True)</a>
+│     │  │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=769" title="max/python/max/pipelines/lib/tokenizer.py:769" class="source-link" data-source="kernel_tokenizer" data-line="769">await _encode_text(text, policy)</a>
+│     │  │  │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=363" title="max/python/max/pipelines/lib/tokenizer.py:363" class="source-link" data-source="kernel_tokenizer" data-line="363">await run_with_default_executor(_encode_fn, text, policy)</a>
+│     │  │  │  │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=377" title="max/python/max/pipelines/lib/tokenizer.py:377" class="source-link" data-source="kernel_tokenizer" data-line="377">asyncio loop.run_in_executor(None, partial(...)) — CPU thread-pool handoff</a>
+│     │  │  │  │     └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=772" title="max/python/max/pipelines/lib/tokenizer.py:772" class="source-link" data-source="kernel_tokenizer" data-line="772">Executor thread runs _encode_fn</a>
+│     │  │  │  │        └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=775" title="max/python/max/pipelines/lib/tokenizer.py:775" class="source-link" data-source="kernel_tokenizer" data-line="775">delegate.encode(replace_unpaired_surrogates(text), add_special_tokens=policy)</a>
+│     │  │  │  │           <a href="../sources.html?file=kernel_tokenizer&amp;line=380" title="max/python/max/pipelines/lib/tokenizer.py:380" class="source-link" data-source="kernel_tokenizer" data-line="380">Sanitation replaces lone surrogates with U+FFFD; ordinary text is retained.</a>
+│     │  │  │  │           BOUNDARY: delegate applies its tokenizer rules and returns IDs.
+│     │  │  │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=785" title="max/python/max/pipelines/lib/tokenizer.py:785" class="source-link" data-source="kernel_tokenizer" data-line="785">After await: np.array(encoded) → CPU ID array</a>
+│     │  │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=787" title="max/python/max/pipelines/lib/tokenizer.py:787" class="source-link" data-source="kernel_tokenizer" data-line="787">_checked_text_ids: if delegate vocabulary exceeds model bound, validate IDs</a>
+│     │  │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=765" title="max/python/max/pipelines/lib/tokenizer.py:765" class="source-link" data-source="kernel_tokenizer" data-line="765">Common length guard: too many IDs → PromptTooLongError; otherwise return IDs</a>
+│     │  │     Special-token insertion follows the delegate's policy; it is not always EOS.
+│     │  │     No tokenizer lock is acquired by this MAX helper.
+│     │  │
+│     │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=752" title="max/python/max/pipelines/lib/tokenizer.py:752" class="source-link" data-source="kernel_tokenizer" data-line="752">B2 · prompt is a list of IDs → encode(existing_IDs)</a>
+│     │  │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=535" title="max/python/max/pipelines/lib/tokenizer.py:535" class="source-link" data-source="kernel_tokenizer" data-line="535">checked_token_ids → int64 array; require 0 ≤ ID &lt; token_id_bound</a>
+│     │  │  │  Bad value / integer overflow → InputError with the offending position.
+│     │  │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=765" title="max/python/max/pipelines/lib/tokenizer.py:765" class="source-link" data-source="kernel_tokenizer" data-line="765">Same length guard → accepted ID array or PromptTooLongError</a>
+│     │  │     No text segmentation or extra special-token insertion on this branch.
+│     │  │
+│     │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=815" title="max/python/max/pipelines/lib/tokenizer.py:815" class="source-link" data-source="kernel_tokenizer" data-line="815">B3 · messages list → render chat, then encode the rendered string</a>
+│     │     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=363" title="max/python/max/pipelines/lib/tokenizer.py:363" class="source-link" data-source="kernel_tokenizer" data-line="363">await run_with_default_executor(apply_chat_template, messages, tools, options)</a>
+│     │     │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=716" title="max/python/max/pipelines/lib/tokenizer.py:716" class="source-link" data-source="kernel_tokenizer" data-line="716">Flatten message contents; default add_generation_prompt=True</a>
+│     │     │     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=413" title="max/python/max/pipelines/lib/tokenizer.py:413" class="source-link" data-source="kernel_tokenizer" data-line="413">Explicit template → _render_custom_chat_template(...)</a>
+│     │     │     └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=716" title="max/python/max/pipelines/lib/tokenizer.py:716" class="source-link" data-source="kernel_tokenizer" data-line="716">Otherwise → delegate.apply_chat_template(..., tokenize=False)</a>
+│     │     │        Result is rendered text. Chat requires a usable template.
+│     │     └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=840" title="max/python/max/pipelines/lib/tokenizer.py:840" class="source-link" data-source="kernel_tokenizer" data-line="840">await _encode_chat_prompt(rendered_text)</a>
+│     │        ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=840" title="max/python/max/pipelines/lib/tokenizer.py:840" class="source-link" data-source="kernel_tokenizer" data-line="840">No custom encoder → encode(text, add_special_tokens=False), reusing B1</a>
+│     │        │  Template already supplied its special-token markers.
+│     │        └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=407" title="max/python/max/pipelines/lib/tokenizer.py:407" class="source-link" data-source="kernel_tokenizer" data-line="407">Custom encoder → executor runs _encode_with(encoder, text)</a>
+│     │           ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=407" title="max/python/max/pipelines/lib/tokenizer.py:407" class="source-link" data-source="kernel_tokenizer" data-line="407">sanitize → encoder.encode → bytes → np.frombuffer(dtype=&quot;&lt;u4&quot;).astype(int64)</a>
+│     │           ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=853" title="max/python/max/pipelines/lib/tokenizer.py:853" class="source-link" data-source="kernel_tokenizer" data-line="853">Encoder exception → count fallback → delegate encode(text, False)</a>
+│     │           └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=840" title="max/python/max/pipelines/lib/tokenizer.py:840" class="source-link" data-source="kernel_tokenizer" data-line="840">Success → count custom outcome → text-ID check + length guard → IDs</a>
+│     │              The fallback handles encoder execution failure; validation errors still reject.
+│     │
+│     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=948" title="max/python/max/pipelines/lib/tokenizer.py:948" class="source-link" data-source="kernel_tokenizer" data-line="948">Read optional response schema / grammar; construct grammar state</a>
+│     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=349" title="max/python/max/pipelines/lib/tokenizer.py:349" class="source-link" data-source="kernel_tokenizer" data-line="349">max_tokens_to_generate(T, max_length, requested_new_tokens)</a>
+│     │  Example: T=512, max_length=4096, requested=128 → generation budget 128.
+│     │  A request for 5000 new tokens is limited to 4096−512=3584.
+│     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=961" title="max/python/max/pipelines/lib/tokenizer.py:961" class="source-link" data-source="kernel_tokenizer" data-line="961">TokenBuffer(array=token_ids.astype(np.int64, copy=False))</a>
+│     │  Request's CPU token state; copy=False permits reuse when dtype already matches.
+│     │  Active ID payload for T=512: 512×8=4096 bytes, excluding capacity/metadata.
+│     └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=965" title="max/python/max/pipelines/lib/tokenizer.py:965" class="source-link" data-source="kernel_tokenizer" data-line="965">Construct TextContext(request ID, token buffer, limits, sampling/cache metadata, ...)</a>
+│        └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=917" title="max/python/max/pipelines/lib/tokenizer.py:917" class="source-link" data-source="kernel_tokenizer" data-line="917">Evaluate eos_tracker argument: await create_eos_tracker(request)</a>
+│           └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=562" title="max/python/max/pipelines/lib/tokenizer.py:562" class="source-link" data-source="kernel_tokenizer" data-line="562">build_eos_tracker_for_request(defaults, request, encode_fn=self.encode)</a>
+│              ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=562" title="max/python/max/pipelines/lib/tokenizer.py:562" class="source-link" data-source="kernel_tokenizer" data-line="562">Copy default EOS IDs; ignore_eos clears them and skips extra-stop branches</a>
+│              ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=562" title="max/python/max/pipelines/lib/tokenizer.py:562" class="source-link" data-source="kernel_tokenizer" data-line="562">Otherwise add requested stop IDs and encode stop strings with special=False</a>
+│              └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=562" title="max/python/max/pipelines/lib/tokenizer.py:562" class="source-link" data-source="kernel_tokenizer" data-line="562">Return request-owned EOSTracker with ID, sequence and string stop policy</a>
+│                 The tracker exists before TextContext construction completes.
+│                 <a href="tokenizer.html#tokenizer-request" title="02 · Request context">Open 02</a>, <a href="tokenizer.html#tokenizer-encode" title="03 · Text / supplied-ID branches">03</a> or <a href="tokenizer.html#tokenizer-chat" title="04 · Chat template and encoder">04</a> for the focused branches.
+│
+├─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=320" title="max/python/max/serve/pipelines/llm.py:320" class="source-link" data-source="kernel_serve_tokens" data-line="320">C · BEFORE SUBMISSION — resume next_token_chunk with the new context</a>
+│  ├─ <a href="../sources.html?file=kernel_detokenizer&amp;line=309" title="max/python/max/serve/pipelines/incremental_detokenizer.py:309" class="source-link" data-source="kernel_detokenizer" data-line="309">Create content and reasoning detokenizers, primed with context.tokens.prompt</a>
+│  │  ├─ <a href="../sources.html?file=kernel_detokenizer&amp;line=295" title="max/python/max/serve/pipelines/incremental_detokenizer.py:295" class="source-link" data-source="kernel_detokenizer" data-line="295">HF fast delegate detected → DecodeStreamDetokenizer</a>
+│  │  │  └─ <a href="../sources.html?file=kernel_detokenizer&amp;line=162" title="max/python/max/serve/pipelines/incremental_detokenizer.py:162" class="source-link" data-source="kernel_detokenizer" data-line="162">DecodeStream(ids=prompt_IDs, skip_special_tokens=...) retains decode context</a>
+│  │  └─ <a href="../sources.html?file=kernel_detokenizer&amp;line=207" title="max/python/max/serve/pipelines/incremental_detokenizer.py:207" class="source-link" data-source="kernel_detokenizer" data-line="207">Otherwise → Utf8BufferingDetokenizer(decode_func=tokenizer.decode)</a>
+│  └─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=469" title="max/python/max/serve/pipelines/llm.py:469" class="source-link" data-source="kernel_serve_tokens" data-line="469">await model_worker.stream(context.request_id, context) → response_stream</a>
+│     QUEUE / PROCESS HANDOFF: tokenizer does not call the scheduler inline.
+│     Submission failure raises before the returned async generator starts streaming.
+│     Tokenization failure in B prevents this submission.
+│
+├─ <a href="../sources.html?file=scheduler&amp;line=305" title="max/python/max/serve/scheduler/text_generation_scheduler.py:305" class="source-link" data-source="scheduler" data-line="305">D · LATER, MODEL WORKER — TextGenerationScheduler.run_iteration()</a>
+│  ├─ <a href="../sources.html?file=scheduler&amp;line=245" title="max/python/max/serve/scheduler/text_generation_scheduler.py:245" class="source-link" data-source="scheduler" data-line="245">_retrieve_pending_requests → drain incoming contexts → enqueue_new_request</a>
+│  ├─ <a href="../sources.html?file=scheduler&amp;line=317" title="max/python/max/serve/scheduler/text_generation_scheduler.py:317" class="source-link" data-source="scheduler" data-line="317">batch_constructor.construct_batch → select active work and cache resources</a>
+│  └─ <a href="../sources.html?file=scheduler&amp;line=407" title="max/python/max/serve/scheduler/text_generation_scheduler.py:407" class="source-link" data-source="scheduler" data-line="407">_schedule(...) → pipeline.execute(inputs)</a>
+│     └─ <a href="../sources.html?file=pipeline&amp;line=594" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:594" class="source-link" data-source="pipeline" data-line="594">TextGenerationPipeline._execute → prepare inputs, forward, sample, update</a>
+│        ├─ <a href="../sources.html?file=pipeline&amp;line=466" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:466" class="source-link" data-source="pipeline" data-line="466">prepare_batch(inputs.batches)</a>
+│        │  └─ <a href="../sources.html?file=pipeline&amp;line=513" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:513" class="source-link" data-source="pipeline" data-line="513">_pipeline_model.prepare_initial_token_inputs(replica_batches, KV inputs)</a>
+│        │     └─ <a href="../sources.html?file=batch&amp;line=99" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:99" class="source-link" data-source="batch" data-line="99">RaggedBatchProcessor.prepare_initial_token_inputs → flatten selected contexts</a>
+│        │        └─ <a href="../sources.html?file=batch&amp;line=56" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:56" class="source-link" data-source="batch" data-line="56">_stage_ragged_token_inputs(context_batch)</a>
+│        │           ├─ <a href="../sources.html?file=gather_input_stager&amp;line=251" title="max/python/max/pipelines/graph_input_stager.py:251" class="source-link" data-source="gather_input_stager" data-line="251">Open GraphInputStager.stage() for this forward</a>
+│        │           ├─ <a href="../sources.html?file=gather_input_stager&amp;line=118" title="max/python/max/pipelines/graph_input_stager.py:118" class="source-link" data-source="gather_input_stager" data-line="118">staging.get(tokens, [total_active_IDs]); get offsets [batch_size+1]</a>
+│        │           │  ├─ <a href="../sources.html?file=gather_input_stager&amp;line=158" title="max/python/max/pipelines/graph_input_stager.py:158" class="source-link" data-source="gather_input_stager" data-line="158">Fresh host staging arena on this forward; expose typed Buffer views</a>
+│        │           │  └─ <a href="../sources.html?file=gather_input_stager&amp;line=84" title="max/python/max/pipelines/graph_input_stager.py:84" class="source-link" data-source="gather_input_stager" data-line="84">Allocate destination arenas lazily, then reuse their device storage</a>
+│        │           ├─ <a href="../sources.html?file=batch&amp;line=75" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:75" class="source-link" data-source="batch" data-line="75">np.cumsum([0, active_len_0, ...], dtype=uint32) → host row offsets</a>
+│        │           ├─ <a href="../sources.html?file=batch&amp;line=81" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:81" class="source-link" data-source="batch" data-line="81">np.concatenate(ctx.tokens.active, ...) → host_tokens.to_numpy()</a>
+│        │           └─ <a href="../sources.html?file=gather_input_stager&amp;line=175" title="max/python/max/pipelines/graph_input_stager.py:175" class="source-link" data-source="gather_input_stager" data-line="175">Successful scope exit → staging.send() → coalesce staged ranges</a>
+│        │              └─ <a href="../sources.html?file=gather_input_stager&amp;line=197" title="max/python/max/pipelines/graph_input_stager.py:197" class="source-link" data-source="gather_input_stager" data-line="197">batch_inplace_copy(destination_views, host_views) submits buffer copies</a>
+│        │                 GPU route: CPU IDs become device input data here.
+│        │                 Failed scope body sends nothing. Submission is not proof of completion.
+│        │                 <a href="../sources.html?file=batch&amp;line=129" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:129" class="source-link" data-source="batch" data-line="129">_make_inputs retains device token/offset views plus KV and other metadata.</a>
+│        │
+│        ├─ <a href="../sources.html?file=pipeline&amp;line=733" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:733" class="source-link" data-source="pipeline" data-line="733">_launch_forward_pass → _pipeline_model.execute(model_inputs)</a>
+│        │  Executes the already-compiled graph with this batch's input buffers.
+│        │  <a href="../sources.html?file=transformer&amp;line=665" title="max/python/max/nn/transformer/transformer.py:665" class="source-link" data-source="transformer" data-line="665">Trace provenance: Transformer.__call__ recorded embed_tokens(tokens).</a>
+│        │  <a href="../sources.html?file=llama_embedding&amp;line=124" title="max/python/max/nn/embedding.py:124" class="source-link" data-source="llama_embedding" data-line="124">Embedding.__call__ recorded ops.gather(weight, IDs, axis=0).</a>
+│        │  Those Python graph-building calls are not repeated per runtime ID.
+│        │  └─ <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2038" class="source-link" data-source="reg_gather_scatter" data-line="2038">Compiled embedding gather → registered mo.gather → numerical implementation</a>
+│        │     └─ <a href="../sources.html?file=llama_gather&amp;line=600" title="max/kernels/src/nn/gather_scatter.mojo:600" class="source-link" data-source="llama_gather" data-line="600">gather_elementwise_fn_wrapper → read IDs/E → write hidden-state values</a>
+│        │        E[32000,4096] + IDs[T] → H[T,4096]; subsequent layers produce logits.
+│        │        These are model operations after tokenization.
+│        │        <a href="embedding.html#embedding-call-stack" title="Embedding call stack">Call stack tree</a> · <a href="gather_mojo_basics.html" title="Gather kernel implementation">Kernel implementation</a> · <a href="gather_gpu_walkthrough.html" title="Gather GPU traversal">GPU traversal</a>
+│        │
+│        ├─ <a href="../sources.html?file=pipeline&amp;line=662" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:662" class="source-link" data-source="pipeline" data-line="662">apply_logits_processors(..., sampling processor) → select next token IDs</a>
+│        │  └─ <a href="../sources.html?file=sampling_processor&amp;line=264" title="max/python/max/pipelines/sampling/sampling_logits_processor.py:264" class="source-link" data-source="sampling_processor" data-line="264">FusedSamplingProcessor.__call__ executes the configured sampler graph</a>
+│        │     Sampling may run on the model device or host, depending on configuration.
+│        │     <a href="sampling.html" title="Sampling implementation">Separate sampling source / kernel explanation.</a>
+│        ├─ <a href="../sources.html?file=pipeline&amp;line=711" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:711" class="source-link" data-source="pipeline" data-line="711">Copy generated IDs from sampler storage into a host-visible staging buffer</a>
+│        │  └─ <a href="../sources.html?file=pipeline&amp;line=712" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:712" class="source-link" data-source="pipeline" data-line="712">to_numpy() provides generated IDs to host response processing</a>
+│        └─ <a href="../sources.html?file=response_utils&amp;line=126" title="max/python/max/pipelines/lib/pipeline_variants/utils.py:126" class="source-link" data-source="response_utils" data-line="126">update_context_and_prepare_responses(generated_IDs, flat_batch, ...)</a>
+│           ├─ <a href="../sources.html?file=response_utils&amp;line=170" title="max/python/max/pipelines/lib/pipeline_variants/utils.py:170" class="source-link" data-source="response_utils" data-line="170">Ordinary route: advance_token_buffer(new_token=ID); advance grammar state</a>
+│           └─ <a href="../sources.html?file=response_utils&amp;line=118" title="max/python/max/pipelines/lib/pipeline_variants/utils.py:118" class="source-link" data-source="response_utils" data-line="118">to_generation_output → return response only when there are generated tokens</a>
+│              Chunked-prefill work may produce no visible token for that request.
+│              Continuing generation carries IDs forward; no call back to encode(text).
+│
+├─ <a href="../sources.html?file=scheduler&amp;line=554" title="max/python/max/serve/scheduler/text_generation_scheduler.py:554" class="source-link" data-source="scheduler" data-line="554">E · WORKER → API HANDOFF — scheduler publishes responses to its output queue</a>
+│  <a href="../sources.html?file=scheduler&amp;line=543" title="max/python/max/serve/scheduler/text_generation_scheduler.py:543" class="source-link" data-source="scheduler" data-line="543">Completed requests release their scheduler/cache resources.</a>
+│  └─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=486" title="max/python/max/serve/pipelines/llm.py:486" class="source-link" data-source="kernel_serve_tokens" data-line="486">API generator: async for responses, batch_id in response_stream</a>
+│     ├─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=602" title="max/python/max/serve/pipelines/llm.py:602" class="source-link" data-source="kernel_serve_tokens" data-line="602">await content_detokenizer.decode(new_IDs), when the chunk has content IDs</a>
+│     │  ├─ <a href="../sources.html?file=kernel_detokenizer&amp;line=110" title="max/python/max/serve/pipelines/incremental_detokenizer.py:110" class="source-link" data-source="kernel_detokenizer" data-line="110">Fast path: DecodeStreamDetokenizer.decode</a>
+│     │  │  └─ <a href="../sources.html?file=kernel_detokenizer&amp;line=184" title="max/python/max/serve/pipelines/incremental_detokenizer.py:184" class="source-link" data-source="kernel_detokenizer" data-line="184">For each ID: _protected_step → native DecodeStream.step(tokenizer, ID)</a>
+│     │  │     BOUNDARY: tokenizers library buffers partial text and returns text or None.
+│     │  │     It can bypass TextTokenizer.decode entirely.
+│     │  │     <a href="../sources.html?file=kernel_detokenizer&amp;line=184" title="max/python/max/serve/pipelines/incremental_detokenizer.py:184" class="source-link" data-source="kernel_detokenizer" data-line="184">Known invalid-prefix error resets the stream and retries; other errors propagate.</a>
+│     │  └─ <a href="../sources.html?file=kernel_detokenizer&amp;line=207" title="max/python/max/serve/pipelines/incremental_detokenizer.py:207" class="source-link" data-source="kernel_detokenizer" data-line="207">Fallback: Utf8BufferingDetokenizer.decode</a>
+│     │     ├─ <a href="../sources.html?file=kernel_detokenizer&amp;line=236" title="max/python/max/serve/pipelines/incremental_detokenizer.py:236" class="source-link" data-source="kernel_detokenizer" data-line="236">Prepend pending IDs from an incomplete previous text fragment</a>
+│     │     ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=796" title="max/python/max/pipelines/lib/tokenizer.py:796" class="source-link" data-source="kernel_tokenizer" data-line="796">await TextTokenizer.decode → np.asarray → delegate.decode</a>
+│     │     │  ├─ <a href="../sources.html?file=kernel_tokenizer&amp;line=1010" title="max/python/max/pipelines/lib/tokenizer.py:1010" class="source-link" data-source="kernel_tokenizer" data-line="1010">If workaround enabled AND one ID: prepend dummy, decode, trim dummy prefix</a>
+│     │     │  └─ <a href="../sources.html?file=kernel_tokenizer&amp;line=267" title="max/python/max/pipelines/lib/tokenizer.py:267" class="source-link" data-source="kernel_tokenizer" data-line="267">Ordinary delegate OverflowError → add diagnostic context and re-raise</a>
+│     │     └─ <a href="../sources.html?file=kernel_detokenizer&amp;line=207" title="max/python/max/serve/pipelines/incremental_detokenizer.py:207" class="source-link" data-source="kernel_detokenizer" data-line="207">Retain incomplete UTF-8 suffix IDs; emit completed text</a>
+│     ├─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=629" title="max/python/max/serve/pipelines/llm.py:629" class="source-link" data-source="kernel_serve_tokens" data-line="629">Optional string stop: check decoded text → mark EOS → cancel worker request</a>
+│     └─ <a href="../sources.html?file=kernel_serve_tokens&amp;line=697" title="max/python/max/serve/pipelines/llm.py:697" class="source-link" data-source="kernel_serve_tokens" data-line="697">yield TokenGeneratorOutput(token IDs, decoded text, status, optional logprobs, ...)</a>
+│        API response formatting consumes the generator's text chunks.
+│        <a href="tokenizer.html#tokenizer-decode" title="05 · Streaming detokenization">Open 05 for the two detokenizer branches.</a>
+│
+└─ <a href="../sources.html?file=pipeline&amp;line=741" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:741" class="source-link" data-source="pipeline" data-line="741">F · NEXT MODEL STEP — use the sampled ID as numerical input if generation continues</a>
+   IDs → embedding → decoder layers → logits → sampler → next ID
+   Detokenization runs beside this feedback path to produce readable output.
+   Model decode means another numerical forward; tokenizer decode means IDs → text.
+</code></pre>
+<h3>Follow one buffer through the handoff</h3>
+<p><strong>Illustrative supplied-ID batch:</strong> request A has <code>[1,42,7]</code>; request B has
+<code>[1,99]</code>. These values illustrate valid IDs, not the encoding of a particular sentence.</p>
+<pre><code class="language-text">API process / CPU                          Model worker / CPU staging
+request A TokenBuffer [1,42,7]  ─┐
+                               ├─ context handoff ─► selected active IDs
+request B TokenBuffer [1,99]    ─┘                       │ pack this batch
+                                                        ▼
+                                             host_tokens  [1,42,7,1,99]
+                                             row_offsets  [0,3,5]
+                                             int64: 40 B  uint32: 12 B
+                                                        │ batch_inplace_copy
+                                                        ▼
+                                                   GPU input views
+                                             IDs[5] + row_offsets[3]
+                                                        │ model embedding
+retained device embedding E[32000,4096] ──────────────────┤
+                                                        ▼
+                                                   H[5,4096]
+</code></pre>
+<p><a href="../sources.html?file=batch&amp;line=81" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:81" class="source-link" data-source="batch" data-line="81">The batch processor reads each context&#x27;s active window</a>, which can be
+smaller than its whole prompt when prefill is chunked or a prefix is reused.
+<a href="../sources.html?file=gather_input_stager&amp;line=118" title="max/python/max/pipelines/graph_input_stager.py:118" class="source-link" data-source="gather_input_stager" data-line="118">The stager supplies backing storage and typed views</a>;
+<a href="../sources.html?file=gather_input_stager&amp;line=197" title="max/python/max/pipelines/graph_input_stager.py:197" class="source-link" data-source="gather_input_stager" data-line="197">copy submission moves their populated ranges</a>. Numeric payloads
+above exclude arena alignment, unused capacity and other model inputs.</p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Created / filled by</th>
+<th>Read or updated by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tokenizer delegate and policy</td>
+<td>Startup <code>TextTokenizer.__init__</code></td>
+<td>Reused for new prompts and text decoding</td>
+</tr>
+<tr>
+<td>CPU ID array and <code>TokenBuffer</code></td>
+<td>Prompt encoder / ID validator, then <code>new_context</code></td>
+<td>Batch processor reads active IDs; generation updates token state</td>
+</tr>
+<tr>
+<td>Host staging and device ID/offset views</td>
+<td>Input stager; NumPy fills the host views</td>
+<td>Buffer-copy path transfers data; compiled model reads device views</td>
+</tr>
+<tr>
+<td>Embedding table E and hidden states H</td>
+<td>Separate model loading and execution paths</td>
+<td>Gather reads E and IDs, writes selected hidden-state values</td>
+</tr>
+<tr>
+<td>Generated IDs and detokenizer state</td>
+<td>Sampler / response path and API detokenizer factory</td>
+<td>Next model step reads IDs; detokenizer produces response text</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Where are the Mojo kernels?</h3>
+<p><strong>SOURCE / BOUNDARY:</strong> the normal text tokenizer path shown above calls the
+Hugging Face delegate from Python. Its default encode/decode route has no
+registered MAX tokenizer operation or tokenizer GPU enqueue in these sources.
+<code>--tokenizer-impl</code> imports a class chosen by the user; this interface does not
+establish the language or hardware of that external implementation.</p>
+<p>The later numerical operations already have separate explanations:</p>
+<ul>
+<li><a href="embedding.html#embedding-call-stack" title="Embedding call stack">Embedding call stack tree</a> → <a href="gather_mojo_basics.html" title="Gather kernel implementation">Gather kernel implementation</a> → <a href="gather_gpu_walkthrough.html" title="Gather GPU traversal">GPU traversal and enqueue explanation</a>.</li>
+<li><a href="sampling.html" title="Sampling implementation">Sampling implementation</a> explains logits → IDs, which happens before detokenization.</li>
+</ul>
+<p>The library boundary is described by the official
+<a href="https://huggingface.co/docs/transformers/v4.50.0/en/main_classes/tokenizer">Transformers tokenizer reference (v4.50.0)</a>
+and <a href="https://huggingface.co/docs/tokenizers/v0.23.3/api/decoders">Tokenizers DecodeStream API</a>.
+These references explain the delegate APIs; the repository links above establish
+this MAX call order. This is source inspection, not a new CPU/GPU execution trace.</p></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>
