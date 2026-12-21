@@ -96,8 +96,75 @@
 # W = SIMD width chosen by traversal; A = element-alignment factor.
 # Every branch marked [RUN] reaches the shared callback body shown once below.
 #
+<mark class=buffer-handling># [2 / 3 · BUFFER PREPARATION] GPU prefill: request → selected batch → runtime
+# SOURCE · logical phase order; tokenizer and scheduler work precede this kernel.
+# E_gpu is the initialized weight from [1] in the first code block's startup tree.
+# ├─ [2 · IDs ORIGIN] <a href="../sources.html?file=kernel_tokenizer&amp;line=927" data-source=kernel_tokenizer data-line=927>TextTokenizer.new_context(request)</a>
+# │  └─ encode prompt/messages → <a href="../sources.html?file=kernel_tokenizer&amp;line=962" data-source=kernel_tokenizer data-line=962>TokenBuffer(array=token_ids.astype(int64, copy=False))</a>
+# │     └─ TextContext.tokens retains the request's IDs on the HOST
+# │        Token IDs are integer vocabulary row numbers, not embedding vectors.
+# │        A later selected batch uses each context's active token window.
+# ├─ [2 · IDs STAGING] <a href="../sources.html?file=batch&amp;line=99" data-source=batch data-line=99>prepare_initial_token_inputs(replica_batches, ...)</a>
+# │  └─ <a href="../sources.html?file=batch&amp;line=56" data-source=batch data-line=56>_stage_ragged_token_inputs(context_batch)</a>
+# │     ├─ N = sum(ctx.tokens.active_length); N counts active tokens across requests
+# │     │  Packing example: A=[1,42], B=[100] → IDs=[1,42,100], N=3
+# │     │  Separate row offsets=[0,2,3] describe request boundaries for attention.
+# │     │  Gather receives IDs; those row offsets are not its indices tensor.
+# │     ├─ with self._stager.stage() as staging:
+# │     │  └─ <a href="../sources.html?file=gather_input_stager&amp;line=118" data-source=gather_input_stager data-line=118>staging.get(&quot;ragged_input_tokens&quot;, (N,))</a> → host_tokens, device_tokens
+# │     │     ├─ <a href="../sources.html?file=batch_types&amp;line=215" data-source=batch_types data-line=215>descriptor</a>: dtype=int64, max_shape=(max_batch_active_tokens,)
+# │     │     │  WHY reserve a maximum? Reuse a stable device address as N varies.
+# │     │     ├─ <a href="../sources.html?file=gather_input_stager&amp;line=84" data-source=gather_input_stager data-line=84>_Arena.device_buffers()</a> → Buffer(..., device=GPU), first use only
+# │     │     │  RETAIN: stager's device arena. It may hold multiple input regions.
+# │     │     ├─ host arena → Buffer(..., usage=Usage.STAGING | Usage.UNTRACKED)
+# │     │     │  Fresh host staging per step; an older copy can still read its source.
+# │     │     └─ arena[offset:end].view(int64, (N,)) on each side
+# │     │        Same region, typed/shaped view; .view itself does not copy the IDs.
+# │     │        max capacity ≥ N; IDs[512] exposes 512 × 8 = 4096 active bytes.
+# │     ├─ np.concatenate([ctx.tokens.active, ...], out=host_tokens.to_numpy())
+# │     │  CPU WRITES the packed IDs directly into this host staging view.
+# │     │  Example: request arrays [1,42] + [100] → host_tokens [1,42,100]
+# │     └─ leave stage scope → <a href="../sources.html?file=gather_input_stager&amp;line=175" data-source=gather_input_stager data-line=175>staging.send()</a> → <a href="../sources.html?file=gather_driver_buffer&amp;line=331" data-source=gather_driver_buffer data-line=331>batch_inplace_copy(dsts, srcs)</a>
+# │        READ host staging; WRITE device arena regions; preserve request order.
+# │        Adjacent staged regions can share one copy; allocation capacity and
+# │        actual copied ranges differ. There is no new ID payload at each call.
+# │        HOST staging IDs ── byte copy ──► device_tokens view → IDs_gpu
+# │        GPU work must observe copy ordering before reading these IDs.
+# └─ <a href="../sources.html?file=model&amp;line=82" data-source=model data-line=82>Llama3Inputs(tokens=device_tokens, ...).buffers</a> → tuple of input Buffers
+#    └─ <a href="../sources.html?file=model&amp;line=204" data-source=model data-line=204>self.model.execute(*model_inputs.buffers)</a>
+#       ├─ bind this device_tokens buffer to the graph's symbolic tokens input
+#       │  The graph knows int64[N]; this call supplies N and this batch's IDs.
+#       │  E_gpu is retained model state, not another per-request Python argument.
+#       ├─ [3 · H STORAGE] execute the compiler's allocation/memory plan
+#       │  PLAN ORIGIN: <a href="../sources.html?file=gather_mogg_ops&amp;line=728" data-source=gather_mogg_ops data-line=728>RoutineOp::lowerToAsync</a> → <a href="../sources.html?file=gather_lowering_state&amp;line=767" data-source=gather_lowering_state data-line=767>createOutputStorage</a>
+#       │               → <a href="../sources.html?file=gather_lowering_state&amp;line=871" data-source=gather_lowering_state data-line=871>createBuffer</a> → mgp.buffer.alloc (during compilation)
+#       │  RUNTIME: <a href="../sources.html?file=reg_primitives&amp;line=745" data-source=reg_primitives data-line=745>mgp_buffer_alloc(byte_size, device_context)</a>
+#       │  └─ enqueue_create_buffer → owned GPU storage for materialized H
+#       │     Shape=[N,4096], BF16=2 bytes/value; N comes from the current batch.
+#       │     N=3: 24,576 bytes (24 KiB); N=512: 4,194,304 bytes (4 MiB).
+#       │     Space is supplied before the writer runs; gather then fills it.
+#       │     There is no host H array to upload and no required zero-fill first.
+#       │     <a href="../sources.html?file=compiler&amp;line=394" data-source=compiler data-line=394>Buffer reuse / memory planning</a> may provide a reused storage slot;
+#       │     a logical H allocation does not imply fresh GPU malloc on every call.
+#       │     Fusion may change which intermediate needs materialized storage.
+#       │     This example follows a materialized dense embedding output H.
+#       └─ <a href="../sources.html?file=gather_mogg_ops&amp;line=897" data-source=gather_mogg_ops data-line=897>runtime routine supplies buffers, dimensions and device context</a>
+#          ├─ input   → E_gpu:   initialized weights; gather READS
+#          ├─ indices → IDs_gpu: this batch's token IDs; gather READS
+#          └─ output  → H_gpu:   allocated destination; gather WRITES
+#             Output is passed into the kernel; it is not allocated by output_fn.
+#             Runtime owns storage/lifetimes; tensor accessors provide access.
+#             H must remain available for <a href="../sources.html?file=transformer&amp;line=306" data-source=transformer data-line=306>normalization and residual consumers</a>.
+#             Those consumers depend on gather's writes being ready.
+#             HOST E ─copy─► E_gpu ─┐
+#             HOST IDs ─copy─► IDs ─┼─► gather ─write─► H_gpu ─► transformer
+#             runtime alloc ─► H ──┘
+#          ▼ call registered implementation with these supplied accessors</mark>
 # <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>Gather.execute</a>[target, _trace_name, axis](output, input, indices, ...)
 # │  FILE: max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo
+<mark class=buffer-handling># │  BUFFER HANDOFF: input=access to E_gpu, indices=access to IDs_gpu,
+# │                  output=access to H_gpu. Initialization/staging/allocation
+# │  happened above; the following body prepares how the GPU will read/write them.</mark>
 # │  Builds tensor accessors: input_fn reads E; indices_fn reads IDs;
 # │  output_fn writes H. Graph construction starts in Python nn/embedding.py.
 # │  target is supplied when specializing this operation and forwarded below.

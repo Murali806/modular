@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from gather_mojo_comment_assets import externalize_comment
+from gather_buffer_paths import LINKS as BUFFER_LINKS
 
 TITLE = 'Gather caller, backend dispatch, enqueue and callback'
 MARKER = 'GATHERWALKCALLER'
@@ -9,6 +10,7 @@ ANCHOR_LINE = '            gather_elementwise_fn_wrapper['
 CELL = ('caller', TITLE, MARKER + 'START\n'
         + Path(__file__).with_suffix('.md').read_text() + '\n' + MARKER + 'END')
 LINKS = {
+    **BUFFER_LINKS,
     'chain-width': ('llama_gather', '    comptime target_simd_width =', 'def _gather_impl['),
     'chain-closure': ('llama_gather', '        def gather_elementwise_fn[', 'def _gather_impl['),
     'chain-elementwise': ('llama_functional', 'def elementwise['),

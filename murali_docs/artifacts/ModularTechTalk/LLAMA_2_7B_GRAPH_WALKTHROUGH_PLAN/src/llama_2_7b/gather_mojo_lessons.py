@@ -8,6 +8,7 @@ import textwrap
 from pathlib import Path
 
 from gather_mojo_comment_assets import externalize_comment
+from gather_buffer_paths import LINKS as BUFFER_LINKS, highlight_buffer_paths
 
 from gather_file_walkthrough import (
     ALIAS, GROUPS, REFERENCES, inventory, reference, source_link,
@@ -20,6 +21,7 @@ READERS = (
      'Shape buffers, views and all 37 registered operations; reasons and worked examples'),
 )
 EXTRA_REFERENCES = {
+    **BUFFER_LINKS,
     'embedding-import': ('llama_embedding', 'from max.graph import ('),
     'embedding-entry': ('llama_embedding', '    def __call__(self, indices: TensorValueLike) -> TensorValue:'),
     'llama-architecture': ('arch', '    pipeline_model=Llama3Model,'),
@@ -221,6 +223,7 @@ def build_pages(folder, sources, md, shell):
 
 def standalone_assets(folder, page):
     """Keep the reader below 100 KiB with small, offline theme/control assets."""
+    page = highlight_buffer_paths(page)
     assert not re.search(r'\[\[[a-z-]+\|', page), 'Unresolved comment color/source markup'
     styles = list(re.finditer(r'<style>(.*?)</style>', page, flags=re.S))
     scripts = list(re.finditer(r'<script>(.*?)</script>', page, flags=re.S))
@@ -294,6 +297,11 @@ def standalone_assets(folder, page):
         return f'<{tag}>{match[2]}</{tag}>' if tag else match[0]
 
     page = re.sub(r'<b class=([\w-]+)>([^<]*)</b>', compact_token, page)
+    page = externalize_comment(
+        folder, page, marker=None, cell_id='comment-body-1',
+        filename='gather_mojo_startup', title='Gather graph and embedding buffer initialization',
+        summary='Model graph and embedding buffers: mmap, binding, allocation and host-to-device copy.',
+    )
     page = externalize_comment(
         folder, page, marker='GATHERFUSION',
         cell_id='comment-body-registration-fusion-load',
@@ -630,6 +638,12 @@ th,td{padding:9px 12px;border:1px solid var(--border);text-align:left;vertical-a
 th{background:var(--code)}
 .py-keyword,.mk,.mo{color:var(--keyword)}.py-type,.mt{color:var(--type)}.py-call,.mf,.md{color:var(--call)}.py-string,.ms{color:var(--string)}.py-number,.py-constant,.mn,.mp{color:var(--number)}.py-variable{color:var(--variable)}.py-comment,.mc{color:var(--comment)}
 .enqueue-answer{color:var(--enqueue-text)}.enqueue-pink{color:var(--enqueue-pink);font-weight:inherit}.enqueue-green{color:var(--enqueue-green);font-weight:inherit}
+/* Buffer paths: amber panels distinguish ownership/copies from ordinary notes. */
+:root{--buffer-bg:#493914;--buffer-fg:#fff2cc;--buffer-edge:#f0c45b;--buffer-link:#87ceff}
+:root[data-theme="light"]{--buffer-bg:#f5dc92;--buffer-fg:#392a08;--buffer-edge:#9b6900;--buffer-link:#0645ad}
+:root[data-theme="codex"]{--buffer-bg:#4a321b;--buffer-fg:#ffebca;--buffer-edge:#f0ad62;--buffer-link:#91cfff}
+.unified-source .buffer-handling{display:inline-block;min-width:100%;vertical-align:top;background:var(--buffer-bg);color:var(--buffer-fg);box-shadow:inset 3px 0 var(--buffer-edge);font:inherit}
+.unified-source .buffer-handling a,.unified-source .buffer-handling a:visited{color:var(--buffer-link);font-weight:700}
 html.js .comment-body[data-expanded="false"]{display:none}
 .theme-picker{position:fixed;top:10px;right:12px;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--code);color:var(--fg);font:12px/1.3 system-ui,sans-serif;z-index:2;box-shadow:0 2px 7px #0002}
 .theme-picker select{max-width:150px;border:0;background:transparent;color:var(--fg);font:inherit;cursor:pointer}

@@ -17,63 +17,8 @@
     input: <i>TensorValueLike</i>, indices: <i>TensorValueLike</i>, axis: int
 ) <b>-&gt;</b> <i>TensorValue</i>:<button class=comment-toggle aria-controls=comment-body-2 aria-label="Explain 2" hidden>▶</button>
 
-<span class="comment-body py-comment" id=comment-body-1 data-expanded=false># ''''
-# <span class=source-anchor id=gather></span><span class=source-anchor id=graph-insertion></span>We create the model graph and add the gather op in this path:
-#
-# <a href="../sources.html?file=pipeline&amp;line=208" data-source=pipeline data-line=208>TextGenerationPipeline.__init__(...)</a>
-# └─ <a href="../sources.html?file=pipeline&amp;line=305" data-source=pipeline data-line=305>self._pipeline_model = pipeline_model(...)</a>
-#    └─ <a href="../sources.html?file=model&amp;line=184" data-source=model data-line=184>LlamaModelBase.__init__ → self.load_model(session)</a>
-#       └─ <a href="../sources.html?file=model&amp;line=234" data-source=model data-line=234>load_model(...)</a> → <a href="../sources.html?file=model&amp;line=255" data-source=model data-line=255>load_graphs(...)</a>
-#          ├─ <a href="../sources.html?file=model&amp;line=287" data-source=model data-line=287>graph_specs(...)</a> → <a href="../sources.html?file=model&amp;line=316" data-source=model data-line=316>_single_device_spec(...)</a>
-#          │  └─ Llama3(config) + loaded weights → GraphSpec(name="llama3", ...)
-#          └─ <a href="../sources.html?file=spec&amp;line=183" data-source=spec data-line=183>compile_and_init_graphs(...)</a> → <a href="../sources.html?file=spec&amp;line=114" data-source=spec data-line=114>GraphSpec.trace()</a>
-#             └─ <a href="../sources.html?file=llama&amp;line=273" data-source=llama data-line=273>Llama3.trace(...)</a>
-#                └─ <a href="../sources.html?file=llama&amp;line=318" data-source=llama data-line=318>Graph("llama3", forward, input_types=...)</a>
-#                   ├─ <a href="../sources.html?file=graph&amp;line=1145" data-source=graph data-line=1145>with self: activate this graph as Graph.current</a>
-#                   ├─ <a href="../sources.html?file=graph&amp;line=922" data-source=graph data-line=922>forward(*self.inputs)</a>       ← symbolic model inputs
-#                   │  └─ <a href="../sources.html?file=llama&amp;line=311" data-source=llama data-line=311>self(tokens.tensor, KV, ...)</a> → <a href="../sources.html?file=transformer&amp;line=657" data-source=transformer data-line=657>Transformer.__call__</a>
-#                   │     └─ <a href="../sources.html?file=transformer&amp;line=665" data-source=transformer data-line=665>h = self.embed_tokens(tokens)</a>
-#                   │        └─ <a href="../sources.html?file=llama_embedding&amp;line=110" data-source=llama_embedding data-line=110>Embedding.__call__(indices)</a>
-#                   │           └─ <a href="../sources.html?file=llama_embedding&amp;line=124" data-source=llama_embedding data-line=124>ops.gather(weight, indices, axis=0)</a>
-#                   │              └─ <a href="../sources.html?file=graph_gather&amp;line=76" data-source=graph_gather data-line=76>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
-#                   │                 ├─ <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246>OpBuilder(current_block.end)</a>
-#                   │                 └─ <a href="../sources.html?file=graph&amp;line=1258" data-source=graph data-line=1258>op_type(builder, location, ...)</a> ← INSERT HERE
-#                   │                    E[32000,4096] + IDs[N] → h[N,4096]
-#                   │
-#                   │  <a href="../sources.html?file=transformer&amp;line=670" data-source=transformer data-line=670>h continues through the transformer and output layers</a>
-#                   └─ <a href="../sources.html?file=graph&amp;line=1396" data-source=graph data-line=1396>self.output(result)</a>          ← returned decoder outputs
-#
-# Every operation created inside `forward`, including the embedding gather, therefore goes
-# into this active model graph.
-#
-# `TensorValue(self.weight)` → `Weight._mlir_value` → `Graph.add_weight()` adds the graph
-# reference to the loaded embedding weight with shape `[32000,4096]`. The small example uses
-# `ops.constant(...)`; the Llama embedding uses this weight path.
-#
-# The symbolic `tokens` input: `int64[total_seq_len]`.
-#
-# `graph.output(ops.gather(...))` is the small example. In Llama, gather produces the
-# internal activation `h`. The transformer consumes `h`; `Graph.__init__` marks the returned
-# decoder outputs, such as logits, as graph outputs.
-#
-# `embedding.py: Embedding.__call__(indices)` → `ops.gather()` → this function inserts the
-# gather graph operation. The Mojo implementation is registered separately by
-# `@extensibility.register("mo.gather")`.
-#
-# Embedding.__call__(indices)           Any other example
-# └─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
-#                   │                                   │
-#                   └──────────────┬────────────────────┘
-#                                  ▼
-#                    graph/ops/gather.py: gather(...)
-#
-# SOURCE: <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854>Weight._mlir_value</a> · <a href="../sources.html?file=graph_weight&amp;line=938" data-source=graph_weight data-line=938>Graph.add_weight caller</a> ·
-# <a href="../sources.html?file=batch_types&amp;line=567" data-source=batch_types data-line=567>symbolic token type</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038>Mojo kernel registration</a>.
-#
-# max/python/max/graph/ops/gather.py
-# ''''
-
-</span><span class="comment-body py-comment" id=comment-body-2 data-expanded=false># ''''
+<span class="comment-body py-comment" id=comment-body-1 data-expanded=false><span class=source-anchor id=gather></span><span class=source-anchor id=graph-insertion></span># Model graph and embedding buffers: mmap, binding, allocation and host-to-device copy.
+# <a href="gather_mojo_startup.html#comment-body-1">Open the complete explanation</a> (also available without JavaScript).</span><span class="comment-body py-comment" id=comment-body-2 data-expanded=false># ''''
 # <span class=source-anchor id=tensor-like></span>`TensorValueLike` is a Python type alias describing values accepted by tensor-oriented
 # graph APIs. It includes `TensorValue`, a low-level compiler tensor value, `Shape`/`Dim`,
 # objects supporting `__tensorvalue__()`, and numeric types.
@@ -1563,6 +1508,7 @@
 
 </code></pre>
 </main>
+<script src="gather_mojo_startup.js"></script>
 <script src="gather_mojo_fusion.js"></script>
 <script src="gather_mojo_api.js"></script>
 <script src="gather_mojo_closures.js"></script>

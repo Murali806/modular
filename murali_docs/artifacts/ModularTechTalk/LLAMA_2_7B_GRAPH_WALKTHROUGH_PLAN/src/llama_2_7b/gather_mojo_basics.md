@@ -4,28 +4,102 @@
 **We create the model graph and add the gather op in this path:**
 
 ```text
+SOURCE · single GPU, dense BF16 checkpoint with matching dtype; axis=0.
+Amber background = buffer handling. H below is the same activation as h.
+
 [[llama-pipeline-init|TextGenerationPipeline.__init__(...)]]
+BUFFERSTART
+├─ [1 · E HOST] evaluate [[buffer-load-weights|weights=load_weights(weight_paths)]] before the model constructor
+│  └─ SafetensorWeights: [[buffer-shards|retain _st_file_handles[filepath]]]
+│     └─ [[buffer-mmap|SafeTensor::get → device->memmapFile(path)]]
+│        ├─ map the whole checkpoint shard into HOST virtual memory
+│        └─ retain tensor names, shapes, dtypes and byte offsets
+│           This is a file mapping; no E_gpu allocation/copy yet.
+BUFFEREND
 └─ [[llama-pipeline-model|self._pipeline_model = pipeline_model(...)]]
    └─ [[llama-model-init|LlamaModelBase.__init__ → self.load_model(session)]]
       └─ [[llama-load|load_model(...)]] → [[llama-load-graphs|load_graphs(...)]]
+BUFFERSTART
+         ├─ [1 · E HOST VIEW] [[buffer-state|_load_state_dict()]] → adapter → [[buffer-adapter|value.data()]]
+         │  ├─ [[buffer-weight-data|SafetensorWeights.data()]] → [[buffer-load-tensor|_load_tensor()]]
+         │  │  ├─ shard = _tensors_to_file_idx["model.embed_tokens.weight"]
+         │  │  ├─ filepath = _filepaths[shard]
+         │  │  └─ _st_file_handles[filepath].get_buffer(self.name)
+         │  │     └─ [[buffer-subview|SafeTensor.getTensorMemory → parentBuffer.createSubBuffer]](
+         │  │          8 + headerLength + data_offset, tensor_byte_size)
+         │  │        └─ E_host: Buffer view of E's bytes; cache in _st_weight_map
+         │  │           +---------------- mapped shard ----------------+
+         │  │           | header | other weights | E bytes | ...       |
+         │  │           +--------------------------^-------------------+
+         │  │                                      | E_host view
+         │  │           Sub-buffer = Buffer view. It retains the parent mapping
+         │  │           and E's byte range; it does not duplicate the payload.
+         │  └─ WeightData.data = E_host; dtype/shape describe those bytes
+         │     adapter key: model.embed_tokens.weight → embed_tokens.weight
+         │     self.state_dict retains the result. A required dtype conversion
+         │     can create different host storage; this example needs no cast.
+BUFFEREND
          ├─ [[llama-graph-specs|graph_specs(...)]] → [[llama-single-spec|_single_device_spec(...)]]
-         │  └─ Llama3(config) + loaded weights → GraphSpec(name="llama3", ...)
-         └─ [[llama-compile-graphs|compile_and_init_graphs(...)]] → [[llama-spec-trace|GraphSpec.trace()]]
-            └─ [[llama-trace|Llama3.trace(...)]]
-               └─ [[llama-graph-create|Graph("llama3", forward, input_types=...)]]
-                  ├─ [[graph-enter|with self: activate this graph as Graph.current]]
-                  ├─ [[graph-forward|forward(*self.inputs)]]       ← symbolic model inputs
-                  │  └─ [[llama-forward|self(tokens.tensor, KV, ...)]] → [[llama-transformer-call|Transformer.__call__]]
-                  │     └─ [[llama-lookup|h = self.embed_tokens(tokens)]]
-                  │        └─ [[embedding-entry|Embedding.__call__(indices)]]
-                  │           └─ [[embedding|ops.gather(weight, indices, axis=0)]]
-                  │              └─ [[graph|Graph.current._add_op_generated(rmo.MoGatherOp, ...)]]
-                  │                 ├─ [[graph-insert|OpBuilder(current_block.end)]]
-                  │                 └─ [[graph-construct-op|op_type(builder, location, ...)]] ← INSERT HERE
-                  │                    E[32000,4096] + IDs[N] → h[N,4096]
-                  │
-                  │  [[llama-hidden-states|h continues through the transformer and output layers]]
-                  └─ [[graph-output|self.output(result)]]          ← returned decoder outputs
+BUFFERSTART
+         │  ├─ Llama3(config) → [[buffer-bind-weights|module.load_state_dict(...)]]
+         │  │  └─ associate embed_tokens.weight with E_host; validate metadata
+         │  └─ GraphSpec(name="llama3", weights=single_model.state_dict(), ...)
+         │     This mapping supplies concrete buffers, keyed by graph weight name.
+BUFFEREND
+         └─ [[llama-compile-graphs|compile_and_init_graphs(...)]]
+            ├─ [[llama-spec-trace|GraphSpec.trace()]] → [[llama-trace|Llama3.trace(...)]]
+            │  └─ [[llama-graph-create|Graph("llama3", forward, input_types=...)]]
+            │     ├─ [[graph-enter|with self: activate this graph as Graph.current]]
+            │     ├─ [[graph-forward|forward(*self.inputs)]]       ← symbolic model inputs
+            │     │  └─ [[llama-forward|self(tokens.tensor, KV, ...)]] → [[llama-transformer-call|Transformer.__call__]]
+            │     │     └─ [[llama-lookup|h = self.embed_tokens(tokens)]]
+            │     │        └─ [[embedding-entry|Embedding.__call__(indices)]]
+BUFFERSTART
+            │     │           ├─ [1 · DESCRIBE E] [[buffer-graph-weight|Graph.add_weight(...)]] via TensorValue(weight)
+            │     │           │  ├─ external constant named embed_tokens.weight on CPU
+            │     │           │  └─ weight_tensor.to(weight.device) → graph transfer node
+            │     │           │     Graph description now; the actual copy runs in INIT.
+BUFFEREND
+            │     │           └─ [[embedding|ops.gather(weight, indices, axis=0)]]
+            │     │              └─ [[graph|Graph.current._add_op_generated(rmo.MoGatherOp, ...)]]
+            │     │                 ├─ [[graph-insert|OpBuilder(current_block.end)]]
+            │     │                 └─ [[graph-construct-op|op_type(builder, location, ...)]] ← INSERT HERE
+            │     │                    E[32000,4096] + IDs[N] → h[N,4096]
+BUFFERSTART
+            │     │                    [2] IDs is a graph input: int64[N], no request IDs yet.
+            │     │                    [3] h is a TensorValue: BF16[N,4096], no H buffer yet.
+            │     │                    With N=512, runtime H will need 4 MiB of storage.
+BUFFEREND
+            │     │
+            │     │  [[llama-hidden-states|h continues through the transformer and output layers]]
+            │     └─ [[graph-output|self.output(result)]]          ← returned decoder outputs
+BUFFERSTART
+            ├─ [1 / 3 · COMPILE] [[buffer-compile|session.compile_reusing_mefs(traced_graph, ...)]]
+            │  ├─ E transfer → describe destination allocation + [[buffer-transfer-lowering|host-to-device copy]]
+            │  │  └─ [[buffer-hoist|ExecInvariantCodeMotionPass]] moves eligible immutable setup to INIT
+            │  │     E can be reused; gather depends on current IDs and stays in EXECUTE.
+            │  └─ materialized gather output → [[buffer-routine|RoutineOp::lowerToAsync]]
+            │     └─ [[buffer-output-storage|createOutputStorage]] → [[buffer-output-size|createBuffer]] → bufferAlloc
+            │        describe H allocation using N × 4096 × sizeof(BF16)
+            │        Compiler emits a plan; it does not allocate/copy GPU bytes here.
+            │        The second tree shows this plan executing for an actual batch.
+            └─ [1 · INIT RUNS] [[buffer-registry|GraphSpec.weights_registry()]] → named host buffers
+               └─ [[buffer-init|session.init_all(compiled, weights_registry=weights)]]
+                  ├─ resolve embed_tokens.weight → E_host from the registry
+                  ├─ [[buffer-allocate|mgp_buffer_alloc]] → enqueue_create_buffer → E_gpu
+                  │  ALLOCATE: 32000 × 4096 × 2 = 262,144,000 bytes = 250 MiB
+                  ├─ [[buffer-copy-weight|mgp_buffer_host_to_device(E_host, E_gpu, context)]]
+                  │  └─ enqueue_copy → [[buffer-cuda-copy|CUDA enqueueCopyToDevice / cuMemcpyHtoDAsync_v2]]
+                  │     READ E_host bytes; WRITE the separate E_gpu destination.
+                  │     mapped E_host ── actual byte copy ──► GPU E_gpu
+                  └─ readiness + lifetime: [[buffer-transfer-lowering|copyChain / SyncOp / ExtendLifetimeOp]]
+                     Keep E_host valid until the copy completes; later same-context
+                     work is stream ordered. Copy submission is not GPU completion.
+                     Eligible INIT retains E_gpu for later requests: no full-table
+                     copy for each token. Gather reads E_gpu without changing it.
+                     Host mappings may remain owned after the copy; the optional
+                     [[buffer-host-release|host-weight release path]] drops those host owners after load.
+BUFFEREND
 ```
 
 Every operation created inside `forward`, including the embedding gather, therefore goes into this active model graph.

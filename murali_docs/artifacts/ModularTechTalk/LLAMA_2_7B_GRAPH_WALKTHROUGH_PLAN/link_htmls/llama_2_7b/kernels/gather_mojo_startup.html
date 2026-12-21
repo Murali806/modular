@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Gather graph and embedding buffer initialization</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=py-comment id=comment-body-1># ''''
+# <span class=source-anchor id=gather></span><span class=source-anchor id=graph-insertion></span>We create the model graph and add the gather op in this path:
+#
+# SOURCE · single GPU, dense BF16 checkpoint with matching dtype; axis=0.
+# Amber background = buffer handling. H below is the same activation as h.
+#
+# <a href="../sources.html?file=pipeline&amp;line=208" data-source=pipeline data-line=208>TextGenerationPipeline.__init__(...)</a>
+<mark class=buffer-handling># ├─ [1 · E HOST] evaluate <a href="../sources.html?file=pipeline&amp;line=310" data-source=pipeline data-line=310>weights=load_weights(weight_paths)</a> before the model constructor
+# │  └─ SafetensorWeights: <a href="../sources.html?file=weights_safetensors&amp;line=140" data-source=weights_safetensors data-line=140>retain _st_file_handles[filepath</a>]
+# │     └─ <a href="../sources.html?file=safetensors_storage&amp;line=211" data-source=safetensors_storage data-line=211>SafeTensor::get → device->memmapFile(path)</a>
+# │        ├─ map the whole checkpoint shard into HOST virtual memory
+# │        └─ retain tensor names, shapes, dtypes and byte offsets
+# │           This is a file mapping; no E_gpu allocation/copy yet.</mark>
+# └─ <a href="../sources.html?file=pipeline&amp;line=305" data-source=pipeline data-line=305>self._pipeline_model = pipeline_model(...)</a>
+#    └─ <a href="../sources.html?file=model&amp;line=184" data-source=model data-line=184>LlamaModelBase.__init__ → self.load_model(session)</a>
+#       └─ <a href="../sources.html?file=model&amp;line=234" data-source=model data-line=234>load_model(...)</a> → <a href="../sources.html?file=model&amp;line=255" data-source=model data-line=255>load_graphs(...)</a>
+<mark class=buffer-handling>#          ├─ [1 · E HOST VIEW] <a href="../sources.html?file=model&amp;line=268" data-source=model data-line=268>_load_state_dict()</a> → adapter → <a href="../sources.html?file=adapter&amp;line=61" data-source=adapter data-line=61>value.data()</a>
+#          │  ├─ <a href="../sources.html?file=weights_safetensors&amp;line=214" data-source=weights_safetensors data-line=214>SafetensorWeights.data()</a> → <a href="../sources.html?file=weights_safetensors&amp;line=191" data-source=weights_safetensors data-line=191>_load_tensor()</a>
+#          │  │  ├─ shard = _tensors_to_file_idx["model.embed_tokens.weight"]
+#          │  │  ├─ filepath = _filepaths[shard]
+#          │  │  └─ _st_file_handles[filepath].get_buffer(self.name)
+#          │  │     └─ <a href="../sources.html?file=safetensors_storage&amp;line=230" data-source=safetensors_storage data-line=230>SafeTensor.getTensorMemory → parentBuffer.createSubBuffer</a>(
+#          │  │          8 + headerLength + data_offset, tensor_byte_size)
+#          │  │        └─ E_host: Buffer view of E's bytes; cache in _st_weight_map
+#          │  │           +---------------- mapped shard ----------------+
+#          │  │           | header | other weights | E bytes | ...       |
+#          │  │           +--------------------------^-------------------+
+#          │  │                                      | E_host view
+#          │  │           Sub-buffer = Buffer view. It retains the parent mapping
+#          │  │           and E's byte range; it does not duplicate the payload.
+#          │  └─ WeightData.data = E_host; dtype/shape describe those bytes
+#          │     adapter key: model.embed_tokens.weight → embed_tokens.weight
+#          │     self.state_dict retains the result. A required dtype conversion
+#          │     can create different host storage; this example needs no cast.</mark>
+#          ├─ <a href="../sources.html?file=model&amp;line=287" data-source=model data-line=287>graph_specs(...)</a> → <a href="../sources.html?file=model&amp;line=316" data-source=model data-line=316>_single_device_spec(...)</a>
+<mark class=buffer-handling>#          │  ├─ Llama3(config) → <a href="../sources.html?file=model&amp;line=122" data-source=model data-line=122>module.load_state_dict(...)</a>
+#          │  │  └─ associate embed_tokens.weight with E_host; validate metadata
+#          │  └─ GraphSpec(name="llama3", weights=single_model.state_dict(), ...)
+#          │     This mapping supplies concrete buffers, keyed by graph weight name.</mark>
+#          └─ <a href="../sources.html?file=spec&amp;line=183" data-source=spec data-line=183>compile_and_init_graphs(...)</a>
+#             ├─ <a href="../sources.html?file=spec&amp;line=114" data-source=spec data-line=114>GraphSpec.trace()</a> → <a href="../sources.html?file=llama&amp;line=273" data-source=llama data-line=273>Llama3.trace(...)</a>
+#             │  └─ <a href="../sources.html?file=llama&amp;line=318" data-source=llama data-line=318>Graph("llama3", forward, input_types=...)</a>
+#             │     ├─ <a href="../sources.html?file=graph&amp;line=1145" data-source=graph data-line=1145>with self: activate this graph as Graph.current</a>
+#             │     ├─ <a href="../sources.html?file=graph&amp;line=922" data-source=graph data-line=922>forward(*self.inputs)</a>       ← symbolic model inputs
+#             │     │  └─ <a href="../sources.html?file=llama&amp;line=311" data-source=llama data-line=311>self(tokens.tensor, KV, ...)</a> → <a href="../sources.html?file=transformer&amp;line=657" data-source=transformer data-line=657>Transformer.__call__</a>
+#             │     │     └─ <a href="../sources.html?file=transformer&amp;line=665" data-source=transformer data-line=665>h = self.embed_tokens(tokens)</a>
+#             │     │        └─ <a href="../sources.html?file=llama_embedding&amp;line=110" data-source=llama_embedding data-line=110>Embedding.__call__(indices)</a>
+<mark class=buffer-handling>#             │     │           ├─ [1 · DESCRIBE E] <a href="../sources.html?file=graph&amp;line=1619" data-source=graph data-line=1619>Graph.add_weight(...)</a> via TensorValue(weight)
+#             │     │           │  ├─ external constant named embed_tokens.weight on CPU
+#             │     │           │  └─ weight_tensor.to(weight.device) → graph transfer node
+#             │     │           │     Graph description now; the actual copy runs in INIT.</mark>
+#             │     │           └─ <a href="../sources.html?file=llama_embedding&amp;line=124" data-source=llama_embedding data-line=124>ops.gather(weight, indices, axis=0)</a>
+#             │     │              └─ <a href="../sources.html?file=graph_gather&amp;line=76" data-source=graph_gather data-line=76>Graph.current._add_op_generated(rmo.MoGatherOp, ...)</a>
+#             │     │                 ├─ <a href="../sources.html?file=graph&amp;line=1246" data-source=graph data-line=1246>OpBuilder(current_block.end)</a>
+#             │     │                 └─ <a href="../sources.html?file=graph&amp;line=1258" data-source=graph data-line=1258>op_type(builder, location, ...)</a> ← INSERT HERE
+#             │     │                    E[32000,4096] + IDs[N] → h[N,4096]
+<mark class=buffer-handling>#             │     │                    [2] IDs is a graph input: int64[N], no request IDs yet.
+#             │     │                    [3] h is a TensorValue: BF16[N,4096], no H buffer yet.
+#             │     │                    With N=512, runtime H will need 4 MiB of storage.</mark>
+#             │     │
+#             │     │  <a href="../sources.html?file=transformer&amp;line=670" data-source=transformer data-line=670>h continues through the transformer and output layers</a>
+#             │     └─ <a href="../sources.html?file=graph&amp;line=1396" data-source=graph data-line=1396>self.output(result)</a>          ← returned decoder outputs
+<mark class=buffer-handling>#             ├─ [1 / 3 · COMPILE] <a href="../sources.html?file=spec&amp;line=253" data-source=spec data-line=253>session.compile_reusing_mefs(traced_graph, ...)</a>
+#             │  ├─ E transfer → describe destination allocation + <a href="../sources.html?file=mgp_buffer_builder&amp;line=148" data-source=mgp_buffer_builder data-line=148>host-to-device copy</a>
+#             │  │  └─ <a href="../sources.html?file=exec_invariant&amp;line=683" data-source=exec_invariant data-line=683>ExecInvariantCodeMotionPass</a> moves eligible immutable setup to INIT
+#             │  │     E can be reused; gather depends on current IDs and stays in EXECUTE.
+#             │  └─ materialized gather output → <a href="../sources.html?file=gather_mogg_ops&amp;line=728" data-source=gather_mogg_ops data-line=728>RoutineOp::lowerToAsync</a>
+#             │     └─ <a href="../sources.html?file=gather_lowering_state&amp;line=767" data-source=gather_lowering_state data-line=767>createOutputStorage</a> → <a href="../sources.html?file=gather_lowering_state&amp;line=871" data-source=gather_lowering_state data-line=871>createBuffer</a> → bufferAlloc
+#             │        describe H allocation using N × 4096 × sizeof(BF16)
+#             │        Compiler emits a plan; it does not allocate/copy GPU bytes here.
+#             │        The second tree shows this plan executing for an actual batch.
+#             └─ [1 · INIT RUNS] <a href="../sources.html?file=spec&amp;line=135" data-source=spec data-line=135>GraphSpec.weights_registry()</a> → named host buffers
+#                └─ <a href="../sources.html?file=spec&amp;line=264" data-source=spec data-line=264>session.init_all(compiled, weights_registry=weights)</a>
+#                   ├─ resolve embed_tokens.weight → E_host from the registry
+#                   ├─ <a href="../sources.html?file=reg_primitives&amp;line=745" data-source=reg_primitives data-line=745>mgp_buffer_alloc</a> → enqueue_create_buffer → E_gpu
+#                   │  ALLOCATE: 32000 × 4096 × 2 = 262,144,000 bytes = 250 MiB
+#                   ├─ <a href="../sources.html?file=reg_primitives&amp;line=1165" data-source=reg_primitives data-line=1165>mgp_buffer_host_to_device(E_host, E_gpu, context)</a>
+#                   │  └─ enqueue_copy → <a href="../sources.html?file=cuda&amp;line=1907" data-source=cuda data-line=1907>CUDA enqueueCopyToDevice / cuMemcpyHtoDAsync_v2</a>
+#                   │     READ E_host bytes; WRITE the separate E_gpu destination.
+#                   │     mapped E_host ── actual byte copy ──► GPU E_gpu
+#                   └─ readiness + lifetime: <a href="../sources.html?file=mgp_buffer_builder&amp;line=148" data-source=mgp_buffer_builder data-line=148>copyChain / SyncOp / ExtendLifetimeOp</a>
+#                      Keep E_host valid until the copy completes; later same-context
+#                      work is stream ordered. Copy submission is not GPU completion.
+#                      Eligible INIT retains E_gpu for later requests: no full-table
+#                      copy for each token. Gather reads E_gpu without changing it.
+#                      Host mappings may remain owned after the copy; the optional
+#                      <a href="../sources.html?file=pipeline_model_base&amp;line=701" data-source=pipeline_model_base data-line=701>host-weight release path</a> drops those host owners after load.</mark>
+#
+# Every operation created inside `forward`, including the embedding gather, therefore goes
+# into this active model graph.
+#
+# `TensorValue(self.weight)` → `Weight._mlir_value` → `Graph.add_weight()` adds the graph
+# reference to the loaded embedding weight with shape `[32000,4096]`. The small example uses
+# `ops.constant(...)`; the Llama embedding uses this weight path.
+#
+# The symbolic `tokens` input: `int64[total_seq_len]`.
+#
+# `graph.output(ops.gather(...))` is the small example. In Llama, gather produces the
+# internal activation `h`. The transformer consumes `h`; `Graph.__init__` marks the returned
+# decoder outputs, such as logits, as graph outputs.
+#
+# `embedding.py: Embedding.__call__(indices)` → `ops.gather()` → this function inserts the
+# gather graph operation. The Mojo implementation is registered separately by
+# `@extensibility.register("mo.gather")`.
+#
+# Embedding.__call__(indices)           Any other example
+# └─ ops.gather(weight, indices, 0)      └─ ops.gather(x, indices, 0)
+#                   │                                   │
+#                   └──────────────┬────────────────────┘
+#                                  ▼
+#                    graph/ops/gather.py: gather(...)
+#
+# SOURCE: <a href="../sources.html?file=graph_weight&amp;line=854" data-source=graph_weight data-line=854>Weight._mlir_value</a> · <a href="../sources.html?file=graph_weight&amp;line=938" data-source=graph_weight data-line=938>Graph.add_weight caller</a> ·
+# <a href="../sources.html?file=batch_types&amp;line=567" data-source=batch_types data-line=567>symbolic token type</a> · <a href="../sources.html?file=reg_gather_scatter&amp;line=2038" data-source=reg_gather_scatter data-line=2038>Mojo kernel registration</a>.
+#
+# max/python/max/graph/ops/gather.py
+# ''''
+
+</span></code></pre></main></body></html>

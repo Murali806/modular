@@ -162,6 +162,10 @@ def build_sources(sources):
             filename = f'{alias}_{i:02d}.js'; files.append('sources/'+filename)
             (target/filename).write_text('window.LLAMA_CHUNKS=window.LLAMA_CHUNKS||{};window.LLAMA_CHUNKS['+packed(alias+':'+str(i))+']='+packed(chunk)+';\n')
         manifest[alias] = {k:v for k,v in info.items() if k != 'text'}
+        # The source reader defaults to repository provenance. Omit that repeated
+        # value so adding source-linked notes keeps this index below 100 KiB.
+        if manifest[alias].get('origin') == 'repository':
+            del manifest[alias]['origin']
         # Readers need line counts, not redundant byte counts; keep the index small.
         manifest[alias].update(chunks=files, lines=len(content.splitlines()))
     (target/'manifest.js').write_text('window.LLAMA_SOURCES='+packed(manifest)+';\n')
