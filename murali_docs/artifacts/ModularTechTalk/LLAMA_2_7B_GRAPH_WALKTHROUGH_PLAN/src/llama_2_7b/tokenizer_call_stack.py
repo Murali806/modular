@@ -57,6 +57,33 @@ REFERENCES = SYMBOLS | {
     'fast-check': ('kernel_detokenizer', 'def _is_fast_tokenizer(', 1),
     'prime-stream': ('kernel_detokenizer', '            ids=list(prompt_token_ids),', 1),
     'utf8': ('kernel_detokenizer', '        if self._buffered_tokens:', 1),
+    'buffer-view': ('buffer_native', 'Python::Buffer Python::Buffer::view(', 1),
+    'buffer-staging': ('buffer_native', 'usageContains(usage, Usage::Staging)', 1),
+    'ragged-descriptors': ('batch_types', 'def ragged_token_descriptors(', 1),
+    'stager-alignment': ('gather_input_stager', '_ALIGNMENT = 256', 1),
+    'stager-layout': ('gather_input_stager', '        for descriptor in sorted(descriptors.values(), key=lambda d: d.nbytes):', 1),
+    'stager-views': ('gather_input_stager', '        host, *devices = (', 1),
+    'copy-api': ('gather_driver_buffer', 'def batch_inplace_copy(', 1),
+    'kv-before-tokens': ('pipeline', '        kv_cache_inputs = self._kv_manager.runtime_inputs(replica_batches)', 1),
+    'kv-runtime': ('legacy_manager', '    def runtime_inputs(', 1),
+    'kv-jenga': ('jenga_manager', '    def runtime_inputs(', 1),
+    'kv-page-table': ('legacy_manager', '            lut_table_np[batch_idx, : len(blocks)] = np.array(', 1),
+    'kv-lengths': ('legacy_manager', '            cache_length = ctx.tokens.processed_length + len(', 1),
+    'kv-shape': ('kv', '    def shape_per_block(self)', 1),
+    'kv-schema': ('kv', '                kv_blocks=_kv_blocks(device),', 1),
+    'kv-runtime-fields': ('kv', '            kv_blocks=blocks,', 1),
+    'kv-page-stride': ('kv', 'def page_stride_of(', 1),
+    'llama-inputs': ('model', 'class Llama3Inputs(ModelInputs):', 1),
+    'llama-inputs-build': ('batch', '        return Llama3Inputs(', 1),
+    'llama-inputs-buffers': ('model', '    def buffers(self)', 1),
+    'llama-execute-buffers': ('model', '        model_outputs = self.model.execute(*model_inputs.buffers)', 1),
+    'llama-forward-inputs': ('llama', '            kv_collections = tree.leaves(', 1),
+    'batch-logits-control': ('batch', '        return_n_logits_tensor = Buffer.from_numpy(', 1),
+    'batch-dp-splits': ('batch', '        if dp > 1:', 1),
+    'last-row': ('transformer', '    last_h = ops.gather(h, input_row_offsets[1:] - 1, axis=0)', 1),
+    'layer-inputs': ('transformer', '        for idx, layer in enumerate(self.layers):', 1),
+    'attention-store': ('attention', '        xq = rope_split_store_ragged(', 1),
+    'attention-read': ('attention', '        attn_out = flash_attention_ragged(', 1),
 }
 
 GUIDES = {
@@ -69,6 +96,7 @@ GUIDES = {
     'gather': ('gather_mojo_basics.html', 'Gather kernel implementation'),
     'gpu': ('gather_gpu_walkthrough.html', 'Gather GPU traversal'),
     'sampling': ('sampling.html', 'Sampling implementation'),
+    'buffers': ('tokenizer_call_stack.html#tokenizer-buffer-views', 'Buffer views, copies, KV and model inputs'),
 }
 
 
@@ -108,6 +136,7 @@ def cell():
     return '''<details class="call-tree tokenizer-tree" id="tokenizer-full-call-stack" open>
 <summary>00 · Full detailed call stack tree</summary>
 <p><a href="tokenizer_call_stack.html">Open the full tokenizer call stack in a separate page ↗</a></p>
+<p><a href="tokenizer_call_stack.html#tokenizer-buffer-views">Deep dive: host/destination views, token offsets, KV and _make_inputs ↗</a></p>
 <div id="tokenizer-full-stack-content"></div>
 <noscript><p>The separate page above contains the complete tree and source links without JavaScript.</p></noscript>
 <script src="tokenizer_call_stack_content.js"></script>

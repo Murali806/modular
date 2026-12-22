@@ -119,6 +119,7 @@ are marked <strong>BOUNDARY</strong>.</p>
 │        │                 GPU route: CPU IDs become device input data here.
 │        │                 Failed scope body sends nothing. Submission is not proof of completion.
 │        │                 <a href="../sources.html?file=batch&amp;line=129" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:129" class="source-link" data-source="batch" data-line="129">_make_inputs retains device token/offset views plus KV and other metadata.</a>
+│        │                 <a href="tokenizer_call_stack.html#tokenizer-buffer-views" title="Buffer views, copies, KV and model inputs">Open the buffer deep dive: views → copies → KV → _make_inputs.</a>
 │        │
 │        ├─ <a href="../sources.html?file=pipeline&amp;line=733" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:733" class="source-link" data-source="pipeline" data-line="733">_launch_forward_pass → _pipeline_model.execute(model_inputs)</a>
 │        │  Executes the already-compiled graph with this batch's input buffers.
@@ -229,6 +230,393 @@ above exclude arena alignment, unused capacity and other model inputs.</p>
 </tr>
 </tbody>
 </table></div>
+<h3 id="tokenizer-buffer-views">Deep dive · host/destination views, KV and _make_inputs</h3>
+
+<p><strong>SOURCE · single-GPU, ordinary paged Llama route.</strong> The two lines in the tree
+cover two different actions: <code>batch_inplace_copy</code> submits data transfers;
+<code>_make_inputs</code> packages references to the buffers the model will use. The
+diagrams below use illustrative IDs and symbolic addresses, not a GPU memory dump.</p>
+<h4>1 · What is a view? What do host_view and dest_view point to?</h4>
+<p>A <strong>buffer allocation</strong> provides storage. A <strong>view</strong> describes a region of that
+storage: its starting position, element type, shape and strides. Several views
+can share the same allocation. <a href="../sources.html?file=buffer_native&amp;line=269" title="max/python/max/_core/max_license/lib/Driver/Buffer.cpp:269" class="source-link" data-source="buffer_native" data-line="269">Buffer.view builds a new descriptor over existing storage</a>; it preserves the bytes and checks that the new shape
+and dtype account for the same byte count. Changing a view is not a numeric cast.</p>
+<pre><code class="language-text">CPU: host allocation H                 GPU: device allocation D
+┌───────────────────────────┐          ┌───────────────────────────┐
+│ ... bytes ... [ID bytes] ..│          │ ... bytes ... [ID bytes] ..│
+└─────────────────▲─────────┘          └─────────────────▲─────────┘
+                  │                                      │
+       host_tokens view                       device_tokens view
+       H + byte offset                        D + byte offset
+       dtype=int64, shape=[5]                  dtype=int64, shape=[5]
+                  │                                      ▲
+                  └──── copy populated bytes ─────────────┘
+
+View creation: allocation → descriptor pointing into it
+Data transfer: host bytes → separate destination bytes
+</code></pre>
+<p><strong>SOURCE:</strong> <a href="../sources.html?file=gather_input_stager&amp;line=118" title="max/python/max/pipelines/graph_input_stager.py:118" class="source-link" data-source="gather_input_stager" data-line="118">staging.get(name, active_shape)</a> returns
+<code>(host_view, tuple_of_destination_views)</code>. The tuple allows more than one
+destination. <a href="../sources.html?file=batch_types&amp;line=215" title="max/python/max/pipelines/lib/interfaces/batch_processor.py:215" class="source-link" data-source="batch_types" data-line="215">Llama&#x27;s ragged token/offset descriptors</a> each
+target <code>runtime.devices[0]</code>, so this call unpacks exactly one destination:</p>
+<pre><code class="language-python">host_tokens, (device_tokens,) = staging.get(
+    RAGGED_INPUT_TOKENS, (total_seq_len,)
+)
+host_row_offsets, (device_row_offsets,) = staging.get(
+    RAGGED_INPUT_ROW_OFFSETS, (batch_size + 1,)
+)
+</code></pre>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Name in this example</th>
+<th>Storage it describes</th>
+<th>Writer → reader</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>host_tokens</code></td>
+<td>CPU staging, <code>int64[T]</code></td>
+<td>CPU NumPy packing → transfer reads bytes</td>
+</tr>
+<tr>
+<td><code>device_tokens</code></td>
+<td>GPU destination, <code>int64[T]</code></td>
+<td>Transfer writes bytes → embedding reads IDs</td>
+</tr>
+<tr>
+<td><code>host_row_offsets</code></td>
+<td>CPU staging, <code>uint32[B+1]</code></td>
+<td>CPU prefix sum → transfer reads bytes; some batching paths also use it on CPU</td>
+</tr>
+<tr>
+<td><code>device_row_offsets</code></td>
+<td>GPU destination, <code>uint32[B+1]</code></td>
+<td>Transfer writes bytes → model reads sequence boundaries</td>
+</tr>
+</tbody>
+</table></div>
+<p>Here <code>B</code> is <strong>batch request count</strong>, unrelated to threads per GPU block.
+<code>T</code> is the sum of the requests' active token counts for this forward.</p>
+<p><a href="../sources.html?file=gather_input_stager&amp;line=158" title="max/python/max/pipelines/graph_input_stager.py:158" class="source-link" data-source="gather_input_stager" data-line="158">Host allocation uses Usage.STAGING | Usage.UNTRACKED</a> and is
+associated with the first destination device. <strong>Its GPU device association does
+not make it ordinary GPU storage:</strong> <a href="../sources.html?file=buffer_native&amp;line=202" title="max/python/max/_core/max_license/lib/Driver/Buffer.cpp:202" class="source-link" data-source="buffer_native" data-line="202">the staging flag selects the host transfer allocation path</a>. The CPU fills this memory through
+<code>host_view.to_numpy()</code>. <a href="../sources.html?file=gather_input_stager&amp;line=84" title="max/python/max/pipelines/graph_input_stager.py:84" class="source-link" data-source="gather_input_stager" data-line="84">Device arenas are allocated separately and retained</a>; asking for a new shape creates a view of their existing capacity.</p>
+<h4>2 · Pack two requests: what are tokens and row offsets?</h4>
+<p><strong>SOURCE-derived example:</strong> A's active IDs are <code>[1,42,7]</code>; B's are <code>[1,99]</code>.
+<a href="../sources.html?file=batch&amp;line=81" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:81" class="source-link" data-source="batch" data-line="81">np.concatenate writes the five IDs directly into host_tokens</a>.
+<a href="../sources.html?file=batch&amp;line=75" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:75" class="source-link" data-source="batch" data-line="75">np.cumsum writes the cumulative lengths into host_row_offsets</a>.</p>
+<pre><code class="language-text">Active requests                 Packed token view: int64[5]
+A: [1,42,7] ─────────┐          position:   0   1   2 │ 3   4
+B: [1,99]   ─────────┴────────► value:     [1, 42,  7 │ 1, 99]
+                                          └── A ───┘ └─ B ─┘
+
+Lengths        [3,2]
+Prefix sum     [0,3,5]  ← uint32[3] row-offset view
+                │ │ └─ end of B / total active tokens
+                │ └─── end of A and start of B
+                └───── start of A
+
+Request r occupies tokens[offsets[r] : offsets[r+1]]
+A = tokens[0:3]           B = tokens[3:5]
+</code></pre>
+<p>Offsets count <strong>token positions in this packed batch</strong>. They are not byte
+offsets and do not record how many earlier tokens are already in the KV cache.
+Both GPU views receive these same values after the transfer. No padding tokens
+are needed between A and B in this representation.</p>
+<p>The model uses <code>tokens</code> to select embedding rows. For example, packed position
+1 has ID 42, so <code>H[1,:] = E[42,:]</code>. <a href="../sources.html?file=transformer&amp;line=635" title="max/python/max/nn/transformer/transformer.py:635" class="source-link" data-source="transformer" data-line="635">The transformer passes input_row_offsets into its layers</a> to preserve request boundaries.
+<a href="../sources.html?file=transformer&amp;line=448" title="max/python/max/nn/transformer/transformer.py:448" class="source-link" data-source="transformer" data-line="448">The final-position logits path also uses offsets[1:] - 1</a>: here
+<code>[3,5] - 1 = [2,4]</code>, the last hidden-state rows belonging to A and B.</p>
+<h4>3 · What exactly gets passed to batch_inplace_copy?</h4>
+<p>There are <strong>two levels of views</strong>. The <code>staging.get</code> results above are typed
+views for filling data and passing it to the model. Inside
+<a href="../sources.html?file=gather_input_stager&amp;line=175" title="max/python/max/pipelines/graph_input_stager.py:175" class="source-link" data-source="gather_input_stager" data-line="175">GraphInputStaging.send</a>, the lists named <code>dsts</code> and <code>srcs</code> contain
+<strong>uint8 byte-range views</strong>, which can combine several typed inputs into one
+copy range. The tree's <code>destination_views</code> and <code>host_views</code> are descriptive names
+for these lists.</p>
+<p><strong>SOURCE-derived small allocation example:</strong> give the stager only these two
+descriptors, both targeting GPU0. Maximum active tokens = 8; maximum requests = 2.
+The actual batch still contains five tokens. This deliberately small setup makes
+the addresses readable; actual offsets depend on all registered inputs and their
+maximum capacities.</p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Descriptor</th>
+<th>Maximum typed capacity</th>
+<th>Active typed shape</th>
+<th>Active bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Row offsets</td>
+<td><code>uint32[3]</code>, 12 bytes</td>
+<td><code>[3]</code></td>
+<td><code>3 × 4 = 12</code></td>
+</tr>
+<tr>
+<td>Tokens</td>
+<td><code>int64[8]</code>, 64 bytes</td>
+<td><code>[5]</code></td>
+<td><code>5 × 8 = 40</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../sources.html?file=gather_input_stager&amp;line=236" title="max/python/max/pipelines/graph_input_stager.py:236" class="source-link" data-source="gather_input_stager" data-line="236">The stager sorts descriptors by capacity, smallest first</a>.
+Small inputs with matching destinations share an <strong>arena</strong>, a backing allocation
+split into regions. <a href="../sources.html?file=gather_input_stager&amp;line=31" title="max/python/max/pipelines/graph_input_stager.py:31" class="source-link" data-source="gather_input_stager" data-line="31">Each region starts on a 256-byte boundary</a>;
+inputs larger than 64 KiB have their own arena.</p>
+<pre><code class="language-text">Two separate allocations, identical region layout (byte offsets):
+
+                  0       12              256    296   320         512
+                  │        │                │      │     │           │
+Host arena H      [ offsets | alignment gap ][ IDs |spare| region pad ]
+GPU arena D       [ offsets | alignment gap ][ IDs |spare| region pad ]
+                  └─ 12 B ─┘                └40 B─┘
+                  └──── region 0: 256 B ─────┘└── region 1: 256 B ───┘
+
+Typed views returned by get:
+  host_row_offsets   → H[0:12]       interpreted as uint32[3]
+  device_row_offsets → D[0:12]       interpreted as uint32[3]
+  host_tokens        → H[256:296]    interpreted as int64[5]
+  device_tokens      → D[256:296]    interpreted as int64[5]
+
+H and D are symbolic base addresses. Each allocation has 512 bytes here.
+</code></pre>
+<p><a href="../sources.html?file=gather_input_stager&amp;line=168" title="max/python/max/pipelines/graph_input_stager.py:168" class="source-link" data-source="gather_input_stager" data-line="168">The actual view-building expression</a> is
+<code>buffer[slot.offset:end].view(descriptor.dtype, shape)</code>. <code>end</code> follows the
+<strong>active</strong> shape; the next region begins after the <strong>maximum</strong> capacity plus
+alignment. This lets the same device allocation support different batch sizes.</p>
+<pre><code class="language-text">send() records (start, active_end, region_end):
+  offsets: (  0,  12, 256)
+  tokens:  (256, 296, 512)
+                 │
+                 └─ previous region_end == next start → merge
+
+Copy views:  srcs = [ H[0:296] ]     uint8[296]
+             dsts = [ D[0:296] ]     uint8[296]
+
+             batch_inplace_copy(dsts, srcs)
+                          │
+                          ▼
+             H[0:296] ───────────► D[0:296]
+
+Meaningful input payload = 12 + 40 = 52 bytes
+This merged copy span   = 296 bytes, including the 244-byte gap
+Model reads the two active typed views; it does not read that gap as tokens.
+</code></pre>
+<p><strong>SOURCE:</strong> <a href="../sources.html?file=gather_input_stager&amp;line=175" title="max/python/max/pipelines/graph_input_stager.py:175" class="source-link" data-source="gather_input_stager" data-line="175">send merges adjacent staged regions</a>; a skipped member
+breaks a run so its previous device contents survive. Separate arenas can produce
+multiple copy pairs. <a href="../sources.html?file=gather_driver_buffer&amp;line=331" title="max/python/max/driver/buffer.py:331" class="source-link" data-source="gather_driver_buffer" data-line="331">batch_inplace_copy pairs srcs[i] with dsts[i] and groups submissions by destination device</a>, using that device's stream. This is
+a list of buffer transfers, not a copy call per ID.</p>
+<p><a href="../sources.html?file=gather_input_stager&amp;line=251" title="max/python/max/pipelines/graph_input_stager.py:251" class="source-link" data-source="gather_input_stager" data-line="251">Successful exit from the with staging scope calls send()</a>. A failed
+scope submits nothing. Submission can finish on the host before the transfer
+finishes on the GPU. <a href="../sources.html?file=gather_input_stager&amp;line=118" title="max/python/max/pipelines/graph_input_stager.py:118" class="source-link" data-source="gather_input_stager" data-line="118">Each staging scope uses fresh host backing storage</a>, because a preceding asynchronous copy may still read the previous
+host arena. The retained device arena supports stable destination addresses;
+execution must order its writes before model reads and its reuse after prior use.</p>
+<h4>4 · Where does KV come from, and what does it contain?</h4>
+<p><strong>SOURCE:</strong> <a href="../sources.html?file=pipeline&amp;line=507" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:507" class="source-link" data-source="pipeline" data-line="507">prepare_batch calls the KV manager before preparing the token inputs</a>. KV means the <strong>key and value vectors</strong> retained for attention
+across forward passes. The KV manager supplies both references to those numerical
+buffers and smaller metadata buffers describing this batch.</p>
+<pre><code class="language-text">prepare_batch(selected requests)
+│
+├─ KV manager.runtime_inputs(requests)
+│  ├─ references to retained GPU K/V page storage
+│  ├─ current request → physical page mappings
+│  └─ processed lengths + attention dispatch metadata
+│                   │ kv_cache_inputs
+│                   ▼
+└─ prepare_initial_token_inputs(..., kv_cache_inputs=...)
+   ├─ stage active token IDs + row offsets
+   └─ _make_inputs(..., kv_cache_inputs=the same bundle)
+</code></pre>
+<p><a href="../sources.html?file=legacy_manager&amp;line=585" title="max/python/max/pipelines/kv_cache/paged_kv_cache/cache_manager.py:585" class="source-link" data-source="legacy_manager" data-line="585">The ordinary paged manager</a> and <a href="../sources.html?file=jenga_manager&amp;line=464" title="max/python/max/pipelines/kv_cache/paged_kv_cache/jenga_cache_manager.py:464" class="source-link" data-source="jenga_manager" data-line="464">the Jenga manager</a> both
+construct runtime inputs from managed storage and per-batch state.
+<code>_make_inputs</code> receives that bundle; it does not allocate a new KV pool.
+Metadata may use the shared stager in its own staging scope. The token/offset
+copy above does not transfer the entire existing KV history on every step.</p>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Typical per-device KV field</th>
+<th>Location / shape</th>
+<th>Meaning and use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kv_blocks</code></td>
+<td>Retained GPU buffer; cache dtype</td>
+<td>Actual K/V vectors. <a href="../sources.html?file=attention&amp;line=527" title="max/python/max/nn/attention/attention_with_rope.py:527" class="source-link" data-source="attention" data-line="527">RoPE/split/store writes current K/V positions</a> after projection; <a href="../sources.html?file=attention&amp;line=544" title="max/python/max/nn/attention/attention_with_rope.py:544" class="source-link" data-source="attention" data-line="544">attention reads the cached vectors</a>.</td>
+</tr>
+<tr>
+<td><code>cache_lengths</code></td>
+<td>GPU <code>uint32[B]</code></td>
+<td>Previous processed positions for each request in the ordinary, non-speculative route. Helps locate current sequence positions.</td>
+</tr>
+<tr>
+<td><code>lookup_table</code></td>
+<td>GPU <code>uint32[B, page_columns]</code></td>
+<td>Maps each request's logical page number to a physical page in the KV pool. Columns can include padding.</td>
+</tr>
+<tr>
+<td><code>page_stride</code></td>
+<td>CPU <code>int64[1]</code></td>
+<td>Element distance between pages; <code>-1</code> selects the packed-layout convention.</td>
+</tr>
+<tr>
+<td><code>max_prompt_length</code></td>
+<td>CPU <code>uint32[1]</code></td>
+<td>Maximum active query length used to select/configure attention work. Capture/replay may supply a compatible upper bound.</td>
+</tr>
+<tr>
+<td><code>max_cache_length</code></td>
+<td>CPU <code>uint32[1]</code></td>
+<td>Cache-length bound used for attention dispatch; capture/replay may supply an upper bound.</td>
+</tr>
+<tr>
+<td><code>attention_dispatch_metadata</code></td>
+<td>Additional dispatch buffer when required</td>
+<td>Kernel-selection parameters, distinct from token IDs and page contents.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>SOURCE:</strong> <a href="../sources.html?file=kv&amp;line=2604" title="max/python/max/nn/kv_cache/cache_params.py:2604" class="source-link" data-source="kv" data-line="2604">field dtypes and devices</a>, <a href="../sources.html?file=kv&amp;line=2684" title="max/python/max/nn/kv_cache/cache_params.py:2684" class="source-link" data-source="kv" data-line="2684">binding of runtime buffers</a>, <a href="../sources.html?file=kv&amp;line=525" title="max/python/max/nn/kv_cache/cache_params.py:525" class="source-link" data-source="kv" data-line="525">page-stride convention</a>, and
+<a href="../sources.html?file=legacy_manager&amp;line=585" title="max/python/max/pipelines/kv_cache/paged_kv_cache/cache_manager.py:585" class="source-link" data-source="legacy_manager" data-line="585">runtime length/dispatch preparation</a>. Quantized caches and other
+architectures can add scales or per-layer buffers; the table covers the ordinary
+Llama example.</p>
+<p><strong>SOURCE-derived layout example:</strong> for single-GPU Llama 2 7B with an unquantized,
+multi-layer cache, <a href="../sources.html?file=kv&amp;line=1858" title="max/python/max/nn/kv_cache/cache_params.py:1858" class="source-link" data-source="kv" data-line="1858">the page shape formula</a> gives:</p>
+<pre><code class="language-text">kv_blocks[physical_page, K_or_V, layer, slot, KV_head, channel]
+         [     M,          2,     32,    S,      32,      128]
+
+M = allocated physical pages; S = configured tokens per page
+K_or_V: 0 = key, 1 = value
+
+One physical page holds S sequence positions across the layers and KV heads.
+The pool can contain pages owned by many requests.
+</code></pre>
+<p>The IDs <code>[1,42,7]</code> choose rows in the embedding table. <strong>KV page IDs choose memory
+pages containing computed attention vectors.</strong> They use different address spaces
+and have different meanings.</p>
+<p><strong>Separate illustrative prefix example:</strong> use page size 128. Request A already
+has 130 processed tokens, and its first two logical pages map to physical pages
+7 and 2. <a href="../sources.html?file=legacy_manager&amp;line=520" title="max/python/max/pipelines/kv_cache/paged_kv_cache/cache_manager.py:520" class="source-link" data-source="legacy_manager" data-line="520">The manager writes those physical page IDs into the lookup table</a>; <a href="../sources.html?file=legacy_manager&amp;line=525" title="max/python/max/pipelines/kv_cache/paged_kv_cache/cache_manager.py:525" class="source-link" data-source="legacy_manager" data-line="525">it derives cache_lengths from processed token state</a>.</p>
+<pre><code class="language-text">Request A: cache_lengths[A] = 130
+           lookup_table[A]  = [7, 2, ...]
+
+Logical sequence                 Lookup             Physical KV pool
+positions   0…127  → page 0 ────── [7] ───────────► page 7
+positions 128…255  → page 1 ────── [2] ───────────► page 2
+
+Read old position 129:
+  divmod(129,128) = (logical page 1, slot 1)
+  lookup_table[A,1] = 2 → kv_blocks[2, K/V, layer, 1, head, channel]
+
+Process next position 130:
+  divmod(130,128) = (logical page 1, slot 2)
+  write new K/V at       kv_blocks[2, K/V, layer, 2, head, channel]
+</code></pre>
+<p>For request-local active position <code>j</code>, the ordinary route's absolute position is
+<code>cache_lengths[r] + j</code>. Row offsets locate the request's <strong>current input</strong>;
+cache lengths and page mappings locate its <strong>attention history</strong>.</p>
+<h4>5 · What does _make_inputs retain? How does the model receive it?</h4>
+<p><strong>SOURCE:</strong> <a href="../sources.html?file=batch&amp;line=178" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:178" class="source-link" data-source="batch" data-line="178">Llama3BatchProcessor._make_inputs returns a Llama3Inputs dataclass</a>. It assigns buffer references to fields. Packaging
+these references does not copy token values, duplicate KV pages, or enqueue the
+model. In the two-request, one-GPU example, its conceptual contents are:</p>
+<pre><code class="language-text">model_inputs : Llama3Inputs          Python object on the host
+│
+├─ tokens ─────────────────────────► GPU int64[5] view: [1,42,7,1,99]
+├─ input_row_offsets ──────────────► GPU uint32[3] view: [0,3,5]
+├─ return_n_logits ────────────────► CPU int64[1] buffer: [1]
+├─ signal_buffers = []              no multi-GPU collective buffers here
+├─ data_parallel_splits = None      one replica in this example
+└─ kv_cache_inputs                  structured bundle, per cache group/device
+   ├─ kv_blocks ──────────────────► retained GPU K/V storage
+   ├─ cache_lengths ──────────────► GPU uint32[2]: [0,0] for fresh prefill
+   ├─ lookup_table ───────────────► GPU request-to-page mappings
+   └─ page stride / limits / dispatch buffers
+
+Arrows represent references to storage; the Python object stays on the host.
+</code></pre>
+<div class="kernel-table-scroll"><table>
+<thead>
+<tr>
+<th>Other field</th>
+<th>Why it is passed</th>
+<th>Example / producer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>return_n_logits</code></td>
+<td>Controls how many trailing sequence positions' logits are requested when that return mode is used</td>
+<td><a href="../sources.html?file=batch&amp;line=118" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:118" class="source-link" data-source="batch" data-line="118">Batch preparation creates CPU int64[1]</a>. Default value <code>[1]</code> means one position per request; that position still has a vocabulary-wide logits vector.</td>
+</tr>
+<tr>
+<td><code>signal_buffers</code></td>
+<td>Synchronization storage for communication collectives across devices</td>
+<td><a href="../sources.html?file=model&amp;line=59" title="max/python/max/pipelines/architectures/llama3/model.py:59" class="source-link" data-source="model" data-line="59">The input type documents these buffers</a>; preparation passes the runtime's existing list. Empty in this one-GPU example.</td>
+</tr>
+<tr>
+<td><code>data_parallel_splits</code></td>
+<td>Describes request distribution across data-parallel replicas</td>
+<td><a href="../sources.html?file=batch&amp;line=122" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:122" class="source-link" data-source="batch" data-line="122">Built when data_parallel_degree &gt; 1</a>; otherwise <code>None</code>. This is separate from token offsets within each packed input.</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-text">CPU preparation                      Runtime / device execution
+──────────────────────────────────   ────────────────────────────────────
+Fill host token/offset views
+  ↓
+Leave staging scope → submit copies ─► write GPU input ranges
+  ↓                                     │ required before their reads
+_make_inputs → Llama3Inputs                │
+  ↓                                     ▼
+LlamaModelBase.execute(model_inputs) ─► compiled graph execution
+  └─ model.execute(*model_inputs.buffers)
+                                        ├─ read IDs + retained E → H
+                                        ├─ layers use offsets + KV inputs
+                                        ├─ write current K/V; read history
+                                        └─ produce requested model outputs
+
+Logical order shown; horizontal spacing is not a timing measurement.
+</code></pre>
+<p><a href="../sources.html?file=model&amp;line=82" title="max/python/max/pipelines/architectures/llama3/model.py:82" class="source-link" data-source="model" data-line="82">The buffers property builds the positional argument tuple</a>
+for the non-DP route:
+<code>(tokens, input_row_offsets, return_n_logits, *signal_buffers, *tree.leaves(kv_cache_inputs))</code>.
+<code>tree.leaves</code> flattens the Python containers into their constituent buffer
+arguments; it does not flatten or copy their numerical storage.
+<a href="../sources.html?file=model&amp;line=204" title="max/python/max/pipelines/architectures/llama3/model.py:204" class="source-link" data-source="model" data-line="204">LlamaModelBase.execute passes that tuple to Model.execute</a>.
+<a href="../sources.html?file=llama&amp;line=307" title="max/python/max/pipelines/architectures/llama3/llama3.py:307" class="source-link" data-source="llama" data-line="307">The graph&#x27;s traced forward signature groups the KV operands back into the structure used by the transformer</a>.</p>
+<p>The embedding table <code>E</code> is a separately loaded model resource. <code>H[T,4096]</code> is an
+intermediate produced during graph execution, with storage supplied by the
+compiled execution path. Neither is created by this <code>_make_inputs</code> call.
+<a href="embedding.html#embedding-call-stack" title="Embedding call stack">Follow their allocation/binding and gather call stack here</a>.</p>
+<h4>6 · Next step: same destinations, new active IDs and metadata</h4>
+<p><strong>SOURCE-derived ordinary example:</strong> both requests continue after fresh prefill;
+sampled IDs 8 and 9 are illustrative. These are the values entering each forward,
+not an assertion that the same device bytes remain unchanged throughout execution.</p>
+<pre><code class="language-text">                         Fresh prefill          Next one-token decode
+Active A IDs             [1,42,7]                [8]
+Active B IDs             [1,99]                  [9]
+Packed tokens            [1,42,7,1,99]           [8,9]
+Row offsets              [0,3,5]                 [0,1,2]
+Prior cache lengths      [0,0]                   [3,2]
+New KV positions         A: 0,1,2; B: 0,1        A: 3; B: 2
+
+CPU staging: new host arena → fill this step's values → submit copies
+GPU inputs:  retained arena → new active views/shapes → model reads
+GPU KV pool: retain previous K/V → append current positions → reuse later
+</code></pre>
+<p><a href="../sources.html?file=response_utils&amp;line=170" title="max/python/max/pipelines/lib/pipeline_variants/utils.py:170" class="source-link" data-source="response_utils" data-line="170">Response processing advances each request&#x27;s token state</a>. The next
+<a href="../sources.html?file=batch&amp;line=81" title="max/python/max/pipelines/architectures/llama3/batch_processor.py:81" class="source-link" data-source="batch" data-line="81">packing operation reads its active window</a>, and
+<a href="../sources.html?file=legacy_manager&amp;line=525" title="max/python/max/pipelines/kv_cache/paged_kv_cache/cache_manager.py:525" class="source-link" data-source="legacy_manager" data-line="525">KV preparation reads its processed length</a>. This is why decode
+offsets can be <code>[0,1,2]</code> while cache lengths are <code>[3,2]</code>: current work is small,
+but attention still needs the history.</p>
 <h3>Where are the Mojo kernels?</h3>
 <p><strong>SOURCE / BOUNDARY:</strong> the normal text tokenizer path shown above calls the
 Hugging Face delegate from Python. Its default encode/decode route has no
