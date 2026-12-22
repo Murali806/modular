@@ -175,6 +175,9 @@ def overview(report, sources, refs_html):
             'The interpreter graph cache is an alternate route. Q/K/V and gate/up share joined projections; '
             'RoPE/KV store and attention stages share fused code. SM100 entries are backend examples; '
             'the target and dispatch guards select the implementation.</p>' +
+            '<p class="architecture-note">RMSNorm lists also include '
+            '<code>nn/normalization.mojo</code> for specialized and fused-residual helpers. '
+            'The ordinary decoder RMSNorm body is in <code>rowwise_normalization.mojo</code>.</p>' +
             '<p class="architecture-note">The table shows semantic stages. MAX can stack Q/K/V and gate/up projections; '
             'RoPE, split and KV store are fused on this route. Paged attention consumes tiles without requiring the full score tensor in device memory.</p>' +
             compatibility() + cache_explainer('prefill') + source_refs(sources, refs_html) + '</section>')

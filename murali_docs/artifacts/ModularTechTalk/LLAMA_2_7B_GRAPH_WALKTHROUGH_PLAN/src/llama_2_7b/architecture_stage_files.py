@@ -24,6 +24,7 @@ NORM = (
     ('reg_rowwise_normalization', 'def rms_norm[', 'RMSNorm calculation'),
     ('llama_rowwise', 'def launch[', 'Row traversal / dispatch'),
     ('llama_row_gpu', 'def reduce[', 'GPU row reductions'),
+    ('llama_normalization', 'def _rms_norm_gpu_block_subkernel[', 'Alternate: specialized / fused-residual RMSNorm helpers'),
 )
 GATHER = (
     ('graph_gather', 'def gather(', 'Gather graph op'),

@@ -63,3 +63,16 @@ verifier to progress to an unrelated in-progress RMSNorm page, whose existing
 verifier expects `kernel-trace`/`kernel-data`. Neither unrelated change was
 modified or staged. Only this task's additions to the shared catalog and
 manifest are included in the commit.
+
+## Follow-up · normalization helpers
+
+Added `max/kernels/src/nn/normalization.mojo` to all three RMSNorm stage lists,
+linking its `_rms_norm_gpu_block_subkernel` at line 755. The entry is labelled as
+an alternate specialized/fused-residual helper, since ordinary decoder RMSNorm
+uses `rowwise_normalization.mojo`. The fused residual implementation imports
+and calls this subkernel from `state_space/rms_norm_fused_residual.mojo`.
+
+Focused Python verification confirmed all three entries and exact source lines;
+headless Chromium confirmed the links open the offline source viewer. There
+are now 139 file links, and `architecture.html` is 87,307 bytes. This correction
+reuses the existing source alias and does not change the source manifest.
