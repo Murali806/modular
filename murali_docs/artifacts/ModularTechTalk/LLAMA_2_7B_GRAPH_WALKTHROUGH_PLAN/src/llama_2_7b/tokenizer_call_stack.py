@@ -1,4 +1,4 @@
-"""Render one source-linked tokenizer lifecycle, shared inline and standalone."""
+"""Render the complete source-linked lifecycle inside the tokenizer lesson."""
 import html
 import re
 from pathlib import Path
@@ -96,7 +96,7 @@ GUIDES = {
     'gather': ('gather_mojo_basics.html', 'Gather kernel implementation'),
     'gpu': ('gather_gpu_walkthrough.html', 'Gather GPU traversal'),
     'sampling': ('sampling.html', 'Sampling implementation'),
-    'buffers': ('tokenizer_call_stack.html#tokenizer-buffer-views', 'Buffer views, copies, KV and model inputs'),
+    'buffers': ('#tokenizer-buffer-views', 'Buffer views, copies, KV and model inputs'),
 }
 
 
@@ -134,10 +134,14 @@ def build_body(sources, md):
 
 def cell():
     return '''<details class="call-tree tokenizer-tree" id="tokenizer-full-call-stack" open>
-<summary>00 · Full detailed call stack tree</summary>
-<p><a href="tokenizer_call_stack.html">Open the full tokenizer call stack in a separate page ↗</a></p>
-<p><a href="tokenizer_call_stack.html#tokenizer-buffer-views">Deep dive: host/destination views, token offsets, KV and _make_inputs ↗</a></p>
+<summary id="tokenizer-buffer-handoff">00 · Follow one buffer through the handoff</summary>
+<p>The complete call stack and buffer walkthrough: startup → request IDs → host/device views → KV inputs → model execution → response text.</p>
+<nav class="kernel-actions" aria-label="Buffer handoff sections">
+<a href="#tokenizer-lifecycle-tree">Full call stack tree ↓</a>
+<a href="#tokenizer-buffer-example">Two-request buffer example ↓</a>
+<a href="#tokenizer-buffer-views">Host/device views, KV and _make_inputs ↓</a>
+</nav>
 <div id="tokenizer-full-stack-content"></div>
-<noscript><p>The separate page above contains the complete tree and source links without JavaScript.</p></noscript>
+<noscript><p>Enable JavaScript to display the full call stack and buffer examples in this section.</p></noscript>
 <script src="tokenizer_call_stack_content.js"></script>
 </details>'''

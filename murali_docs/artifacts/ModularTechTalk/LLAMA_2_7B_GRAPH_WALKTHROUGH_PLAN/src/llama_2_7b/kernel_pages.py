@@ -258,13 +258,8 @@ def build_pages(nav,sources,out,header,footer,md):
     from gather_pipeline import build_page as gather_page, embedded_script, STYLES as gather_styles
     from tokenizer_call_stack import build_body as tokenizer_body
     combined_tokenizer = tokenizer_body(sources, md)
-    tokenizer_page = page_shell(
-        header, footer, nav, '00 · Full detailed tokenizer call stack',
-        'Startup → prompt encoding → CPU buffers → model handoff → streamed text',
-        '<p><a href="tokenizer.html#tokenizer-full-call-stack">← Tokenizer lesson and focused trees</a></p>'
-        + combined_tokenizer,
-    )
-    (folder/'tokenizer_call_stack.html').write_text(tokenizer_page)
+    # The complete article belongs to tokenizer.html; remove stale split output.
+    (folder/'tokenizer_call_stack.html').unlink(missing_ok=True)
     (folder/'tokenizer_call_stack_content.js').write_text(
         embedded_script(combined_tokenizer, 'tokenizer-full-stack-content'))
     gather_body = gather_page(sources,md)

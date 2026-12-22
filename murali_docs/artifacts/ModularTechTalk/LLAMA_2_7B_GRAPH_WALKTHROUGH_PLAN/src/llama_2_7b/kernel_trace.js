@@ -79,8 +79,17 @@
     const link=event.target.closest('a[href^="#step-"]');if(!link)return;
     const target=document.getElementById(link.getAttribute('href').slice(1));if(target)target.open=true;
   });
-  function openFragment(){const target=document.getElementById(location.hash.slice(1));if(target?.tagName==='DETAILS')target.open=true;}
-  openFragment();window.addEventListener('hashchange',openFragment);
+  function openFragment(hash=location.hash){
+    const target=document.getElementById(hash.slice(1));
+    if(!target)return;
+    for(let node=target;node;node=node.parentElement){if(node.tagName==='DETAILS')node.open=true;}
+    target.scrollIntoView({block:'start'});
+  }
+  openFragment();window.addEventListener('hashchange',()=>openFragment());
+  document.addEventListener('click',event=>{
+    const link=event.target.closest('a[href^="#tokenizer-"]');
+    if(link&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey)openFragment(link.getAttribute('href'));
+  });
   $('kernel-fullscreen').onclick=async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await root.requestFullscreen();};
   document.addEventListener('fullscreenchange',()=>{$('kernel-fullscreen').textContent=document.fullscreenElement?'Exit full screen':'Full screen';});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});

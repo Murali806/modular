@@ -1,3 +1,5 @@
+<h3 id="tokenizer-lifecycle-tree">Full detailed call stack tree</h3>
+
 **SOURCE · ordinary Llama text-generation route.** Read A once at startup,
 B–C for each new request, then D–F for scheduled generation and streamed output.
 Branches show alternatives; queue handoffs are labelled explicitly. Select any
@@ -170,7 +172,7 @@ Tokenizer lifecycle: checkpoint assets → request IDs → model → response te
    Model decode means another numerical forward; tokenizer decode means IDs → text.
 ```
 
-### Follow one buffer through the handoff
+<h3 id="tokenizer-buffer-example">Worked example · two requests, one packed buffer</h3>
 
 **Illustrative supplied-ID batch:** request A has `[1,42,7]`; request B has
 `[1,99]`. These values illustrate valid IDs, not the encoding of a particular sentence.

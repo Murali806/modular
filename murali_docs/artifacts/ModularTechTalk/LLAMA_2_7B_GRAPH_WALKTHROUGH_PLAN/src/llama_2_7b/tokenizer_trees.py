@@ -182,7 +182,7 @@ def linked_tree(sources, text, examples=False):
 
 def call_trees(sources):
     body = '<section id="tokenizer-call-stack"><h2>Tokenizer call-stack trees · SOURCE</h2><p>Select a function to open its exact pinned source; select [explain] for a startup branch’s examples. Read startup once, then the request and encode trees for each new prompt.</p>'
-    body += '<nav class="kernel-actions" aria-label="Tokenizer call trees"><a href="#tokenizer-full-call-stack">00 · Full combined tree</a>'+''.join(
+    body += '<nav class="kernel-actions" aria-label="Tokenizer call trees"><a href="#tokenizer-buffer-handoff">00 · Buffer handoff + full call stack</a>'+''.join(
         f'<a href="#tokenizer-{key}">{title.split(" · ",1)[0]} · {key.title()}</a>' for key,title,_,_,_ in TREES)+'</nav>'
     from tokenizer_call_stack import cell
     body += cell()

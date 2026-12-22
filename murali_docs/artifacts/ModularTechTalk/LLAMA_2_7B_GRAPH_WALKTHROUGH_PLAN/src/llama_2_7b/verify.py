@@ -230,9 +230,14 @@ def main():
     combined_tokenizer = tokenizer_body(sources, md)
     assert tokenizer_cell() in tokenizer_text
     assert tokenizer_text.index('id="tokenizer-full-call-stack"') < tokenizer_text.index('id="tokenizer-startup"')
-    assert combined_tokenizer in (OUT/'kernels/tokenizer_call_stack.html').read_text()
+    assert 'id="tokenizer-buffer-handoff"' in tokenizer_text
+    assert not (OUT/'kernels/tokenizer_call_stack.html').exists()
+    assert 'tokenizer_call_stack.html' not in tokenizer_text + combined_tokenizer
     assert (OUT/'kernels/tokenizer_call_stack_content.js').read_text() == embedded_script(
         combined_tokenizer, 'tokenizer-full-stack-content')
+    # Validate the assembled lesson, including article anchors and source links
+    # loaded synchronously by its local script, as one navigable document.
+    pages[(OUT/'kernels/tokenizer.html').resolve()].feed(combined_tokenizer)
     links = inline_refs = reading_links = 0
     for path, page in list(pages.items()):
         if path.parent == OUT.resolve() and path.stem in slugs:
@@ -245,7 +250,7 @@ def main():
             parsed = urlsplit(href)
             # Optional research citations are navigation, never page resources.
             # Keep every script/style/image and all source-reader links local.
-            if (path == (OUT/'kernels/tokenizer_call_stack.html').resolve()
+            if (path == (OUT/'kernels/tokenizer.html').resolve()
                     and tag == 'a' and attr == 'href' and parsed.scheme == 'https'):
                 assert href in {
                     'https://huggingface.co/docs/transformers/v4.50.0/en/main_classes/tokenizer',
