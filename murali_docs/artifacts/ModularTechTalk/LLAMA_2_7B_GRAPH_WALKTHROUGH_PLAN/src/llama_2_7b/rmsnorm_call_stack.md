@@ -158,6 +158,7 @@ LLAMA RMSNorm — full combined call stack
 │                      {epsilon=checkpoint_eps, weight_offset=0, multiply_before_cast=false}
 │                      [T,4096], [4096] → [T,4096]
 │           WATCH: recording an op tells the compiler what to run; __call__ does not read all X values.
+│           [[symbolic-ready]]
 │
 [[at:compiler]]├─ [[session-compile|D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)]]
 │  IN: model graph + imported P1 implementations; OUT: CompiledModel, reusing a compatible MEF if available.

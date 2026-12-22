@@ -165,6 +165,9 @@ def cell(sources, md):
     text = text.replace('[[scalar-settings]]', hold(
         '<mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">'
         'Records a norm graph operation with this object&#x27;s scalar settings.</mark>'))
+    text = text.replace('[[symbolic-ready]]', hold(
+        '<mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">'
+        'symbolic tensors are prepared for compilation</mark>'))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]

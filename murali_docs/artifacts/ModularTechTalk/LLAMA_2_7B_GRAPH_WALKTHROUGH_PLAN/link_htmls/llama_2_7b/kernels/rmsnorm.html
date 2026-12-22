@@ -187,6 +187,7 @@
 │                      {epsilon=checkpoint_eps, weight_offset=0, multiply_before_cast=false}
 │                      [T,4096], [4096] → [T,4096]
 │           WATCH: recording an op tells the compiler what to run; __call__ does not read all X values.
+│           <mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">symbolic tensors are prepared for compilation</mark>
 │
 <span class="rmsnorm-phase" id="rmsnorm-stack-compiler"></span>├─ <a href="../sources.html?file=engine&amp;line=897" data-source="engine" data-line="897" title="max/python/max/engine/api.py:897">D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)</a>
 │  IN: model graph + imported P1 implementations; OUT: CompiledModel, reusing a compatible MEF if available.
