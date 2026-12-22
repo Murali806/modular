@@ -3,9 +3,9 @@ const $=s=>document.querySelector(s),escape=s=>String(s).replace(/[&<>"']/g,c=>(
 const colors=['#096649','#245b97','#a52262','#6c49a5','#9b5016','#08737d','#586976'];
 const jump=$('#chapter-select');if(jump)jump.addEventListener('change',()=>location.href=jump.value);
 const sourceBase=new URL('.',document.currentScript.src).href;
-// Compact ordinary hrefs keep the complete embedding tree below 100 KiB.
+// Compact ordinary hrefs keep complete trees and stage file lists below 100 KiB.
 // Native links work without scripts; metadata enables the existing source card.
-for(const a of document.querySelectorAll('#embedding-call-stack-body a[href*="sources.html?"]')){
+for(const a of document.querySelectorAll('#embedding-call-stack-body a[href*="sources.html?"],.ledger-file-list a[href*="sources.html?"]')){
   const query=new URL(a.href).searchParams,alias=query.get('file'),line=query.get('line');
   if(!window.LLAMA_SOURCES[alias]||!/^\d+$/.test(line))continue;
   a.dataset.source=alias;a.dataset.line=line;a.classList.add('source-link');
