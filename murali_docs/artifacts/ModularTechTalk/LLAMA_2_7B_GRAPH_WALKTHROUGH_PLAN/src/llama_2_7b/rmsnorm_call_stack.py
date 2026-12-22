@@ -107,6 +107,7 @@ SECTIONS = {
     'fusion': ('../map_to_mogg.html', 'Compiler fusion and implementation calls'),
     'asyncrt': ('../asyncrt_execution.html', 'AsyncRT and execution readiness'),
     'embedding': ('embedding.html#embedding-call-stack', 'Embedding combined call tree'),
+    'factory': ('#rmsnorm-norm-factory', 'Expand attention_norm=create_norm(): arguments, object and use'),
 }
 
 STYLES = """
@@ -161,6 +162,9 @@ def cell(sources, md):
     text = re.sub(r'\[\[([a-z0-9-]+)\|([^\n]*?)\]\](?!\])', source_link, text)
     text = re.sub(r'\[\[at:([a-z]+)\]\]',
                   lambda m: hold(f'<span class="rmsnorm-phase" id="rmsnorm-stack-{m[1]}"></span>'), text)
+    text = text.replace('[[scalar-settings]]', hold(
+        '<mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">'
+        'Records a norm graph operation with this object&#x27;s scalar settings.</mark>'))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]

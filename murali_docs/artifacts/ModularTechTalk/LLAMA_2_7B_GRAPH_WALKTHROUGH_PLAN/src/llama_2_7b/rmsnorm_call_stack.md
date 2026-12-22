@@ -73,11 +73,11 @@ LLAMA RMSNorm — full combined call stack
 │        │        WATCH: create_norm uses config.norm_dtype or config.dtype.
 │        │
 │        ├─ [[single-model|self.graph_specs(model_config) → self._single_device_spec(model_config)]]
-│        │  ├─ [[norm-factory|single_model = Llama3(model_config) → create_norm = partial(RMSNorm, ...)]]
+│        │  ├─ [[norm-factory|single_model = Llama3(model_config) → create_norm = partial(RMSNorm, ...)]] [[factory]]
 │        │  │  IN: hidden_size=4096, resolved norm dtype, checkpoint epsilon.
 │        │  │  SET: multiply_before_cast=False; weight_offset keeps its default 0.0.
 │        │  │  WHY: use the Llama cast-then-scale convention, even though RMSNorm's class default is True.
-│        │  │  ├─ [[norm-attention|for each layer: attention_norm=create_norm()]]
+│        │  │  ├─ [[norm-attention|for each layer: attention_norm=create_norm()]] [[factory]]
 │        │  │  ├─ [[norm-mlp|for each layer: mlp_norm=create_norm()]]
 │        │  │  ├─ [[norm-final|one final norm=create_norm()]]
 │        │  │  └─ [[norm-init|each create_norm() calls RMSNorm.__init__(dim=4096, dtype, eps, ...)]] [[01]]
@@ -146,6 +146,7 @@ LLAMA RMSNorm — full combined call stack
 │     │  WATCH: gamma's declaration starts on CPU even for a GPU model. This line places its use.
 │     │  CPU→CPU needs no device copy; immutable GPU gamma setup can move to INIT in phase D.
 │     └─ [[norm-op-call|ops.rms_norm(x, weight, self.eps, weight_offset=0, multiply_before_cast=False)]]
+│        [[scalar-settings]]
 │        ├─ [[norm-op|graph/ops/rms_norm.py:rms_norm(...) → wrap input / weight as TensorValue]]
 │        ├─ [[norm-op-check|check input.shape[-1:] == weight.shape]]
 │        │  WHY: graph-level API also enforces the 1-D scale contract for direct callers.

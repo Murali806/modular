@@ -93,6 +93,8 @@ def trace(sources, key, lesson, md):
         from embedding_call_stack import cell as combined_cell
         transcript += combined_cell()
     elif key == 'rmsnorm':
+        from rmsnorm_factory import cell as rmsnorm_factory_cell
+        transcript += rmsnorm_factory_cell()
         from rmsnorm_call_stack import cell as rmsnorm_cell
         transcript += rmsnorm_cell(sources, md)
     for i, event in enumerate(lesson['steps']):
@@ -193,6 +195,8 @@ def validate(sources):
 def build_pages(nav,sources,out,header,footer,md):
     manifest=validate(sources)
     folder=out/'kernels'; folder.mkdir(exist_ok=True)
+    from rmsnorm_factory import content_script as rmsnorm_factory_script
+    (folder/'rmsnorm_factory_content.js').write_text(rmsnorm_factory_script(sources, md))
     for key,l in OPS.items():
         used=[s for s in STAGES if any(op==key for _,op in s['operations'])]
         body='<p class="kernel-summary">'+E(l['purpose'])+'</p>'
