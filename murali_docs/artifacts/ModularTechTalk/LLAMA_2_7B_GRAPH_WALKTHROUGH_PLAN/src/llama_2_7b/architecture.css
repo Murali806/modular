@@ -131,14 +131,19 @@
 @media print{.math-page{padding:0}.model-overview{border:0;margin:0;break-inside:avoid}.model-map-scroll{overflow:visible}#model-map{min-width:0;width:100%}.model-map-toolbar a,.model-return,#model-map-enlarge,.model-map-size{display:none}.model-map-footer,.model-map-note{font-size:8pt}.model-portable{break-inside:auto}#model-map .model-node.active rect{stroke:#6a7e89;stroke-width:1.5}}
 
 /* Direct stage resources in the overview ledger. */
-.architecture-ledger.ledger-with-links{min-width:1270px}
+.architecture-ledger.ledger-with-links{min-width:1680px}
 .ledger-with-links th[scope=row]{width:14%}
 .ledger-with-links td:nth-child(2),.ledger-with-links td:nth-child(3){width:14%}
 .architecture-ledger.ledger-with-links td:nth-child(4){width:25%}
 .ledger-with-links td:nth-child(5){width:18%;min-width:12rem}
 .ledger-with-links td:nth-child(6){width:15%;min-width:12rem}
+.ledger-with-links td:nth-child(7){min-width:23rem;width:25%;vertical-align:top}
+.ledger-file-list{padding-left:1.25rem;margin:0;font-size:.75rem}
+.ledger-file-list li{margin:0 0 .65rem;padding-left:.1rem}
+.ledger-file-list code{font-size:.72rem;white-space:normal;overflow-wrap:anywhere}
+.ledger-file-list small{font-size:.7rem;margin-top:.15rem}
 .ledger-stage-links{display:flex;flex-direction:column;align-items:flex-start;gap:.4rem}
 .ledger-stage-links a{font-size:.78rem;line-height:1.5;font-weight:600;margin:0}
 .ledger-placeholder{font-size:.78rem;line-height:1.5}
 .ledger-placeholder small{font-style:italic}
-@media print{.architecture-ledger.ledger-with-links{min-width:0}.ledger-with-links td:nth-child(5),.ledger-with-links td:nth-child(6){min-width:0}.ledger-stage-links a,.ledger-placeholder{font-size:8pt}}
+@media print{.architecture-ledger.ledger-with-links{min-width:0}.ledger-with-links td:nth-child(5),.ledger-with-links td:nth-child(6),.ledger-with-links td:nth-child(7){min-width:0}.ledger-stage-links a,.ledger-placeholder,.ledger-file-list code{font-size:8pt}}

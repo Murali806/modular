@@ -110,6 +110,14 @@ def main():
     assert all(set(r['lessons']) <= slugs for r in coverage)
 
     pages = {p.resolve(): Page(p) for p in OUT.rglob('*.html')}
+    from architecture_pages import ledger, reports
+    from architecture_stage_files import STAGE_FILES
+    architecture_text = (OUT/'architecture.html').read_text()
+    assert ledger(reports()[0], include_links=True, sources=sources) in architecture_text
+    assert set(STAGE_FILES) == {row['id'] for row in reports()[0]['rows'] if row['id'] != 'attention'}
+    assert architecture_text.count('class="ledger-file-list"') == 23
+    assert '<th scope="col">Important files · top → bottom</th>' in architecture_text
+    assert architecture_text.count('colspan="7"') == 2
     hardware_memory = (TASK/'link_htmls/driver_hardware/nvidia/memory_access_for_kernels.html').resolve()
     pages[hardware_memory] = Page(hardware_memory)
     assert hardware_memory.stat().st_size < 100 * 1024

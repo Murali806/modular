@@ -70,9 +70,9 @@ def source_refs(sources, refs_html):
     return refs_html([resolve(sources, alias, needle) for alias, needle in specs])
 
 
-def ledger(report, mode='prefill', *, include_links=False):
+def ledger(report, mode='prefill', *, include_links=False, sources=None):
     rows = []
-    columns = 6 if include_links else 4
+    columns = 7 if include_links else 4
     destination = f'architecture_0{1 if mode == "prefill" else 2}_{mode}.html'
     for row in report['rows']:
         if row['id'] == 'attention': continue  # This is a cost-accounting group, not another model operation.
@@ -83,6 +83,8 @@ def ledger(report, mode='prefill', *, include_links=False):
         weight = f'<small>Resident weight payload: {size(row["weight"])}.</small>' if row['weight'] else ''
         links = ''
         if include_links:
+            from architecture_stage_files import file_list
+
             stage = row['id']
             implementation = STAGE_IMPLEMENTATIONS.get(stage)
             implementation_link = (
@@ -98,13 +100,15 @@ def ledger(report, mode='prefill', *, include_links=False):
                 f'<a href="kernels/{STAGE_KERNELS[stage]}.html">Call stack tree</a>'
                 '</div></td>'
                 f'<td><div class="ledger-stage-links">{implementation_link}</div></td>'
+                f'<td>{file_list(stage, sources)}</td>'
             )
         rows.append(f'<tr><th scope="row"><a href="{destination}#cost-{row["id"]}" title="Calculate this stage">{row["num"]} {esc(row["title"])}</a></th>'
                     f'<td><code>{esc(row["ins"])}</code></td><td><code>{esc(row["out"])}</code></td>'
                     f'<td>{esc(row["operation"])}{weight} {qna_link(row["id"],mode)}</td>{links}</tr>')
     table_class = 'architecture-ledger ledger-with-links' if include_links else 'architecture-ledger'
     links_header = ('<th scope="col">Explore this stage</th>'
-                    '<th scope="col">Kernel implementation</th>') if include_links else ''
+                    '<th scope="col">Kernel implementation</th>'
+                    '<th scope="col">Important files · top → bottom</th>') if include_links else ''
     return f'<div class="table-scroll"><table class="{table_class}"><caption>Every stage in one pass · select a stage for its calculation</caption><thead><tr><th>Stage</th><th>Input shape</th><th>Output shape</th><th>Key weight / mathematical operation</th>{links_header}</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
 
 
@@ -165,7 +169,12 @@ No prefix sharing, offload, eviction, page padding or quantization metadata is i
 
 def overview(report, sources, refs_html):
     return (navigation() + '<section id="architecture-at-a-glance"><h2>The full architecture, in one pass</h2>' +
-            intro('prefill') + ledger(report, include_links=True) +
+            intro('prefill') + ledger(report, include_links=True, sources=sources) +
+            '<p class="architecture-note"><b>SOURCE · file order:</b> read each list from graph construction '
+            'through the registered kernel adapter to its implementation and backend. '
+            'The interpreter graph cache is an alternate route. Q/K/V and gate/up share joined projections; '
+            'RoPE/KV store and attention stages share fused code. SM100 entries are backend examples; '
+            'the target and dispatch guards select the implementation.</p>' +
             '<p class="architecture-note">The table shows semantic stages. MAX can stack Q/K/V and gate/up projections; '
             'RoPE, split and KV store are fused on this route. Paged attention consumes tiles without requiring the full score tensor in device memory.</p>' +
             compatibility() + cache_explainer('prefill') + source_refs(sources, refs_html) + '</section>')

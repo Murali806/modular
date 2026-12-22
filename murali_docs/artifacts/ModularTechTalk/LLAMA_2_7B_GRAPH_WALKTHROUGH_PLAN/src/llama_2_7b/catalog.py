@@ -153,6 +153,9 @@ for alias, path in EXTRA_PATHS.items():
     assert alias not in PATHS or PATHS[alias] == path, (alias, path)
     PATHS[alias] = path
 
+from architecture_stage_files import EXTRA_PATHS as STAGE_SOURCE_PATHS
+PATHS.update(STAGE_SOURCE_PATHS)
+
 
 def embedded_sources():
     result = {}
