@@ -1,56 +1,274 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>03 Q projection · call stack tree · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="rmsnorm_mojo.css"><link rel="stylesheet" href="q_projection.css"></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
 <main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>03 Q projection · call stack tree</h1><p class="subtitle">Weights → Python graph → compiler → Mojo → projected queries</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-file qp-guide"><nav class="rms-file-nav" aria-label="Q projection guides"><a href="../architecture.html">Architecture table</a><a href="q_projection.html">Q call stack tree</a><a href="q_projection_algo_py_mojo.html">Q kernel implementation</a><a href="rmsnorm_algo_py_mojo.html">Previous: RMSNorm</a></nav><p class="rms-scope"><b>SOURCE</b> · Checked repository source, linked offline. Scope: one device, Llama 2 7B dimensions, ordinary unquantized BF16 teaching route. Worked values are synthetic; backend selection and GPU performance are not measured.</p><div class="qp-controls" hidden><button type="button" data-qp-open="true">Expand all sections</button><button type="button" data-qp-open="false">Collapse all sections</button></div><p>The architecture table's <strong>03 Q projection</strong> is the query part of a joined Q/K/V projection. In this source route, <code>qkv_proj(x)</code> creates one result with Q first, K second and V third. Follow the symbols below to the offline source; open the <a href="q_projection_algo_py_mojo.html">implementation guide</a> for code beside comments.</p>
-<nav class="qp-inpage" aria-label="Call stack sections"><a href="#q-overview">00 · Map</a><a href="#q-startup">01 · Setup</a><a href="#q-trace">02 · Graph</a><a href="#q-compile">03 · Compile</a><a href="#q-runtime">04 · Execute</a><a href="#q-buffers">05 · Buffers</a></nav>
+<nav class="qp-inpage" aria-label="Call stack sections"><a href="#q-overview">00 · Full call stack</a><a href="#q-startup">01 · Setup</a><a href="#q-trace">02 · Graph</a><a href="#q-compile">03 · Compile</a><a href="#q-runtime">04 · Execute</a><a href="#q-buffers">05 · Buffers</a></nav>
 
-<details class="qp-section" id="q-overview" open><summary>00 · Q projection in the complete attention path</summary><div class="qp-section-body"><p><strong>SOURCE · semantic stages.</strong> The tree describes dependencies; compiler fusion may change the launch boundaries.</p>
-<pre class="qp-tree" tabindex="0" aria-label="Q projection through attention">One decoder layer: normalized hidden rows x [T,4096]
-└─ <a href="../sources.html?file=attention&amp;line=511" data-source="attention" data-line="511" title="max/python/max/nn/attention/attention_with_rope.py:511">self.qkv_proj(x)</a> → qkv [T,12288]
-   ├─ Q: columns     0…4095    [T,4096]   ← architecture row 03
-   ├─ K: columns  4096…8191    [T,4096]
-   ├─ V: columns 8192…12287    [T,4096]
-   └─ <a href="../sources.html?file=kernels&amp;line=438" data-source="kernels" data-line="438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged(...)</a> consumes the joined result
-      ├─ rotate Q → xq [T,32,128] → <a href="../sources.html?file=attention&amp;line=544" data-source="attention" data-line="544" title="max/python/max/nn/attention/attention_with_rope.py:544">flash_attention_ragged(...)</a>
-      ├─ rotate K → write this layer's K cache
-      └─ retain V → write this layer's V cache</pre>
+<details class="qp-section" id="q-overview" open><summary>00 · Full detailed call stack tree · Q projection</summary><div class="qp-section-body"><p id="q-call-stack"><strong>SOURCE · One complete reading path.</strong> Llama 2 7B dimensions through the shared <code>Llama3</code> implementation: one device, safetensors, ordinary unquantized BF16, no attention bias, no Q/K norm. Follow layer 7 as an example; each of the 32 decoder blocks has its own projection weights.</p>
 
-<table>
-<thead>
-<tr>
-<th>Name</th>
-<th>Llama 2 7B example</th>
-<th>Meaning</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>T</code></td>
-<td>512 for this prefill; 1 for one request's next token</td>
-<td>Rows in this execution, not the full cached context</td>
-</tr>
-<tr>
-<td><code>D</code></td>
-<td>4096</td>
-<td>Input hidden width</td>
-</tr>
-<tr>
-<td><code>Hq</code>, <code>Hkv</code></td>
-<td>32, 32</td>
-<td>Query and KV head counts for this model</td>
-</tr>
-<tr>
-<td><code>Dh</code></td>
-<td>128</td>
-<td>Channels per head; <code>Hq × Dh = 4096</code></td>
-</tr>
-<tr>
-<td>Q output</td>
-<td><code>[T,4096]</code></td>
-<td>The first third of this joined projection</td>
-</tr>
-</tbody>
-</table>
-<p>The <a href="../architecture.html">architecture table</a> supplies the model geometry. <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">The attention constructor</a> computes output widths from head counts, so another model with fewer KV heads need not have three equal thirds.</p></div></details>
+<p><strong>Read top to bottom:</strong> installed implementations → checkpoint values and Python objects → symbolic graph → compiler / initialization → model execution → matmul launch and math → Q / KV consumers → reuse. These are lifecycle phases, not eight launches. Compiled function names show source ancestry; inlining can combine frames. GPU route and tile examples below are explanatory, not a measured launch trace.</p>
+<p><strong>Annotation key:</strong> <code>IN</code> = inputs; <code>OUT</code> = results; <code>SET</code> = stored state or writes; <code>DO</code> = work; <code>WHY</code> = purpose; <code>WATCH</code> = distinction to keep track of. Select a function name for source. Pink marks identify graph recording; amber marks identify buffers and ownership.</p>
+<nav class="qp-stack-nav" aria-label="Full Q projection call stack phases"><a href="#q-stack-build">A · Packages</a><a href="#q-stack-startup">B · Weights / objects</a><a href="#q-stack-trace">C · Graph</a><a href="#q-stack-compile">D · Compile / INIT</a><a href="#q-stack-execute">E · Execution</a><a href="#q-stack-math">F · Mojo / math</a><a href="#q-stack-consumers">G · Q / KV</a><a href="#q-stack-reuse">H · Reuse</a></nav>
+
+<pre class="qp-tree qp-full-stack" tabindex="0" aria-label="Full Q projection lifecycle call stack">LLAMA Q PROJECTION — one connected lifecycle tree
+│
+│  D = 4096; Hq = Hkv = 32; Dh = 128; each head has 128 channels.
+│  T = current packed token rows; R = requests; M=T, N=12288, K=4096 for joined QKV.
+│  X[T,4096] is the preceding attention RMSNorm's OUTPUT, already normalized.
+│  C[T,12288] = X @ Wstack.T; Q = C[:,0:4096], before rotary position encoding.
+│  WATCH: the architecture table names Q separately; this route computes Q/K/V together.
+│  TensorValue = graph description; Weight = named declaration; Buffer = actual storage.
+│
+<span id="q-stack-build" class="qp-phase"></span>├─ <a href="../sources.html?file=build&amp;line=118" data-source="build" data-line="118" title="max/python/max/_entrypoints/BUILD.bazel:118">A · BUILD / INSTALL: pipeline entry point → PROD_MOJOPKGS</a>
+│  IN: repository sources and build dependencies; OUT: reusable Mojo packages.
+│  ├─ <a href="../sources.html?file=pkg_builtin_kernels_build&amp;line=7" data-source="pkg_builtin_kernels_build" data-line="7" title="max/kernels/src/graph_compiler/builtin_kernels/BUILD.bazel:7">builtin_kernels.mojoc → graph_compiler/builtin_kernels/linalg.mojo</a>
+│  │  ├─ <a href="../sources.html?file=reg_linalg&amp;line=351" data-source="reg_linalg" data-line="351" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:351">@extensibility.register(&quot;mo.matmul&quot;, type=&quot;gpu&quot;) → MatmulGPU</a>
+│  │  └─ <a href="../sources.html?file=reg_linalg&amp;line=225" data-source="reg_linalg" data-line="225" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:225">@extensibility.register(&quot;mo.matmul&quot;, type=&quot;cpu&quot;) → MatmulCPU</a>
+│  │     WHY: one graph operation can select a device-specific implementation contract.
+│  ├─ <a href="../sources.html?file=llama_matmul&amp;line=223" data-source="llama_matmul" data-line="223" title="max/kernels/src/linalg/matmul/__init__.mojo:223">linalg/matmul/__init__.mojo → shared matmul API and target dispatch</a>
+│  │  DO: make the numerical implementation available for later specialization.
+│  └─ <a href="../sources.html?file=mojo_registry&amp;line=258" data-source="mojo_registry" data-line="258" title="GraphCompiler/lib/MOGGDialect/Analysis/MojoRegistry.cpp:258">MojoRegistry::resolveBinaryPackagePath(...) → resolve imported package</a>
+│     WATCH: package code contains no request activations or trained WQ values.
+│
+<span id="q-stack-startup" class="qp-phase"></span>├─ <a href="../sources.html?file=pipeline&amp;line=305" data-source="pipeline" data-line="305" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py:305">B · STARTUP: TextGenerationPipeline.__init__(...)</a>
+│  IN: pipeline configuration, model class, weight adapter, tokenizer and memory plan.
+│  SET: session and initialized pipeline-model state before requests use this model.
+│  ├─ <a href="../sources.html?file=engine&amp;line=664" data-source="engine" data-line="664" title="max/python/max/engine/api.py:664">InferenceSession(devices=..., ...) → compiler/runtime session</a>
+│  ├─ <a href="../sources.html?file=model_config&amp;line=1563" data-source="model_config" data-line="1563" title="max/python/max/pipelines/lib/config/model_config.py:1563">resolved_weight_paths() → local checkpoint shard paths</a>
+│  │  └─ <a href="../sources.html?file=weights_load&amp;line=24" data-source="weights_load" data-line="24" title="max/python/max/graph/weights/load.py:24">load_weights(paths) → SafetensorWeights(paths)</a>
+│  │     ├─ <a href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:206">safe_open → SafeTensor::get → device-&gt;memmapFile(path)</a>
+│  │     │  <span class="qp-buffer-note">SET: host mapping of shard bytes; this is not GPU memory.</span>
+│  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=136" data-source="weights_safetensors" data-line="136" title="max/python/max/graph/weights/load_safetensors.py:136">retain name → shard index and opened file handles</a>
+│  │        EXAMPLE: model.layers.7.self_attn.q_proj.weight → one [4096,4096] tensor.
+│  │        WATCH: a shard can hold many tensors; q_proj is a layer object, not a shard handle.
+│  └─ <a href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">Llama3Model / LlamaModelBase.__init__ → load_model → load_graphs</a>
+│     ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=1092" data-source="pipeline_model_base" data-line="1092" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:1092">_load_state_dict → parse_state_dict_from_weights(...)</a>
+│     │  └─ <a href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:57">convert_safetensor_state_dict → adapt names and materialize WeightData</a>
+│     │     ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">model.layers.7.self_attn.q_proj.weight → layers.7.self_attn.q_proj.weight</a>
+│     │     │  K and V receive corresponding k_proj / v_proj names.
+│     │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=214" data-source="weights_safetensors" data-line="214" title="max/python/max/graph/weights/load_safetensors.py:214">value.data() → _load_tensor() → get_buffer(name)</a>
+│     │        └─ <a href="../sources.html?file=safetensors_storage&amp;line=230" data-source="safetensors_storage" data-line="230" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:230">getTensorMemory → parentBuffer.createSubBuffer(offset, size)</a>
+│     │           <span class="qp-buffer-note">OUT: shaped host Buffer views of WQ, WK and WV; mapping owners retain bytes.</span>
+│     │           BF16 example: each 4096×4096 matrix = 33,554,432 bytes = 32 MiB.
+│     │           A configured conversion can allocate new host storage; it changes this representation.
+│     ├─ <a href="../sources.html?file=model&amp;line=228" data-source="model" data-line="228" title="max/python/max/pipelines/architectures/llama3/model.py:228">_create_model_config(state_dict) → finalized Llama3Config</a>
+│     │  └─ <a href="../sources.html?file=config&amp;line=468" data-source="config" data-line="468" title="max/python/max/pipelines/architectures/llama3/model_config.py:468">stacked_qkv = presence of layers.0.self_attn.qkv_proj.weight</a>
+│     │     Ordinary separate Q/K/V checkpoint → False; a prejoined checkpoint can select True.
+│     │     WATCH: False describes stored weight organization, not three required runtime matmuls.
+│     └─ <a href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">graph_specs → _single_device_spec → Llama3(config)</a>
+│        ├─ <a href="../sources.html?file=llama&amp;line=179" data-source="llama" data-line="179" title="max/python/max/pipelines/architectures/llama3/llama3.py:179">create each TransformerBlock(attention=AttentionWithRope(...), ...)</a>
+│        │  IN: hidden_size=4096, query/KV heads=32, head_dim=128, dtype, device.
+│        │  └─ <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">self.qkv_proj = StackedLinear(in_dim=4096, out_dims=[4096,4096,4096], ...)</a>
+│        │     SET: names=[q_proj,k_proj,v_proj], stacked=config.stacked_qkv, has_bias=False here.
+│        │     ├─ <a href="../sources.html?file=llama_stacked&amp;line=134" data-source="llama_stacked" data-line="134" title="max/python/max/nn/stacked_linear.py:134">stacked=False: construct three Linear child objects</a>
+│        │     │  ├─ <a href="../sources.html?file=linear&amp;line=149" data-source="linear" data-line="149" title="max/python/max/nn/linear.py:149">each Linear owns Weight(name=&quot;weight&quot;, shape=[out_dim,in_dim], dtype, device)</a>
+│        │     │  │  <span class="qp-buffer-note">Declarations describe WQ/WK/WV; construction does not allocate trained GPU payloads.</span>
+│        │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=150" data-source="llama_stacked" data-line="150" title="max/python/max/nn/stacked_linear.py:150">_omit_module_attr_name omits the qkv_proj container from child weight names</a>
+│        │     │     Object access: layer.self_attn.qkv_proj.q_proj.weight.
+│        │     │     Registry key: layers.7.self_attn.q_proj.weight — no extra qkv_proj component.
+│        │     └─ <a href="../sources.html?file=llama_stacked&amp;line=119" data-source="llama_stacked" data-line="119" title="max/python/max/nn/stacked_linear.py:119">stacked=True: one Weight[12288,4096] instead of three children</a>
+│        │        Registry key then includes self_attn.qkv_proj.weight.
+│        ├─ <a href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121" title="max/python/max/pipelines/architectures/llama3/model.py:121">_load_weights(single_model, state_dict) → Module.load_state_dict(...)</a>
+│        │  ├─ <a href="../sources.html?file=nn_layer&amp;line=702" data-source="nn_layer" data-line="702" title="max/python/max/nn/layer/layer.py:702">walk module/weight declarations and match full checkpoint names</a>
+│        │  └─ <a href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556" title="max/python/max/nn/layer/layer.py:556">self._weight_values[full_weight_name] = data</a>
+│        │     <span class="qp-buffer-note">SET: concrete host weight Buffers associated with declarations; no per-token Python list of weights.</span>
+│        └─ <a href="../sources.html?file=spec&amp;line=78" data-source="spec" data-line="78" title="max/python/max/pipelines/lib/graph_specs.py:78">GraphSpec(module, input_types, weights=module.state_dict())</a>
+│           OUT: model objects + symbolic input types + named concrete weights for initialization.
+│           └─ <a href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">compile_and_init_graphs(session, specs) → phases C and D</a>
+│
+<span id="q-stack-trace" class="qp-phase"></span>├─ <a href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">C · TRACE: GraphSpec.trace → Llama3.trace → Graph(name, forward, input_types)</a>
+│  IN: typed token/offset/KV placeholders; OUT: symbolic decoder graph.
+│  └─ <a href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">forward(*graph.inputs) → Llama3 forward → Transformer.__call__</a>
+│     └─ <a href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">embedding → _process_hidden_states → iterate decoder layers</a>
+│        └─ <a href="../sources.html?file=transformer&amp;line=306" data-source="transformer" data-line="306" title="max/python/max/nn/transformer/transformer.py:306">TransformerBlock: self.self_attn(..., self.input_layernorm(x), ...)</a>
+│           IN to attention: symbolic normalized X[T,4096]. Original x stays live for the residual.
+│           └─ <a href="../sources.html?file=attention&amp;line=511" data-source="attention" data-line="511" title="max/python/max/nn/attention/attention_with_rope.py:511">AttentionWithRope.__call__: qkv = self.qkv_proj(X)</a>
+│              └─ <a href="../sources.html?file=llama_stacked&amp;line=403" data-source="llama_stacked" data-line="403" title="max/python/max/nn/stacked_linear.py:403">StackedLinear.__call__(X)</a>
+│                 ├─ <a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">self.stacked_weight → existing joined Weight OR _concat_child_weights()</a>
+│                 │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=182" data-source="llama_stacked" data-line="182" title="max/python/max/nn/stacked_linear.py:182">read child weights in names order: Q, K, V</a>
+│                 │  │  └─ <a href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Weight._mlir_value → _add_weight_to_graph → Graph.add_weight</a>
+│                 │  │     ├─ <a href="../sources.html?file=graph&amp;line=1643" data-source="graph" data-line="1643" title="max/python/max/graph/graph.py:1643">register mo.constant_external(name); reuse an already registered weight</a>
+│                 │  │     │  DO: refer to a named tensor whose values the registry supplies at INIT.
+│                 │  │     └─ <a href="../sources.html?file=graph&amp;line=1694" data-source="graph" data-line="1694" title="max/python/max/graph/graph.py:1694">record transfer/placement to the declaration&#x27;s target device</a>
+│                 │  │        <span class="qp-state-note">This records graph operations; symbolic tensors are prepared for compilation.</span>
+│                 │  └─ <a href="../sources.html?file=llama_stacked&amp;line=212" data-source="llama_stacked" data-line="212" title="max/python/max/nn/stacked_linear.py:212">ops.concat([WQ, WK, WV]) → Wstack[12288,4096</a>]
+│                 │     Axis 0 joins OUTPUT-feature rows; each row still has K=4096 input weights.
+│                 │     rows 0:4096 = Q; 4096:8192 = K; 8192:12288 = V.
+│                 │     WATCH: the Python property records concat; trained arrays are not concatenated in Python per token.
+│                 ├─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">w = self.stacked_weight.to(X.device)</a>
+│                 │  Same-device values can be reused; a graph placement request is not an immediate Python copy.
+│                 └─ <a href="../sources.html?file=linear&amp;line=566" data-source="linear" data-line="566" title="max/python/max/nn/linear.py:566">linear(X, w, quant_config=None, ...)</a>
+│                    └─ <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">ops.matmul(X, w.T, out_dtype=out_dtype)</a>
+│                       IN: X[T,4096] and logical w.T[4096,12288].
+│                       WATCH: .T specifies an operand view; lowering chooses flags/layout/preparation.
+│                       └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=93" data-source="stage_graph_matmul" data-line="93" title="max/python/max/graph/ops/matmul.py:93">graph/ops/matmul.py: wrap inputs; check device and dtype</a>
+│                          └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=103" data-source="stage_graph_matmul" data-line="103" title="max/python/max/graph/ops/matmul.py:103">Graph.current._add_op_generated(rmo.MatmulOp, input_x=X, input_y=w.T)</a>
+│                             OUT: TensorValue C[T,12288], BF16 in this example.
+│                             <span class="qp-state-note">Records matrix multiplication; no token's 4096-term dot product runs during tracing.</span>
+│                             The no-bias branch returns C directly to AttentionWithRope.
+│                             C then feeds the symbolic RoPE/split/KV-store stage in phase G.
+│
+<span id="q-stack-compile" class="qp-phase"></span>├─ <a href="../sources.html?file=engine&amp;line=897" data-source="engine" data-line="897" title="max/python/max/engine/api.py:897">D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)</a>
+│  IN: graph, target and compiler options; OUT: compiled executable or compatible cached MEF.
+│  ├─ <a href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">Compile miss: legalize rmo.matmul; infer/propagate shapes, types and layouts</a>
+│  │  ├─ <a href="../sources.html?file=mo_map&amp;line=135" data-source="mo_map" data-line="135" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:135">MOToMAP: select the surviving operation&#x27;s implementation iterator</a>
+│  │  │  Joined dimensions: M=T, N=12288, K=4096. K is the reduction axis, not the key tensor.
+│  │  │  GPU contract is mo.matmul → MatmulGPU; the CPU contract selects MatmulCPU.
+│  │  ├─ <a href="../sources.html?file=compiler&amp;line=338" data-source="compiler" data-line="338" title="GraphCompiler/lib/GraphCompiler.cpp:338">MAP passes: fuse eligible expressions, allocate stores and outline bodies</a>
+│  │  │  WATCH: three concepts differ: joining QKV weights; matmul output fusion; fused RoPE/split/store.
+│  │  │  A joined matmul followed by a fused RoPE op does not prove both run in the same kernel.
+│  │  ├─ <a href="../sources.html?file=map_mogg&amp;line=19" data-source="map_mogg" data-line="19" title="GraphCompiler/lib/Conversion/MAPToMOGG/MAPToMOGG.cpp:19">MAPToMOGG / ConformCallOperands: specialize implementation arguments</a>
+│  │  │  SCHEMATIC: MatmulGPU.execute[transpose_b, packed_b=False, has_epilogue_fusion, target, trace](C,A,B,ctx).
+│  │  │  One possible layout: A=X[T,4096], B=Wstack[12288,4096], transpose_b=True.
+│  │  │  Another representation can expose B as [4096,12288]; follow the compiled layout and flag together.
+│  │  ├─ <a href="../sources.html?file=compiler&amp;line=382" data-source="compiler" data-line="382" title="GraphCompiler/lib/GraphCompiler.cpp:382">MOGGToMGP / buildMgpPipeline: buffers, ready dependencies and executable routines</a>
+│  │  │  ├─ <a href="../sources.html?file=exec_invariant&amp;line=201" data-source="exec_invariant" data-line="201" title="GraphCompiler/lib/MGPDialect/Transforms/ExecInvariantCodeMotionPass.cpp:201">ExecInvariantCodeMotion: eligible immutable weight preparation → INIT</a>
+│  │  │  │  DO: reuse weight placement/join/layout preparation across requests when hoisted.
+│  │  │  │  WATCH: source alone does not establish whether the join is folded on CPU or performed on GPU in INIT.
+│  │  │  └─ <a href="../sources.html?file=compiler&amp;line=394" data-source="compiler" data-line="394" title="GraphCompiler/lib/GraphCompiler.cpp:394">buffer reuse and memory planning: provide activation/result storage</a>
+│  │  │     <span class="qp-buffer-note">C storage is provided by compiled allocation/reuse logic before MatmulGPU writes it.</span>
+│  │  │     The matmul adapter receives C; constructing its TileTensor view does not allocate C.
+│  │  ├─ <a href="../sources.html?file=gather_mogg_ops&amp;line=1886" data-source="gather_mogg_ops" data-line="1886" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp:1886">CallOpaqueOp::emitMojo → generated host calls and specialized arguments</a>
+│  │  │  └─ <a href="../sources.html?file=jit&amp;line=425" data-source="jit" data-line="425" title="GraphCompiler/lib/MOGGDialect/Transforms/JitCompileKernels.cpp:425">JIT specialization / KGEN / LLVM → host code and target device kernels</a>
+│  │  │     WATCH: callable names here are source ancestry, not a promise of separate machine-code stack frames.
+│  │  └─ <a href="../sources.html?file=compiler&amp;line=692" data-source="compiler" data-line="692" title="GraphCompiler/lib/GraphCompiler.cpp:692">convertMGPToMEF → INIT/EXECUTE schedule, dependencies and code resources</a>
+│  │     Trained weights still come from the supplied registry; runtime X arrives from preceding decoder work.
+│  └─ <a href="../sources.html?file=engine&amp;line=1160" data-source="engine" data-line="1160" title="max/python/max/engine/api.py:1160">session.init_all(compiled, weights_registry=...) → initialized model</a>
+│     ├─ <a href="../sources.html?file=session_native&amp;line=216" data-source="session_native" data-line="216" title="max/python/max/_core/max_license/lib/Engine/InferenceSession.cpp:216">buildWeightsFromDict → named retained host Buffers</a>
+│     │  EXAMPLE: layers.7.self_attn.q_proj.weight → the trained WQ payload.
+│     ├─ <a href="../sources.html?file=mgp_cpu_primitives&amp;line=127" data-source="mgp_cpu_primitives" data-line="127" title="GraphCompiler/lib/MGPDialect/Primitives/MGPCPUPrimitives.cpp:127">INIT: external-constant lookup obtains the matching host tensor</a>
+│     ├─ <a href="../sources.html?file=reg_primitives&amp;line=745" data-source="reg_primitives" data-line="745" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:745">mgp_buffer_alloc → device buffer allocation when required</a>
+│     │  <span class="qp-buffer-note">GPU weight storage is distinct from the original memory-mapped checkpoint range.</span>
+│     ├─ <a href="../sources.html?file=reg_primitives&amp;line=1165" data-source="reg_primitives" data-line="1165" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:1165">mgp_buffer_host_to_device → queued host-to-device transfer</a>
+│     │  └─ <a href="../sources.html?file=cuda&amp;line=1907" data-source="cuda" data-line="1907" title="MLRT/lib/Driver/DeviceContext/CUDA/CUDADeviceContext.cpp:1907">CUDADeviceContext::enqueueCopyToDevice → asynchronous driver copy</a>
+│     │     Lifetime: retain the host source through copy completion; device users follow readiness ordering.
+│     │     BF16 logical payload: WQ=32 MiB; WQ+WK+WV=96 MiB for this layer, before extra layouts/scratch.
+│     └─ <a href="../sources.html?file=mef&amp;line=185" data-source="mef" data-line="185" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:185">retain initialized weight state and readiness for repeated execution</a>
+│        WATCH: graph-chosen preparation may have multiple steps; 96 MiB is not a claim of one copy call.
+│
+<span id="q-stack-execute" class="qp-phase"></span>├─ <a href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201" title="max/python/max/pipelines/architectures/llama3/model.py:201">E · EXECUTE: LlamaModelBase.execute(model_inputs) → self.model.execute(*buffers)</a>
+│  IN: current IDs, row offsets, KV views and model state; OUT: whole-decoder outputs.
+│  └─ <a href="../sources.html?file=session_native&amp;line=521" data-source="session_native" data-line="521" title="max/python/max/_core/max_license/lib/Engine/InferenceSession.cpp:521">ModelHandle::executePreparedDeviceTensors → executeFromDriver</a>
+│     └─ <a href="../sources.html?file=mef&amp;line=363" data-source="mef" data-line="363" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:363">ExecutableModel::execute → EXECUTE invokable → MEFExecutor::execute</a>
+│        └─ <a href="../sources.html?file=primitive&amp;line=176" data-source="primitive" data-line="176" title="GraphCompiler/lib/MGPDialect/Primitives/MGPPrimitives.cpp:176">ready compiled work → mgp_generic_execute → host entry</a>
+│           Earlier embedding and attention RMSNorm produce X for this projection.
+│           <span class="qp-buffer-note">X stays on the device between GPU operators; each Python source call is not a CPU round trip.</span>
+│           └─ <a href="../sources.html?file=reg_linalg&amp;line=351" data-source="reg_linalg" data-line="351" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:351">MatmulGPU.execute(c, a, b, ctx) — one compiled joined QKV operation</a>
+│              IN: c=destination C, a=normalized X, b=weight operand, ctx=device queue interface.
+│              DO: select matmul overload and pass tensor views / optional output callbacks.
+│              ├─ <a href="../sources.html?file=reg_linalg&amp;line=399" data-source="reg_linalg" data-line="399" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:399">has_epilogue_fusion AND c has compute fusion → output_compute_fn</a>
+│              │  Callback transforms values; the chosen kernel's output writer stores the result.
+│              ├─ <a href="../sources.html?file=reg_linalg&amp;line=412" data-source="reg_linalg" data-line="412" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:412">has_epilogue_fusion with store-style callback → epilogue_fn</a>
+│              │  Calls c._lambda_store; the generated store body decides fused computation and destination.
+│              └─ <a href="../sources.html?file=reg_linalg&amp;line=425" data-source="reg_linalg" data-line="425" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:425">otherwise → matmul(c_view, a_view, b_view, ctx) without extra callback</a>
+│                 Views come from to_tile_tensor[.int64](): pointer + shape/stride interface.
+│                 .int64 is an index type; the BF16 tensor elements do not become int64.
+│                 <span class="qp-buffer-note">Passing these views/captures passes access to buffers, not all matrix values by value.</span>
+│
+│  <strong><em>Phase F is part of the execution started in Phase E.</em></strong>
+│  E reaches MatmulGPU.execute; F expands its host dispatch, GPU launch and device math.
+│  A successful enqueue can return before C is completely written; consumers still need ordering.
+│
+<span id="q-stack-math" class="qp-phase"></span>├─ <a href="../sources.html?file=llama_matmul&amp;line=223" data-source="llama_matmul" data-line="223" title="max/kernels/src/linalg/matmul/__init__.mojo:223">F · MATMUL BODY: linalg.matmul → _matmul_impl(c,a,b,callbacks,ctx)</a>
+│  DO: verify rank/layout contract; skip empty output; select the target's implementation.
+│  ├─ <a href="../sources.html?file=llama_matmul&amp;line=304" data-source="llama_matmul" data-line="304" title="max/kernels/src/linalg/matmul/__init__.mojo:304">CPU specialization → cpu.matmul overload / worker implementation</a>
+│  │  Same logical dot products; host-accessible operands and a different execution backend.
+│  └─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=804" data-source="llama_matmul_gpu" data-line="804" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:804">GPU specialization → _matmul_gpu → _matmul_gpu_impl</a>
+│     IN: dimensions, dtype/layout, target information and selected output-fusion contract.
+│     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1040" data-source="llama_matmul_gpu" data-line="1040" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1040">forced MODULE_USE_VENDOR_BLAS → vendor path, when configured</a>
+│     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1044" data-source="llama_matmul_gpu" data-line="1044" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1044">Blackwell tcgen05 target → SM100 dispatch</a>
+│     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1064" data-source="llama_matmul_gpu" data-line="1064" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1064">H100 record → try SM90 dispatch; return if it handles this case</a>
+│     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1085" data-source="llama_matmul_gpu" data-line="1085" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1085">eligible remaining case → generic multistage GEMM selection</a>
+│     │  WATCH: CPU, H100, Blackwell, AMD and other paths have their own tuning/guards.
+│     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1767" data-source="llama_matmul_gpu" data-line="1767" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1767">later m==1 or n==1 gate → GEMV, only if earlier branches did not return</a>
+│     │  One-request decode has M=1; batching R requests can make M=R. Decode does not guarantee this branch.
+│     └─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=2703" data-source="llama_matmul_gpu" data-line="2703" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2703">Expand ONE eligible route: _multistage_gemm_runtime_impl</a>
+│        This is the generic route's source walkthrough, not a claim that H100 selects it here.
+│        ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=2731" data-source="llama_matmul_gpu" data-line="2731" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2731">runtime_config.num_k_partitions &gt; 1 → allocate workspace and launch split-K / reduction</a>
+│        │  Partition K across blocks, combine partial sums, then complete the output.
+│        │  <span class="qp-buffer-note">Scratch allocation belongs to this route; it is separate from caller-supplied C.</span>
+│        └─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=2857" data-source="llama_matmul_gpu" data-line="2857" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2857">ordinary no-split-K route → ctx.enqueue_function[gemm_kernel_type](c,a,b,...)</a>
+│           SET: grid_dim, block_dim, shared_mem_bytes from the selected MatmulConfig.
+│           Callback variants also forward their captured output callback in host_args.
+│           ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=2857" data-source="llama_matmul_gpu" data-line="2857" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2857">device-context launch → CUDA enqueueFunctionExecDirect / driver launch</a>
+│           │  Host prepares arguments; the device executes after the required queue/dependency ordering.
+│           └─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=709" data-source="llama_gemm_multistage" data-line="709" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:709">GPU: multistage_gemm_kernel → _multistage_gemm_kernel_impl</a>
+│              ├─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=1046" data-source="llama_gemm_multistage" data-line="1046" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1046">block indices / optional swizzle → output tile (block_m, block_n)</a>
+│              │  Tile covers BM token rows and BN output columns; warps cooperate inside the tile.
+│              │  EXAMPLE ONLY: choose BM=128, BN=128, BK=32 and one K partition.
+│              │    M=512, N=12288 → ceil(M/BM)×ceil(N/BN)=4×96=384 output tiles.
+│              │    block_m=0, block_n=1 → C[0:128,128:256], in Q's column region.
+│              │    Source may swizzle launch indices; 384 is tile arithmetic, not measured residency.
+│              ├─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=1056" data-source="llama_gemm_multistage" data-line="1056" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1056">prepare circular shared-memory stages for A and B tiles</a>
+│              │  <span class="qp-buffer-note">A/B global buffers → staged shared tiles → per-thread fragments.</span>
+│              │  Reuse loaded values across multiple output dot products in the tile.
+│              ├─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=1154" data-source="llama_gemm_multistage" data-line="1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154">get_accum_type + zero accumulator fragments → FP32 for this BF16 route</a>
+│              ├─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=219" data-source="llama_gemm_multistage" data-line="219" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:219">multistage_mma → load fragments and issue cooperative tensor-core MMA</a>
+│              │  └─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=571" data-source="llama_gemm_multistage" data-line="571" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:571">for k_tile_id in range(num_iters): advance along the reduction dimension</a>
+│              │     With the illustrative BK=32 and no warp-K partition: 4096/32=128 K tiles.
+│              │     Each tile adds another partial matrix product; stage count is a buffering choice.
+│              │     WATCH: covering output tiles once still requires the full K reduction inside each tile.
+│              │     The gather grid-stride cap formula does not size this matmul launch.
+│              └─ <a href="../sources.html?file=llama_gemm_multistage&amp;line=1221" data-source="llama_gemm_multistage" data-line="1221" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1221">map accumulated fragments to C coordinates; apply selected output handling</a>
+│                 Plain route: cast to output dtype and store; fused routes use their selected callback.
+│                 Bounds checks protect partial edge tiles; one GPU thread can own several fragment values.
+│                 <span class="qp-buffer-note">SET: C[T,12288] contains joined Q/K/V features; X and trained W are read-only here.</span>
+│
+│  One Q value, independent of which valid backend computes it:
+│    Q[5,130] = sum over k=0..4095 of X[5,k] * WQ[130,k].
+│    Synthetic X prefix=[1,2,3,4], WQ row prefix=[0.5,1,-1,2], other products=0:
+│      Q[5,130] = 0.5 + 2 - 3 + 8 = 7.5.
+│    This is C[5,130]. In dense BF16 C, offset=(5*12288+130)*2=123140 bytes.
+│    WATCH: row stride is 12288 in C, even though Q's logical width is 4096.
+│
+<span id="q-stack-consumers" class="qp-phase"></span>├─ <a href="../sources.html?file=attention&amp;line=525" data-source="attention" data-line="525" title="max/python/max/nn/attention/attention_with_rope.py:525">G · NEXT CONSUMER: AttentionWithRope&#x27;s recorded RoPE / split / KV-store stage</a>
+│  C rows: [ Q:0…4095 | K:4096…8191 | V:8192…12287 ].
+│  IN: C, row offsets, rotary frequencies, layer index and this execution's paged KV views.
+│  └─ <a href="../sources.html?file=kernels&amp;line=438" data-source="kernels" data-line="438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged(qkv=C, input_row_offsets, freqs_cis, kv_collection, layer_idx, ...)</a>
+│     GRAPH TIME: declares the consumer operation and result; runtime executes its compiled implementation.
+│     ├─ <a href="../sources.html?file=rope_kernel&amp;line=397" data-source="rope_kernel" data-line="397" title="max/kernels/src/nn/rope_split_store.mojo:397">rope_split_store_paged_ragged reads C and writes rotated Q / cached K,V</a>
+│     │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=164" data-source="rope_kernel" data-line="164" title="max/kernels/src/nn/rope_split_store.mojo:164">row offsets find request + local token; cache length supplies the position prefix</a>
+│     │  │  EXAMPLE: offsets=[0,512], cached prefix=0, row 5 → position 5.
+│     │  │  Decode: offsets=[0,1], cached prefix=512, row 0 → position 512.
+│     │  │  WATCH: projection uses current X rows; context length enters position/cache handling here.
+│     │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=176" data-source="rope_kernel" data-line="176" title="max/kernels/src/nn/rope_split_store.mojo:176">Q region → rotary transform → xq_flat[T,4096</a>
+│     │  │  <span class="qp-buffer-note">A consumer output buffer holds rotated Q; Q is not stored in the persistent KV cache.</span>
+│     │  └─ <a href="../sources.html?file=rope_kernel&amp;line=231" data-source="rope_kernel" data-line="231" title="max/kernels/src/nn/rope_split_store.mojo:231">K region → rotate and write K cache; V region → write V cache</a>
+│     │     <span class="qp-buffer-note">KV updates use the layer/request/page metadata; qkv matmul itself does not update KV.</span>
+│     ├─ <a href="../sources.html?file=attention&amp;line=538" data-source="attention" data-line="538" title="max/python/max/nn/attention/attention_with_rope.py:538">reshape rotated Q to xq[T,32,128</a>
+│     │  Feature 130 corresponds to head=130//128=1, within-head channel=2.
+│     │  WATCH: this indexing example does not claim the pre-RoPE value 7.5 survives rotation unchanged.
+│     └─ <a href="../sources.html?file=attention&amp;line=544" data-source="attention" data-line="544" title="max/python/max/nn/attention/attention_with_rope.py:544">flash_attention_ragged(xq, kv_collection, layer_idx, offsets, ...)</a>
+│        OUT: per-head attention results → reshape[T,4096] → output projection o_proj.
+│        Q projection creates queries; attention subsequently compares them with cached keys.
+│
+<span id="q-stack-reuse" class="qp-phase"></span>└─ <a href="../sources.html?file=mef&amp;line=363" data-source="mef" data-line="363" title="GraphCompiler/lib/MEFModel/MEFModel.cpp:363">H · REUSE / LIFETIME: the next invocation uses the initialized model again</a>
+   ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=701" data-source="pipeline_model_base" data-line="701" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:701">weight owners / optional _maybe_release_host_weights after initialization</a>
+   │  WQ/WK/WV device values persist for model use; host-release policy has its own ownership checks.
+   │  No weight-training update occurs during this projection.
+   ├─ <a href="../sources.html?file=compiler&amp;line=394" data-source="compiler" data-line="394" title="GraphCompiler/lib/GraphCompiler.cpp:394">X, C and rotated-Q allocations can be reused after their consumers finish</a>
+   │  <span class="qp-buffer-note">Logical values differ each invocation even when the runtime reuses an allocation address.</span>
+   │  C must remain readable until the RoPE/KV-store consumer has finished using it.
+   └─ <a href="../sources.html?file=model&amp;line=201" data-source="model" data-line="201" title="max/python/max/pipelines/architectures/llama3/model.py:201">prefill T=512 → next one-request decode T=1; same W, new X and C</a>
+      C logical BF16 payload: 512×12288×2 = 12 MiB → 1×12288×2 = 24 KiB.
+      X and logical Q each: 4 MiB → 8 KiB. These exclude padding, scratch and retained KV.
+      R active decode requests generally supply R current rows; KV history can be much longer.</pre>
+
+<div class="qp-buffer-map">
+<strong>Who holds and touches the data? · ordinary materialized route</strong>
+<pre class="qp-tree" tabindex="0" aria-label="Q projection buffer ownership">Checkpoint shards → host W buffers → initialization → persistent W_device
+                                                        │ read
+GPU RMSNorm → X_device ──read──→ QKV matmul ──write──→ C_device [T,12288]
+                                                        │ read
+                                               RoPE / split / store
+                                                ├─ write → rotated Q → attention
+                                                └─ write → K/V cache → attention
+
+Compiler/runtime supplies graph-result storage and its safe reuse plan.
+The selected matmul route may additionally allocate scratch space.
+Function arguments carry buffer views; enqueue does not copy all these tensors.</pre>
+</div>
+
+<p>Open the focused details below: <a href="#q-startup">01 · Startup</a>, <a href="#q-trace">02 · Graph</a>, <a href="#q-compile">03 · Compile</a>, <a href="#q-runtime">04 · Execute</a>, <a href="#q-buffers">05 · Buffers</a>. The <a href="q_projection_algo_py_mojo.html">Python / Mojo implementation guide</a> places source beside comments; <a href="rmsnorm.html#rmsnorm-call-stack">RMSNorm section 00</a> explains the producer of X.</p></div></details>
 <details class="qp-section" id="q-startup" open><summary>01 · Startup: checkpoint weights → layer objects</summary><div class="qp-section-body"><p><strong>SOURCE · setup relationships and phase order.</strong> Each decoder layer owns its own Q/K/V weights. The example below picks layer 7; the same construction repeats for other layers.</p>
 <pre class="qp-tree" tabindex="0" aria-label="Weight and object construction">Checkpoint / normalized state dictionary
 ├─ <a href="../sources.html?file=weights_load&amp;line=24" data-source="weights_load" data-line="24" title="max/python/max/graph/weights/load.py:24">load_weights(...)</a> → named weight data

@@ -1,30 +1,10 @@
 The architecture table's **03 Q projection** is the query part of a joined Q/K/V projection. In this source route, `qkv_proj(x)` creates one result with Q first, K second and V third. Follow the symbols below to the offline source; open the [implementation guide](q_projection_algo_py_mojo.html) for code beside comments.
 
-<nav class="qp-inpage" aria-label="Call stack sections"><a href="#q-overview">00 · Map</a><a href="#q-startup">01 · Setup</a><a href="#q-trace">02 · Graph</a><a href="#q-compile">03 · Compile</a><a href="#q-runtime">04 · Execute</a><a href="#q-buffers">05 · Buffers</a></nav>
+<nav class="qp-inpage" aria-label="Call stack sections"><a href="#q-overview">00 · Full call stack</a><a href="#q-startup">01 · Setup</a><a href="#q-trace">02 · Graph</a><a href="#q-compile">03 · Compile</a><a href="#q-runtime">04 · Execute</a><a href="#q-buffers">05 · Buffers</a></nav>
 
-[[section:q-overview|00 · Q projection in the complete attention path]]
+[[section:q-overview|00 · Full detailed call stack tree · Q projection]]
 
-**SOURCE · semantic stages.** The tree describes dependencies; compiler fusion may change the launch boundaries.
-
-<pre class="qp-tree" tabindex="0" aria-label="Q projection through attention">One decoder layer: normalized hidden rows x [T,4096]
-└─ [[qkv-call|self.qkv_proj(x)]] → qkv [T,12288]
-   ├─ Q: columns     0…4095    [T,4096]   ← architecture row 03
-   ├─ K: columns  4096…8191    [T,4096]
-   ├─ V: columns 8192…12287    [T,4096]
-   └─ [[rope-helper|rope_split_store_ragged(...)]] consumes the joined result
-      ├─ rotate Q → xq [T,32,128] → [[flash-call|flash_attention_ragged(...)]]
-      ├─ rotate K → write this layer's K cache
-      └─ retain V → write this layer's V cache</pre>
-
-| Name | Llama 2 7B example | Meaning |
-|---|---|---|
-| `T` | 512 for this prefill; 1 for one request's next token | Rows in this execution, not the full cached context |
-| `D` | 4096 | Input hidden width |
-| `Hq`, `Hkv` | 32, 32 | Query and KV head counts for this model |
-| `Dh` | 128 | Channels per head; `Hq × Dh = 4096` |
-| Q output | `[T,4096]` | The first third of this joined projection |
-
-The [architecture table](../architecture.html) supplies the model geometry. [[qkv-create|The attention constructor]] computes output widths from head counts, so another model with fewer KV heads need not have three equal thirds.
+[[call-stack]]
 
 [[/section]]
 

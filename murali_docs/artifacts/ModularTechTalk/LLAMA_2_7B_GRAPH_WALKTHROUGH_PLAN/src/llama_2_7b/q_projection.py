@@ -38,6 +38,28 @@ REFERENCES = SHARED_REFERENCES | {
     'rope-helper': ('kernels', 'def rope_split_store_ragged('),
     'rope-kernel': ('rope_kernel', 'def rope_split_store_paged_ragged['),
     'flash-call': ('attention', '        attn_out = flash_attention_ragged('),
+    'q-stack-config': ('config', '        self.stacked_qkv = ('),
+    'q-create-attention': ('llama', '                attention=attention_cls('),
+    'q-stack-init': ('llama_stacked', '            for name, out_dim in zip(names, out_dims, strict=True):'),
+    'q-stack-single': ('llama_stacked', '            total_out = sum(out_dims)'),
+    'q-omit-name': ('llama_stacked', '    def _omit_module_attr_name(self)'),
+    'q-linear-weight': ('linear', '            self.weight = Weight(', 'class Linear('),
+    'q-stack-children': ('llama_stacked', '        weights: list[TensorValue] = ['),
+    'q-stack-place': ('llama_stacked', '        w = self.stacked_weight.to(x.device)'),
+    'q-adapter-compute': ('reg_linalg', '        comptime if has_epilogue_fusion and has_compute_lambda:', 'struct MatmulGPU:'),
+    'q-adapter-store': ('reg_linalg', '        elif has_epilogue_fusion:', 'struct MatmulGPU:'),
+    'q-adapter-plain': ('reg_linalg', '        else:', 'struct MatmulGPU:'),
+    'q-cpu-dispatch': ('llama_matmul', '        # CPU path: handle tracing and compute lambda wrapping, then'),
+    'q-generic-gate': ('llama_matmul_gpu', '        if multi_gemm_cond:'),
+    'q-split-k': ('llama_matmul_gpu', '    if runtime_config.num_k_partitions > 1:', 'def _multistage_gemm_runtime_impl['),
+    'q-runtime-enqueue': ('llama_matmul_gpu', '            comptime gemm_kernel_type = multistage_gemm_kernel[', 'def _multistage_gemm_runtime_impl['),
+    'q-block-coordinates': ('llama_gemm_multistage', '    var block_idx_swizzle = block_swizzle('),
+    'q-shared-tiles': ('llama_gemm_multistage', '    # Prepare circular shared memory buffer for A and B.'),
+    'q-k-loop': ('llama_gemm_multistage', '    for k_tile_id in range(num_iters):'),
+    'q-rope-position': ('rope_kernel', '            var bi: Int = get_batch_from_row_offsets('),
+    'q-rope-q': ('rope_kernel', '            if col < q_dim:'),
+    'q-rope-kv': ('rope_kernel', '            if col < qk_offset:'),
+    'q-head-reshape': ('attention', '        xq = xq.reshape((-1, self.n_heads, self.kv_params.head_dim))'),
 }
 
 # Contiguous source slices, resolved by reviewed symbols; never hand-copy code.
@@ -115,6 +137,8 @@ def source_figure(sources, key):
 
 
 def render(text, sources, md):
+    if '[[call-stack]]' in text:
+        text = text.replace('[[call-stack]]', (HERE / 'q_projection_call_stack.md').read_text())
     held = {}
 
     def hold(value):
@@ -145,7 +169,7 @@ def render(text, sources, md):
     return body
 
 
-def build_pages(folder, sources, md, shell):
+def build_pages(folder, sources, md, shell, *, slugs=None):
     folder.mkdir(parents=True, exist_ok=True)
     navigation = ('<nav class="rms-file-nav" aria-label="Q projection guides">'
                   '<a href="../architecture.html">Architecture table</a>'
@@ -153,6 +177,8 @@ def build_pages(folder, sources, md, shell):
                   '<a href="q_projection_algo_py_mojo.html">Q kernel implementation</a>'
                   '<a href="rmsnorm_algo_py_mojo.html">Previous: RMSNorm</a></nav>')
     for slug, (title, subtitle) in PAGES.items():
+        if slugs is not None and slug not in slugs:
+            continue
         body = ('<article class="rms-file qp-guide">' + navigation
                 + '<p class="rms-scope"><b>SOURCE</b> · Checked repository source, linked offline. '
                 'Scope: one device, Llama 2 7B dimensions, ordinary unquantized BF16 teaching route. '
@@ -171,7 +197,7 @@ def build_pages(folder, sources, md, shell):
         (folder / asset).write_text((HERE / asset).read_text())
 
 
-def build_selected():
+def build_selected(*, call_stack_only=False):
     """Rebuild these guides and the architecture table without unrelated pages."""
     import copy
     import importlib
@@ -184,7 +210,11 @@ def build_selected():
         importlib.import_module(filename.stem)
     sources = load_sources()
     build_pages(OUT / 'kernels', sources, md,
-                lambda title, subtitle, body: page_shell(header, footer, CHAPTERS, title, subtitle, body))
+                lambda title, subtitle, body: page_shell(header, footer, CHAPTERS, title, subtitle, body),
+                slugs=('q_projection',) if call_stack_only else None)
+    if call_stack_only:
+        print('Built q_projection.html and its shared styles/scripts.')
+        return
     index = next(i for i, chapter in enumerate(CHAPTERS) if chapter['slug'] == 'architecture')
     chapter = copy.deepcopy(CHAPTERS[index])
     chapter['number'] = index
@@ -199,4 +229,9 @@ def build_selected():
 
 
 if __name__ == '__main__':
-    build_selected()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--call-stack-only', action='store_true',
+                        help='Rebuild only the Q call stack page and its assets.')
+    build_selected(call_stack_only=parser.parse_args().call_stack_only)
