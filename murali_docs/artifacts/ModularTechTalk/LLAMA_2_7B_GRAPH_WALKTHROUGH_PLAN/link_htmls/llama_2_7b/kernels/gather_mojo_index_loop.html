@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>DynamicCoord and the compile-time coordinate loops</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-index-loop># ''''
+# <strong>DynamicCoord: build the coordinate used to read the IDs tensor.</strong>
+# SOURCE · <a href="../sources.html?file=mojo_coord&amp;line=1244" data-source=mojo_coord data-line=1244>DynamicCoord alias</a> · <a href="../sources.html?file=llama_gather&amp;line=687" data-source=llama_gather data-line=687>the gather coordinate loop</a>
+#
+#   var indices_index = DynamicCoord[.int64, indices_shape.size]()
+#       │                            │      │                  │
+#       │                            │      │                  └ construct it
+#       │                            │      └ number of coordinate components
+#       │                            └ each component is a signed 64-bit scalar
+#       └ local mutable value, filled by the loop below
+#
+# For IDs.shape=[512], indices_shape.size is 1, NOT 512.
+# DynamicCoord[.int64,1] is a Coord with ONE runtime Int64 component.
+# For IDs.shape=[2,3], it has TWO components, NOT six.
+# Its size/rank is fixed at specialization; "dynamic" describes the values.
+# The alias expands to Coord with size copies of Scalar[dtype] as its types.
+# It does not allocate another IDs tensor, read an ID, or resize a list.
+#
+# <strong>Why use a dynamic coordinate here?</strong>
+# Which token position is being handled changes with each callback.
+# The worker needs writable runtime slots for the extracted position, and
+# indices_fn expects a Coord. A statically fixed coordinate value would
+# not represent every output position in the traversal.
+#
+#   output coordinate       coordinate inside IDs       ID value
+#        [5,128]    ─────►         [5]          ─────►      42
+#        coords                 indices_index           data_index
+#                                  │
+#                                  └ indices_fn[1]([5]) reads IDs[5]
+#
+# <strong>The loop extracts the middle coordinate chunk.</strong>
+# Gather replaces ONE input axis with ALL the indices tensor's dimensions:
+#
+#   output coordinates = [input prefix | indices coordinates | input suffix]
+#                                       ▲ starts at axis
+#
+#   Conceptual result: indices_index = coords[axis : axis + indices_rank]
+#   This slice is an explanation, not the actual Mojo implementation.
+#
+# Exact source, with the roles highlighted:
+#
+#   <strong>comptime for</strong> i in range(indices_shape.size):
+#       <strong>comptime for</strong> j in range(coords.rank):
+#           <strong>if</strong> j == i + Int(axis):
+#               <em>indices_index.replace_dynamic</em>[i](Int64(coords[j].value()))
+#
+#   i   destination component in indices_index: 0 .. indices_rank-1
+#   j   candidate component in coords:           0 .. output_rank-1
+#   axis shifts destination component i to source component axis+i.
+#
+# <strong>Llama example:</strong> axis=0, indices_rank=1, output_rank=2, coords=[5,128].
+#
+#   i   j    j == i + axis?       action
+#   ─   ─    ─────────────       ─────────────────────────────────────
+#   0   0       0 == 0: yes      indices_index[0] receives coords[0]=5
+#   0   1       1 == 0: no       do not copy 128 (embedding component)
+#
+#   result [5] → IDs[5]=42 → input coordinate [42,128]
+#
+# <strong>Why two comptime loops instead of a runtime-selected subscript?</strong>
+# Why not simply write coords[i + Int(axis)]?
+# Inside this helper, axis is an ordinary Axis argument. Directly selecting
+# a Coord component with a runtime subscript would force the register-style
+# coordinate through memory, as the source comment explains. Each comptime
+# loop expands its small set of rank positions at specialization, so i and j
+# are fixed subscript choices. The ordinary if selects the matching choice.
+#
+# For this rank-1/rank-2 example, the expansion is conceptually:
+#
+#   if 0 == 0 + Int(axis):
+#       indices_index.replace_dynamic[0](Int64(coords[0].value()))
+#   if 1 == 0 + Int(axis):
+#       indices_index.replace_dynamic[0](Int64(coords[1].value()))
+#
+# It expands TWO rank choices, not 512 token iterations or 4096 columns.
+# Traversal over tokens/columns belongs to elementwise. If inlining exposes
+# axis=0 as a constant, optimization may fold away the irrelevant branch.
+# This expansion is explanatory; it is not captured compiler IR.
+#
+# <strong>Break down the assignment.</strong>
+#
+#   coords[j]                    choose component j with a static subscript
+#        .value()                extract that component's scalar value
+#   Int64(...)                   convert to the destination's signed 64 bits
+#   replace_dynamic[i](...)      overwrite dynamic component i in place
+#
+# replace_dynamic requires a flat Coord, a valid compile-time position,
+# an already-dynamic destination component and the SAME scalar dtype.
+# The explicit Int64 conversion satisfies that dtype requirement. It does
+# not convert an output coordinate into a token ID; indices_fn does the read.
+# The square brackets on replace_dynamic select a compile-time position;
+# the parentheses pass the runtime value to store at that position.
+# SOURCE · <a href="../sources.html?file=mojo_coord&amp;line=59" data-source=mojo_coord data-line=59>CoordLike.value contract</a> · <a href="../sources.html?file=mojo_coord&amp;line=657" data-source=mojo_coord data-line=657>replace_dynamic checks and assignment</a>
+#
+# <strong>A rank-2 indices example shows why more than one component is needed.</strong>
+#
+#   input_shape=[2,5,4]    indices_shape=[2,3]    axis=1
+#   output_shape=[2,2,3,4]
+#   coords=[1,0,2,3]
+#           │ └─┬─┘ │
+#         prefix │ suffix
+#                └ indices coordinate [0,2]
+#
+#   i=0 → choose j=1 → indices_index[0]=0
+#   i=1 → choose j=2 → indices_index[1]=2
+#
+#   if IDs[0,2]=4: output[1,0,2,3] = input[1,4,3]
+#
+# For scalar/rank-0 indices, this coordinate has zero components and the
+# outer loop has zero iterations; indices_fn then reads the scalar ID.
+#
+# ''''</span></code></pre></main></body></html>

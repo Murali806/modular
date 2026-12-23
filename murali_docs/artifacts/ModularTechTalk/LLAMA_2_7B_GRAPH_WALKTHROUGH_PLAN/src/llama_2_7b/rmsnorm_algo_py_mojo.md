@@ -1,5 +1,5 @@
 <details class="rms-map-cell" id="relationships">
-<summary id="rms-map-title">Python ↔ Mojo · one RMSNorm relationship diagram</summary>
+<summary id="rms-map-title">00 · Python ↔ Mojo · one RMSNorm relationship diagram</summary>
 <figure class="rms-map" aria-labelledby="rms-map-title">
 <pre tabindex="0" aria-label="Connected RMSNorm diagram from Python objects through the graph to Mojo"><span class="rms-map-stage rms-map-python">PYTHON · construct objects, then trace them</span>
 <strong class="rms-map-object">«object» block = layers[7] : [[block|TransformerBlock]]</strong>

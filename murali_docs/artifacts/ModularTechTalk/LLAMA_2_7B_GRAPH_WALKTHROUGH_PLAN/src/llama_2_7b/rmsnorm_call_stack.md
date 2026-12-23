@@ -6,6 +6,8 @@
 
 **Annotation key:** `IN` = arguments; `OUT` = result; `SET` = stored state / writes; `DO` = purpose; `WHY` = reason; `WATCH` = variable worth following. Constructors use `SET` because `__init__` returns `None`. Select **bold blue function names** for exact source lines; numbered links open steps 01–05 below. [[embedding]]
 
+**Mojo reading path:** the combined walkthrough covers registered wrappers [[wrapperfile]] → RMSNorm arithmetic [[mathfile]] → shared Row/cache [[rowfile]] → GPU execution [[gpufile]]. Separate guides cover CPU workers [[cpufile]] and the two-output residual fusion [[residualfile]]; its [[fused-subkernel|block subkernel]] opens in the source explorer.
+
 ```text
 LLAMA RMSNorm — full combined call stack
 │
@@ -101,6 +103,7 @@ LLAMA RMSNorm — full combined call stack
 │        │     WATCH: constructing this spec does not execute RMSNorm on token activations.
 │        └─ [[compile-init|compile_and_init_graphs(session, specs) → phases C and D]]
 │           OUT: role→CompiledCallable; its engine_model becomes pipeline-model self.model.
+│           [[state-summary]]
 │
 [[at:trace]]├─ [[spec-trace|C · TRACE: GraphSpec.trace() → single_model.trace(...) → Llama3.trace(...)]]
 │  IN: types for tokens, row offsets, requested logits and KV inputs.
@@ -178,8 +181,13 @@ LLAMA RMSNorm — full combined call stack
 │  │  │     ├─ [[norm-fusion-replace|replace norm result with output; replace add users with intermediate]]
 │  │  │     │  WATCH: fusion does not erase a live residual. The sum remains available to its consumers.
 │  │  │     └─ [[norm-fusion-registry|registered RMSNormResidualAdd.execute(output, residual_output, input, residual_input, gamma, ctx)]]
-│  │  │        ├─ [[norm-fusion-gpu|GPU branch → state_space.rms_norm_fused_residual(...)]]
-│  │  │        └─ [[norm-fusion-cpu|CPU branch → _rms_norm_fused_residual_cpu_entry(...)]]
+│  │  │        ├─ [[norm-fusion-gpu|GPU branch → state_space.rms_norm_fused_residual(...)]] [[residualfile]]
+│  │  │        │  └─ [[fused-gpu|_rms_norm_fused_residual_impl → rms_norm_fused_residual_gpu]]
+│  │  │        │     └─ [[fused-enqueue|enqueue _FusedResidualBlockKernel with four captured accessors]]
+│  │  │        │        └─ [[fused-kernel|GPU: write h=input+residual to residual_output and shared memory; barrier]]
+│  │  │        │           └─ [[fused-subkernel|_rms_norm_gpu_block_subkernel → squares/reduction → gamma → write n]]
+│  │  │        │              Both h and n remain available; ordinary graph route keeps dropout_p=0.
+│  │  │        └─ [[norm-fusion-cpu|CPU branch → _rms_norm_fused_residual_cpu_entry(...)]] [[residualfile]]
 │  │  │           WATCH: this branch has a different body from standalone ReduceRMSNorm in E/F.
 │  │  │           EVIDENCE: matching code exists; a captured compiled graph is needed to confirm each fused site.
 │  │  │           The first attention norm follows embedding; it does not directly have this add→norm pattern.
@@ -232,7 +240,7 @@ LLAMA RMSNorm — full combined call stack
 │           └─ [[compiled-primitive|mgp_generic_execute → ready compiled host entry]]
 │              DO: select the function pointer and run/queue it under the runtime policy.
 │              WATCH: this invokes compiled work. Python RMSNorm.__init__/__call__ are not repeated per token.
-│              └─ [[norm-execute|Standalone norm ancestry: ReduceRMSNorm.execute[...](output, input, gamma, ctx)]] [[02]]
+│              └─ [[norm-execute|Standalone norm ancestry: ReduceRMSNorm.execute[...](output, input, gamma, ctx)]] [[02]] [[wrapperfile]]
 │                 IN: output=Y view [T,4096], input=X view [T,4096], gamma view [4096], DeviceContext.
 │                 SET: output's numerical elements; no returned TensorValue from this Mojo entry.
 │                 WATCH: fused composite sites use D's alternative entry instead.
@@ -260,7 +268,7 @@ LLAMA RMSNorm — full combined call stack
 │
 [[execution-handoff]]
 │
-[[at:math]]├─ [[norm-body|F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]]]
+[[at:math]]├─ [[norm-body|F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]]] [[mathfile]]
 │  IN: input_fn, output_fn, shape=[T,4096], axis_size=4096, gamma view, context.
 │  PARAMETERS: dtype, rank=2, target, epsilon, weight_offset=0, multiply_before_cast=False, reduce_dim=1.
 │  WHY split body from scheduler? One definition supplies the math; target-specific code distributes rows/columns.
@@ -273,20 +281,32 @@ LLAMA RMSNorm — full combined call stack
 │  │     OUT: W values per participant operation. W is neither 4096 nor the GPU thread count.
 │  └─ [[norm-launch|rowwise.launch[axis=1, simd_width=W, target, num_phases=2, dtype_size, ...](body, shape, context)]]
 │     WATCH: two logical phases = one reduction then one map; this does not mean two GPU launches.
-│     ├─ [[row-launch|dispatch the supplied body to CPU or GPU according to target]] [[rowwise]]
-│     │  ├─ [[row-cpu|CPU: algorithm.cpu.rowwise.launch(...)]]
+│     ├─ [[row-launch|dispatch the supplied body to CPU or GPU according to target]] [[rowwise]] [[rowfile]]
+│     │  ├─ [[row-cpu|CPU: algorithm.cpu.rowwise.launch(...)]] [[cpufile]]
 │     │  │  └─ [[row-cpu-worker|ordinary inner-axis route: partition rows between workers; invoke body per row]]
 │     │  │     DO: SIMD chunks + local reduction/finalization; gamma and activations are host-accessible.
-│     │  └─ [[row-gpu|GPU: algorithm.gpu.rowwise.launch(...)]]
+│     │  └─ [[row-gpu|GPU: algorithm.gpu.rowwise.launch(...)]] [[gpufile]]
 │     │     IN: row width/count, target SIMD capabilities and DeviceContext.
 │     │     DO: test launch guards; select a warp/block arrangement for ordinary D=4096 rows.
 │     │     WATCH: row count differs between 512-row prefill and one-row decode; no universal block size is promised.
 │     │     Split-axis code also exists for much wider rows; D=4096 does not meet its current large-row byte gate.
+│     │     EXAMPLE: NVIDIA, BF16, W=8, warp_cap=8, ordinary D=4096 → block tier.
+│     │       Warp cutoff=32×8×8=2048 < 4096; standard block has 256 threads.
+│     │       H100 record (132 SMs): G=min(T,132×32); T=512 → G=512; T=1 → G=1.
+│     │       Each thread owns two 8-value strips; this is a row-reduction launch policy.
 │     │     └─ [[row-gpu-enqueue|selected launcher → ctx.enqueue_function(kernel, grid_dim=..., block_dim=...)]]
 │     │        EXAMPLE source link shows the block route; the chosen warp route has its own launcher.
 │     │        └─ [[enqueue|AsyncRT_DeviceContext_enqueueFunctionDirect → device backend]]
 │     │           └─ [[cuda-driver|CUDA example: enqueueFunctionExecDirect → cuLaunchKernelEx(...)]]
 │     │              OUT: submission status; execution is asynchronous. Other targets use their own backend.
+│     │
+│     │  Submitted standalone kernel later invokes the captured body:
+│     │  ├─ [[gpu-block-entry|_BlockKernel.__call__: row_idx=block_idx.x, advance by grid_dim.x]]
+│     │  │  D=4096 example: block 5 cooperates on row 5; body[params](Coord(5,0), ctx_p).
+│     │  │  T=512,G=512: one row visit/block; all 256 threads contribute to that row's sum.
+│     │  └─ [[gpu-warp-entry|_WarpKernel.__call__: row_idx=block_base+warp_id(), guard row_idx<T]]
+│     │     Alternative accepted shapes/targets: one warp owns a row; four warps/block.
+│     │     Both entries call the body below; building a closure alone does not execute it.
 │     │
 │     └─ [[row-callback|During CPU/GPU work: body[params](row_coords, mut ctx_p)]]
 │        IN: this token row's coordinates and reduction context chosen by the scheduler.

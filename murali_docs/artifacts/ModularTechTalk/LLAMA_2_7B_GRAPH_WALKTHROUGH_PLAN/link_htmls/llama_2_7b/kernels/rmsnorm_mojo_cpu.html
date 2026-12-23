@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>RMSNorm · algorithm/cpu/rowwise.mojo · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="rmsnorm_mojo.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>RMSNorm · algorithm/cpu/rowwise.mojo</h1><p class="subtitle">CPU workers → SIMD row traversal → joined completion</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-file"><p><a href="rmsnorm.html#rmsnorm-call-stack">← 00 · Full RMSNorm call stack</a></p><nav class="rms-file-nav" aria-label="RMSNorm Mojo files"><a href="rmsnorm_algo_py_mojo.html">Combined RMSNorm walkthrough</a><a href="rmsnorm_mojo_cpu.html">algorithm/cpu/rowwise.mojo</a><a href="rmsnorm_mojo_residual.html">state_space/rms_norm_fused_residual.mojo</a></nav><p class="rms-scope"><b>SOURCE</b> · Pinned repository implementation. Examples are source-derived; no GPU timing or occupancy is claimed. Scope: ordinary single-device Llama, with the optional residual fusion shown separately.</p><p class="rms-filepath">File: <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=1" data-source="llama_row_cpu" data-line="1" title="max/kernels/src/algorithm/cpu/rowwise.mojo:1">max/kernels/src/algorithm/cpu/rowwise.mojo</a></p><h2>01 · The same body runs on CPU workers</h2>
+<pre><code class="language-text">ReduceRMSNorm.execute(..., target=cpu)
+└─ rowwise_normalization.rms_norm
+   └─ algorithm.rowwise.launch(body, shape, context)
+      └─ algorithm.cpu.rowwise.launch(body, shape)
+         ├─ count output rows excluding the reduction axis
+         ├─ select CPU work count and scheduling tier
+         └─ ordinary inner-axis route: run_coop
+            └─ sync_parallelize(row_worker, actual_workers)
+               └─ worker's row loop
+                  └─ body[params](row_coords, ctx_p)
+                     ├─ SIMD load → squares → ReduceSum
+                     ├─ local finalization → inverse RMS
+                     └─ SIMD load → gamma/cast/scale → store Y
+</code></pre>
+<p>SOURCE: <a class="rms-source" href="../sources.html?file=llama_rowwise&amp;line=633" data-source="llama_rowwise" data-line="633" title="max/kernels/src/algorithm/rowwise.mojo:633">shared target dispatcher</a>, <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=565" data-source="llama_row_cpu" data-line="565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">CPU launch</a>, <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=806" data-source="llama_row_cpu" data-line="806" title="max/kernels/src/algorithm/cpu/rowwise.mojo:806">row worker</a>. The CPU scheduler receives the same captured body, without a GPU enqueue. Gamma and activation buffers must be accessible to this CPU execution.</p>
+<h2>02 · Worker count and row count are different</h2>
+<figure class="rms-excerpt"><figcaption>SOURCE · <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=800" data-source="llama_row_cpu" data-line="800" title="max/kernels/src/algorithm/cpu/rowwise.mojo:800">max/kernels/src/algorithm/cpu/rowwise.mojo · L800–818</a></figcaption><pre data-excerpt="cpu-workers" data-file="llama_row_cpu" data-first="800" data-last="818"><code class="language-mojo">            <b class="mk">var</b> actual_workers <b class="mo">=</b> <b class="mf">min</b>(num_workers, num_outputs)
+            <b class="mk">var</b> chunk <b class="mo">=</b> <b class="mf">ceildiv</b>(num_outputs, actual_workers)
+
+            <b class="md">@inline</b>(.always)
+            <b class="mk">def</b> <b class="mf">run_coop</b>[<b class="mp">params</b>: <b class="mt">ContextParams</b>]() <b class="mo">{</b>imm<b class="mo">}</b>:
+                <b class="md">@inline</b>(.always)
+                <b class="mk">def</b> <b class="mf">row_worker</b>(<b class="mp">w</b>: <b class="mt">Int</b>) <b class="mo">{</b><b class="mk">var</b> body, imm<b class="mo">}</b>:
+                    <b class="mk">var</b> start <b class="mo">=</b> w <b class="mo">*</b> chunk
+                    <b class="mk">var</b> end <b class="mo">=</b> <b class="mf">min</b>((w <b class="mo">+</b> <b class="mn">1</b>) <b class="mo">*</b> chunk, num_outputs)
+                    <b class="mk">if</b> start <b class="mo">&gt;=</b> <b class="mp">end</b>:
+                        <b class="mk">return</b>
+                    <b class="mk">var</b> ctx <b class="mo">=</b> <b class="mt">Context</b>[params].<b class="mf">empty</b>()
+                    <b class="mk">for</b> flat_idx <b class="mk">in</b> <b class="mf">range</b>(start, end):
+                        <b class="mk">var</b> row_coords <b class="mo">=</b> <b class="mf">_get_nd_indices_from_flat_index</b>(
+                            flat_idx, shape_il, axis
+                        )
+                        <b class="mf">body</b>[params](<b class="mt">Coord</b>(row_coords.<b class="mf">canonicalize</b>()), ctx)
+
+                <b class="mf">sync_parallelize</b>(row_worker, actual_workers)</code></pre><small>Exact contiguous excerpt. The file link opens the complete source.</small></figure>
+<p><code>num_outputs</code> counts independent rows, so it is 512 for <code>[512,4096]</code>, reduced on axis 1. <code>_get_num_workers(total_size)</code> supplies a work count from the CPU policy; do not assume it equals a particular machine's core count. The ordinary route limits active workers to the number of rows.</p>
+<pre><code class="language-text">Illustration: policy supplied num_workers=8; T=512
+actual_workers = min(8,512) = 8
+chunk          = ceil(512/8) = 64 rows
+
+worker 0 → rows   0..63   ┐
+worker 1 → rows  64..127  │ each row's entire 4096-channel reduction
+...                     │ stays with its assigned worker here
+worker 7 → rows 448..511 ┘
+
+For T=1: actual_workers=min(num_workers,1)=1 → only row 0
+</code></pre>
+<p><code>sync_parallelize</code> joins the scheduled work before returning. The GPU route's asynchronous enqueue behavior is explained in the <a href="rmsnorm_algo_py_mojo.html#rmsnorm-gpu-walkthrough">combined GPU walkthrough</a>.</p>
+<h2>03 · What a worker does inside one row</h2>
+<pre><code class="language-text">X[t,:] ── SIMD chunks ──► squares in accumulator precision
+                              │
+                              ▼
+                    lane-wise partial accumulators
+                              │ pjoin / local finalize
+                              ▼
+                       scalar row statistic
+                              │
+                      rsqrt(sum/D + epsilon)
+                              │
+X[t,:] ── load again ───────── × ── cast ── × gamma[:] ──► Y[t,:]
+</code></pre>
+<p>The <a class="rms-source" href="../sources.html?file=llama_rowwise&amp;line=1051" data-source="llama_rowwise" data-line="1051" title="max/kernels/src/algorithm/rowwise.mojo:1051">Row register-cache guard</a> excludes the CPU route. <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=259" data-source="llama_row_cpu" data-line="259" title="max/kernels/src/algorithm/cpu/rowwise.mojo:259">CPU reduce</a> supplies SIMD chunks and scalar remainder handling; <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=396" data-source="llama_row_cpu" data-line="396" title="max/kernels/src/algorithm/cpu/rowwise.mojo:396">CPU pjoin</a> finalizes the reduction state. The <a class="rms-source" href="../sources.html?file=llama_rowwise&amp;line=1307" data-source="llama_rowwise" data-line="1307" title="max/kernels/src/algorithm/rowwise.mojo:1307">map phase</a> loads through the input callback again and applies the same <a class="rms-source" href="../sources.html?file=reg_rowwise_normalization&amp;line=163" data-source="reg_rowwise_normalization" data-line="163" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:163">Llama cast-then-scale policy</a>.</p>
+<p>For an illustrative SIMD width 8, a 4096-channel row has 512 full tiles and no remainder. CPU width is selected from the actual target; 8 is an example, not a universal CPU width. If the last dimension does not divide the selected width, the loop handles the remainder with narrower work.</p>
+<h2>04 · The wide-row alternative has a separate guard</h2>
+<p>The file also contains split-axis scheduling where several workers cooperate on one very wide row. The <a class="rms-source" href="../sources.html?file=llama_row_cpu&amp;line=78" data-source="llama_row_cpu" data-line="78" title="max/kernels/src/algorithm/cpu/rowwise.mojo:78">minimum axis size is 262144</a> in this source. Llama's width 4096 is below it, so the ordinary worker-row explanation above applies to this case. The normalize-shaped split route runs separate joined worker phases so writers can use complete statistics.</p>
+<p>This CPU route is also separate from the fused residual implementation's dedicated CPU functions. <a href="rmsnorm_mojo_residual.html#cpu">Follow that path</a> when the compiler selected <code>mo.composite.rms_norm_residual_add</code>.</p>
+<p><strong>Continue:</strong> <a href="rmsnorm_algo_py_mojo.html#comment-body-rms-math-navigation">shared Row implementation</a> · <a href="rmsnorm_algo_py_mojo.html#rmsnorm-rowwise">full numerical body</a> · <a href="rmsnorm.html#rmsnorm-call-stack">section 00</a>.</p></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

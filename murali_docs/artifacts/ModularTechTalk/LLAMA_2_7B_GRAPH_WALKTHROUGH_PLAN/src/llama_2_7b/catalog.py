@@ -43,6 +43,7 @@ PATHS = {
     "rms_graph": "max/python/max/graph/ops/rms_norm.py",
     "rms_fusion": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
     "rms_numerics": "Mojo/stdlib/std/utils/numerics.mojo",
+    "rms_fused_residual": "max/kernels/src/state_space/rms_norm_fused_residual.mojo",
     "kv": "max/python/max/nn/kv_cache/cache_params.py",
     "attn_metadata": "max/python/max/nn/kv_cache/utils.py",
     "kernels": "max/python/max/nn/kernels.py",

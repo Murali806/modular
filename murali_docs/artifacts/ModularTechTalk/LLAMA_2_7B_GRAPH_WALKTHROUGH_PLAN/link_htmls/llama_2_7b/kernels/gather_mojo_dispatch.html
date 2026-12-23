@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>elementwise: folders, inputs and CPU/plugin/GPU dispatch</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-dispatch># ''''
+# <strong>Where do elementwise and _elementwise_impl live, and how do they choose a backend?</strong>
+# SOURCE · <a href="../sources.html?file=llama_functional&amp;line=125" data-source=llama_functional data-line=125>elementwise</a> · <a href="../sources.html?file=llama_functional&amp;line=238" data-source=llama_functional data-line=238>_elementwise_impl</a>
+# This explains the checked-out source. The examples illustrate its control
+# flow; they are not captured compiler output or measured GPU execution.
+#
+# <strong>1 · Read the folder structure from the repository root.</strong>
+#
+#   modular/                              repository root
+#   └─ max/                               MAX project
+#      ├─ python/max/                     Python orchestration and graph APIs
+#      │    └─ nn/embedding.py            builds ops.gather(weight, IDs, axis=0)
+#      │
+#      ├─ kernels/src/                    model-operation implementations in Mojo
+#      │    ├─ graph_compiler/builtin_kernels/gather_scatter.mojo
+#      │    │    └─ Gather.execute        registered graph-op entry and accessors
+#      │    └─ nn/gather_scatter.mojo
+#      │         ├─ gather                accepts the accessors/callbacks
+#      │         ├─ _gather_impl          prepares the gather body and work shape
+#      │         └─ gather_elementwise_fn_wrapper
+#      │              └─ gather-specific coordinate math, loads and stores
+#      │
+#      └─ mojo/                           source root for MAX's Mojo package
+#           └─ max/                       import name: max
+#              ├─ algorithm/              reusable data-parallel algorithms
+#              │    ├─ __init__.mojo      exports elementwise to max.algorithm
+#              │    ├─ functional.mojo
+#              │    │    ├─ elementwise   public entry point
+#              │    │    └─ _elementwise_impl
+#              │    │         └─ common target dispatcher
+#              │    └─ backend/           execution-specific implementations
+#              │         ├─ cpu/
+#              │         │    ├─ __init__.mojo  re-exports CPU implementations
+#              │         │    ├─ elementwise.mojo
+#              │         │    │    ├─ _elementwise_impl_cpu
+#              │         │    │    └─ 1D / ND traversal helpers
+#              │         │    └─ parallelize.mojo  CPU work distribution/join
+#              │         └─ gpu/
+#              │              ├─ __init__.mojo  re-exports GPU implementations
+#              │              └─ elementwise.mojo
+#              │                   ├─ _elementwise_impl_gpu
+#              │                   └─ launch helpers + callable GPU kernels
+#              ├─ gpu/host/               host-side device-context interfaces
+#              └─ _plugin/                target-specific MAX plugin hooks
+#
+# <em>kernels/src/nn answers WHAT to compute; mojo/max/algorithm answers HOW to traverse it.</em>
+# The gather worker maps an output position to an input position. The reusable
+# algorithm supplies positions and execution policy on the selected backend.
+# The Python and Mojo packages both use the name max, in their own languages;
+# this Mojo import does not invoke Python's max package.
+#
+# <strong>2 · The import follows package exports; it does not execute the gather.</strong>
+#
+#   max/kernels/src/nn/gather_scatter.mojo
+#   └─ <a href="../sources.html?file=llama_gather&amp;line=36" data-source=llama_gather data-line=36>from max.algorithm import elementwise, ...</a>
+#      └─ <a href="../../../../../../../max/mojo/max/algorithm/__init__.mojo">max/mojo/max/algorithm/__init__.mojo</a>
+#         └─ from .functional import (elementwise, ...)
+#            └─ <a href="../sources.html?file=llama_functional&amp;line=125" data-source=llama_functional data-line=125>max/mojo/max/algorithm/functional.mojo</a>
+#               └─ def elementwise[...](...)
+#
+# Here .functional means the functional.mojo module in the same package.
+# The leading underscore in _elementwise_impl marks an internal helper by
+# naming convention. It is not a separate compiler pass or another package.
+#
+#   functional.mojo imports its backends via package exports:
+#   ├─ from .backend.cpu import _elementwise_impl_cpu
+#   │    └─ <a href="../../../../../../../max/mojo/max/algorithm/backend/cpu/__init__.mojo">backend/cpu/__init__.mojo</a> → cpu/elementwise.mojo
+#   └─ from .backend.gpu import _elementwise_impl_gpu
+#        └─ <a href="../../../../../../../max/mojo/max/algorithm/backend/gpu/__init__.mojo">backend/gpu/__init__.mojo</a> → gpu/elementwise.mojo
+#
+# SOURCE · <a href="../sources.html?file=llama_functional&amp;line=33" data-source=llama_functional data-line=33>backend imports in functional.mojo</a>
+# The __init__.mojo links open repository files; function links open the
+# complete pinned files in the offline source viewer.
+#
+# <strong>3 · What exactly does _gather_impl pass to elementwise?</strong>
+#
+#   elementwise[simd_width=W, target=target, _trace_description="gather"](
+#       gather_elementwise_fn,   # func: the closure to invoke at each position
+#       Coord(output_shape),     # shape: extent of the OUTPUT iteration space
+#       context,                 # runtime execution context
+#   )
+#
+#   Compile-time inputs [...]          Runtime arguments (...)
+#   ─────────────────────────          ──────────────────────────────────────
+#   simd_width: requested vector width func: callback + captured gather state
+#   target: e.g. "cpu" or "gpu"         shape: e.g. [512,4096]
+#   trace description: "gather"         context: execution/queue handle
+#   FuncType: inferred callback type
+#
+# For Llama, axis=0 and output_shape=[512,4096]. _gather_impl uses its
+# target-dependent SIMD width because axis is not the last input dimension.
+# Other gather axes may take the scalar-width branch.
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=861" data-source=llama_gather data-line=861>width selection</a> · <a href="../sources.html?file=llama_gather&amp;line=919" data-source=llama_gather data-line=919>call to elementwise</a>
+#
+# <em>elementwise schedules a callback over a coordinate space.</em>
+# It does not decide which vocabulary row belongs to a token. That information
+# lives in the captured gather accessors, axis and shapes.
+# The public entry forwards the same body, shape and context:
+#
+#   <a href="../sources.html?file=llama_functional&amp;line=125" data-source=llama_functional data-line=125>elementwise</a>
+#   └─ <a href="../sources.html?file=llama_functional&amp;line=160" data-source=llama_functional data-line=160>_elementwise_impl</a>[W, target=target, trace_description="gather"](
+#          func, shape, context)
+#
+# It has no tensor return value; the callback's output_fn writes into the
+# already-supplied output storage. The raises annotation permits errors
+# from setup/dispatch to propagate to its caller.
+#
+# <strong>4 · Where does target come from?</strong>
+#
+#   <a href="../sources.html?file=reg_gather_scatter&amp;line=2043" data-source=reg_gather_scatter data-line=2043>Gather.execute</a>[target: StaticString, ...]
+#   └─ gather[..., target=target](...)
+#      └─ _gather_impl[..., target=target](...)
+#         └─ elementwise[..., target=target](...)
+#            └─ _elementwise_impl[..., target=target](...)
+#
+# The registered entry receives this parameter during specialization for the
+# operation's selected target. These helpers forward it. Creating the closure
+# does not choose the device, and finding a GPU on the machine does not force
+# every operation onto it.
+#
+#   <em>target</em>          compile-time device-kind label used for dispatch
+#   <em>context.target</em>  richer compile-time CompilationTarget associated with
+#                   the DeviceContext type; used for plugin/hardware selection
+#   <em>context</em>         runtime value holding the execution context/handle
+#
+# In this checkout the helper predicates literally test:
+#   is_cpu[target]() → target == "cpu"
+#   is_gpu[target]() → target == "gpu"
+#
+# These labels are not GPU ordinals such as GPU 0, or CUDA architecture names.
+# The predicates here do not treat the string "cuda" as synonymous with "gpu".
+# SOURCE · <a href="../../../../../../../Mojo/stdlib/std/_gpu/host/info.mojo">actual is_cpu / is_gpu definitions</a>
+#
+# <strong>5 · _elementwise_impl checks CPU, then plugin, then GPU.</strong>
+#
+#   <a href="../sources.html?file=llama_functional&amp;line=238" data-source=llama_functional data-line=238>_elementwise_impl</a>(func, shape, context0)
+#   ├─ context = <a href="../sources.html?file=llama_device_context&amp;line=4357" data-source=llama_device_context data-line=4357>context0.cast_if_cpu</a>[target]()
+#   │    └─ produce the appropriate typed context view for the CPU label
+#   │       or preserve the non-CPU view; this is not a tensor-data copy
+#   ├─ prepare trace description: shape + SIMD width + operation name
+#   └─ <a href="../sources.html?file=llama_functional&amp;line=272" data-source=llama_functional data-line=272>comptime dispatch chain</a>
+#        │
+#        ├─ 1. is_cpu[target]()?
+#        │      YES → _elementwise_impl_cpu(...)
+#        │      CPU takes priority even in an accelerator-enabled build.
+#        │
+#        ├─ 2. Otherwise, accelerator architecture configured AND
+#        │      MaxPluginForTarget[context.target]._handles_elementwise?
+#        │      YES → plugin.elementwise_fn(...); return
+#        │
+#        ├─ 3. Otherwise, is_gpu[target]()?
+#        │      YES → _elementwise_impl_gpu(...)
+#        │
+#        └─ 4. Otherwise → CompilationTarget.unsupported_target_error(...)
+#
+# This is the selection order, not three backends run in succession.
+# The callback never repeats this CPU/GPU selection for every output element.
+# The comptime chain chooses the implementation for a specialization; actual
+# shapes, positions and tensor data are processed when that code executes.
+# The context helpers require compatible targets; this is not an automatic
+# copy-to-another-device or a try-GPU-then-fall-back-on-error mechanism.
+#
+#   Example conditions                  Selected path
+#   ──────────────────────────────────  ──────────────────────────────
+#   target="cpu"                        CPU, without consulting plugin
+#   target="gpu", plugin hook disabled  shared GPU backend
+#   non-CPU + eligible plugin hook      plugin handles elementwise
+#   no applicable branch               unsupported-target diagnostic
+#
+# <strong>6 · CPU: traversal calls the closure directly on CPU workers.</strong>
+# File: max/mojo/max/algorithm/backend/cpu/elementwise.mojo
+#
+#   _elementwise_impl
+#   └─ create func_wrap_cpu[width,alignment](coords)
+#      └─ <a href="../sources.html?file=llama_elementwise_cpu&amp;line=33" data-source=llama_elementwise_cpu data-line=33>_elementwise_impl_cpu</a>(func_wrap_cpu, shape, CPU context)
+#         ├─ shape.rank == 1 → 1D traversal
+#         └─ otherwise → <a href="../sources.html?file=llama_elementwise_cpu&amp;line=103" data-source=llama_elementwise_cpu data-line=103>_elementwise_impl_cpu_nd</a>
+#            └─ for shape=[512,4096]: distribute outer positions;
+#               vectorize the innermost 4096-component dimension
+#               └─ <a href="../sources.html?file=llama_elementwise_cpu&amp;line=157" data-source=llama_elementwise_cpu data-line=157>func</a>[width](Coord(indices.canonicalize()))
+#                  └─ func_wrap_cpu → original gather_elementwise_fn
+#                     └─ gather_elementwise_fn_wrapper
+#
+# At the bottom, idx might be [5,128]. The wrapper reads IDs[5], chooses
+# E[IDs[5],128:128+W], then stores that group into h[5,128:128+W].
+# CPU traversal joins its worker tasks before returning, so the outer gather
+# can inspect its CPU error slot after completion.
+# SOURCE · <a href="../sources.html?file=mojo_cpu_parallel&amp;line=33" data-source=mojo_cpu_parallel data-line=33>sync_parallelize: wait for CPU work to complete</a>
+#
+# <strong>7 · GPU: the host launches traversal; GPU threads invoke the closure.</strong>
+# File: max/mojo/max/algorithm/backend/gpu/elementwise.mojo
+#
+#   HOST / LAUNCH SIDE
+#   <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" data-source=llama_elementwise_gpu data-line=828>_elementwise_impl_gpu</a>(func, shape, GPU context)
+#   ├─ choose block/work distribution using target info and shape
+#   ├─ choose grid-stride or eligible work-stealing implementation
+#   └─ example grid-stride route
+#      ├─ construct _GridStrideKernel carrying func and iteration metadata
+#      └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" data-source=llama_elementwise_gpu data-line=561>ctx.enqueue_function</a>(k, grid_dim=..., block_dim=...)
+#                       │
+#                       ▼ GPU execution, after the launch dependencies
+#   GPU THREAD SIDE
+#   <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" data-source=llama_elementwise_gpu data-line=425>_GridStrideKernel.__call__</a>
+#   └─ derive work index → derive output coordinate
+#      └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=246" data-source=llama_elementwise_gpu data-line=246>self.func</a>[W,A](Coord(start_indices...))
+#         └─ gather_elementwise_fn[W,A](idx)
+#            └─ gather_elementwise_fn_wrapper[..., simd_width=W,
+#                  element_alignment=A](..., coords=idx, error_index_ptr)
+#               └─ index lookup → data load → output store
+#
+# The launch covers many callback invocations. One callback invocation is
+# not another GPU launch. Enqueueing GPU work does not imply a device-wide
+# wait before returning; later consumers need the appropriate dependency.
+#
+# <strong>8 · The plugin route overrides elementwise when its hook opts in.</strong>
+#
+#   <a href="../../../../../../../max/mojo/max/_plugin/_impl.mojo">MaxPluginForTarget</a>[context.target]
+#   └─ selected target's MAX hook type
+#      └─ <a href="../../../../../../../max/mojo/max/_plugin/_trait.mojo">_handles_elementwise</a> must be True for this branch
+#         └─ plugin.elementwise_fn[shape.rank, W](adapter, shape_list, context)
+#            └─ plugin traversal invokes adapter with IndexList coordinates
+#               └─ <a href="../sources.html?file=llama_functional&amp;line=202" data-source=llama_functional data-line=202>_CoordToIndexListAdapter.__call__</a>
+#                  └─ func[width,alignment](Coord(indices))
+#                     └─ original gather_elementwise_fn → gather worker
+#
+# The adapter lets the plugin's IndexList-based interface call the Coord-based
+# gather closure. It changes the coordinate representation, not which row's
+# embedding values are selected. The default hook flag is False; a selected
+# plugin must provide the opt-in behavior for this route to run.
+#
+# <em>Across the routes, func is the same logical gather body.</em>
+# The backend supplies WHERE and HOW WIDE to execute it. Its captured
+# accessors and shapes supply WHAT to load/store for that output position.
+# For idx=[5,128] and IDs[5]=42, the gather mapping is still row 42 → row 5.
+#
+# ''''</span></code></pre></main></body></html>

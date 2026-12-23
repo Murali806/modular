@@ -1,0 +1,25 @@
+main{max-width:1320px;padding-top:54px}
+h1{font-size:1.35rem;line-height:1.4;margin:.5rem 0}
+nav{font-size:.85rem;color:var(--comment);margin:.4rem 0 1.2rem}
+.q-section,.q-topic{min-width:0;margin:1rem 0;border:1px solid var(--border);border-radius:7px;background:var(--code);scroll-margin-top:58px}
+.q-section>summary,.q-topic>summary{cursor:pointer;padding:.85rem 1rem;font-weight:700;line-height:1.5}
+.q-section>summary{color:var(--link)}
+.q-topic>summary{background:var(--note);border-radius:7px;color:var(--fg)}
+.q-content{min-width:0;padding:0 1rem .8rem;overflow-wrap:anywhere}
+.q-content>:first-child{margin-top:.4rem}
+.q-content h3{font-size:1rem;color:var(--enqueue-green)}
+.q-content pre{font:13px/1.65 Consolas,"Cascadia Code",SFMono-Regular,Menlo,monospace;white-space:pre;overflow-wrap:normal}
+.q-content pre code{font:inherit}
+.q-content pre:has(.language-text){background:var(--note);border-left:3px solid var(--link)}
+.q-source{margin:1rem 0}
+.q-source figcaption{font-size:.8rem;overflow-wrap:anywhere;color:var(--comment)}
+.q-source pre{margin-top:.4rem}
+.q-next{border-top:1px solid var(--border);padding-top:.75rem;font-size:.9rem}
+.q-scope{font-size:.88rem;color:var(--comment)}
+.q-nav{display:flex;flex-wrap:wrap;gap:.7rem;font-size:.9rem}
+.q-controls{display:flex;gap:.6rem;margin:1rem 0;flex-wrap:wrap}
+.q-controls[hidden]{display:none}
+.q-controls button{background:var(--note);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:.4rem .7rem;cursor:pointer}
+summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media(max-width:600px){main{padding-top:52px}.q-content{padding:0 .6rem .6rem}.q-content pre{font-size:12px}.q-section>summary,.q-topic>summary{padding:.7rem}}
+@media print{.q-controls{display:none}details::details-content{display:block;content-visibility:visible;height:auto}.q-section,.q-topic{border:0}.q-content{padding:0}.q-content pre{white-space:pre-wrap;overflow-wrap:anywhere}}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Optional pointer and CPU/GPU error handling</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=enqueue-answer id=comment-body-mojo-errors># ''''
+# <strong>What is error_index_ptr, and how does an invalid ID become an error?</strong>
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=878" data-source=llama_gather data-line=878>create error slot</a> · <a href="../sources.html?file=llama_gather&amp;line=720" data-source=llama_gather data-line=720>write invalid index</a>
+#
+#   OptionalReg[ MutPointer[ Int, MutAnyOrigin ] ] = None
+#   └ optional   └ pointer   └ pointee   └ origin    └ default: absent
+#
+#   <em>OptionalReg</em>   Holds either no value or a small register-passable value.
+#   <em>MutPointer</em>    Holds the address of writable storage; it does not own it.
+#   <em>Int</em>           The pointed-to slot stores the original invalid index.
+#   <em>MutAnyOrigin</em>  Mutable origin that may refer to any memory value.
+#                 This does not allocate storage or make a pointer GPU-safe.
+#   <em>None</em>          No pointer supplied. It is not a pointer to an Int(-1).
+#
+# SOURCE · <a href="../sources.html?file=mojo_optional&amp;line=1177" data-source=mojo_optional data-line=1177>OptionalReg definition</a> · <a href="../sources.html?file=mojo_origin&amp;line=51" data-source=mojo_origin data-line=51>MutAnyOrigin definition</a>
+#
+# <strong>1 · _gather_impl creates the CPU reporting slot before traversal.</strong>
+#
+#   _gather_impl stack                 callback's captured value
+#   ┌───────────────────┐             ┌──────────────────────────┐
+#   │ error_index = -1  │ ◄─────────── │ optional pointer to slot │
+#   └───────────────────┘             └──────────────────────────┘
+#         owns the Int                   copies the pointer value
+#
+# The CPU branch wraps MutPointer(..., to=error_index) in OptionalReg.
+# The closure captures that optional pointer. Each callback can write to
+# the same slot; copying the pointer does not create a separate error Int.
+# On GPU, the optional stays None and the CPU-only writes are compiled out.
+#
+# <strong>2 · The worker reads an ID, normalizes negatives, then checks bounds.</strong>
+# For E[32000,4096], the allowed normalized row is 0 through 31999:
+#
+#   original ID    normalized row    CPU result
+#   ───────────    ──────────────    ──────────────────────────────────
+#        42              42         load E[42,c], store h[t,c]
+#        -1           31999         valid: select the last row
+#     32000           32000         store 32000 in error slot; return
+#    -32001              -1         store -32001 in error slot; return
+#
+# Here -1 in the slot means no error was recorded; -1 as an input ID is
+# valid for this nonempty axis. The worker records the ORIGINAL bad ID,
+# not its normalized value. That preserves what the caller supplied.
+#
+# <strong>Read this assignment from left to right:</strong>
+#
+#   error_index_ptr.value()[] = Int(data_index)
+#          │         │    │          │
+#          │         │    │          └ original ID converted to Int
+#          │         │    └ dereference pointer: write into the Int slot
+#          │         └ unwrap optional: obtain its pointer
+#          └ optional pointer copied into the callback
+#
+# .value() assumes a present value in this path; it does not allocate one
+# or substitute a default. Calling the CPU worker directly with None is
+# not safe if an invalid index reaches this assignment. The normal CPU
+# _gather_impl caller supplies the pointer before starting the traversal.
+# SOURCE · <a href="../sources.html?file=mojo_optional&amp;line=1340" data-source=mojo_optional data-line=1340>OptionalReg.value delegates to unsafe_value</a>
+#
+# <strong>3 · Return now; raise the detailed CPU Error after traversal.</strong>
+#
+#   callback detects bad ID
+#   └─ record ID in shared slot
+#      └─ return from THIS callback before input load / output store
+#         ... other output work can still run ...
+#         └─ CPU traversal joins its workers
+#            └─ _gather_impl checks error_index != -1
+#               └─ raise Error("gather index 32000 is out of bounds
+#                               for axis 0 with size 32000")
+#
+# The callback signature has no raises. The separate slot lets the outer
+# raising function report the error after CPU work completes. The CPU
+# sync_parallelize path waits for its workers, keeping the local slot alive.
+# The early return does not cancel the entire gather. Do not use the output
+# as a completed result on failure; some output positions may be unwritten.
+# This shared slot is not an atomic first-error log. Multiple bad indices
+# do not provide a guaranteed earliest index or an ordered error history.
+# SOURCE · <a href="../sources.html?file=mojo_cpu_parallel&amp;line=33" data-source=mojo_cpu_parallel data-line=33>synchronous CPU join</a> · <a href="../sources.html?file=llama_gather&amp;line=941" data-source=llama_gather data-line=941>outer Error construction</a>
+#
+# <strong>GPU path: assertion/trap instead of the CPU reporting slot.</strong>
+#
+#   GPU worker → normalize ID → debug_assert[assert_mode="safe"](...)
+#                              ├─ in range: continue load/store
+#                              └─ out of range: assertion/trap path
+#
+# The source's GPU check asks for CPU execution for more detailed checking.
+# It does not write this CPU stack pointer or generate the detailed CPU
+# Error above. This describes the source, not an observed GPU execution.
+# SOURCE · <a href="../sources.html?file=llama_gather&amp;line=409" data-source=llama_gather data-line=409>safe-mode bounds assertion</a>
+#
+# ''''</span></code></pre></main></body></html>

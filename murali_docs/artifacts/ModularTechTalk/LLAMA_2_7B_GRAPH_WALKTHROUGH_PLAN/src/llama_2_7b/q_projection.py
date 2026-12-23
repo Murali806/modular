@@ -179,6 +179,10 @@ def build_pages(folder, sources, md, shell, *, slugs=None):
     for slug, (title, subtitle) in PAGES.items():
         if slugs is not None and slug not in slugs:
             continue
+        if slug == 'q_projection_algo_py_mojo':
+            from q_projection_algo_py_mojo import build_page
+            build_page(folder, sources, md)
+            continue
         body = ('<article class="rms-file qp-guide">' + navigation
                 + '<p class="rms-scope"><b>SOURCE</b> · Checked repository source, linked offline. '
                 'Scope: one device, Llama 2 7B dimensions, ordinary unquantized BF16 teaching route. '

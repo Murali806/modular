@@ -88,6 +88,27 @@ REFERENCES = SHARED_REFERENCES | {
     'row-cast-first': ('reg_rowwise_normalization', '                var result = normed.cast[dtype]() * gamma_with_offset'),
     'row-cast-last': ('reg_rowwise_normalization', '                var result = (normed * gamma_with_offset).cast[dtype]()'),
     'row-sync': ('llama_rowwise', '    def _row_sync():'),
+    'gpu-block-entry': ('llama_row_gpu', '    def __call__(self):', 'struct _BlockKernel['),
+    'gpu-warp-entry': ('llama_row_gpu', '    def __call__(self):', 'struct _WarpKernel['),
+    'gpu-warp-guard': ('llama_row_gpu', '    var warp_max = ('),
+    'gpu-block-guard': ('llama_row_gpu', '    if rows_saturate_gpu and row_size <= 64 * effective_simd:'),
+    'gpu-warp-cap': ('llama_row_gpu', 'comptime _WARP_TIER_CHUNK_CAP ='),
+    'gpu-split-gate': ('llama_row_gpu', 'comptime _SPLITK_MIN_ROW_BYTES ='),
+    'gpu-join': ('llama_row_gpu', 'def pjoin['),
+    'cpu-join': ('llama_row_cpu', 'def pjoin['),
+    'cpu-reduce': ('llama_row_cpu', 'def reduce['),
+    'cpu-split-gate': ('llama_row_cpu', 'comptime _CPU_SPLITK_MIN_AXIS ='),
+    'fused-entry': ('rms_fused_residual', 'def rms_norm_fused_residual['),
+    'fused-impl': ('rms_fused_residual', 'def _rms_norm_fused_residual_impl['),
+    'fused-gpu': ('rms_fused_residual', 'def rms_norm_fused_residual_gpu['),
+    'fused-sizing': ('rms_fused_residual', '    var grid_dim = rows'),
+    'fused-kernel': ('rms_fused_residual', 'struct _FusedResidualBlockKernel['),
+    'fused-enqueue': ('rms_fused_residual', 'def _enqueue_rms_norm_fused_residual_gpu_block['),
+    'fused-cpu-entry': ('rms_fused_residual', 'def _rms_norm_fused_residual_cpu_entry['),
+    'fused-cpu': ('rms_fused_residual', 'def _rms_norm_fused_residual_cpu_2d['),
+    'fused-recompute': ('rms_fused_residual', '    def residual_read_fn[', 'def _rms_norm_fused_residual_cpu_entry['),
+    'fused-subkernel': ('llama_normalization', 'def _rms_norm_gpu_block_subkernel['),
+    'fused-block-reduce': ('llama_normalization', 'def block_reduce['),
 }
 
 PHASES = {
@@ -108,6 +129,20 @@ SECTIONS = {
     'asyncrt': ('../asyncrt_execution.html', 'AsyncRT and execution readiness'),
     'embedding': ('embedding.html#embedding-call-stack', 'Embedding combined call tree'),
     'factory': ('#rmsnorm-norm-factory', 'Expand attention_norm=create_norm(): arguments, object and use'),
+    'wrapperfile': ('rmsnorm_algo_py_mojo.html#rmsnorm-mojo-adapter', 'reductions.mojo · registered wrappers'),
+    'mathfile': ('rmsnorm_algo_py_mojo.html#rmsnorm-rowwise', 'rowwise_normalization.mojo · complete RMSNorm body'),
+    'rowfile': ('rmsnorm_algo_py_mojo.html#comment-body-rms-math-navigation', 'algorithm/rowwise.mojo · Row and target dispatch'),
+    'gpufile': ('rmsnorm_algo_py_mojo.html#rmsnorm-gpu-walkthrough', 'algorithm/gpu/rowwise.mojo · sizing, enqueue and execution'),
+    'cpufile': ('rmsnorm_mojo_cpu.html', 'algorithm/cpu/rowwise.mojo · worker and SIMD loops'),
+    'residualfile': ('rmsnorm_mojo_residual.html', 'state_space/rms_norm_fused_residual.mojo · two-output fusion'),
+}
+FILE_LABELS = {
+    'wrapperfile': 'reductions.mojo',
+    'mathfile': 'rowwise_normalization.mojo',
+    'rowfile': 'rowwise.mojo',
+    'gpufile': 'gpu/rowwise.mojo',
+    'cpufile': 'cpu/rowwise.mojo',
+    'residualfile': 'rms_norm_fused_residual.mojo',
 }
 
 STYLES = """
@@ -120,6 +155,7 @@ STYLES = """
 #rmsnorm-call-stack-body a,#rmsnorm-call-stack-body a:visited{color:#0645ad;font-weight:700}
 #rmsnorm-call-stack-body a.source-link{display:inline;padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:700}
 #rmsnorm-call-stack-body .rmsnorm-phase{scroll-margin-top:5rem}
+#rmsnorm-call-stack-body .rmsnorm-state-summary{background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px;print-color-adjust:exact}
 .rmsnorm-stack-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
 .rmsnorm-stack-nav a{padding:.25rem .6rem;border:1px solid #bfcbd0;border-radius:5px;background:#f2f5f6}
 @media(max-width:650px){#rmsnorm-call-stack-body{padding:0 .8rem .8rem}#rmsnorm-call-stack-body pre{font-size:12px}}
@@ -185,10 +221,13 @@ def cell(sources, md):
         '│\n'
         '│  So <a href="#rmsnorm-stack-runtime">Phase E</a> shows how execution reaches RMSNorm,\n'
         '│  and <a href="#rmsnorm-stack-math">Phase F</a> zooms in on what RMSNorm does once called.'))
+    text = text.replace('[[state-summary]]', hold(
+        '<mark class="rmsnorm-state-summary">SUMMARY · pipeline_model.self.state_dict retains model-weight buffers, including gamma and possible memory-mapped checkpoint views; epsilon comes from model configuration.</mark>'))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]
-        return hold(f'<a href="{href}" title="{html.escape(title)}">[{match[1]}]</a>')
+        label = FILE_LABELS.get(match[1], match[1])
+        return hold(f'<a href="{href}" title="{html.escape(title)}">[{label}]</a>')
 
     text = re.sub(r'\[\[([a-z0-9]+)\]\]', section_link, text)
     assert '[[' not in text, 'unresolved RMSNorm marker'
@@ -199,6 +238,6 @@ def cell(sources, md):
     nav += ''.join(f'<a href="#rmsnorm-stack-{key}">{label}</a>' for key, label in PHASES.items())
     nav += '</nav>'
     return ('<details class="kernel-step" id="rmsnorm-call-stack" open>'
-            '<summary>0.0 · Full combined call stack · RMSNorm</summary>'
+            '<summary>00 · Full detailed call stack tree · RMSNorm</summary>'
             '<article id="rmsnorm-call-stack-body">' + nav + body
             + '</article></details>')

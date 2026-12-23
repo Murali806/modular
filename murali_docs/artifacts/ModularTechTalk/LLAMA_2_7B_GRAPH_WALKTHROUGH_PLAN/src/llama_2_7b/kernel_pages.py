@@ -262,6 +262,9 @@ def build_pages(nav,sources,out,header,footer,md):
     from gather_mojo_lessons import build_pages as build_gather_lessons
     build_gather_lessons(folder, sources, md,
                         lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))
+    from rmsnorm_mojo import build_pages as build_rmsnorm_mojo
+    build_rmsnorm_mojo(folder, sources, md,
+                       lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))
     from q_projection import build_pages as build_q_projection
     build_q_projection(folder, sources, md,
                        lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))

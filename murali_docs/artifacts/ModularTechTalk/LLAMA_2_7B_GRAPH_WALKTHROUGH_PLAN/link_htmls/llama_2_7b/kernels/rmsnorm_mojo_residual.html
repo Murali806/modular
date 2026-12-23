@@ -1,0 +1,170 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>RMSNorm · state_space/rms_norm_fused_residual.mojo · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="rmsnorm_mojo.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>RMSNorm · state_space/rms_norm_fused_residual.mojo</h1><p class="subtitle">Add two inputs → retain the residual → normalize in the same GPU launch</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-file"><p><a href="rmsnorm.html#rmsnorm-call-stack">← 00 · Full RMSNorm call stack</a></p><nav class="rms-file-nav" aria-label="RMSNorm Mojo files"><a href="rmsnorm_algo_py_mojo.html">Combined RMSNorm walkthrough</a><a href="rmsnorm_mojo_cpu.html">algorithm/cpu/rowwise.mojo</a><a href="rmsnorm_mojo_residual.html">state_space/rms_norm_fused_residual.mojo</a></nav><p class="rms-scope"><b>SOURCE</b> · Pinned repository implementation. Examples are source-derived; no GPU timing or occupancy is claimed. Scope: ordinary single-device Llama, with the optional residual fusion shown separately.</p><p class="rms-filepath">File: <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=1" data-source="rms_fused_residual" data-line="1" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:1">max/kernels/src/state_space/rms_norm_fused_residual.mojo</a></p><h2>01 · Why there are two outputs</h2>
+<pre><code class="language-text">An eligible Llama FFN boundary
+
+x[T,4096] ──────────────┐
+                       + → h[T,4096] ───────► retained residual
+attn_out[T,4096] ───────┘       │                  │
+                               ▼                  │
+                       RMSNorm(h,gamma)            │
+                               │ n                │
+                               ▼                  │
+                              FFN ────────────────+ → next activation
+
+Fused operation's outputs: output=n, residual_output=h
+</code></pre>
+<p>SOURCE: <a class="rms-source" href="../sources.html?file=transformer&amp;line=315" data-source="transformer" data-line="315" title="max/python/max/nn/transformer/transformer.py:315">TransformerBlock&#x27;s add</a>, <a class="rms-source" href="../sources.html?file=transformer&amp;line=316" data-source="transformer" data-line="316" title="max/python/max/nn/transformer/transformer.py:316">FFN norm call</a>, <a class="rms-source" href="../sources.html?file=rms_fusion&amp;line=2784" data-source="rms_fusion" data-line="2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">compiler fusion pattern</a>, <a class="rms-source" href="../sources.html?file=reg_reductions&amp;line=1528" data-source="reg_reductions" data-line="1528" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1528">composite wrapper</a>. The rewrite preserves h for later use. It does not require h and n to share an allocation.</p>
+<p>The <code>state_space</code> filename is also used by this transformer fusion. Follow actual imports and calls: the registered composite reaches this file, while standalone <code>mo.reduce.rms_norm</code> reaches <a href="rmsnorm_algo_py_mojo.html#rmsnorm-rowwise">rowwise_normalization.mojo</a>.</p>
+<h2>02 · Full fused execution subtree</h2>
+<pre><code class="language-text">RMSNormResidualAdd.execute(n_out, h_out, input, residual_input, gamma, ctx)
+├─ GPU
+│  ├─ create input_fn / residual_input_fn / output_fn / residual_output_fn
+│  └─ rms_norm_fused_residual(..., dropout_p defaults to 0)
+│     └─ _rms_norm_fused_residual_impl
+│        └─ rms_norm_fused_residual_gpu
+│           ├─ wrap N-D Coord accessors as (row,col) accessors
+│           ├─ choose grid, block, dynamic shared-memory bytes
+│           └─ _enqueue_rms_norm_fused_residual_gpu_block
+│              └─ ctx.enqueue_function(_FusedResidualBlockKernel(...))
+│                 └─ GPU: kernel.__call__
+│                    ├─ load input and residual; add in dtype
+│                    ├─ write residual_output and shared row
+│                    ├─ block barrier
+│                    └─ _rms_norm_gpu_block_subkernel
+│                       ├─ shared row → FP32 square/reduce → inverse RMS
+│                       └─ shared row + gamma → cast/scale → output_fn
+└─ CPU
+   └─ _rms_norm_fused_residual_cpu_entry
+      └─ rms_norm_fused_residual_cpu → _rms_norm_fused_residual_cpu_2d
+         ├─ first pass: add, store residual, accumulate squares
+         └─ second pass: residual_read_fn recomputes sum; normalize/store
+</code></pre>
+<p>Source definitions: <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=879" data-source="rms_fused_residual" data-line="879" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:879">public entry</a>, <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=805" data-source="rms_fused_residual" data-line="805" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:805">GPU-only implementation helper</a>, <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=654" data-source="rms_fused_residual" data-line="654" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:654">GPU preparation</a>, <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=592" data-source="rms_fused_residual" data-line="592" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:592">enqueue helper</a>, <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=439" data-source="rms_fused_residual" data-line="439" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:439">callable struct</a>, <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=326" data-source="rms_fused_residual" data-line="326" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:326">CPU entry</a>. This registered route directly chooses the CPU entry; it does not send the CPU through the GPU-only helper despite the broad public docstring.</p>
+<h2>03 · The four callbacks retain buffer interfaces</h2>
+<pre><code class="language-text">k : _FusedResidualBlockKernel                  conceptual fields
+├─ input_fn            ──► input X or fused producer
+├─ residual_input_fn   ──► residual R or fused producer
+├─ output_residual_fn  ──► H output storage
+├─ output_fn           ──► N output storage
+├─ gamma               ──► per-channel weight view
+├─ num_cols            = 4096
+├─ epsilon / weight_offset
+└─ dropout_p=0 / seed  = defaults on this graph route
+</code></pre>
+<p><a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=439" data-source="rms_fused_residual" data-line="439" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:439">The source&#x27;s struct documentation</a> explains the launch representation: the callbacks are retained as value fields. The enclosing callable struct preserves their capture layout across enqueue. Copying the interface does not copy the arrays. The operation's input and output buffers are supplied by compiled execution, and their lifetimes must cover the queued work.</p>
+<h2>04 · A different launch formula from standalone RMSNorm</h2>
+<p>For an illustrative NVIDIA BF16 target with W=8, warp size 32 and maximum block size 1024:</p>
+<pre><code class="language-text">shape = [512,4096]
+rows  = (512×4096)/4096 = 512
+cols  = 4096
+grid  = rows = 512 blocks
+block = min(round_up(ceil(4096/8),32),1024) = 512 threads
+dynamic shared bytes = round_up(4096,8)×2 = 8192 bytes per block
+
+one-row decode → grid=1, block=512, same 8192-byte row allocation
+</code></pre>
+<figure class="rms-excerpt"><figcaption>SOURCE · <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=769" data-source="rms_fused_residual" data-line="769" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:769">max/kernels/src/state_space/rms_norm_fused_residual.mojo · L769–802</a></figcaption><pre data-excerpt="fused-sizing" data-file="rms_fused_residual" data-first="769" data-last="802"><code class="language-mojo">    <b class="mk">comptime</b> simd_width <b class="mo">=</b> <b class="mf">simd_width_of</b>[dtype, target<b class="mo">=</b>ctx.target]()
+    <b class="mk">comptime</b> warp_size <b class="mo">=</b> ctx.default_device_info.warp_size
+    <b class="mk">comptime</b> max_warps_per_block <b class="mo">=</b> (
+        ctx.default_device_info.max_thread_block_size <b class="mo">//</b> warp_size
+    )
+
+    <b class="mk">var</b> grid_dim <b class="mo">=</b> rows
+    <b class="mk">var</b> block_dim <b class="mo">=</b> <b class="mf">min</b>(
+        <b class="mf">align_up</b>(<b class="mf">ceildiv</b>(cols, simd_width), warp_size),
+        warp_size <b class="mo">*</b> max_warps_per_block,
+    )
+
+    <b class="mk">var</b> shared_mem_size <b class="mo">=</b> <b class="mf">align_up</b>(cols, simd_width) <b class="mo">*</b> <b class="mf">size_of</b>[dtype]()
+
+    <b class="mf">_enqueue_rms_norm_fused_residual_gpu_block</b>[
+        simd_width<b class="mo">=</b>simd_width,
+        max_warps_per_block<b class="mo">=</b>max_warps_per_block,
+        multiply_before_cast<b class="mo">=</b>multiply_before_cast,
+    ](
+        input_fn_2d,
+        residual_input_fn_2d,
+        output_fn_2d,
+        output_residual_fn_2d,
+        gamma,
+        epsilon.<b class="mf">cast</b>[.float32](),
+        weight_offset.<b class="mf">cast</b>[.float32](),
+        <b class="mt">Int32</b>(cols),
+        dropout_p.<b class="mf">cast</b>[.float32](),
+        seed,
+        ctx,
+        grid_dim,
+        block_dim,
+        shared_mem_size,
+    )</code></pre><small>Exact contiguous excerpt. The file link opens the complete source.</small></figure>
+<p>Each block processes one row. For this divisible width, 512 threads × 8 values covers the row in one add pass. Larger rows can require more iterations inside the block. Shared-memory size here describes the explicit intermediate row; reduction helpers may also use their own shared scratch. These numbers do not establish simultaneous block residency.</p>
+<h2>05 · Follow one row through shared memory</h2>
+<pre><code class="language-text">global/input buffers                         block 5 shared memory
+X[5,128:136] ───┐                            H_local[4096]
+               +── sum (BF16) ──┬──────────► channels 128..135
+R[5,128:136] ───┘               │                         │
+                               └──► H_global[5,128:136]  │
+                                                         │ all threads finish stores
+                                                   block barrier
+                                                         │
+                                                         ▼
+                     _rms_norm_gpu_block_subkernel(shared_mem_input_fn,...)
+                                      │ sum squares over entire shared row
+                                      │ inverse RMS
+gamma[128:136] ──────────────────────── ×
+                                      │ Llama cast order
+                                      ▼
+                              N_global[5,128:136]
+</code></pre>
+<figure class="rms-excerpt"><figcaption>SOURCE · <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=555" data-source="rms_fused_residual" data-line="555" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:555">max/kernels/src/state_space/rms_norm_fused_residual.mojo · L555–589</a></figcaption><pre data-excerpt="fused-write" data-file="rms_fused_residual" data-first="555" data-last="589"><code class="language-mojo">                    <b class="mk">var</b> residual_val <b class="mo">=</b> self.<b class="mf">residual_input_fn</b>[<b class="mt">Self</b>.simd_width](
+                        row, idx
+                    )
+                    <b class="mk">var</b> residual_add_val <b class="mo">=</b> input_val <b class="mo">+</b> residual_val
+
+                    self.<b class="mf">output_residual_fn</b>[
+                        <b class="mt">Self</b>.simd_width,
+                        <b class="mf">align_of</b>[<b class="mt">SIMD</b>[<b class="mt">Self</b>.dtype, <b class="mt">Self</b>.simd_width]](),
+                    ](row, idx, residual_add_val)
+
+                    shared_mem.<b class="mf">unsafe_store</b>[
+                        width<b class="mo">=</b><b class="mt">Self</b>.simd_width,
+                        alignment<b class="mo">=</b><b class="mf">align_of</b>[<b class="mt">SIMD</b>[<b class="mt">Self</b>.dtype, <b class="mt">Self</b>.simd_width]](),
+                    ](idx, residual_add_val)
+
+            <b class="mf">barrier</b>()
+
+            <b class="md">@inline</b>(.always)
+            <b class="mk">def</b> <b class="mf">shared_mem_input_fn</b>[
+                <b class="mp">width</b>: <b class="mt">Int</b>
+            ](<b class="mp">row</b>: <b class="mt">Int</b>, <b class="mp">col</b>: <b class="mt">Int</b>) <b class="mo">{</b><b class="mk">var</b> shared_mem<b class="mo">}</b> <b class="mo">-&gt;</b> <b class="mt">SIMD</b>[<b class="mt">Self</b>.dtype, width]:
+                <b class="mk">return</b> shared_mem.<b class="mf">unsafe_load</b>[width<b class="mo">=</b>width](col)
+
+            <b class="mf">_rms_norm_gpu_block_subkernel</b>[
+                <b class="mt">Self</b>.simd_width,
+                <b class="mt">Self</b>.max_warps_per_block,
+                <b class="mt">Self</b>.multiply_before_cast,
+            ](
+                shared_mem_input_fn,
+                self.output_fn,
+                self.gamma,
+                self.epsilon,
+                _weight_offset,
+                _num_cols,
+            )</code></pre><small>Exact contiguous excerpt. The file link opens the complete source.</small></figure>
+<p>The input addition is performed in the stored dtype before normalization casts to its accumulator type. <code>output_residual_fn</code> preserves those summed values for downstream residual use. <code>shared_mem_input_fn</code> reads the same sum from block-local shared memory for normalization; it does not read H back from global memory on this GPU route.</p>
+<p>The helper invocation is an ordinary device-side call, eligible for inlining. It does not enqueue another GPU kernel. <a class="rms-source" href="../sources.html?file=llama_normalization&amp;line=755" data-source="llama_normalization" data-line="755" title="max/kernels/src/nn/normalization.mojo:755">Read the complete block subkernel</a> to follow partial sums, <code>block_reduce</code>, gamma loads and final stores.</p>
+<p><span id="cpu"></span></p>
+<h2>06 · The CPU alternative recomputes the summed input</h2>
+<pre><code class="language-text">first pass:  X + R → H output
+                  └→ sum of squares → inverse RMS
+
+second pass: residual_read_fn → load X and R again → X+R
+                                                   │
+                                      normalize, scale, write N
+</code></pre>
+<p><a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=382" data-source="rms_fused_residual" data-line="382" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:382">residual_read_fn in the CPU entry</a> recomputes the sum because that entry has output callbacks rather than a general read accessor for the residual output. <a class="rms-source" href="../sources.html?file=rms_fused_residual&amp;line=47" data-source="rms_fused_residual" data-line="47" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:47">The CPU 2D body</a> traverses rows and handles SIMD plus scalar remainder work. On this graph route, dropout is disabled by its default zero probability, so the recomputation is simply the same input addition.</p>
+<p><strong>Return:</strong> <a href="rmsnorm_algo_py_mojo.html#rmsnorm-mojo-adapter">registered wrapper</a> · <a href="rmsnorm.html#rmsnorm-stack-compiler">section 00 fusion branch</a> · <a href="rmsnorm_algo_py_mojo.html#rmsnorm-gpu-walkthrough">standalone GPU scheduler</a>.</p></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script></body></html>

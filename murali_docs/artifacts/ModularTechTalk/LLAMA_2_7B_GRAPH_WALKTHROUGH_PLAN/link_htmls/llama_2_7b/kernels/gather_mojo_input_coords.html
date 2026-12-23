@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang=en data-theme=dark><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="light dark">
+<title>Build the input coordinate and validate its index</title>
+<script src="gather_mojo_theme.js"></script>
+<link rel=stylesheet href="gather_mojo_basics.css">
+</head><body><main><pre class="mojo-source unified-source"><code class=language-mojo><span class=py-comment id=comment-body-mojo-9># ''''
+# <a href="../sources.html?file=llama_gather&amp;line=704" data-source=llama_gather data-line=704>SOURCE · L704</a>
+# The loop constructs every component of the input coordinate:
+#   before axis → preserve the output component
+#   at axis     → replace it with the normalized ID
+#   after axis  → take output component i + skip_factor
+#
+# Tiny example, shown one lane at a time:
+# output coords | indices_index | data_index | data_indices | copied value
+#       [0,0]   | [0]           | 0          | [0,0]        | 1
+#       [0,1]   | [0]           | 0          | [0,1]        | 2
+#       [1,0]   | [1]           | 2          | [2,0]        | 5
+#       [1,1]   | [1]           | 2          | [2,1]        | 6
+#
+# With indices=[-1,0], the first output row selects input row 2.
+# With indices=[3], row 3 is invalid for input_shape[0]=3:
+# CPU writes the original bad ID into the error slot and returns before loading.
+# The wrapper also contains debug_assert[assert_mode="safe"] for the bounds check;
+# the GPU path uses that assertion instead of the CPU error-reporting slot.
+#
+# For scalar indices, skip_factor=-1. The comptime if guards prevent forming
+# impossible Coord subscripts, even for runtime branches that cannot be taken.
+# ''''
+
+</span></code></pre></main></body></html>
