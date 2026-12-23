@@ -1,5 +1,7 @@
 **SOURCE · One complete reading path.** Llama 2 7B geometry through the shared `Llama3` implementation: one device, safetensors, ordinary floating-point RMSNorm, and `LAST_TOKEN` logits. Each of 32 blocks owns two norms; the model owns one final norm. These **65 modules have separate trained gamma vectors**. Fusion can change the number of emitted kernels.
 
+[Class and object diagram · Python → graph → Mojo ↗](rmsnorm_algo_py_mojo.html)
+
 **Read top to bottom:** packages → model objects and trained values → symbolic graph → compiler / initialization → repeated execution → per-row Mojo math → buffer lifetimes. These phases happen at different times. Compiled helper names show source ancestry; inlining may remove individual frames. IR and arithmetic examples are schematic, not captured compiler output or GPU measurements.
 
 **Annotation key:** `IN` = arguments; `OUT` = result; `SET` = stored state / writes; `DO` = purpose; `WHY` = reason; `WATCH` = variable worth following. Constructors use `SET` because `__init__` returns `None`. Select **bold blue function names** for exact source lines; numbered links open steps 01–05 below. [[embedding]]

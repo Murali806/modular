@@ -197,6 +197,9 @@ def build_pages(nav,sources,out,header,footer,md):
     folder=out/'kernels'; folder.mkdir(exist_ok=True)
     from rmsnorm_factory import content_script as rmsnorm_factory_script
     (folder/'rmsnorm_factory_content.js').write_text(rmsnorm_factory_script(sources, md))
+    from rmsnorm_algo_py_mojo import build_page as build_rmsnorm_algo
+    build_rmsnorm_algo(folder, sources, md,
+                       lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))
     for key,l in OPS.items():
         used=[s for s in STAGES if any(op==key for _,op in s['operations'])]
         body='<p class="kernel-summary">'+E(l['purpose'])+'</p>'
