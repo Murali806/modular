@@ -1,120 +1,75 @@
-## 01 · Class and object relationships
+## Python ↔ Mojo · one RMSNorm relationship diagram
 
-<figure class="rms-map">
-<div class="rms-map-pair">
-<div class="rms-map-panel">
-<h3>Class definitions</h3>
-<pre>[[module|Module]]
-├─ base class of → [[block|TransformerBlock]]
-└─ base class of → [[norm|RMSNorm]]
-
-[[shardable|Shardable]] (protocol)
-└─ implemented by → [[norm|RMSNorm]]
-
-[[tensor-value|TensorValue]]
-└─ base class of → [[weight|Weight]]</pre>
-</div>
-<div class="rms-map-panel">
-<h3>Objects in one decoder block</h3>
-<pre>block = layers[7]   : TransformerBlock
-├─ input_layernorm           : RMSNorm
-│  └─ weight : Weight, shape [4096] → γ before attention
-└─ post_attention_layernorm  : RMSNorm
-   └─ weight : Weight, shape [4096] → γ before the MLP</pre>
-</div>
-</div>
-<figcaption>SOURCE · [[factory|create_norm()]] constructs a fresh <code>RMSNorm</code> at each call. The block
-[[fields|stores the two objects in separate attributes]]. Each norm declares its own
-<code>Weight</code> of shape <code>[4096]</code>. A weight declaration names a tensor to bind;
-it is separate from the checkpoint file and from the device buffer that supplies its values.</figcaption>
+<figure class="rms-map" id="relationships" aria-labelledby="rms-map-caption">
+<pre tabindex="0" aria-label="Connected RMSNorm diagram from Python objects through the graph to Mojo"><span class="rms-map-stage rms-map-python">PYTHON · construct objects, then trace them</span>
+<strong class="rms-map-object">«object» block = layers[7] : [[block|TransformerBlock]]</strong>
+├─ TransformerBlock derives from [[module|Module]]
+├─ contains <strong class="rms-map-object">input_layernorm : RMSNorm</strong>  (before attention)
+│  └─ weight : Weight [4096]  → gamma for this norm
+└─ contains <strong class="rms-map-object">post_attention_layernorm : [[norm|RMSNorm]]</strong>  (before MLP)
+   ├─ RMSNorm derives from [[module|Module]] and implements [[shardable|Shardable]]
+   ├─ owns weight : [[weight|Weight]] [4096]  → a different gamma
+   │  └─ Weight derives from [[tensor-value|TensorValue]]
+   ├─ holds eps, weight_offset and multiply_before_cast
+   └─ during tracing, calls [[norm-call|RMSNorm.__call__(h)]]  ← h = x + attn_out
+      │  Adapts the weight to h's dtype/device in the graph as needed.
+      └─ calls [[graph-op|ops.rms_norm(h, weight, ...)]]
+         │
+         ▼  [[emit|Graph.current._add_op_generated(...)]] records the op
+         <span class="rms-map-stage rms-map-graph">GRAPH · symbolic operands and attributes</span>
+         «operation» mo.ReduceRmsNormOp  →  mo.reduce.rms_norm
+         │  operands: h [T,4096], γ [4096]
+         │  attributes: ε, weight_offset, multiply_before_cast
+         │  result: symbolic Y : TensorValue [T,4096]
+         │
+         ▼  compiler keeps or rewrites the op, then resolves its registration
+         <span class="rms-map-stage rms-map-mojo">MOJO · two compiled routes</span>
+         ├─ <span class="rms-map-route rms-map-standalone">STANDALONE</span> · mo.reduce.rms_norm is preserved
+         │  └─ [[standalone|ReduceRMSNorm.execute]]  «static struct method»
+         │     │  Passes tensor callbacks and a gamma view.
+         │     └─ calls [[math|rowwise_normalization.rms_norm]]
+         │        └─ passes body (a row closure) to [[dispatch|algorithm.rowwise.launch]]
+         │           ├─ [[cpu|CPU row workers]] invoke body
+         │           └─ [[gpu|GPU row launcher]] enqueues a kernel
+         │              └─ [[block-kernel|_BlockKernel]] (example) holds body
+         │                 └─ device __call__() invokes body
+         │        When invoked, body constructs a [[row|Row]] value,
+         │        reduces squares, scales the row and writes Y.
+         │
+         └─ <span class="rms-map-route rms-map-fused">RESIDUAL-ADD FUSION</span> · [[fusion|eligible add → norm rewrite]]
+            └─ mo.composite.rms_norm_residual_add
+               └─ [[fused|RMSNormResidualAdd.execute]]  «static struct method»
+                  ├─ CPU calls [[fused-cpu|_rms_norm_fused_residual_cpu_entry]]
+                  └─ GPU calls [[fused-kernel|rms_norm_fused_residual]]
+                     └─ enqueues [[fused-block|_FusedResidualBlockKernel]]
+                        ├─ adds x + attn_out, writes sum h
+                        └─ calls [[block-helper|_rms_norm_gpu_block_subkernel]]
+                           └─ normalizes h and writes Y</pre>
+<figcaption id="rms-map-caption"><strong>SOURCE</strong> ·
+[[factory|create_norm()]] creates two separate norm objects for this block;
+[[fields|the block stores them as attributes]]. Each object's <code>Weight</code>
+declares its own gamma. For 512 prefill tokens, <code>T=512</code>: a single gamma
+vector scales every row at that site.</figcaption>
 </figure>
 
-## 02 · Follow one object into the graph
-
-<figure class="rms-map rms-map-panel rms-map-graph">
-<pre>block.post_attention_layernorm(h)   ← h = x + attn_out
-│
-└─ [[norm-call|RMSNorm.__call__(h)]]
-   │  Reads this object's weight, eps and cast settings.
-   │  Records weight dtype/device adaptation as needed.
-   └─ [[graph-op|ops.rms_norm(h, weight, ...)]]
-      └─ [[emit|Graph.current._add_op_generated(mo.ReduceRmsNormOp, ...)]]
-         ├─ Graph stores: mo.reduce.rms_norm(h, weight) + scalar attributes
-         └─ Python gets: a symbolic result TensorValue with h's shape</pre>
-<figcaption>SOURCE · During tracing, Python records the operation. The compiler uses the
-operation name and attributes to select and specialize compiled code.
-No Python layer object is passed into the Mojo kernel. For 512 prefill tokens,
-<code>h</code> and the symbolic result have shape <code>[512, 4096]</code>;
-the same gamma vector <code>[4096]</code> scales every row at this site.</figcaption>
-</figure>
-
-## 03 · Where the graph operation maps to Mojo
-
-<p class="rms-map-boundary"><strong>Compiler boundary</strong> · Keep
-<code>mo.reduce.rms_norm</code> for the standalone case. When the
-[[fusion|residual-add rewrite]] matches an eligible add followed by a norm,
-it can create <code>mo.composite.rms_norm_residual_add</code> instead.</p>
-
-<div class="rms-map-pair">
-<figure class="rms-map rms-map-panel rms-map-standalone">
-<h3>Standalone · one output</h3>
-<pre>mo.reduce.rms_norm
-  ↓ registered in reductions.mojo
-[[standalone|ReduceRMSNorm.execute]]
-  ↓ passes read/write callbacks + gamma view
-[[math|rowwise_normalization.rms_norm]]
-  ↓ supplies the row computation closure: body
-[[dispatch|algorithm.rowwise.launch]]
-  ├─ [[cpu|CPU row workers]] → body
-  └─ [[gpu|GPU row launcher]] → enqueue
-     └─ [[block-kernel|_BlockKernel]] (or another tier) holds body
-        └─ device entry calls body
-           └─ body constructs [[row|Row]] for traversal
-              and computes the normalized row</pre>
-<figcaption>SOURCE · The launcher gives <code>body</code> the row coordinates and
-reduction context. <code>body</code> uses <code>Row.reduce</code> to combine squares
-and <code>Row.elementwise</code> to write <code>Y</code>. The math closure comes
-from <code>rowwise_normalization.mojo</code>; the GPU backend schedules it.</figcaption>
-</figure>
-<figure class="rms-map rms-map-panel rms-map-fused">
-<h3>Residual-add fusion · two outputs</h3>
-<pre>mo.composite.rms_norm_residual_add
-  ↓ registered in reductions.mojo
-[[fused|RMSNormResidualAdd.execute]]
-  ├─ CPU: [[fused-cpu|_rms_norm_fused_residual_cpu_entry]]
-  └─ GPU: [[fused-kernel|rms_norm_fused_residual]]
-     └─ [[fused-block|_FusedResidualBlockKernel]]
-        ├─ adds inputs, writes sum
-        └─ calls [[block-helper|_rms_norm_gpu_block_subkernel]]
-           └─ normalizes the sum, writes Y</pre>
-<figcaption>SOURCE · For <code>h = x + attn_out</code>, the fused op publishes both
-<code>h</code> for residual users and <code>Y = RMSNorm(h)</code> for normalized users.
-The GPU path calls the block helper inside the fused kernel. That helper is
-neither a separate launch nor a stage of standalone <code>rowwise.launch</code>.</figcaption>
-</figure>
-</div>
-
-<p class="rms-map-note">The similarly named
-[[two-norm|ReduceRMSNormFusedResidualAdd]] registers
-<code>mo.composite.rms_norm_fused_residual_add</code>, a different two-norm pattern.
-The fusion diagram follows the single-norm composite.</p>
-
-## 04 · Files to open in order
-
-<div class="rms-file-table">[[files]]</div>
-
-<p class="rms-map-note">The <code>state_space</code> source opens at the pinned
-revision on GitHub. The other source links open in the course's source explorer.</p>
+<ul class="rms-map-notes">
+<li><strong>What crosses the boundary:</strong> Python records operands and settings.
+The compiled Mojo path works with tensor views and callbacks, with no Python
+<code>RMSNorm</code> object passed to the kernel. At runtime, later decoder
+operations consume the written <code>Y</code>.</li>
+<li><strong>What changes with fusion:</strong> the standalone norm writes
+<code>Y</code>; the fused operation supplies both <code>h</code> and
+<code>Y</code>. Its GPU block helper runs inside the fused kernel.</li>
+</ul>
 
 <details class="rms-map-evidence">
-<summary>Confirm the object wiring in source</summary>
-<p>SOURCE · [[fields|TransformerBlock.__init__]] stores the two constructor arguments:</p>
-<pre><code>[[field-excerpt]]</code></pre>
-<ul>
-<li>Each constructor argument comes from a separate <code>create_norm()</code> call.</li>
-<li>Each norm uses its own <code>Weight</code> and emits the same kind of graph op.</li>
-<li>Only an eligible compiler rewrite changes the registration to the fused composite.</li>
-</ul>
+<summary>Source files in reading order</summary>
+<div class="rms-file-table">[[files]]</div>
+<p class="rms-map-note">The <code>state_space</code> source opens at the pinned
+revision on GitHub. The other source links open in the course's source explorer.</p>
+<p class="rms-map-note">The similarly named [[two-norm|ReduceRMSNormFusedResidualAdd]]
+registers <code>mo.composite.rms_norm_fused_residual_add</code>, a distinct
+two-norm pattern.</p>
 </details>
 
 <p class="rms-map-note">For shapes, launch details and the full runtime handoff,

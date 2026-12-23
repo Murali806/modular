@@ -52,27 +52,28 @@ FILES = (
 
 STYLES = """
 .rms-relationship{max-width:1240px;margin-inline:auto}
-.rms-relationship h2{margin:1.65rem 0 .8rem}
-.rms-relationship h2:first-child{margin-top:0}
-.rms-map-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+.rms-relationship h2{margin:0 0 .8rem}
 .rms-map{margin:0;min-width:0}
-.rms-map-panel{--tone:#245b97;--wash:#eef5fb;min-width:0;background:white;border:1px solid #cbd3d7;border-top:4px solid var(--tone);border-radius:8px;padding:.8rem}
-.rms-map-graph{--tone:#6c49a5;--wash:#f3effa}
-.rms-map-standalone{--tone:#096649;--wash:#edf7f2}
-.rms-map-fused{--tone:#9b5016;--wash:#fff4e9}
-.rms-map-panel h3{margin:0 0 .55rem;color:var(--tone);font-size:1rem}
-.rms-map pre,.rms-map-evidence pre{margin:0;background:var(--wash,#eef5fb);font-size:13px;overflow:auto}
+.rms-map pre{margin:0;background:#fff;color:#18252d;border:1px solid #cbd3d7;font-size:13px;overflow:auto}
+.rms-map-stage,.rms-map-route{font-weight:750;border-radius:3px;print-color-adjust:exact}
+.rms-map-stage{padding:.13em .4em}
+.rms-map-python{background:#dceffd;color:#193e67}
+.rms-map-object{background:#eef5fb;color:#193e67;border-radius:3px}
+.rms-map-graph{background:#ede2fa;color:#482d72}
+.rms-map-mojo,.rms-map-standalone{background:#daf1e6;color:#09573e}
+.rms-map-fused{background:#ffe9d3;color:#713909}
 .rms-map pre a{font-weight:650;text-decoration-style:dotted}
 .rms-map figcaption{font-size:.9rem;color:#3a4e5a;margin:.65rem 0 0}
-.rms-map-boundary{border-left:4px solid #6c49a5;background:#f3effa;padding:.65rem .9rem}
+.rms-map-notes{padding-left:1.3rem}
+.rms-map-notes li{margin:.4rem 0}
 .rms-map-note{font-size:.9rem;color:#3a4e5a}
+.rms-file-table{margin:0 1rem}
 .rms-file-table table{display:table;table-layout:fixed;margin:0}
 .rms-file-table th:first-child{width:15%}
 .rms-file-table th:nth-child(2){width:46%}
 .rms-file-table code{padding:0;background:none}
-.rms-map-evidence>p,.rms-map-evidence>pre{margin:.35rem 1rem}
-@media(max-width:860px){.rms-map-pair{grid-template-columns:1fr}}
-@media(max-width:600px){.rms-file-table th:first-child{width:22%}.rms-file-table th:nth-child(2){width:38%}.rms-file-table th,.rms-file-table td{padding:.35rem;font-size:.8rem}}
+.rms-map-evidence>p{margin:.65rem 1rem}
+@media(max-width:600px){.rms-map pre{font-size:12px;padding:.65rem}.rms-file-table{margin:0 .6rem}.rms-file-table th:first-child{width:22%}.rms-file-table th:nth-child(2){width:38%}.rms-file-table th,.rms-file-table td{padding:.35rem;font-size:.8rem}}
 """
 
 
@@ -109,11 +110,8 @@ def render(sources, md):
     table = ('<table><thead><tr><th scope="col">Order / route</th><th scope="col">File</th>'
              '<th scope="col">Definition and responsibility</th></tr></thead><tbody>'
              + "".join(rows) + '</tbody></table>')
-    fields = sources["transformer"]["text"].splitlines()
-    first = resolve(sources, *REFS["fields"])["line"] - 1
-    excerpt = "\n".join(line.removeprefix("        ") for line in fields[first:first + 2])
     text = (HERE / "rmsnorm_algo_py_mojo.md").read_text()
-    text = text.replace("[[files]]", table).replace("[[field-excerpt]]", html.escape(excerpt))
+    text = text.replace("[[files]]", table)
     body = md(re.sub(r"\[\[([a-z-]+)\|([^\n]+?)\]\]", hold_link, text))
     for token, link in links.items():
         body = body.replace(token, link)

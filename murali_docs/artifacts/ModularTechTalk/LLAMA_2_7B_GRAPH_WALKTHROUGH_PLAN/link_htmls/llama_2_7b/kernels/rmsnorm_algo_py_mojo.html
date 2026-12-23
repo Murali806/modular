@@ -1,142 +1,100 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>RMSNorm: Python objects, graph operations and Mojo · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><style>
 .rms-relationship{max-width:1240px;margin-inline:auto}
-.rms-relationship h2{margin:1.65rem 0 .8rem}
-.rms-relationship h2:first-child{margin-top:0}
-.rms-map-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+.rms-relationship h2{margin:0 0 .8rem}
 .rms-map{margin:0;min-width:0}
-.rms-map-panel{--tone:#245b97;--wash:#eef5fb;min-width:0;background:white;border:1px solid #cbd3d7;border-top:4px solid var(--tone);border-radius:8px;padding:.8rem}
-.rms-map-graph{--tone:#6c49a5;--wash:#f3effa}
-.rms-map-standalone{--tone:#096649;--wash:#edf7f2}
-.rms-map-fused{--tone:#9b5016;--wash:#fff4e9}
-.rms-map-panel h3{margin:0 0 .55rem;color:var(--tone);font-size:1rem}
-.rms-map pre,.rms-map-evidence pre{margin:0;background:var(--wash,#eef5fb);font-size:13px;overflow:auto}
+.rms-map pre{margin:0;background:#fff;color:#18252d;border:1px solid #cbd3d7;font-size:13px;overflow:auto}
+.rms-map-stage,.rms-map-route{font-weight:750;border-radius:3px;print-color-adjust:exact}
+.rms-map-stage{padding:.13em .4em}
+.rms-map-python{background:#dceffd;color:#193e67}
+.rms-map-object{background:#eef5fb;color:#193e67;border-radius:3px}
+.rms-map-graph{background:#ede2fa;color:#482d72}
+.rms-map-mojo,.rms-map-standalone{background:#daf1e6;color:#09573e}
+.rms-map-fused{background:#ffe9d3;color:#713909}
 .rms-map pre a{font-weight:650;text-decoration-style:dotted}
 .rms-map figcaption{font-size:.9rem;color:#3a4e5a;margin:.65rem 0 0}
-.rms-map-boundary{border-left:4px solid #6c49a5;background:#f3effa;padding:.65rem .9rem}
+.rms-map-notes{padding-left:1.3rem}
+.rms-map-notes li{margin:.4rem 0}
 .rms-map-note{font-size:.9rem;color:#3a4e5a}
+.rms-file-table{margin:0 1rem}
 .rms-file-table table{display:table;table-layout:fixed;margin:0}
 .rms-file-table th:first-child{width:15%}
 .rms-file-table th:nth-child(2){width:46%}
 .rms-file-table code{padding:0;background:none}
-.rms-map-evidence>p,.rms-map-evidence>pre{margin:.35rem 1rem}
-@media(max-width:860px){.rms-map-pair{grid-template-columns:1fr}}
-@media(max-width:600px){.rms-file-table th:first-child{width:22%}.rms-file-table th:nth-child(2){width:38%}.rms-file-table th,.rms-file-table td{padding:.35rem;font-size:.8rem}}
+.rms-map-evidence>p{margin:.65rem 1rem}
+@media(max-width:600px){.rms-map pre{font-size:12px;padding:.65rem}.rms-file-table{margin:0 .6rem}.rms-file-table th:first-child{width:22%}.rms-file-table th:nth-child(2){width:38%}.rms-file-table th,.rms-file-table td{padding:.35rem;font-size:.8rem}}
 </style></head><body>
 <a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="../index.html" >00 · Llama 2 7B: from session to generated token</option><option value="../architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="../build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="../session.html" >03 · S1: session, devices and runtime context</option><option value="../graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="../decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="../attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="../kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="../inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="../compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="../mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="../mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="../map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="../map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="../mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="../mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="../mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="../gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="../initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="../asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="../asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="../asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="../driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="../prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="../sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="../lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
-<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>RMSNorm: Python objects, graph operations and Mojo</h1><p class="subtitle">Follow one Llama decoder norm from its weight declaration to the selected kernel.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-relationship"><h2>01 · Class and object relationships</h2>
-<figure class="rms-map">
-<div class="rms-map-pair">
-<div class="rms-map-panel">
-<h3>Class definitions</h3>
-<pre><a href="../sources.html?file=nn_layer&amp;line=116" title="max/python/max/nn/layer/layer.py:116">Module</a>
-├─ base class of → <a href="../sources.html?file=transformer&amp;line=275" title="max/python/max/nn/transformer/transformer.py:275">TransformerBlock</a>
-└─ base class of → <a href="../sources.html?file=norm&amp;line=32" title="max/python/max/nn/norm/rms_norm.py:32">RMSNorm</a>
-
-<a href="../sources.html?file=nn_layer&amp;line=51" title="max/python/max/nn/layer/layer.py:51">Shardable</a> (protocol)
-└─ implemented by → <a href="../sources.html?file=norm&amp;line=32" title="max/python/max/nn/norm/rms_norm.py:32">RMSNorm</a>
-
-<a href="../sources.html?file=graph_value&amp;line=362" title="max/python/max/graph/value.py:362">TensorValue</a>
-└─ base class of → <a href="../sources.html?file=graph_weight&amp;line=759" title="max/python/max/graph/weight.py:759">Weight</a></pre>
-</div>
-<div class="rms-map-panel">
-<h3>Objects in one decoder block</h3>
-<pre>block = layers[7]   : TransformerBlock
-├─ input_layernorm           : RMSNorm
-│  └─ weight : Weight, shape [4096] → γ before attention
-└─ post_attention_layernorm  : RMSNorm
-   └─ weight : Weight, shape [4096] → γ before the MLP</pre>
-</div>
-</div>
-<figcaption>SOURCE · <a href="../sources.html?file=llama&amp;line=197" title="max/python/max/pipelines/architectures/llama3/llama3.py:197">create_norm()</a> constructs a fresh <code>RMSNorm</code> at each call. The block
-<a href="../sources.html?file=transformer&amp;line=289" title="max/python/max/nn/transformer/transformer.py:289">stores the two objects in separate attributes</a>. Each norm declares its own
-<code>Weight</code> of shape <code>[4096]</code>. A weight declaration names a tensor to bind;
-it is separate from the checkpoint file and from the device buffer that supplies its values.</figcaption>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>RMSNorm: Python objects, graph operations and Mojo</h1><p class="subtitle">Follow one Llama decoder norm from its weight declaration to the selected kernel.</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-relationship"><h2>Python ↔ Mojo · one RMSNorm relationship diagram</h2>
+<figure class="rms-map" id="relationships" aria-labelledby="rms-map-caption">
+<pre tabindex="0" aria-label="Connected RMSNorm diagram from Python objects through the graph to Mojo"><span class="rms-map-stage rms-map-python">PYTHON · construct objects, then trace them</span>
+<strong class="rms-map-object">«object» block = layers[7] : <a href="../sources.html?file=transformer&amp;line=275" title="max/python/max/nn/transformer/transformer.py:275">TransformerBlock</a></strong>
+├─ TransformerBlock derives from <a href="../sources.html?file=nn_layer&amp;line=116" title="max/python/max/nn/layer/layer.py:116">Module</a>
+├─ contains <strong class="rms-map-object">input_layernorm : RMSNorm</strong>  (before attention)
+│  └─ weight : Weight [4096]  → gamma for this norm
+└─ contains <strong class="rms-map-object">post_attention_layernorm : <a href="../sources.html?file=norm&amp;line=32" title="max/python/max/nn/norm/rms_norm.py:32">RMSNorm</a></strong>  (before MLP)
+   ├─ RMSNorm derives from <a href="../sources.html?file=nn_layer&amp;line=116" title="max/python/max/nn/layer/layer.py:116">Module</a> and implements <a href="../sources.html?file=nn_layer&amp;line=51" title="max/python/max/nn/layer/layer.py:51">Shardable</a>
+   ├─ owns weight : <a href="../sources.html?file=graph_weight&amp;line=759" title="max/python/max/graph/weight.py:759">Weight</a> [4096]  → a different gamma
+   │  └─ Weight derives from <a href="../sources.html?file=graph_value&amp;line=362" title="max/python/max/graph/value.py:362">TensorValue</a>
+   ├─ holds eps, weight_offset and multiply_before_cast
+   └─ during tracing, calls <a href="../sources.html?file=norm&amp;line=72" title="max/python/max/nn/norm/rms_norm.py:72">RMSNorm.__call__(h)</a>  ← h = x + attn_out
+      │  Adapts the weight to h's dtype/device in the graph as needed.
+      └─ calls <a href="../sources.html?file=rms_graph&amp;line=57" title="max/python/max/graph/ops/rms_norm.py:57">ops.rms_norm(h, weight, ...)</a>
+         │
+         ▼  <a href="../sources.html?file=rms_graph&amp;line=142" title="max/python/max/graph/ops/rms_norm.py:142">Graph.current._add_op_generated(...)</a> records the op
+         <span class="rms-map-stage rms-map-graph">GRAPH · symbolic operands and attributes</span>
+         «operation» mo.ReduceRmsNormOp  →  mo.reduce.rms_norm
+         │  operands: h [T,4096], γ [4096]
+         │  attributes: ε, weight_offset, multiply_before_cast
+         │  result: symbolic Y : TensorValue [T,4096]
+         │
+         ▼  compiler keeps or rewrites the op, then resolves its registration
+         <span class="rms-map-stage rms-map-mojo">MOJO · two compiled routes</span>
+         ├─ <span class="rms-map-route rms-map-standalone">STANDALONE</span> · mo.reduce.rms_norm is preserved
+         │  └─ <a href="../sources.html?file=reg_reductions&amp;line=742" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:742">ReduceRMSNorm.execute</a>  «static struct method»
+         │     │  Passes tensor callbacks and a gamma view.
+         │     └─ calls <a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">rowwise_normalization.rms_norm</a>
+         │        └─ passes body (a row closure) to <a href="../sources.html?file=llama_rowwise&amp;line=633" title="max/kernels/src/algorithm/rowwise.mojo:633">algorithm.rowwise.launch</a>
+         │           ├─ <a href="../sources.html?file=llama_row_cpu&amp;line=565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">CPU row workers</a> invoke body
+         │           └─ <a href="../sources.html?file=llama_row_gpu&amp;line=1393" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1393">GPU row launcher</a> enqueues a kernel
+         │              └─ <a href="../sources.html?file=llama_row_gpu&amp;line=1117" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1117">_BlockKernel</a> (example) holds body
+         │                 └─ device __call__() invokes body
+         │        When invoked, body constructs a <a href="../sources.html?file=llama_rowwise&amp;line=990" title="max/kernels/src/algorithm/rowwise.mojo:990">Row</a> value,
+         │        reduces squares, scales the row and writes Y.
+         │
+         └─ <span class="rms-map-route rms-map-fused">RESIDUAL-ADD FUSION</span> · <a href="../sources.html?file=rms_fusion&amp;line=2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">eligible add → norm rewrite</a>
+            └─ mo.composite.rms_norm_residual_add
+               └─ <a href="../sources.html?file=reg_reductions&amp;line=1527" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1527">RMSNormResidualAdd.execute</a>  «static struct method»
+                  ├─ CPU calls <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L326" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:326">_rms_norm_fused_residual_cpu_entry</a>
+                  └─ GPU calls <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L879" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:879">rms_norm_fused_residual</a>
+                     └─ enqueues <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L439" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:439">_FusedResidualBlockKernel</a>
+                        ├─ adds x + attn_out, writes sum h
+                        └─ calls <a href="../sources.html?file=llama_normalization&amp;line=755" title="max/kernels/src/nn/normalization.mojo:755">_rms_norm_gpu_block_subkernel</a>
+                           └─ normalizes h and writes Y</pre>
+<figcaption id="rms-map-caption"><strong>SOURCE</strong> ·
+<a href="../sources.html?file=llama&amp;line=197" title="max/python/max/pipelines/architectures/llama3/llama3.py:197">create_norm()</a> creates two separate norm objects for this block;
+<a href="../sources.html?file=transformer&amp;line=289" title="max/python/max/nn/transformer/transformer.py:289">the block stores them as attributes</a>. Each object's <code>Weight</code>
+declares its own gamma. For 512 prefill tokens, <code>T=512</code>: a single gamma
+vector scales every row at that site.</figcaption>
 </figure>
 
-<h2>02 · Follow one object into the graph</h2>
-<figure class="rms-map rms-map-panel rms-map-graph">
-<pre>block.post_attention_layernorm(h)   ← h = x + attn_out
-│
-└─ <a href="../sources.html?file=norm&amp;line=72" title="max/python/max/nn/norm/rms_norm.py:72">RMSNorm.__call__(h)</a>
-   │  Reads this object's weight, eps and cast settings.
-   │  Records weight dtype/device adaptation as needed.
-   └─ <a href="../sources.html?file=rms_graph&amp;line=57" title="max/python/max/graph/ops/rms_norm.py:57">ops.rms_norm(h, weight, ...)</a>
-      └─ <a href="../sources.html?file=rms_graph&amp;line=142" title="max/python/max/graph/ops/rms_norm.py:142">Graph.current._add_op_generated(mo.ReduceRmsNormOp, ...)</a>
-         ├─ Graph stores: mo.reduce.rms_norm(h, weight) + scalar attributes
-         └─ Python gets: a symbolic result TensorValue with h's shape</pre>
-<figcaption>SOURCE · During tracing, Python records the operation. The compiler uses the
-operation name and attributes to select and specialize compiled code.
-No Python layer object is passed into the Mojo kernel. For 512 prefill tokens,
-<code>h</code> and the symbolic result have shape <code>[512, 4096]</code>;
-the same gamma vector <code>[4096]</code> scales every row at this site.</figcaption>
-</figure>
-
-<h2>03 · Where the graph operation maps to Mojo</h2>
-<p class="rms-map-boundary"><strong>Compiler boundary</strong> · Keep
-<code>mo.reduce.rms_norm</code> for the standalone case. When the
-<a href="../sources.html?file=rms_fusion&amp;line=2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">residual-add rewrite</a> matches an eligible add followed by a norm,
-it can create <code>mo.composite.rms_norm_residual_add</code> instead.</p>
-
-<div class="rms-map-pair">
-<figure class="rms-map rms-map-panel rms-map-standalone">
-<h3>Standalone · one output</h3>
-<pre>mo.reduce.rms_norm
-  ↓ registered in reductions.mojo
-<a href="../sources.html?file=reg_reductions&amp;line=742" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:742">ReduceRMSNorm.execute</a>
-  ↓ passes read/write callbacks + gamma view
-<a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">rowwise_normalization.rms_norm</a>
-  ↓ supplies the row computation closure: body
-<a href="../sources.html?file=llama_rowwise&amp;line=633" title="max/kernels/src/algorithm/rowwise.mojo:633">algorithm.rowwise.launch</a>
-  ├─ <a href="../sources.html?file=llama_row_cpu&amp;line=565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">CPU row workers</a> → body
-  └─ <a href="../sources.html?file=llama_row_gpu&amp;line=1393" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1393">GPU row launcher</a> → enqueue
-     └─ <a href="../sources.html?file=llama_row_gpu&amp;line=1117" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1117">_BlockKernel</a> (or another tier) holds body
-        └─ device entry calls body
-           └─ body constructs <a href="../sources.html?file=llama_rowwise&amp;line=990" title="max/kernels/src/algorithm/rowwise.mojo:990">Row</a> for traversal
-              and computes the normalized row</pre>
-<figcaption>SOURCE · The launcher gives <code>body</code> the row coordinates and
-reduction context. <code>body</code> uses <code>Row.reduce</code> to combine squares
-and <code>Row.elementwise</code> to write <code>Y</code>. The math closure comes
-from <code>rowwise_normalization.mojo</code>; the GPU backend schedules it.</figcaption>
-</figure>
-<figure class="rms-map rms-map-panel rms-map-fused">
-<h3>Residual-add fusion · two outputs</h3>
-<pre>mo.composite.rms_norm_residual_add
-  ↓ registered in reductions.mojo
-<a href="../sources.html?file=reg_reductions&amp;line=1527" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1527">RMSNormResidualAdd.execute</a>
-  ├─ CPU: <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L326" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:326">_rms_norm_fused_residual_cpu_entry</a>
-  └─ GPU: <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L879" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:879">rms_norm_fused_residual</a>
-     └─ <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L439" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:439">_FusedResidualBlockKernel</a>
-        ├─ adds inputs, writes sum
-        └─ calls <a href="../sources.html?file=llama_normalization&amp;line=755" title="max/kernels/src/nn/normalization.mojo:755">_rms_norm_gpu_block_subkernel</a>
-           └─ normalizes the sum, writes Y</pre>
-<figcaption>SOURCE · For <code>h = x + attn_out</code>, the fused op publishes both
-<code>h</code> for residual users and <code>Y = RMSNorm(h)</code> for normalized users.
-The GPU path calls the block helper inside the fused kernel. That helper is
-neither a separate launch nor a stage of standalone <code>rowwise.launch</code>.</figcaption>
-</figure>
-</div>
-
-<p class="rms-map-note">The similarly named
-<a href="../sources.html?file=reg_reductions&amp;line=1349" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1349">ReduceRMSNormFusedResidualAdd</a> registers
-<code>mo.composite.rms_norm_fused_residual_add</code>, a different two-norm pattern.
-The fusion diagram follows the single-norm composite.</p>
-
-<h2>04 · Files to open in order</h2>
-<div class="rms-file-table"><table><thead><tr><th scope="col">Order / route</th><th scope="col">File</th><th scope="col">Definition and responsibility</th></tr></thead><tbody><tr><th scope="row">Build 1</th><td><code><a href="../sources.html?file=norm&amp;line=32" title="max/python/max/nn/norm/rms_norm.py:32">max/python/max/nn/norm/rms_norm.py</a></code></td><td>RMSNorm class. Holds the weight declaration and scalar settings; records its use.</td></tr><tr><th scope="row">Build 2</th><td><code><a href="../sources.html?file=rms_graph&amp;line=57" title="max/python/max/graph/ops/rms_norm.py:57">max/python/max/graph/ops/rms_norm.py</a></code></td><td>ops.rms_norm. Inserts the graph op and returns its symbolic result.</td></tr><tr><th scope="row">Compile · optional</th><td><code><a href="../sources.html?file=rms_fusion&amp;line=2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">GraphCompiler/lib/MODialect/Patterns/Fusion.cpp</a></code></td><td>RMSNormResidualAddPattern. Rewrites an eligible add → norm pair.</td></tr><tr><th scope="row">Execute · adapter</th><td><code><a href="../sources.html?file=reg_reductions&amp;line=742" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:742">max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo</a></code></td><td>ReduceRMSNorm.execute or RMSNormResidualAdd.execute. Supplies callbacks and gamma.</td></tr><tr><th scope="row">Standalone 1</th><td><code><a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo</a></code></td><td>rms_norm. Defines the math and supplies body to rowwise.launch.</td></tr><tr><th scope="row">Standalone 2</th><td><code><a href="../sources.html?file=llama_rowwise&amp;line=633" title="max/kernels/src/algorithm/rowwise.mojo:633">max/kernels/src/algorithm/rowwise.mojo</a></code></td><td>launch and Row. Shared dispatch, traversal and reduction interface.</td></tr><tr><th scope="row">Standalone 3 · GPU</th><td><code><a href="../sources.html?file=llama_row_gpu&amp;line=1393" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1393">max/kernels/src/algorithm/gpu/rowwise.mojo</a></code></td><td>GPU row launcher and kernel structs. Assign rows and join GPU reduction states.</td></tr><tr><th scope="row">Standalone 3 · CPU</th><td><code><a href="../sources.html?file=llama_row_cpu&amp;line=565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">max/kernels/src/algorithm/cpu/rowwise.mojo</a></code></td><td>CPU row workers. Traverse rows and SIMD chunks.</td></tr><tr><th scope="row">Fused 1</th><td><code><a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L879" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:879">max/kernels/src/state_space/rms_norm_fused_residual.mojo</a></code></td><td>Fused residual kernel. Adds inputs, exposes the sum and normalizes it.</td></tr><tr><th scope="row">Fused 2 · GPU</th><td><code><a href="../sources.html?file=llama_normalization&amp;line=755" title="max/kernels/src/nn/normalization.mojo:755">max/kernels/src/nn/normalization.mojo</a></code></td><td>Block subkernel. Reduces the staged sum and writes the scaled output.</td></tr></tbody></table></div>
-
-<p class="rms-map-note">The <code>state_space</code> source opens at the pinned
-revision on GitHub. The other source links open in the course's source explorer.</p>
+<ul class="rms-map-notes">
+<li><strong>What crosses the boundary:</strong> Python records operands and settings.
+The compiled Mojo path works with tensor views and callbacks, with no Python
+<code>RMSNorm</code> object passed to the kernel. At runtime, later decoder
+operations consume the written <code>Y</code>.</li>
+<li><strong>What changes with fusion:</strong> the standalone norm writes
+<code>Y</code>; the fused operation supplies both <code>h</code> and
+<code>Y</code>. Its GPU block helper runs inside the fused kernel.</li>
+</ul>
 
 <details class="rms-map-evidence">
-<summary>Confirm the object wiring in source</summary>
-<p>SOURCE · <a href="../sources.html?file=transformer&amp;line=289" title="max/python/max/nn/transformer/transformer.py:289">TransformerBlock.__init__</a> stores the two constructor arguments:</p>
-<pre><code>self.input_layernorm = attention_norm
-self.post_attention_layernorm = mlp_norm</code></pre>
-<ul>
-<li>Each constructor argument comes from a separate <code>create_norm()</code> call.</li>
-<li>Each norm uses its own <code>Weight</code> and emits the same kind of graph op.</li>
-<li>Only an eligible compiler rewrite changes the registration to the fused composite.</li>
-</ul>
+<summary>Source files in reading order</summary>
+<div class="rms-file-table"><table><thead><tr><th scope="col">Order / route</th><th scope="col">File</th><th scope="col">Definition and responsibility</th></tr></thead><tbody><tr><th scope="row">Build 1</th><td><code><a href="../sources.html?file=norm&amp;line=32" title="max/python/max/nn/norm/rms_norm.py:32">max/python/max/nn/norm/rms_norm.py</a></code></td><td>RMSNorm class. Holds the weight declaration and scalar settings; records its use.</td></tr><tr><th scope="row">Build 2</th><td><code><a href="../sources.html?file=rms_graph&amp;line=57" title="max/python/max/graph/ops/rms_norm.py:57">max/python/max/graph/ops/rms_norm.py</a></code></td><td>ops.rms_norm. Inserts the graph op and returns its symbolic result.</td></tr><tr><th scope="row">Compile · optional</th><td><code><a href="../sources.html?file=rms_fusion&amp;line=2784" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:2784">GraphCompiler/lib/MODialect/Patterns/Fusion.cpp</a></code></td><td>RMSNormResidualAddPattern. Rewrites an eligible add → norm pair.</td></tr><tr><th scope="row">Execute · adapter</th><td><code><a href="../sources.html?file=reg_reductions&amp;line=742" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:742">max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo</a></code></td><td>ReduceRMSNorm.execute or RMSNormResidualAdd.execute. Supplies callbacks and gamma.</td></tr><tr><th scope="row">Standalone 1</th><td><code><a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo</a></code></td><td>rms_norm. Defines the math and supplies body to rowwise.launch.</td></tr><tr><th scope="row">Standalone 2</th><td><code><a href="../sources.html?file=llama_rowwise&amp;line=633" title="max/kernels/src/algorithm/rowwise.mojo:633">max/kernels/src/algorithm/rowwise.mojo</a></code></td><td>launch and Row. Shared dispatch, traversal and reduction interface.</td></tr><tr><th scope="row">Standalone 3 · GPU</th><td><code><a href="../sources.html?file=llama_row_gpu&amp;line=1393" title="max/kernels/src/algorithm/gpu/rowwise.mojo:1393">max/kernels/src/algorithm/gpu/rowwise.mojo</a></code></td><td>GPU row launcher and kernel structs. Assign rows and join GPU reduction states.</td></tr><tr><th scope="row">Standalone 3 · CPU</th><td><code><a href="../sources.html?file=llama_row_cpu&amp;line=565" title="max/kernels/src/algorithm/cpu/rowwise.mojo:565">max/kernels/src/algorithm/cpu/rowwise.mojo</a></code></td><td>CPU row workers. Traverse rows and SIMD chunks.</td></tr><tr><th scope="row">Fused 1</th><td><code><a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/state_space/rms_norm_fused_residual.mojo#L879" title="max/kernels/src/state_space/rms_norm_fused_residual.mojo:879">max/kernels/src/state_space/rms_norm_fused_residual.mojo</a></code></td><td>Fused residual kernel. Adds inputs, exposes the sum and normalizes it.</td></tr><tr><th scope="row">Fused 2 · GPU</th><td><code><a href="../sources.html?file=llama_normalization&amp;line=755" title="max/kernels/src/nn/normalization.mojo:755">max/kernels/src/nn/normalization.mojo</a></code></td><td>Block subkernel. Reduces the staged sum and writes the scaled output.</td></tr></tbody></table></div>
+<p class="rms-map-note">The <code>state_space</code> source opens at the pinned
+revision on GitHub. The other source links open in the course's source explorer.</p>
+<p class="rms-map-note">The similarly named <a href="../sources.html?file=reg_reductions&amp;line=1349" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo:1349">ReduceRMSNormFusedResidualAdd</a>
+registers <code>mo.composite.rms_norm_fused_residual_add</code>, a distinct
+two-norm pattern.</p>
 </details>
 
 <p class="rms-map-note">For shapes, launch details and the full runtime handoff,
