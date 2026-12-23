@@ -1,0 +1,850 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>03 Q projection · algorithm, Python and Mojo · Llama 2 7B</title><link rel="stylesheet" href="../reader.css"><link rel="stylesheet" href="../windows.css"><link rel="stylesheet" href="kernel_trace.css"><link rel="stylesheet" href="rmsnorm_mojo.css"><link rel="stylesheet" href="q_projection.css"></head><body>
+<a class="skip" href="#main">Skip to lesson</a><header class="site-header"><a class="brand" href="../index.html">Llama 2 <b>7B</b></a><label class="jump">Lesson <select id="chapter-select" aria-label="Choose lesson"><option value="index.html" >00 · Llama 2 7B: from session to generated token</option><option value="architecture.html" >01 · The exact Llama 2 7B being explained</option><option value="build_startup.html" >02 · Build, packages and the serving acceptance gate</option><option value="session.html" >03 · S1: session, devices and runtime context</option><option value="graph_scaffold.html" >04 · G1: MLIR context, module, graph and block</option><option value="decoder_trace.html" >05 · Trace all 32 decoder layers and bind weights</option><option value="attention_rope.html" >06 · Attention: QKV, RoPE, paged reads and online softmax</option><option value="kv_cache.html" >07 · KV pages: layout, addressing, capacity and ownership</option><option value="inputs_shapes.html" >08 · Input leaves, symbolic shapes and staging</option><option value="compile_cache.html" >09 · Compilation entry, IR1 and the three cache levels</option><option value="mo_contracts.html" >10 · MO: contracts, shape inference and canonicalization</option><option value="mo_to_map.html" >11 · MO → MAP: separate tensor access from computation</option><option value="map_optimization.html" >12 · MAP fusion: access, legality and materialization</option><option value="map_to_mogg.html" >13 · MAP → MOGG: implementation calls and shape arguments</option><option value="mogg_conformance.html" >14 · MOGG: exact signatures, mutability and outlined routines</option><option value="mgp_plan.html" >15 · MOGG → MGP: model phases, buffers and dependency plans</option><option value="mojo_codegen.html" >16 · Generated Mojo, specialization, KGEN and LLVM</option><option value="gpu_artifacts.html" >17 · Host objects, device images and two loading boundaries</option><option value="initialization.html" >18 · C1 → M1: weights, host loading and model setup</option><option value="asyncrt_values.html" >19 · AsyncRT I: AsyncValues, continuations and readiness</option><option value="asyncrt_workers.html" >20 · AsyncRT II: queues, await donation and the wakeup race</option><option value="asyncrt_execution.html" >21 · AsyncRT III: one Model.execute through MEF readiness</option><option value="driver.html" >22 · Driver: launch ABI, streams, events and host visibility</option><option value="prefill_decode.html" >23 · Prefill → decode: the same model, different active rows</option><option value="sampler_serving.html" >24 · Sampling graphs and the returned response</option><option value="lifetime.html" >25 · Reuse, ownership and release: one complete lifetime map</option></select></label><a href="../coverage.html">Coverage</a><a href="../sources.html">Source explorer</a><a href="../../../max_serve_llama2_7b_startup_call_stack.html">Startup tree ↗</a></header>
+<main id="main"><div class="eyebrow">SOURCE · pinned MAX implementation · one device</div><h1>03 Q projection · algorithm, Python and Mojo</h1><p class="subtitle">Exact source beside comments · shapes, arguments and worked values</p><nav class="in-page"><a href="index.html">Kernel course</a><a href="../startup_llama_kernels.html#stages">Stage implementation table</a><a href="read_mojo.html">How to read Mojo</a><a href="plan.html">Research and design</a></nav><article class="rms-file qp-guide"><nav class="rms-file-nav" aria-label="Q projection guides"><a href="../architecture.html">Architecture table</a><a href="q_projection.html">Q call stack tree</a><a href="q_projection_algo_py_mojo.html">Q kernel implementation</a><a href="rmsnorm_algo_py_mojo.html">Previous: RMSNorm</a></nav><p class="rms-scope"><b>SOURCE</b> · Checked repository source, linked offline. Scope: one device, Llama 2 7B dimensions, ordinary unquantized BF16 teaching route. Worked values are synthetic; backend selection and GPU performance are not measured.</p><div class="qp-controls" hidden><button type="button" data-qp-open="true">Expand all sections</button><button type="button" data-qp-open="false">Collapse all sections</button></div><p><strong>Q projection learns a new feature vector for every input token.</strong> For output column <code>j</code>, it takes the dot product of the normalized hidden row and row <code>j</code> of <code>WQ</code>. This implementation joins Q, K and V in one projection; Q occupies the first 4096 result columns for the Llama 2 7B dimensions used here.</p>
+<nav class="qp-inpage" aria-label="Implementation sections"><a href="#q-equation">00 · Shapes</a><a href="#q-python">01 · Python</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-tiles">05 · Tiles</a><a href="#q-dot-product">06 · Worked value</a><a href="#q-output">07 · RoPE</a></nav>
+
+<details class="qp-section" id="q-equation" open><summary>00 · Equation and buffers: where Q sits in the joined output</summary><div class="qp-section-body"><p><strong>SOURCE · model geometry and the matrix-product contract.</strong> Symbols <code>M</code>, <code>N</code> and <code>K</code> below name matrix dimensions. Matrix dimension <code>K</code> is distinct from the attention key tensor also called K.</p>
+<pre class="qp-tree qp-buffer" tabindex="0" aria-label="Input, weight and output matrix shapes">A = normalized x          B = logical Wstack.T             C = qkv
+[M, K]                    [K, N]                          [M, N]
+[T, 4096]        ×        [4096, 12288]            =        [T, 12288]
+
+Stored weight indexing:          Wstack[n,k]
+Ordinary projection:              C[m,n] = Σ A[m,k] × Wstack[n,k]
+                                          k=0…4095
+
+C row m: ┌────────────────┬────────────────┬────────────────┐
+         │ Q, 4096 values │ K, 4096 values │ V, 4096 values │
+         └────────────────┴────────────────┴────────────────┘
+columns     0…4095           4096…8191        8192…12287
+head view: each portion = 32 heads × 128 channels</pre>
+
+<table>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>Prefill example</th>
+<th>Decode example</th>
+<th>What it counts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>M = T</code></td>
+<td>512</td>
+<td>1</td>
+<td>Input rows in this execution</td>
+</tr>
+<tr>
+<td><code>K = D</code></td>
+<td>4096</td>
+<td>4096</td>
+<td>Products contributing to each output value</td>
+</tr>
+<tr>
+<td><code>N</code> for Q only</td>
+<td>4096</td>
+<td>4096</td>
+<td>Query output features</td>
+</tr>
+<tr>
+<td><code>N</code> in this joined call</td>
+<td>12288</td>
+<td>12288</td>
+<td>Query + key + value output features</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="../architecture.html">architecture table</a> gives the model dimensions. <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">The constructor</a> determines their joined widths, and <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">the unquantized linear branch</a> gives the equation. Counts are mathematical MACs, not hardware instruction counts or timing measurements.</p></div></details>
+<details class="qp-section" id="q-python" open><summary>01 · Python: construct the projection, obtain weights, call linear</summary><div class="qp-section-body"><div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">max/python/max/nn/attention/attention_with_rope.py · L146–161</a></figcaption><pre tabindex="0" data-excerpt="construct" data-file="attention" data-first="146" data-last="161"><code class="language-python">        q_weight_dim <b class="py-keyword">=</b> self.kv_params.head_dim <b class="py-keyword">*</b> num_attention_heads
+        kv_weight_dim <b class="py-keyword">=</b> self.kv_params.head_dim <b class="py-keyword">*</b> num_key_value_heads
+        self.q_weight_dim <b class="py-keyword">=</b> q_weight_dim
+
+        self.qkv_proj <b class="py-keyword">=</b> <b class="py-call">StackedLinear</b>(
+            in_dim<b class="py-keyword">=</b>hidden_size,
+            out_dims<b class="py-keyword">=</b>[q_weight_dim, kv_weight_dim, kv_weight_dim],
+            names<b class="py-keyword">=</b>[<b class="py-string">"q_proj"</b>, <b class="py-string">"k_proj"</b>, <b class="py-string">"v_proj"</b>],
+            dtype<b class="py-keyword">=</b>dtype,
+            device<b class="py-keyword">=</b>self.devices[<b class="py-number">0</b>],
+            stacked<b class="py-keyword">=</b>stacked_qkv,
+            has_bias<b class="py-keyword">=</b>has_bias,
+            linear_cls<b class="py-keyword">=</b>linear_cls,
+            quant_config<b class="py-keyword">=</b>quant_config,
+            clip_weight<b class="py-keyword">=</b>clip_qkv,
+        )</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · object setup.</strong> Example: layer 7's attention object creates <code>self.qkv_proj</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Variable / argument</th>
+<th>Example</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidden_size</code> / <code>in_dim</code></td>
+<td>4096</td>
+<td>Features in one input row</td>
+</tr>
+<tr>
+<td><code>head_dim</code></td>
+<td>128</td>
+<td>Width of one attention head</td>
+</tr>
+<tr>
+<td><code>num_attention_heads</code></td>
+<td>32</td>
+<td>Query heads</td>
+</tr>
+<tr>
+<td><code>num_key_value_heads</code></td>
+<td>32</td>
+<td>KV heads in Llama 2 7B</td>
+</tr>
+<tr>
+<td><code>q_weight_dim</code></td>
+<td><code>128 × 32 = 4096</code></td>
+<td>Q output width</td>
+</tr>
+<tr>
+<td><code>kv_weight_dim</code></td>
+<td><code>128 × 32 = 4096</code></td>
+<td>Width of K and of V separately</td>
+</tr>
+<tr>
+<td><code>out_dims</code></td>
+<td><code>[4096,4096,4096]</code></td>
+<td>Q/K/V widths in that order</td>
+</tr>
+<tr>
+<td><code>names</code></td>
+<td><code>q_proj, k_proj, v_proj</code></td>
+<td>Child weight names and concatenation order</td>
+</tr>
+<tr>
+<td><code>dtype</code>, <code>device</code></td>
+<td>BF16, device 0</td>
+<td>Teaching route's weight type and placement</td>
+</tr>
+<tr>
+<td><code>stacked</code></td>
+<td>Boolean</td>
+<td>One prejoined weight or child weights</td>
+</tr>
+<tr>
+<td><code>has_bias</code></td>
+<td>False for this route</td>
+<td>Optional output bias</td>
+</tr>
+</tbody>
+</table>
+<p><code>linear_cls</code>, <code>quant_config</code>, and <code>clip_weight</code> allow other model configurations. Their presence does not mean quantization or clipping is active in this example.</p></section></div>
+<div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=llama_stacked&amp;line=403" data-source="llama_stacked" data-line="403" title="max/python/max/nn/stacked_linear.py:403">max/python/max/nn/stacked_linear.py · L403–420</a></figcaption><pre tabindex="0" data-excerpt="stack" data-file="llama_stacked" data-first="403" data-last="420"><code class="language-python">    <b class="py-keyword">def</b> <b class="py-call">__call__</b>(self, x: <b class="py-type">TensorValue</b>) <b class="py-keyword">-&gt;</b> <b class="py-type">TensorValue</b>:
+        <b class="py-string">"""Computes ``x @ stacked_weight.T``, with quantization and bias."""</b>
+        w <b class="py-keyword">=</b> self.stacked_weight.<b class="py-call">to</b>(x.device)
+
+        result <b class="py-keyword">=</b> <b class="py-call">linear</b>(
+            x,
+            w,
+            quant_config<b class="py-keyword">=</b>self._quant_config,
+            input_scale<b class="py-keyword">=</b>self.stacked_input_scale,
+            weight_scale<b class="py-keyword">=</b>self.stacked_weight_scale,
+            weight_scale_2<b class="py-keyword">=</b>self.stacked_weight_scale_2,
+        )
+
+        bias <b class="py-keyword">=</b> self.stacked_bias
+        <b class="py-keyword">if</b> bias <b class="py-keyword">is</b> <b class="py-keyword">not</b> <b class="py-constant">None</b>:
+            result <b class="py-keyword">=</b> result <b class="py-keyword">+</b> bias.<b class="py-call">to</b>(x.device)
+
+        <b class="py-keyword">return</b> result</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · graph tracing.</strong> These values are symbolic tensors while constructing the graph.</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Example shape</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>self</code></td>
+<td>Layer 7's <code>StackedLinear</code></td>
+<td>Owns weight names and projection configuration</td>
+</tr>
+<tr>
+<td><code>x</code></td>
+<td><code>[512,4096]</code></td>
+<td>Normalized input rows</td>
+</tr>
+<tr>
+<td><code>self.stacked_weight</code></td>
+<td><code>[12288,4096]</code></td>
+<td>Q, then K, then V weight rows</td>
+</tr>
+<tr>
+<td><code>w</code></td>
+<td><code>[12288,4096]</code></td>
+<td>Weight value placed on <code>x.device</code> in the graph</td>
+</tr>
+<tr>
+<td><code>result</code></td>
+<td><code>[512,12288]</code></td>
+<td>Joined projection output</td>
+</tr>
+<tr>
+<td><code>bias</code></td>
+<td><code>None</code> here</td>
+<td>When present, added across output features</td>
+</tr>
+</tbody>
+</table>
+<p><a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">stacked_weight</a> returns a prejoined weight or calls <code>_concat_child_weights()</code>. <a href="../sources.html?file=llama_stacked&amp;line=212" data-source="llama_stacked" data-line="212" title="max/python/max/nn/stacked_linear.py:212">ops.concat(weights)</a> joins child rows. <strong>Both ownership modes reach the same <code>linear(x, w, ...)</code> call.</strong></p>
+<p>For <code>T=1</code>, only <code>x</code> and <code>result</code> change their leading dimension; the learned weights remain the same. <code>.to(x.device)</code> expresses graph placement, and can be a no-op when placement already matches.</p></section></div></div></details>
+<details class="qp-section" id="q-graph" open><summary>02 · Python → graph: matrix operands, transpose and result dtype</summary><div class="qp-section-body"><div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">max/python/max/nn/linear.py · L625–625</a></figcaption><pre tabindex="0" data-excerpt="linear" data-file="linear" data-first="625" data-last="625"><code class="language-python">        <b class="py-keyword">return</b> ops.<b class="py-call">matmul</b>(x, weight.T, out_dtype<b class="py-keyword">=</b>out_dtype)</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · ordinary unquantized branch of <code>linear</code>.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Example</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>x</code></td>
+<td><code>[512,4096]</code></td>
+<td>Left operand</td>
+</tr>
+<tr>
+<td><code>weight</code></td>
+<td><code>[12288,4096]</code></td>
+<td>Output-feature rows</td>
+</tr>
+<tr>
+<td><code>weight.T</code></td>
+<td><code>[4096,12288]</code></td>
+<td>Logical right operand</td>
+</tr>
+<tr>
+<td><code>out_dtype</code></td>
+<td><code>None</code> by default</td>
+<td>Use matching input dtype; an explicit value changes result dtype</td>
+</tr>
+</tbody>
+</table>
+<p>The graph may preserve a transposed view/flag or arrange the operand differently. The expression does not itself imply a physical transposed copy on each request. Other branches of <a href="../sources.html?file=linear&amp;line=566" data-source="linear" data-line="566" title="max/python/max/nn/linear.py:566">linear</a> handle quantized configurations.</p></section></div>
+<div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=stage_graph_matmul&amp;line=93" data-source="stage_graph_matmul" data-line="93" title="max/python/max/graph/ops/matmul.py:93">max/python/max/graph/ops/matmul.py · L93–111</a></figcaption><pre tabindex="0" data-excerpt="graph" data-file="stage_graph_matmul" data-first="93" data-last="111"><code class="language-python">    lhs <b class="py-keyword">=</b> <b class="py-type">TensorValue</b>(lhs)
+    rhs <b class="py-keyword">=</b> <b class="py-type">TensorValue</b>(rhs)
+    <b class="py-call">assert_same_device</b>(lhs<b class="py-keyword">=</b>lhs, rhs<b class="py-keyword">=</b>rhs)
+    <b class="py-keyword">if</b> out_dtype <b class="py-keyword">is</b> <b class="py-constant">None</b>:
+        <b class="py-keyword">if</b> lhs.dtype <b class="py-keyword">!=</b> rhs.dtype:
+            <b class="py-keyword">raise</b> <b class="py-call">ValueError</b>(
+                <b class="py-string">f"matmul inputs have different dtypes ({lhs.dtype} and"</b>
+                <b class="py-string">f" {rhs.dtype}); pass out_dtype to choose the result dtype"</b>
+            )
+        out_dtype <b class="py-keyword">=</b> lhs.dtype
+    inferred <b class="py-keyword">=</b> <b class="py-type">Graph</b>.current.<b class="py-call">_add_op_generated</b>(
+        rmo.MatmulOp, input_x<b class="py-keyword">=</b>lhs, input_y<b class="py-keyword">=</b>rhs
+    )[<b class="py-number">0</b>].tensor
+    <b class="py-comment"># rmo.matmul infers only the shape; the result dtype is the caller's.</b>
+    result <b class="py-keyword">=</b> inferred.<b class="py-call">to_mlir</b>()
+    result.type <b class="py-keyword">=</b> <b class="py-type">TensorType</b>(
+        out_dtype, inferred.shape, inferred.device
+    ).<b class="py-call">to_mlir</b>()
+    <b class="py-keyword">return</b> <b class="py-type">TensorValue</b>(result)</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · <code>ops.matmul</code> constructs an operation.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Example</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lhs</code>, <code>rhs</code></td>
+<td><code>x</code>, <code>weight.T</code></td>
+<td>Symbolic input operands</td>
+</tr>
+<tr>
+<td><code>Graph.current</code></td>
+<td>Graph being traced</td>
+<td>Receives the new matrix-product operation</td>
+</tr>
+<tr>
+<td><code>rmo.MatmulOp</code></td>
+<td>RMO graph operation</td>
+<td>Describes matmul for subsequent compiler passes</td>
+</tr>
+<tr>
+<td><code>inferred</code></td>
+<td>Shape <code>[512,12288]</code></td>
+<td>Generated operation's inferred tensor result</td>
+</tr>
+<tr>
+<td><code>result</code></td>
+<td>MLIR result value</td>
+<td>Given the chosen dtype, shape and device</td>
+</tr>
+<tr>
+<td>Returned <code>TensorValue</code></td>
+<td><code>qkv</code> in the caller</td>
+<td>Symbolic output passed to subsequent graph operations</td>
+</tr>
+</tbody>
+</table>
+<p>The common BF16 route produces BF16 output. A backend can use a wider internal accumulator; output dtype and accumulation dtype describe different stages. <a href="../sources.html?file=compiler&amp;line=239" data-source="compiler" data-line="239" title="GraphCompiler/lib/GraphCompiler.cpp:239">RMO legalization</a> is part of the later compilation pipeline. No dot products are executed by these Python graph-building lines.</p></section></div></div></details>
+<details class="qp-section" id="q-mojo" open><summary>03 · Mojo: the registered matrix-product adapter and its arguments</summary><div class="qp-section-body"><div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=reg_linalg&amp;line=351" data-source="reg_linalg" data-line="351" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo:351">max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo · L351–436</a></figcaption><pre tabindex="0" data-excerpt="adapter" data-file="reg_linalg" data-first="351" data-last="436"><code class="language-mojo"><b class="md">@extensibility.register</b>(<b class="ms">"mo.matmul"</b>, type<b class="mo">=</b><b class="ms">"gpu"</b>)
+<b class="mk">struct</b> <b class="mt">MatmulGPU</b>:
+    <b class="ms">"""Registers the `mo.matmul` graph op for GPU devices."""</b>
+
+    <b class="md">@staticmethod</b>
+    <b class="mk">def</b> <b class="mf">execute</b>[
+        <b class="mp">transpose_b</b>: <b class="mt">Bool</b>,
+        <b class="mp">packed_b</b>: <b class="mt">Bool</b>,
+        <b class="mp">has_epilogue_fusion</b>: <b class="mt">Bool</b>,
+        <b class="mp">target</b>: <b class="mt">StaticString</b>,
+        <b class="mp">_trace_name</b>: <b class="mt">StaticString</b>,
+    ](
+        <b class="mp">c</b>: <b class="mf">_FusedComputeOutputTensor</b>[rank<b class="mo">=</b><b class="mn">2</b>, <b class="mo">...</b>],
+        <b class="mp">a</b>: <b class="mt">InputTensor</b>[rank<b class="mo">=</b><b class="mn">2</b>, <b class="mo">...</b>],
+        <b class="mp">b</b>: <b class="mt">InputTensor</b>[rank<b class="mo">=</b><b class="mn">2</b>, <b class="mo">...</b>],
+        <b class="mp">ctx</b>: <b class="mt">DeviceContext</b>,
+    ) <b class="mk">raises</b>:
+        <b class="mk">comptime</b> <b class="mk">assert</b> <b class="mk">not</b> packed_b, <b class="ms">"packed B is only supported on CPU"</b>
+
+        <b class="md">@inline</b>(.always)
+        <b class="mk">def</b> <b class="mf">epilogue_fn</b>[
+            <b class="mp">_dtype</b>: <b class="mt">DType</b>, <b class="mp">_width</b>: <b class="mt">SIMDLength</b>, <b class="mo">*</b>, <b class="mp">alignment</b>: <b class="mt">Int</b>
+        ](<b class="mp">coords</b>: <b class="mt">Coord</b>, <b class="mp">val</b>: <b class="mt">SIMD</b>[_dtype, _width]) <b class="mo">{</b><b class="mk">var</b> c<b class="mo">}</b>:
+            <b class="mk">comptime</b> <b class="mk">assert</b> (
+                coords.rank <b class="mo">==</b> <b class="mn">2</b>
+            ), <b class="ms">"the matmul epilogue contract is rank 2"</b>
+            c.<b class="mf">_lambda_store</b>[width<b class="mo">=</b>_width, element_alignment<b class="mo">=</b>alignment](
+                coords,
+                <b class="mf">rebind</b>[<b class="mt">SIMD</b>[c.dtype, _width]](val),
+            )
+
+        <b class="md">@inline</b>(.always)
+        <b class="mk">def</b> <b class="mf">output_compute_fn</b>[
+            <b class="mp">_dtype</b>: <b class="mt">DType</b>, <b class="mp">_width</b>: <b class="mt">SIMDLength</b>, <b class="mo">*</b>, <b class="mp">alignment</b>: <b class="mt">Int</b>
+        ](<b class="mp">coords</b>: <b class="mt">Coord</b>, <b class="mp">val</b>: <b class="mt">SIMD</b>[_dtype, _width]) <b class="mo">{</b><b class="mk">var</b> c<b class="mo">}</b> <b class="mo">-&gt;</b> <b class="mt">SIMD</b>[
+            _dtype, _width
+        ]:
+            <b class="mk">comptime</b> <b class="mk">assert</b> (
+                coords.rank <b class="mo">==</b> <b class="mn">2</b>
+            ), <b class="ms">"the matmul epilogue contract is rank 2"</b>
+            <b class="mk">return</b> <b class="mf">rebind</b>[<b class="mt">SIMD</b>[_dtype, _width]](
+                c.<b class="mf">_fused_compute_output_lambda</b>[element_alignment<b class="mo">=</b>alignment](
+                    coords, <b class="mf">rebind</b>[<b class="mt">SIMD</b>[c.dtype, _width]](val)
+                )
+            )
+
+        <b class="mk">comptime</b> has_compute_lambda <b class="mo">=</b> <b class="mf">type_of</b>(c)._has_compute_fusion
+
+        <b class="mk">comptime</b> <b class="mk">if</b> has_epilogue_fusion <b class="mk">and</b> <b class="mp">has_compute_lambda</b>:
+            <b class="mf">matmul</b>[
+                transpose_a<b class="mo">=</b><b class="mn">False</b>,
+                transpose_b<b class="mo">=</b>transpose_b,
+                _trace_description<b class="mo">=</b>_trace_name,
+                target<b class="mo">=</b>target,
+            ](
+                c.<b class="mf">to_tile_tensor</b>[.int64](),
+                a.<b class="mf">to_tile_tensor</b>[.int64](),
+                b.<b class="mf">to_tile_tensor</b>[.int64](),
+                output_compute_fn,
+                ctx,
+            )
+        <b class="mk">elif</b> <b class="mp">has_epilogue_fusion</b>:
+            <b class="mf">matmul</b>[
+                transpose_a<b class="mo">=</b><b class="mn">False</b>,
+                transpose_b<b class="mo">=</b>transpose_b,
+                _trace_description<b class="mo">=</b>_trace_name,
+                target<b class="mo">=</b>target,
+            ](
+                c.<b class="mf">to_tile_tensor</b>[.int64](),
+                a.<b class="mf">to_tile_tensor</b>[.int64](),
+                b.<b class="mf">to_tile_tensor</b>[.int64](),
+                epilogue_fn,
+                ctx,
+            )
+        <b class="mk">else</b>:
+            <b class="mf">matmul</b>[
+                transpose_a<b class="mo">=</b><b class="mn">False</b>,
+                transpose_b<b class="mo">=</b>transpose_b,
+                _trace_description<b class="mo">=</b>_trace_name,
+                target<b class="mo">=</b>target,
+            ](
+                c.<b class="mf">to_tile_tensor</b>[.int64](),
+                a.<b class="mf">to_tile_tensor</b>[.int64](),
+                b.<b class="mf">to_tile_tensor</b>[.int64](),
+                ctx,
+            )</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · registered GPU adapter.</strong> This code adapts graph tensor wrappers to the library's matrix-product interface.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter / argument</th>
+<th>Meaning and example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>transpose_b</code></td>
+<td>How to interpret the stored right operand. For <code>b=Wstack [12288,4096]</code>, <code>True</code> makes it the logical <code>[4096,12288]</code> operand. The lowered layout determines the actual flag.</td>
+</tr>
+<tr>
+<td><code>packed_b</code></td>
+<td>Special packed right operand; this GPU adapter asserts it is disabled.</td>
+</tr>
+<tr>
+<td><code>has_epilogue_fusion</code></td>
+<td>Compile-time selection of fused output handling. It is not assumed enabled for Q.</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>Compile-time target used to select CPU/GPU implementation.</td>
+</tr>
+<tr>
+<td><code>_trace_name</code></td>
+<td>Description passed to tracing; not a tensor.</td>
+</tr>
+<tr>
+<td><code>c</code></td>
+<td>Output wrapper for <code>[M,N] = [512,12288]</code>. May carry compiler-generated output functions.</td>
+</tr>
+<tr>
+<td><code>a</code></td>
+<td>Input wrapper for <code>[M,K] = [512,4096]</code>.</td>
+</tr>
+<tr>
+<td><code>b</code></td>
+<td>Weight operand wrapper; its layout and <code>transpose_b</code> together define B.</td>
+</tr>
+<tr>
+<td><code>ctx</code></td>
+<td>Device context used for device work and launches.</td>
+</tr>
+</tbody>
+</table>
+<p><code>c</code>, <code>a</code>, <code>b</code> are passed <strong>output first</strong>, unlike Python's <code>ops.matmul(lhs, rhs)</code>. <code>to_tile_tensor[.int64]()</code> creates tensor views with 64-bit linear indexing; it does not cast BF16 data to integer or make a new data copy.</p>
+<table>
+<thead>
+<tr>
+<th>Nested function / variable</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coords</code></td>
+<td>Output coordinates, e.g. row 5, joined column 130</td>
+</tr>
+<tr>
+<td><code>val</code></td>
+<td>SIMD group of computed output values</td>
+</tr>
+<tr>
+<td><code>_width</code></td>
+<td>Number of values in that SIMD group</td>
+</tr>
+<tr>
+<td><code>epilogue_fn</code></td>
+<td>Stores via <code>c._lambda_store</code></td>
+</tr>
+<tr>
+<td><code>output_compute_fn</code></td>
+<td>Applies <code>c._fused_compute_output_lambda</code> and returns values</td>
+</tr>
+<tr>
+<td><code>has_compute_lambda</code></td>
+<td>Whether the wrapper contains compute fusion</td>
+</tr>
+</tbody>
+</table>
+<p><code>{var c}</code> captures the output wrapper for the nested function. The three branches select compute fusion, store epilogue, or a direct library call. <code>transpose_a=False</code> matches the ordinary left operand <code>[M,K]</code>.</p></section></div></div></details>
+<details class="qp-section" id="q-dispatch" open><summary>04 · Dispatch: which implementation receives those tensors?</summary><div class="qp-section-body"><p><strong>SOURCE · dispatch conditions.</strong> <a href="../sources.html?file=llama_matmul&amp;line=223" data-source="llama_matmul" data-line="223" title="max/kernels/src/linalg/matmul/__init__.mojo:223">_matmul_impl</a> routes GPU targets through <code>_matmul_gpu</code> and CPU targets through the CPU implementation. Within <a href="../sources.html?file=llama_matmul_gpu&amp;line=804" data-source="llama_matmul_gpu" data-line="804" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:804">_matmul_gpu_impl</a>, earlier branches can return before later ones are reached.</p>
+<div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=llama_matmul_gpu&amp;line=1044" data-source="llama_matmul_gpu" data-line="1044" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1044">max/kernels/src/linalg/matmul/gpu/__init__.mojo · L1044–1076</a></figcaption><pre tabindex="0" data-excerpt="dispatch" data-file="llama_matmul_gpu" data-first="1044" data-last="1076"><code class="language-mojo">    <b class="mk">comptime</b> <b class="mk">if</b> ctx.target.<b class="mf">_has_blackwell_tcgen05</b>():
+        <b class="mk">comptime</b> <b class="mk">if</b> <b class="mp">has_epilogue_fn</b>:
+            <b class="mk">return</b> <b class="mf">matmul_dispatch_sm100</b>[
+                transpose_b<b class="mo">=</b>transpose_b,
+                use_tf32<b class="mo">=</b>use_tf32,
+                pdl_level<b class="mo">=</b><b class="mt">PDLLevel</b>.<b class="mt">OVERLAP_AT_BEGINNING</b>,
+            ](c, a, b, epilogue_fn, ctx)
+        <b class="mk">elif</b> <b class="mp">has_compute_fn</b>:
+            <b class="mk">return</b> <b class="mf">matmul_dispatch_sm100</b>[
+                transpose_b<b class="mo">=</b>transpose_b,
+                use_tf32<b class="mo">=</b>use_tf32,
+                pdl_level<b class="mo">=</b><b class="mt">PDLLevel</b>.<b class="mt">OVERLAP_AT_BEGINNING</b>,
+            ](c, a, b, compute_fn, ctx)
+        <b class="mk">else</b>:
+            <b class="mk">return</b> <b class="mf">matmul_dispatch_sm100</b>[
+                transpose_b<b class="mo">=</b>transpose_b,
+                use_tf32<b class="mo">=</b>use_tf32,
+                pdl_level<b class="mo">=</b><b class="mt">PDLLevel</b>.<b class="mt">OVERLAP_AT_BEGINNING</b>,
+            ](c, a, b, ctx)
+
+    <b class="mk">comptime</b> <b class="mk">if</b> ctx.default_device_info <b class="mo">==</b> <b class="mt">H100</b>:
+        <b class="mk">var</b> status <b class="mo">=</b> <b class="mf">matmul_dispatch_sm90</b>[
+            c_type,
+            a_type,
+            b_type,
+            transpose_b,
+            pdl_level<b class="mo">=</b>pdl_level,
+            has_epilogue_fn<b class="mo">=</b>has_epilogue_fn,
+            has_compute_fn<b class="mo">=</b>has_compute_fn,
+        ](c, a, b, ctx, epilogue_fn<b class="mo">=</b>epilogue_fn, compute_fn<b class="mo">=</b>compute_fn)
+
+        <b class="mk">if</b> <b class="mp">status</b>:
+            <b class="mk">return</b></code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p>The excerpt shows two hardware-specific branches. These are conditional choices, not measurements of which branch the tutorial ran.</p>
+<table>
+<thead>
+<tr>
+<th>Gate</th>
+<th>Outcome when accepted</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Earlier <a href="../sources.html?file=llama_matmul_gpu&amp;line=1040" data-source="llama_matmul_gpu" data-line="1040" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1040">`MODULE_USE_VENDOR_BLAS`</a></td>
+<td>Vendor implementation</td>
+</tr>
+<tr>
+<td><code>ctx.target._has_blackwell_tcgen05()</code></td>
+<td>SM100 dispatch</td>
+</tr>
+<tr>
+<td><code>ctx.default_device_info == H100</code></td>
+<td>Try SM90 dispatch; return when <code>status</code> is true</td>
+</tr>
+<tr>
+<td>Later generic GEMM guards</td>
+<td>Select a compatible multistage configuration</td>
+</tr>
+<tr>
+<td>Later <a href="../sources.html?file=llama_matmul_gpu&amp;line=1767" data-source="llama_matmul_gpu" data-line="1767" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1767">`n == 1 or m == 1`</a> gate</td>
+<td>GEMV, if this point is reached and dtype guard permits</td>
+</tr>
+</tbody>
+</table>
+<p>For one-request decode, <code>m=1</code>, <code>n=12288</code>, <code>k=4096</code>. That meets the GEMV shape condition but does <strong>not</strong> prove GEMV runs: an earlier target-specific route can already have handled the operation.</p>
+<p>Tile sizes, warps, pipeline stages and scratch requirements come from the selected configuration. Use a GPU run or captured compiler/runtime evidence to identify the actual selection.</p></section></div>
+<div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=llama_matmul_gpu&amp;line=2857" data-source="llama_matmul_gpu" data-line="2857" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2857">max/kernels/src/linalg/matmul/gpu/__init__.mojo · L2857–2879</a></figcaption><pre tabindex="0" data-excerpt="enqueue" data-file="llama_matmul_gpu" data-first="2857" data-last="2879"><code class="language-mojo">            <b class="mk">comptime</b> gemm_kernel_type <b class="mo">=</b> <b class="mf">multistage_gemm_kernel</b>[
+                <b class="mt">CLT</b><b class="mo">=</b>c.<b class="mt">LayoutType</b>,
+                <b class="mt">ALT</b><b class="mo">=</b>a.<b class="mt">LayoutType</b>,
+                <b class="mt">BLT</b><b class="mo">=</b>b.<b class="mt">LayoutType</b>,
+                c_linear_idx_type<b class="mo">=</b>c.linear_idx_type,
+                a_linear_idx_type<b class="mo">=</b>a.linear_idx_type,
+                b_linear_idx_type<b class="mo">=</b>b.linear_idx_type,
+                c_engine<b class="mo">=</b>c.<b class="mt">Engine</b>,
+                a_engine<b class="mo">=</b>a.<b class="mt">Engine</b>,
+                b_engine<b class="mo">=</b>b.<b class="mt">Engine</b>,
+                config<b class="mo">=</b>config,
+            ]
+            ctx.<b class="mf">enqueue_function</b>[gemm_kernel_type](
+                c,
+                a,
+                b,
+                grid_dim<b class="mo">=</b>runtime_config.<b class="mf">grid_dim</b>(<b class="mt">M</b>, <b class="mt">N</b>),
+                block_dim<b class="mo">=</b>runtime_config.<b class="mf">block_dim</b>(),
+                shared_mem_bytes<b class="mo">=</b>runtime_config.<b class="mf">shared_mem_usage</b>(),
+                func_attribute<b class="mo">=</b><b class="mt">FuncAttribute</b>.<b class="mt">MAX_DYNAMIC_SHARED_SIZE_BYTES</b>(
+                    <b class="mt">UInt32</b>(config.<b class="mf">shared_mem_usage</b>())
+                ),
+            )</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · one selectable generic route: no split-K, no output fusion.</strong> Other branches in <a href="../sources.html?file=llama_matmul_gpu&amp;line=2703" data-source="llama_matmul_gpu" data-line="2703" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2703">the launcher</a> handle output closures and split-K.</p>
+<table>
+<thead>
+<tr>
+<th>Variable / argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gemm_kernel_type</code></td>
+<td>Kernel specialized for tensor layouts, index types, engines and <code>config</code></td>
+</tr>
+<tr>
+<td><code>c, a, b</code></td>
+<td>Output, activation and weight tensor views</td>
+</tr>
+<tr>
+<td><code>M, N</code></td>
+<td>Output row and column counts</td>
+</tr>
+<tr>
+<td><code>runtime_config.grid_dim(M,N)</code></td>
+<td>Blocks needed to cover the output with this configuration</td>
+</tr>
+<tr>
+<td><code>runtime_config.block_dim()</code></td>
+<td>Threads per block for this configuration</td>
+</tr>
+<tr>
+<td><code>shared_mem_bytes</code></td>
+<td>Dynamic shared-memory requirement</td>
+</tr>
+<tr>
+<td><code>func_attribute</code></td>
+<td>Dynamic shared-memory limit requested for the function</td>
+</tr>
+<tr>
+<td><code>ctx.enqueue_function[...]</code></td>
+<td>Enqueues the selected GPU entry with these launch arguments</td>
+</tr>
+</tbody>
+</table>
+<p><code>grid_dim</code> and <code>block_dim</code> describe launch geometry. They are not equal to tensor dimensions: one block covers a tile, and one thread can compute several values.</p></section></div></div></details>
+<details class="qp-section" id="q-tiles" open><summary>05 · Inside a selected tiled GEMM: load tiles → accumulate → store</summary><div class="qp-section-body"><p><strong>SOURCE · generic multistage implementation.</strong> <a href="../sources.html?file=llama_gemm_multistage&amp;line=709" data-source="llama_gemm_multistage" data-line="709" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:709">multistage_gemm_kernel</a> reaches <a href="../sources.html?file=llama_gemm_multistage&amp;line=950" data-source="llama_gemm_multistage" data-line="950" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:950">_multistage_gemm_kernel_impl</a>. This is one selectable backend; it does not describe every specialized backend.</p>
+<pre class="qp-tree qp-buffer" tabindex="0" aria-label="Tiled GPU matrix multiplication">Global tensors A and B
+└─ a_gmem_iter / b_gmem_iter: locate input tiles
+   └─ a_smem_iter / b_smem_iter: staged shared-memory tiles
+      └─ multistage_mma: multiply fragments and accumulate across K tiles
+         └─ c_reg_tile: thread-local accumulator fragments
+            ├─ join within-block K partitions, if configured
+            └─ write the corresponding values of global C</pre>
+
+<div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=llama_gemm_multistage&amp;line=1154" data-source="llama_gemm_multistage" data-line="1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154">max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo · L1154–1194</a></figcaption><pre tabindex="0" data-excerpt="accumulate" data-file="llama_gemm_multistage" data-first="1154" data-last="1194"><code class="language-mojo">    <b class="mk">comptime</b> accum_type <b class="mo">=</b> <b class="mf">get_accum_type</b>[a_type]()
+    <b class="mk">comptime</b> frag_size <b class="mo">=</b> <b class="mf">get_fragment_size</b>[mma_shape]()
+    <b class="mk">comptime</b> c_frag_size <b class="mo">=</b> <b class="mf">frag_size</b>[<b class="mn">2</b>]
+    <b class="mk">var</b> c_reg_tile <b class="mo">=</b> <b class="mf">stack_allocation</b>[dtype<b class="mo">=</b>accum_type, address_space<b class="mo">=</b>.<b class="mt">LOCAL</b>](
+        <b class="mf">row_major</b>[num_m_mmas <b class="mo">*</b> num_n_mmas, c_frag_size]()
+    ).<b class="mf">fill</b>(<b class="mn">0</b>)
+
+    <b class="mf">multistage_mma</b>[
+        <b class="mt">BM</b>,
+        <b class="mt">BN</b>,
+        <b class="mt">BK</b>,
+        <b class="mt">WM</b>,
+        <b class="mt">WN</b>,
+        num_threads_per_warp_k_part,
+        num_pipeline_stages,
+        transpose_b,
+        k_group_size<b class="mo">=</b>config.k_group_size,
+        swizzle_a<b class="mo">=</b><b class="mf">is_nvidia_gpu</b>(),
+    ](
+        c_reg_tile,
+        a_gmem_iter,
+        b_gmem_iter,
+        a_smem_iter,
+        b_smem_iter,
+        <b class="mf">uceildiv</b>(<b class="mf">ufloordiv</b>(<b class="mt">K</b>, num_warp_k_partitions), <b class="mt">BK</b>),
+        num_b_rows<b class="mo">=</b>b_valid_rows,
+    )
+
+    <b class="mc"># reduce within the threadblock</b>
+    <b class="mk">comptime</b> <b class="mk">if</b> num_warp_k_partitions <b class="mo">&gt;</b> <b class="mn">1</b>:
+        <b class="mf">warp_split_k_reduction</b>[
+            <b class="mt">BM</b>,
+            <b class="mt">BN</b>,
+            num_threads_per_warp_k_part,
+            num_warp_k_partitions,
+        ](
+            warp_k_part_id,
+            c_reg_tile,
+        )
+        <b class="mk">if</b> warp_k_part_id <b class="mo">&gt;</b> <b class="mn">0</b>:
+            <b class="mk">return</b></code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><table>
+<thead>
+<tr>
+<th>Variable / parameter</th>
+<th>Meaning and illustrative value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a_type</code></td>
+<td>Activation element dtype, BF16 in this teaching route</td>
+</tr>
+<tr>
+<td><code>accum_type</code></td>
+<td>Type chosen by <code>get_accum_type[a_type]()</code> for accumulation</td>
+</tr>
+<tr>
+<td><code>BM</code>, <code>BN</code></td>
+<td>Output rows and columns covered by a block tile</td>
+</tr>
+<tr>
+<td><code>BK</code></td>
+<td>Input-width chunk consumed per K tile</td>
+</tr>
+<tr>
+<td><code>WM</code>, <code>WN</code></td>
+<td>Output tile dimensions assigned to a warp</td>
+</tr>
+<tr>
+<td><code>num_m_mmas</code>, <code>num_n_mmas</code></td>
+<td>Counts of MMA fragments along that warp tile's M and N directions</td>
+</tr>
+<tr>
+<td><code>c_frag_size</code></td>
+<td>Elements per accumulator fragment as distributed to a thread</td>
+</tr>
+<tr>
+<td><code>c_reg_tile</code></td>
+<td>Local accumulator storage, initialized to zero; it is not the full output matrix</td>
+</tr>
+<tr>
+<td><code>a_gmem_iter</code>, <code>b_gmem_iter</code></td>
+<td>Iterators over global A/B tiles</td>
+</tr>
+<tr>
+<td><code>a_smem_iter</code>, <code>b_smem_iter</code></td>
+<td>Iterators over shared-memory staging layouts</td>
+</tr>
+<tr>
+<td><code>num_pipeline_stages</code></td>
+<td>Number of stages in the load/compute pipeline</td>
+</tr>
+<tr>
+<td><code>num_warp_k_partitions</code></td>
+<td>Cooperative K partitions within a block</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Illustrative arithmetic, not a selected configuration:</strong> with <code>K=4096</code>, <code>BK=32</code> and one warp K partition, there are <code>4096 / 32 = 128</code> K tiles. Each contributes a partial sum to the same output accumulators.</p>
+<p>If multiple warp K partitions are configured, the shown reduction joins their partial results. This within-block reduction differs from a launcher using separate split-K blocks and an extra reduction kernel.</p>
+<p><a href="../sources.html?file=llama_gemm_multistage&amp;line=219" data-source="llama_gemm_multistage" data-line="219" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:219">multistage_mma</a> performs the staged computation. Later stores map fragment values to their true output coordinates; <a href="../sources.html?file=llama_gemm_multistage&amp;line=1221" data-source="llama_gemm_multistage" data-line="1221" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1221">store_output</a> handles output closures when those branches are active.</p></section></div></div></details>
+<details class="qp-section" id="q-dot-product" open><summary>06 · One complete output value: token row 5, Q column 130</summary><div class="qp-section-body"><p><strong>SOURCE-derived equation · synthetic values.</strong> The example uses the real width of 4096; all products after the fourth are deliberately zero, so this is a complete dot product rather than an unexplained prefix.</p>
+<table>
+<thead>
+<tr>
+<th>Input-feature index <code>k</code></th>
+<th align="right"><code>x[5,k]</code></th>
+<th align="right"><code>WQ[130,k]</code></th>
+<th align="right">Product</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td align="right">1</td>
+<td align="right">0.5</td>
+<td align="right">0.5</td>
+</tr>
+<tr>
+<td>1</td>
+<td align="right">2</td>
+<td align="right">1</td>
+<td align="right">2</td>
+</tr>
+<tr>
+<td>2</td>
+<td align="right">3</td>
+<td align="right">−1</td>
+<td align="right">−3</td>
+</tr>
+<tr>
+<td>3</td>
+<td align="right">4</td>
+<td align="right">2</td>
+<td align="right">8</td>
+</tr>
+<tr>
+<td>4…4095</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+</tr>
+</tbody>
+</table>
+<pre class="qp-tree" tabindex="0" aria-label="Worked query dot product and head mapping">Q[5,130] = 0.5 + 2 - 3 + 8 + 0 = 7.5
+
+Where is it?
+├─ C[5,130] in the joined output (130 is in Q's first 4096 columns)
+├─ token row = 5
+├─ query head = 130 // 128 = 1             [zero-based second head]
+└─ channel within that head = 130 % 128 = 2
+   └─ before RoPE: Q viewed as [T,32,128] has Q[5,1,2] = 7.5</pre>
+
+<p>RoPE can change this value by mixing it with a paired channel using the token position. The dot product above ends at the projection output, before that rotation. Actual learned weights and floating-point reduction order are not modeled by these synthetic numbers.</p>
+<table>
+<thead>
+<tr>
+<th>Mathematical work</th>
+<th>Formula</th>
+<th align="right"><code>T=512</code></th>
+<th align="right"><code>T=1</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q MACs</td>
+<td><code>T × 4096 × 4096</code></td>
+<td align="right">8,589,934,592</td>
+<td align="right">16,777,216</td>
+</tr>
+<tr>
+<td>QKV MACs</td>
+<td><code>T × 12288 × 4096</code></td>
+<td align="right">25,769,803,776</td>
+<td align="right">50,331,648</td>
+</tr>
+</tbody>
+</table>
+<p>The architecture's Q row accounts for the Q third. Kernel work for this joined call includes all three thirds. Treating one multiply-accumulate as two floating-point operations doubles these counts; it still does not predict latency.</p></div></details>
+<details class="qp-section" id="q-output" open><summary>07 · The output handoff: split features, rotate Q/K, store K/V</summary><div class="qp-section-body"><div class="qp-code-grid"><section aria-label="Source code"><h3>Source code</h3><figure class="rms-excerpt"><figcaption>SOURCE · <a href="../sources.html?file=attention&amp;line=525" data-source="attention" data-line="525" title="max/python/max/nn/attention/attention_with_rope.py:525">max/python/max/nn/attention/attention_with_rope.py · L525–538</a></figcaption><pre tabindex="0" data-excerpt="rope" data-file="attention" data-first="525" data-last="538"><code class="language-python">        <b class="py-comment"># Fused rope + split + KV store.</b>
+        freqs_cis <b class="py-keyword">=</b> ops.<b class="py-call">cast</b>(freqs_cis, qkv.dtype).<b class="py-call">to</b>(qkv.device)
+        xq <b class="py-keyword">=</b> <b class="py-call">rope_split_store_ragged</b>(
+            kv_params<b class="py-keyword">=</b>self.kv_params,
+            qkv<b class="py-keyword">=</b>qkv,
+            input_row_offsets<b class="py-keyword">=</b>input_row_offsets,
+            freqs_cis<b class="py-keyword">=</b>freqs_cis,
+            kv_collection<b class="py-keyword">=</b>kv_collection,
+            layer_idx<b class="py-keyword">=</b>layer_idx,
+            n_heads<b class="py-keyword">=</b>self.n_heads,
+            interleaved<b class="py-keyword">=</b>self.rope.interleaved,
+            fuse<b class="py-keyword">=</b>self._fuse_rope_and_store,
+        )
+        xq <b class="py-keyword">=</b> xq.<b class="py-call">reshape</b>((<b class="py-keyword">-</b><b class="py-number">1</b>, self.n_heads, self.kv_params.head_dim))</code></pre><small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure></section><section class="qp-comments" aria-label="Comments"><h3>Comments · variables and examples</h3><p><strong>SOURCE · next stage in <code>AttentionWithRope.__call__</code>.</strong> The helper can use a fused or unfused route according to <code>fuse</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Variable / argument</th>
+<th>Meaning and example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qkv</code></td>
+<td>Joined projection result <code>[512,12288]</code></td>
+</tr>
+<tr>
+<td><code>freqs_cis</code></td>
+<td>RoPE frequency data, adapted to the result dtype and device</td>
+</tr>
+<tr>
+<td><code>input_row_offsets</code></td>
+<td>Boundaries between packed requests; <code>[0,512]</code> for one 512-token request</td>
+</tr>
+<tr>
+<td><code>kv_collection</code></td>
+<td>Cache buffers and metadata used to place K/V</td>
+</tr>
+<tr>
+<td><code>layer_idx</code></td>
+<td>Cache slice for this layer, e.g. 7</td>
+</tr>
+<tr>
+<td><code>n_heads</code></td>
+<td>32 query heads</td>
+</tr>
+<tr>
+<td><code>interleaved</code></td>
+<td>Pairing convention for the rotary channels</td>
+</tr>
+<tr>
+<td><code>fuse</code></td>
+<td>Selects the helper's fused or unfused implementation</td>
+</tr>
+<tr>
+<td><code>xq</code></td>
+<td>Rotated query output, reshaped to <code>[T,32,128]</code> for attention</td>
+</tr>
+</tbody>
+</table>
+<p><a href="../sources.html?file=kernels&amp;line=438" data-source="kernels" data-line="438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged</a> and <a href="../sources.html?file=rope_kernel&amp;line=397" data-source="rope_kernel" data-line="397" title="max/kernels/src/nn/rope_split_store.mojo:397">the fused kernel</a> identify which projected features become queries and which update K/V. Q is an activation for this execution; K and V are retained in the request's cache for subsequent attention.</p>
+<p><code>input_row_offsets</code> identifies packed row boundaries. Position/cache metadata determines how a new decode row relates to the existing context; a local row index of 0 does not imply absolute token position 0.</p>
+<p>An optional Q/K normalization branch appears earlier in the complete attention source. It is not part of the ordinary Llama 2 7B route illustrated here.</p></section></div>
+<p>Return to the <a href="q_projection.html#q-runtime">full Q call stack</a>, <a href="../architecture.html">architecture table</a>, or continue to the <a href="rope.html">RoPE guide</a>.</p></div></details></article><nav class="page-turn"><a href="../index.html">Course map</a><a href="../coverage.html">Review the coverage →</a></nav><footer>Source revision <code>610f7111836d9a950d45ba52ec9b3e0ed589fe3f</code>. Diagrams are deterministic teaching models, not captured compiler IR or GPU measurements. Full files are available offline. <a href="../README.md">Build, scope and verification</a>.</footer></main>
+<aside id="detail-card" class="floating-card" hidden aria-label="Explanation"><header class="card-toolbar"><strong id="card-title">Explanation</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="card-body"></div></aside>
+<aside id="source-card" class="floating-card source-card" hidden aria-label="Source"><header class="source-toolbar"><strong id="source-title">Source</strong><button data-window-close>Close</button></header><div class="reader-window-content" id="source-body"></div></aside>
+<script src="../windows.js"></script><script src="../sources/manifest.js"></script><script src="../model.js"></script><script src="../reader.js"></script><script src="../labs.js"></script><script src="q_projection.js"></script></body></html>

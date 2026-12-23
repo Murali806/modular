@@ -1,0 +1,202 @@
+"""Source-linked Q projection call tree and Python/Mojo implementation guide."""
+import html
+import re
+
+from catalog import HERE, resolve
+from embedding_call_stack_sources import REFERENCES as SHARED_REFERENCES
+from gather_mojo_kernel import highlighted_mojo
+from gather_mojo_lessons import highlighted_gather_python
+
+
+REFERENCES = SHARED_REFERENCES | {
+    'block-attention': ('transformer', '            self.input_layernorm(x),'),
+    'qkv-create': ('attention', '        q_weight_dim = self.kv_params.head_dim * num_attention_heads'),
+    'qkv-call': ('attention', '        qkv = self.qkv_proj(x)'),
+    'stack-weight': ('llama_stacked', '    def stacked_weight(self)'),
+    'stack-concat': ('llama_stacked', '        wstacked = ops.concat(weights)'),
+    'stack-call': ('llama_stacked', '    def __call__(self, x: TensorValue)'),
+    'linear-call': ('linear', 'def linear('),
+    'linear-default': ('linear', '        return ops.matmul(x, weight.T, out_dtype=out_dtype)'),
+    'graph-body': ('stage_graph_matmul', '    lhs = TensorValue(lhs)'),
+    'graph-emit': ('stage_graph_matmul', '    inferred = Graph.current._add_op_generated('),
+    'gpu-adapter': ('reg_linalg', '@extensibility.register("mo.matmul", type="gpu")'),
+    'cpu-adapter': ('reg_linalg', '@extensibility.register("mo.matmul", type="cpu")'),
+    'matmul-impl': ('llama_matmul', 'def _matmul_impl['),
+    'gpu-dispatch': ('llama_matmul_gpu', 'def _matmul_gpu_impl['),
+    'vendor-forced': ('llama_matmul_gpu', '    comptime if get_defined_bool["MODULE_USE_VENDOR_BLAS", False]():'),
+    'sm100': ('llama_matmul_gpu', '    comptime if ctx.target._has_blackwell_tcgen05():'),
+    'sm90': ('llama_matmul_gpu', '    comptime if ctx.default_device_info == H100:'),
+    'gemv': ('llama_matmul_gpu', '        if n == 1 or m == 1:'),
+    'launch': ('llama_matmul_gpu', 'def _multistage_gemm_runtime_impl['),
+    'enqueue': ('llama_matmul_gpu', '            comptime gemm_kernel_type = multistage_gemm_kernel['),
+    'gpu-kernel': ('llama_gemm_multistage', 'def multistage_gemm_kernel['),
+    'gpu-kernel-impl': ('llama_gemm_multistage', 'def _multistage_gemm_kernel_impl['),
+    'mma': ('llama_gemm_multistage', 'def multistage_mma['),
+    'accumulator': ('llama_gemm_multistage', '    comptime accum_type = get_accum_type[a_type]()', 'def _multistage_gemm_kernel_impl['),
+    'store': ('llama_gemm_multistage', '    def store_output['),
+    'rope-call': ('attention', '        # Fused rope + split + KV store.'),
+    'rope-helper': ('kernels', 'def rope_split_store_ragged('),
+    'rope-kernel': ('rope_kernel', 'def rope_split_store_paged_ragged['),
+    'flash-call': ('attention', '        attn_out = flash_attention_ragged('),
+}
+
+# Contiguous source slices, resolved by reviewed symbols; never hand-copy code.
+# The optional stop marker is excluded. Counts are used for compact signatures.
+EXCERPTS = {
+    'construct': ('qkv-create', 17, None),
+    'stack': ('stack-call', 18, None),
+    'linear': ('linear-default', 1, None),
+    'graph': ('graph-body', None, '    return TensorValue(result)'),
+    'adapter': ('gpu-adapter', None, '@extensibility.register("mo.batch_matmul", type="cpu")'),
+    'dispatch': ('sm100', None, '    comptime if ('),
+    'enqueue': ('enqueue', 23, None),
+    'accumulate': ('accumulator', None, '    # Map global memory tile down to thread.'),
+    'rope': ('rope-call', None, '        local_window_size = -1'),
+}
+
+PAGES = {
+    'q_projection': ('03 Q projection · call stack tree',
+                     'Weights → Python graph → compiler → Mojo → projected queries'),
+    'q_projection_algo_py_mojo': ('03 Q projection · algorithm, Python and Mojo',
+                                  'Exact source beside comments · shapes, arguments and worked values'),
+}
+
+
+def source_spec(sources, key):
+    alias, needle, *selector = REFERENCES[key]
+    occurrence = selector[0] if selector else 1
+    if isinstance(occurrence, str):
+        lines = sources[alias]['text'].splitlines()
+        scope = next(i for i, line in enumerate(lines) if occurrence in line)
+        hits = [i for i, line in enumerate(lines) if needle in line]
+        occurrence = next(j + 1 for j, i in enumerate(hits) if i >= scope)
+    return resolve(sources, alias, needle, occurrence)
+
+
+def source_link(sources, key, label):
+    ref = source_spec(sources, key)
+    alias, line = ref['file'], ref['line']
+    title = html.escape(f'{sources[alias]["path"]}:{line}', quote=True)
+    return (f'<a href="../sources.html?file={alias}&amp;line={line}" '
+            f'data-source="{alias}" data-line="{line}" title="{title}">'
+            f'{html.escape(label)}</a>')
+
+
+def excerpt(sources, key):
+    refkey, count, stop = EXCERPTS[key]
+    ref = source_spec(sources, refkey)
+    alias, first = ref['file'], ref['line']
+    lines = sources[alias]['text'].splitlines()
+    if count is not None:
+        last = first - 1 + count
+        assert last <= len(lines), (key, 'excerpt extends past end of source')
+    else:
+        last = next(i for i in range(first, len(lines)) if lines[i].startswith(stop))
+        # Include the return statement, but exclude the next definition/section.
+        if key == 'graph':
+            last += 1
+    while last >= first and not lines[last - 1].strip():
+        last -= 1
+    return alias, first, last, '\n'.join(lines[first - 1:last])
+
+
+def source_figure(sources, key):
+    alias, first, last, raw = excerpt(sources, key)
+    path = sources[alias]['path']
+    language = 'python' if path.endswith('.py') else 'mojo'
+    highlight = highlighted_gather_python if language == 'python' else highlighted_mojo
+    return ('<figure class="rms-excerpt"><figcaption>SOURCE · '
+            + source_link(sources, EXCERPTS[key][0], f'{path} · L{first}–{last}')
+            + '</figcaption>'
+            + f'<pre tabindex="0" data-excerpt="{key}" data-file="{alias}" '
+            + f'data-first="{first}" data-last="{last}"><code class="language-{language}">'
+            + highlight(raw) + '</code></pre>'
+            + '<small>Exact contiguous excerpt; open the file for surrounding branches.</small></figure>')
+
+
+def render(text, sources, md):
+    held = {}
+
+    def hold(value):
+        token = f'QPROJECTIONTOKEN{len(held)}END'
+        held[token] = value
+        return token
+
+    def section(match):
+        return hold(f'<details class="qp-section" id="{match[1]}" open>'
+                    + f'<summary>{html.escape(match[2])}</summary><div class="qp-section-body">'
+                    + render(match[3], sources, md) + '</div></details>')
+
+    def panel(match):
+        return hold('<div class="qp-code-grid"><section aria-label="Source code">'
+                    + '<h3>Source code</h3>' + source_figure(sources, match[1])
+                    + '</section><section class="qp-comments" aria-label="Comments">'
+                    + '<h3>Comments · variables and examples</h3>'
+                    + render(match[2], sources, md) + '</section></div>')
+
+    text = re.sub(r'\[\[section:([a-z0-9-]+)\|([^\n]+?)\]\](.*?)\[\[/section\]\]', section, text, flags=re.S)
+    text = re.sub(r'\[\[panel:([a-z-]+)\]\](.*?)\[\[/panel\]\]', panel, text, flags=re.S)
+    text = re.sub(r'\[\[([a-z0-9-]+)\|([^\n]+?)\]\]',
+                  lambda m: hold(source_link(sources, m[1], m[2])), text)
+    assert '[[' not in text, 'Unresolved Q projection authoring marker'
+    body = md(text)
+    for token, value in held.items():
+        body = body.replace(f'<p>{token}</p>', value).replace(token, value)
+    return body
+
+
+def build_pages(folder, sources, md, shell):
+    folder.mkdir(parents=True, exist_ok=True)
+    navigation = ('<nav class="rms-file-nav" aria-label="Q projection guides">'
+                  '<a href="../architecture.html">Architecture table</a>'
+                  '<a href="q_projection.html">Q call stack tree</a>'
+                  '<a href="q_projection_algo_py_mojo.html">Q kernel implementation</a>'
+                  '<a href="rmsnorm_algo_py_mojo.html">Previous: RMSNorm</a></nav>')
+    for slug, (title, subtitle) in PAGES.items():
+        body = ('<article class="rms-file qp-guide">' + navigation
+                + '<p class="rms-scope"><b>SOURCE</b> · Checked repository source, linked offline. '
+                'Scope: one device, Llama 2 7B dimensions, ordinary unquantized BF16 teaching route. '
+                'Worked values are synthetic; backend selection and GPU performance are not measured.</p>'
+                + '<div class="qp-controls" hidden><button type="button" data-qp-open="true">'
+                'Expand all sections</button><button type="button" data-qp-open="false">'
+                'Collapse all sections</button></div>'
+                + render((HERE / f'{slug}.md').read_text(), sources, md) + '</article>')
+        page = shell(title, subtitle, body)
+        page = page.replace('</head>', '<link rel="stylesheet" href="rmsnorm_mojo.css">'
+                            '<link rel="stylesheet" href="q_projection.css"></head>')
+        page = page.replace('</body>', '<script src="q_projection.js"></script></body>')
+        assert len(page.encode()) <= 100 * 1024, (slug, 'reader size limit exceeded')
+        (folder / f'{slug}.html').write_text(page)
+    for asset in ('q_projection.css', 'q_projection.js', 'rmsnorm_mojo.css'):
+        (folder / asset).write_text((HERE / asset).read_text())
+
+
+def build_selected():
+    """Rebuild these guides and the architecture table without unrelated pages."""
+    import copy
+    import importlib
+
+    from build import CHAPTERS, chapter_html, footer, header, md, source_ref
+    from catalog import OUT, load_sources
+    from kernel_pages import page_shell
+
+    for filename in sorted(HERE.glob('chapters_*.py')):
+        importlib.import_module(filename.stem)
+    sources = load_sources()
+    build_pages(OUT / 'kernels', sources, md,
+                lambda title, subtitle, body: page_shell(header, footer, CHAPTERS, title, subtitle, body))
+    index = next(i for i, chapter in enumerate(CHAPTERS) if chapter['slug'] == 'architecture')
+    chapter = copy.deepcopy(CHAPTERS[index])
+    chapter['number'] = index
+    chapter['refs'] = [source_ref(sources, spec) for spec in chapter['refs']]
+    for section in chapter['sections']:
+        section['refs'] = [source_ref(sources, spec) for spec in section['refs']]
+    for route in [chapter] + chapter['scenarios']:
+        for step in route['steps']:
+            step['refs'] = [source_ref(sources, spec) for spec in step['refs']]
+    (OUT / 'architecture.html').write_text(chapter_html(chapter, CHAPTERS, index, sources))
+    print('Built architecture.html and both Q projection guides.')
+
+
+if __name__ == '__main__':
+    build_selected()

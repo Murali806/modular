@@ -13,7 +13,7 @@ ASSETS = ('architecture.css', 'architecture_model.js', 'architecture_costs.js',
 
 STAGE_KERNELS = {
     'tokenizer': 'tokenizer', 'embedding': 'embedding', 'norm1': 'rmsnorm',
-    'q': 'weight_join', 'k': 'weight_join', 'v': 'weight_join', 'rope': 'rope',
+    'q': 'q_projection', 'k': 'weight_join', 'v': 'weight_join', 'rope': 'rope',
     'kv': 'kv_address', 'qk': 'qk', 'softmax': 'causal_softmax', 'pv': 'pv',
     'o': 'matmul', 'add1': 'residual_add', 'norm2': 'rmsnorm',
     'gate': 'weight_join', 'up': 'weight_join', 'swiglu': 'gate_product',
@@ -25,6 +25,10 @@ STAGE_KERNELS = {
 STAGE_IMPLEMENTATIONS = {
     'embedding': 'gather_mojo_basics',
     'gather': 'gather_mojo_basics',
+    'norm1': 'rmsnorm_algo_py_mojo',
+    'norm2': 'rmsnorm_algo_py_mojo',
+    'finalnorm': 'rmsnorm_algo_py_mojo',
+    'q': 'q_projection_algo_py_mojo',
 }
 
 
