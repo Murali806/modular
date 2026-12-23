@@ -295,6 +295,13 @@
                └─ For each row: sum squares → compute inverse RMS
                                 → scale by gamma → write Y
 
+On the GPU, F includes both the host submitting the kernel and the GPU doing the math.
+The submission can return before the GPU finishes writing Y; the GPU work still
+belongs to the same model execution.
+
+So <a href="#rmsnorm-stack-runtime">Phase E</a> shows how execution reaches RMSNorm,
+and <a href="#rmsnorm-stack-math">Phase F</a> zooms in on what RMSNorm does once called.
+
 <span class="rmsnorm-phase" id="rmsnorm-stack-math"></span>├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" data-source="reg_rowwise_normalization" data-line="47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]</a>
 │  IN: input_fn, output_fn, shape=[T,4096], axis_size=4096, gamma view, context.
 │  PARAMETERS: dtype, rank=2, target, epsilon, weight_offset=0, multiply_before_cast=False, reduce_dim=1.

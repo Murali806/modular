@@ -176,7 +176,13 @@ def cell(sources, md):
         "         └─ Calls rms_norm(...)                          '<strong><em>← F starts here</em></strong>'\n"
         "            └─ Schedules the row work\n"
         "               └─ For each row: sum squares → compute inverse RMS\n"
-        "                                → scale by gamma → write Y"))
+        '                                → scale by gamma → write Y\n\n'
+        'On the GPU, F includes both the host submitting the kernel and the GPU doing the math.\n'
+        'The submission can return before the GPU finishes writing Y; the GPU work still\n'
+        'belongs to the same model execution.\n'
+        '\n'
+        'So <a href="#rmsnorm-stack-runtime">Phase E</a> shows how execution reaches RMSNorm,\n'
+        'and <a href="#rmsnorm-stack-math">Phase F</a> zooms in on what RMSNorm does once called.'))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]
