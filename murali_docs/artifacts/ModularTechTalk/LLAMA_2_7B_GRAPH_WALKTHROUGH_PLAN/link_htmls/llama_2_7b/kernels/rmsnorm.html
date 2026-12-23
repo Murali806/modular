@@ -285,12 +285,12 @@
 │                    DO: adapt the pointer/layout view; .int64 selects index type, not gamma's element dtype.
 │                    WATCH: no new host→GPU copy occurs here.
 │
-'Phase F is part of the execution started in Phase E'
+'<strong><em>Phase F is part of the execution started in Phase E</em></strong>'
 
-  E · model.execute(...) starts running the whole decoder
+  <strong><em>E</em></strong> · model.execute(...) starts running the whole decoder
       └─ ReduceRMSNorm.execute(...) is the entry point for one norm
          ├─ Sets up how to read X and gamma and where to write Y
-         └─ Calls rms_norm(...)                          '← F starts here'
+         └─ Calls rms_norm(...)                          '<strong><em>← F starts here</em></strong>'
             └─ Schedules the row work
                └─ For each row: sum squares → compute inverse RMS
                                 → scale by gamma → write Y
