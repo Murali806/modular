@@ -285,6 +285,16 @@
 │                    DO: adapt the pointer/layout view; .int64 selects index type, not gamma's element dtype.
 │                    WATCH: no new host→GPU copy occurs here.
 │
+'Phase F is part of the execution started in Phase E'
+
+  E · model.execute(...) starts running the whole decoder
+      └─ ReduceRMSNorm.execute(...) is the entry point for one norm
+         ├─ Sets up how to read X and gamma and where to write Y
+         └─ Calls rms_norm(...)                          '← F starts here'
+            └─ Schedules the row work
+               └─ For each row: sum squares → compute inverse RMS
+                                → scale by gamma → write Y
+
 <span class="rmsnorm-phase" id="rmsnorm-stack-math"></span>├─ <a href="../sources.html?file=reg_rowwise_normalization&amp;line=47" data-source="reg_rowwise_normalization" data-line="47" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo:47">F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]</a>
 │  IN: input_fn, output_fn, shape=[T,4096], axis_size=4096, gamma view, context.
 │  PARAMETERS: dtype, rank=2, target, epsilon, weight_offset=0, multiply_before_cast=False, reduce_dim=1.

@@ -168,6 +168,15 @@ def cell(sources, md):
     text = text.replace('[[symbolic-ready]]', hold(
         '<mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">'
         'symbolic tensors are prepared for compilation</mark>'))
+    text = text.replace('[[execution-handoff]]', hold(
+        "'Phase F is part of the execution started in Phase E'\n\n"
+        "  E · model.execute(...) starts running the whole decoder\n"
+        "      └─ ReduceRMSNorm.execute(...) is the entry point for one norm\n"
+        "         ├─ Sets up how to read X and gamma and where to write Y\n"
+        "         └─ Calls rms_norm(...)                          '← F starts here'\n"
+        "            └─ Schedules the row work\n"
+        "               └─ For each row: sum squares → compute inverse RMS\n"
+        "                                → scale by gamma → write Y"))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]

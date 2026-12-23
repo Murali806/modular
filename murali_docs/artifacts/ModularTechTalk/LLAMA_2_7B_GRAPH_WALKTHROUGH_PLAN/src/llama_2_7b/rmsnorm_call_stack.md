@@ -256,6 +256,8 @@ LLAMA RMSNorm — full combined call stack
 │                    DO: adapt the pointer/layout view; .int64 selects index type, not gamma's element dtype.
 │                    WATCH: no new host→GPU copy occurs here.
 │
+[[execution-handoff]]
+
 [[at:math]]├─ [[norm-body|F · NUMERICAL BODY: builtin_kernels.rowwise_normalization.rms_norm[...]]]
 │  IN: input_fn, output_fn, shape=[T,4096], axis_size=4096, gamma view, context.
 │  PARAMETERS: dtype, rank=2, target, epsilon, weight_offset=0, multiply_before_cast=False, reduce_dim=1.
