@@ -169,20 +169,22 @@ def cell(sources, md):
         '<mark style="background:#f4b8d2;color:#18252d;padding:.1em .25em;border-radius:3px">'
         'symbolic tensors are prepared for compilation</mark>'))
     text = text.replace('[[execution-handoff]]', hold(
-        "'<strong><em>Phase F is part of the execution started in Phase E</em></strong>'\n\n"
-        "  <strong><em>E</em></strong> · model.execute(...) starts running the whole decoder\n"
-        "      └─ ReduceRMSNorm.execute(...) is the entry point for one norm\n"
-        "         ├─ Sets up how to read X and gamma and where to write Y\n"
-        "         └─ Calls rms_norm(...)                          '<strong><em>← F starts here</em></strong>'\n"
-        "            └─ Schedules the row work\n"
-        "               └─ For each row: sum squares → compute inverse RMS\n"
-        '                                → scale by gamma → write Y\n\n'
-        'On the GPU, F includes both the host submitting the kernel and the GPU doing the math.\n'
-        'The submission can return before the GPU finishes writing Y; the GPU work still\n'
-        'belongs to the same model execution.\n'
-        '\n'
-        'So <a href="#rmsnorm-stack-runtime">Phase E</a> shows how execution reaches RMSNorm,\n'
-        'and <a href="#rmsnorm-stack-math">Phase F</a> zooms in on what RMSNorm does once called.'))
+        "│  '<strong><em>Phase F is part of the execution started in Phase E</em></strong>'\n"
+        '│\n'
+        '│  <strong><em>E</em></strong> · model.execute(...) starts running the whole decoder\n'
+        '│  └─ ReduceRMSNorm.execute(...) is the entry point for one norm\n'
+        '│     ├─ Sets up how to read X and gamma and where to write Y\n'
+        "│     └─ Calls rms_norm(...)                          '<strong><em>← F starts here</em></strong>'\n"
+        '│        └─ Schedules the row work\n'
+        '│           └─ For each row: sum squares → compute inverse RMS\n'
+        '│                            → scale by gamma → write Y\n'
+        '│\n'
+        '│  On the GPU, F includes both the host submitting the kernel and the GPU doing the math.\n'
+        '│  The submission can return before the GPU finishes writing Y; the GPU work still\n'
+        '│  belongs to the same model execution.\n'
+        '│\n'
+        '│  So <a href="#rmsnorm-stack-runtime">Phase E</a> shows how execution reaches RMSNorm,\n'
+        '│  and <a href="#rmsnorm-stack-math">Phase F</a> zooms in on what RMSNorm does once called.'))
 
     def section_link(match):
         href, title = SECTIONS[match[1]]
