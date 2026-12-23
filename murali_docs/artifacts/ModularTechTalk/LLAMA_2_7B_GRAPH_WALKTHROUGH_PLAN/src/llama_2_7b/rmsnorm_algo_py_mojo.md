@@ -1,6 +1,6 @@
-## Python ↔ Mojo · one RMSNorm relationship diagram
-
-<figure class="rms-map" id="relationships" aria-labelledby="rms-map-caption">
+<details class="rms-map-cell" id="relationships">
+<summary id="rms-map-title">Python ↔ Mojo · one RMSNorm relationship diagram</summary>
+<figure class="rms-map" aria-labelledby="rms-map-title">
 <pre tabindex="0" aria-label="Connected RMSNorm diagram from Python objects through the graph to Mojo"><span class="rms-map-stage rms-map-python">PYTHON · construct objects, then trace them</span>
 <strong class="rms-map-object">«object» block = layers[7] : [[block|TransformerBlock]]</strong>
 ├─ TransformerBlock derives from [[module|Module]]
@@ -45,32 +45,5 @@
                         ├─ adds x + attn_out, writes sum h
                         └─ calls [[block-helper|_rms_norm_gpu_block_subkernel]]
                            └─ normalizes h and writes Y</pre>
-<figcaption id="rms-map-caption"><strong>SOURCE</strong> ·
-[[factory|create_norm()]] creates two separate norm objects for this block;
-[[fields|the block stores them as attributes]]. Each object's <code>Weight</code>
-declares its own gamma. For 512 prefill tokens, <code>T=512</code>: a single gamma
-vector scales every row at that site.</figcaption>
 </figure>
-
-<ul class="rms-map-notes">
-<li><strong>What crosses the boundary:</strong> Python records operands and settings.
-The compiled Mojo path works with tensor views and callbacks, with no Python
-<code>RMSNorm</code> object passed to the kernel. At runtime, later decoder
-operations consume the written <code>Y</code>.</li>
-<li><strong>What changes with fusion:</strong> the standalone norm writes
-<code>Y</code>; the fused operation supplies both <code>h</code> and
-<code>Y</code>. Its GPU block helper runs inside the fused kernel.</li>
-</ul>
-
-<details class="rms-map-evidence">
-<summary>Source files in reading order</summary>
-<div class="rms-file-table">[[files]]</div>
-<p class="rms-map-note">The <code>state_space</code> source opens at the pinned
-revision on GitHub. The other source links open in the course's source explorer.</p>
-<p class="rms-map-note">The similarly named [[two-norm|ReduceRMSNormFusedResidualAdd]]
-registers <code>mo.composite.rms_norm_fused_residual_add</code>, a distinct
-two-norm pattern.</p>
 </details>
-
-<p class="rms-map-note">For shapes, launch details and the full runtime handoff,
-return to <a href="rmsnorm.html#rmsnorm-call-stack">00 · RMSNorm call stack</a>.</p>
