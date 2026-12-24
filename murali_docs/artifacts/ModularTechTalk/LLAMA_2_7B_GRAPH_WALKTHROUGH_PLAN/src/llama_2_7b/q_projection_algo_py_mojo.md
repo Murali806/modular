@@ -1,6 +1,6 @@
 <p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
 
-<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a></nav>
+<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a></nav>
 <div class="q-controls" hidden><button type="button" data-open="true">Expand all</button><button type="button" data-open="false">Collapse all</button></div>
 
 <!-- q-section:q-equation|00 · One connected object map: Python → graph → Mojo → query values -->
@@ -309,7 +309,7 @@ One enqueue covers many output tiles. Return from `enqueue_function` means submi
 SOURCE · [[matmul-impl|shared dispatcher]] · [[gpu-dispatch|GPU dispatch]] · [[launch|runtime launcher]]
 
 <!-- q-section:q-4a|04a · One Q projection kernel, step by step: tiles, threads, MMA and output -->
-**Start at 04a.1 and follow “Next”.** The same value, `Q[5,130]`, connects the arithmetic, block, warp, accumulator and output buffer.
+**Start at [04a.00](#q-math-overview) for the entire math sequence without source code, then follow “Next” through 04a.1–04a.9.** The same value, `Q[5,130]`, connects the arithmetic, block, warp, accumulator and output buffer.
 
 ```text
 ready A and Wstack
@@ -329,6 +329,155 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 ```
 
 **Illustrative selected configuration:** generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, `transpose_b=True`, no output fusion, no split-K, one warp K partition. Use the `MatmulConfig` constructor's block `[128,128,32]`, warp `[64,64,32]`, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.
+
+<!-- q-topic:q-math-overview|04a.00 · The entire algorithm's math, in the order 04a.1 → 04a.9 -->
+**One connected calculation, without source code.** Follow the nine steps below in the same order as the detailed sections. Steps 1–6 complete the ordinary product; steps 7–8 explain boundaries and an optional alternate schedule; step 9 follows the result into attention.
+
+**SOURCE · illustrative arithmetic.** Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores. This is an explanation of that configuration, not a measured H100/B200 dispatch.
+
+```text
+A [512,4096]          normalized token activations
+Wstack [12288,4096]   WQ above WK above WV; 4096 rows per projection
+
+C = A × Wstackᵀ = [ Q | K | V ]                 C [512,12288]
+C[m,n] = Σ over k=0…4095 of A[m,k] × Wstack[n,k]
+
+M=512 tokens     N=12288 output features     K=4096 input features
+K in the sum is the reduction width; the middle output slice is the key tensor.
+```
+
+### 1 · Divide the output into block tiles — [04a.1](#q-tile-launch)
+
+The output has 512×12288 values. Assign each block a 128×128 rectangle. Each of its four warps owns a 64×64 region and traverses the full input width.
+
+```text
+row tiles    = ceil(512/128)   = 4
+column tiles = ceil(12288/128) = 96
+grid         = (96,4,1)       → 384 blocks
+warps/block  = (128/64) × (128/64) = 4
+threads/block = 4 × 32 = 128
+
+column tiles 0…31 → Q     32…63 → K     64…95 → V
+```
+
+Each block computes all 4096 input-feature contributions for its output tile. The block count describes total launched work, not simultaneous GPU residency.
+
+### 2 · Locate Q[5,130] within a block and warp — [04a.2](#q-warp-map)
+
+```text
+output coordinate (row 5, column 130)
+  → logical block (floor(5/128), floor(130/128)) = (0,1)
+  → block region C[0:128,128:256]
+  → local coordinate (5,2)
+  → warp 0's region C[0:64,128:192]
+```
+
+These are logical tile coordinates after any block remapping. Warp 0's 32 lanes collectively hold its 64×64 = 4096 accumulators: 128 values per lane in this configuration. A lane holds fragments of the collective calculation.
+
+### 3 · Bring matching input chunks to the block — [04a.3](#q-input-staging)
+
+Our block keeps its output rectangle fixed while advancing through 128 chunks of the input width: 4096/32 = 128.
+
+```text
+chunk j covers input features 32j : 32j+32
+
+A[0:128, 32j:32j+32] × Wstack[128:256, 32j:32j+32]ᵀ
+       [128,32]       ×                [32,128]
+                     ↓
+             contribution to C[0:128,128:256]
+
+global input buffers → shared-memory slots → warp operand fragments
+```
+
+Each shared slot holds (128×32 + 128×32)×2 bytes = 16 KiB of BF16 inputs. Four reusable slots require 64 KiB; three chunks are initially prefetched. Later copies overlap computation on ready chunks. Threads wait for required data before using it and reuse a slot after its current data are consumed.
+
+### 4 · Accumulate the contributions across all K — [04a.4](#q-mma)
+
+A matrix multiply-accumulate (MMA) adds a small matrix product to existing partial sums. For this BF16 route, one collective update has logical shape [16,16]×[16,8] → [16,8], with FP32 accumulators.
+
+```text
+per-thread values in one output fragment = (16×8)/32 = 4
+fragments/thread for a 64×64 warp tile    = (64/16)×(64/8) = 32
+accumulator values/thread               = 32×4 = 128
+K steps within each 32-feature chunk     = 32/16 = 2
+
+S₀ = zero output tile
+Sⱼ₊₁ = Sⱼ + A chunk j × Wstack chunk jᵀ       j = 0…127
+S₁₂₈ = complete FP32 accumulated tile
+```
+
+Keep the same accumulators across all chunks. In real floating-point execution, the hardware's accumulation order and rounding matter; these equations describe the mathematical reduction.
+
+### 5 · Evaluate one complete value — [04a.5](#q-value)
+
+Use the detailed section's synthetic inputs: the first four products are 1×0.5, 2×1, 3×(−1), and 4×2; every remaining product is zero.
+
+```text
+Q[5,130] = 0.5 + 2 − 3 + 8 + 0 = 7.5
+chunk 0 contributes 7.5; chunks 1…127 contribute zero
+
+before RoPE: head = floor(130/128) = 1; head channel = 130 mod 128 = 2
+Q[5,130] ↔ Q viewed as [512,32,128] at [5,1,2]
+```
+
+In the illustrated NVIDIA fragment layout, warp 0 lane 21 holds this accumulator: row = floor(21/4) = 5 and column = 128 + (21 mod 4)×2 = 130. All lanes still participate in the matrix instructions that produce it.
+
+### 6 · Round, rearrange and write the result — [04a.6](#q-store)
+
+```text
+FP32 accumulated values → BF16 values in shared output staging
+                        → barrier → regroup for wider writes → global C
+
+128-bit store / 16-bit BF16 = 8 values per group
+64 columns / 8 = 8 lane positions across the warp tile
+32 lanes / 8 = 4 row positions per write round
+
+store lane 8: column = 128 + (8 mod 8)×8 = 128
+              rows = floor(8/8) + 4i = 1,5,9,…
+              at i=1, write C[5,128:136], including Q[5,130]
+
+accumulator lane 21 → shared staging → store lane 8 → C[5,130] = 7.5
+```
+
+BF16 rounds the FP32 result; 7.5 is exactly representable and stays 7.5. The lane mapping assumes the same eight-value store width as 04a.6. The 32 KiB output-staging tile reuses input shared storage, so the illustrated shared-memory maximum stays 64 KiB.
+
+### 7 · Handle boundaries and decode — [04a.7](#q-bounds)
+
+All tiles are full for M=512. For M=513, ceil(513/128)=5 row tiles: the last starts at row 512 and has only one valid row. Mask/zero-fill out-of-range input positions as required and suppress invalid output stores.
+
+For one-token decode, A is [1,4096] and C is [1,12288]. Wstack stays [12288,4096]; **each output still sums 4096 products**. Dispatch may choose a different small-M or GEMV implementation. The 384-block prefill example does not describe that decode launch.
+
+### 8 · Distinguish the optional ways to divide K — [04a.8](#q-split-k)
+
+```text
+ordinary loop:   one block, all 128 chunks → one accumulated output tile
+warp partition: different warps divide K → join partials inside the block
+grid split-K:   different blocks divide K → workspace → later reduction
+
+four-way grid split-K example:
+P₀[m,n] = sum over k=   0…1023 of A[m,k] × Wstack[n,k]
+P₁[m,n] = sum over k=1024…2047 of A[m,k] × Wstack[n,k]
+P₂[m,n] = sum over k=2048…3071 of A[m,k] × Wstack[n,k]
+P₃[m,n] = sum over k=3072…4095 of A[m,k] × Wstack[n,k]
+C[m,n] = P₀[m,n] + P₁[m,n] + P₂[m,n] + P₃[m,n]
+```
+
+Grid split-K uses logical workspace [4,M,N] and a later reduction launch. Its partial-result dtype depends on the selected configuration, and its summation order can change rounding. It is an alternative schedule; the ordinary example in steps 1–6 does not perform this extra split/reduction.
+
+### 9 · Hand the completed projection to the next operation — [04a.9](#q-timeline)
+
+```text
+setup/trace/compile → bound weights and a planned execution
+                              ↓
+RMSNorm produces A → host submits matmul → GPU performs steps 1–6 → C
+                                                                  ↓ dependency
+                                           C [512,12288] = [Q | K | V]
+                                             ├─ Q → RoPE → current attention
+                                             ├─ K → RoPE → layer's KV cache
+                                             └─ V ──────→ layer's KV cache
+```
+
+The host can continue before GPU stores finish; the consumer must respect the output dependency. Packed request offsets, position/frequency data and layer/cache metadata guide this handoff. The projected Q value 7.5 is **before RoPE**; position-dependent rotation can mix it with its partner channel. The following RoPE/split/cache operation has its own execution and fusion choices.
 
 <!-- q-topic:q-tile-launch|04a.1 · How many blocks, warps and threads cover the output? -->
 <span id="q-tiles"></span>
