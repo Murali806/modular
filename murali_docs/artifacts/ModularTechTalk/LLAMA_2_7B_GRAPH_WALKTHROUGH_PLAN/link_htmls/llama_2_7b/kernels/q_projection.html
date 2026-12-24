@@ -66,7 +66,8 @@
 │     │  └─ <a href="../sources.html?file=model&amp;line=284" data-source="model" data-line="284" title="max/python/max/pipelines/architectures/llama3/model.py:284">LlamaModelBase._load_state_dict: self.state_dict = super()._load_state_dict()</a>
 │     │     Here self is the pipeline model; load_graphs' local state_dict references this dictionary.
 │     │     <span class="qp-buffer-note">self.state_dict["layers.7.self_attn.q_proj.weight"].data → WQ_host Buffer.</span>
-│     │     K and V have their own keys and Buffer views; this dictionary does not call mmap.
+│     │     K and V are stored under their own checkpoint names. Each entry references its weight Buffer;
+│     │     the underlying checkpoint file was memory-mapped earlier during loading.
 │     │     <a href="../sources.html?file=adapter&amp;line=80" data-source="adapter" data-line="80" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:80">Conversion branch: weight_data.astype(...) can replace .data with converted host storage.</a>
 │     │     The direct mapping arrows assume checkpoint dtype already matches BF16, with no conversion.
 │     │
