@@ -36,7 +36,12 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
   scroll-margin-top: 58px;
 }
 .q-visual h4 { margin: 0 0 .6rem; font-size: 1.1rem; color: var(--fg); }
+.q-visual h4:not(:first-child) { margin-top: 1.6rem; }
 .q-visual p { line-height: 1.6; }
+.q-residency-bound { padding: .8rem; border-left: 4px solid var(--link); background: var(--q-tint); border-radius: 4px; }
+.q-residency-bound p:last-child { margin-bottom: 0; }
+.q-scroll-hint { display: none; }
+#q-execution-primer th[scope="row"] { min-width: 8.5rem; }
 .q-animation-controls, .q-projection-picks {
   display: flex;
   align-items: center;
@@ -142,6 +147,7 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
 .q-chunk-flow span { font-size: .86rem; }
 #q-chunk-progress-bar { width: 100%; accent-color: var(--link); margin-bottom: 1rem; }
 @media (max-width: 650px) {
+  .q-scroll-hint { display: block; }
   .q-launch-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .q-gpu-package, .q-sm-detail, .q-resident-block { padding: .5rem; }
   .q-sm-resources { grid-template-columns: 1fr; }

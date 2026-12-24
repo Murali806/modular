@@ -172,7 +172,8 @@ def build_page(folder, sources, md):
             '<a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav>'
             + render(sources, md)
             + '</main><script src="q_projection_algo_py_mojo.js"></script></body></html>')
-    assert len(page.encode()) <= 100 * 1024, f"Page is {len(page.encode())} bytes"
+    # Includes the hardware glossary and residency explanation in 04a.00.
+    assert len(page.encode()) <= 112 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in ("q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js"):
         (folder / name).write_text((HERE / name).read_text())

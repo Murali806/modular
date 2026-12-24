@@ -519,6 +519,58 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 </code></pre>
 <p><strong>Illustrative selected configuration:</strong> generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, <code>transpose_b=True</code>, no output fusion, no split-K, one warp K partition. Use the <code>MatmulConfig</code> constructor's block <code>[128,128,32]</code>, warp <code>[64,64,32]</code>, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.</p><details class="q-topic" id="q-math-overview"><summary>04a.00 · The entire algorithm&#x27;s math, in the order 04a.1 → 04a.9</summary><div class="q-content"><p><strong>One connected calculation, without source code.</strong> Follow the nine steps below in the same order as the detailed sections. Steps 1–6 complete the ordinary product; steps 7–8 explain boundaries and an optional alternate schedule; step 9 follows the result into attention.</p>
 <p><strong>SOURCE · illustrative arithmetic.</strong> Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores.</p>
+<div id="q-execution-primer" class="q-visual" aria-labelledby="q-execution-primer-title">
+<h4 id="q-execution-primer-title">Grid, block, warp, thread and SM · work versus hardware</h4>
+<p><strong>A kernel is a GPU function. One ordinary kernel launch creates one grid of work.</strong> The GPU schedules that grid's blocks onto its physical SMs. Launching more work reuses the same hardware.</p>
+<p class="q-scroll-hint q-visual-caption">Scroll tables and the diagram sideways to see all columns.</p>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Term</th><th scope="col">Meaning</th><th scope="col">This walkthrough</th></tr></thead>
+<tbody>
+<tr><th scope="row">Grid · logical</th><td>All blocks belonging to one kernel launch; its dimensions count blocks.</td><td>(96,4,1) = 384 blocks.</td></tr>
+<tr><th scope="row">Block · logical</th><td>A group of threads scheduled together on one SM, with block-local shared memory and barriers.</td><td>(128,1,1) = 128 threads; computes a 128×128 output tile.</td></tr>
+<tr><th scope="row">Warp · execution group</th><td>Threads from one block grouped for instruction execution. NVIDIA fixes the group width at 32; the kernel's block size determines how many groups it needs.</td><td>128/32 = 4 warps per block.</td></tr>
+<tr><th scope="row">Thread · logical</th><td>One instance of the kernel program, with its own indices and values. It occupies a lane within a warp.</td><td>Thread 77 belongs to warp 2, lane 13; handles fragments of several outputs.</td></tr>
+<tr><th scope="row">SM · physical</th><td>Streaming Multiprocessor: a processor containing schedulers, registers, shared memory and arithmetic units.</td><td>A full A100 has 108 SMs; each runs resident blocks.</td></tr>
+</tbody>
+</table></div>
+<p><strong>Logical counts:</strong> 1 grid, 384 blocks, 4 warps/block, 128 threads/block and 49,152 threads across this launch. <strong>Physical resources:</strong> 108 SMs and their register files, memories, schedulers and execution units. <strong>Hardware rules:</strong> 32 threads/warp and the capacity limits below. A 128×128 tile describes data, while 128 threads describes workers.</p>
+<h4>One grid can use many SMs; one SM can serve multiple grids</h4>
+<pre tabindex="0" aria-label="Schematic assignment of blocks from two independent grids to SMs"><code>LOGICAL WORK                         PHYSICAL GPU
+Launch A → Grid A: A0, A1, A2, ... ─┐
+                                  ├─ scheduler ─┬─ SM 0: [A0] [A1]
+Launch B → Grid B: B0, B1, B2, ... ─┘             ├─ SM 1: [A2] [B0]
+                                                └─ other SMs
+
+Work hierarchy: grid → blocks → warps → threads
+Placement: all threads of one block execute on one SM
+Completed block releases resources → another block can start</code></pre>
+<p class="q-visual-caption">SOURCE · Schematic placement when independent launches can overlap and resources fit. A0/B0 label example blocks; order and placement vary. Grid A can compute Q/K/V together. Grid B represents another independent kernel, if present.</p>
+<p><strong>Grids per SM:</strong> there is no fixed “N grids inside one SM” arrangement. An SM hosts <em>blocks</em>, potentially drawn from several grids. Dependencies can require launches to run in sequence. CUDA lists up to <strong>128 resident grids per device</strong> for SM80; this is a GPU-wide ceiling, not a per-SM allocation or a guarantee of overlap.</p>
+<h4>Blocks per grid · how much work was launched</h4>
+<p>Multiply the grid dimensions: <strong>96 × 4 × 1 = 384 blocks here</strong>. The chosen dimensions depend on output coverage. For an ordinary A100 launch, grid x can be at most <strong>2³¹−1</strong> blocks; y and z can each be at most <strong>65,535</strong>. A 1D grid therefore supports up to 2,147,483,647 blocks. These are launch limits; blocks become resident as resources free up.</p>
+<h4>Blocks per SM · how much work can be resident at once</h4>
+<p><strong>Resident</strong> means the block has resources allocated on an SM, whether its warps are ready to execute or waiting. A100's architectural ceiling is <strong>32 resident blocks per SM</strong>. The kernel's resource usage can lower it. An SM can process many more blocks over time.</p>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">A100 / SM80 limit</th><th scope="col">Scope</th><th scope="col">Effect for this kernel</th></tr></thead>
+<tbody>
+<tr><th scope="row">1,024 threads</th><td>Maximum in one block</td><td>Our chosen block contains 128 threads.</td></tr>
+<tr><th scope="row">32 resident blocks</th><td>One SM, across its resident work</td><td>At most 32 before checking other resources.</td></tr>
+<tr><th scope="row">2,048 resident threads</th><td>One SM</td><td>floor(2048/128) = 16 such blocks.</td></tr>
+<tr><th scope="row">64 resident warps</th><td>One SM</td><td>floor(64/4) = 16 such blocks.</td></tr>
+<tr><th scope="row">Up to 164 KiB shared memory</th><td>One SM; configured capacity matters</td><td>64 KiB/block → floor(164/64) = 2 at most.</td></tr>
+<tr><th scope="row">65,536 32-bit registers</th><td>One SM</td><td>Actual allocated registers per block impose another limit.</td></tr>
+</tbody>
+</table></div>
+<div class="q-residency-bound">
+<strong>This configuration: at most two resident blocks per SM</strong>
+<p class="q-equation">resident blocks ≤ min(32, 16, 16, 2, register limit) ≤ 2</p>
+<p>Two such blocks would contain <strong>8 resident warps and 256 resident threads</strong>. The remaining grid blocks start as resources become available. This is a source-derived upper bound: shared-memory configuration, allocation overhead, compiler register use and other resident work determine the actual count.</p>
+</div>
+<p><strong>Resident warps and warp schedulers count different things.</strong> A100 can retain up to 64 warps on an SM and has four schedulers that issue instructions from ready warps. Being resident does not mean all those warps issue an instruction in the same cycle.</p>
+<p class="q-visual-caption">SOURCE · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#thread-hierarchy">Thread hierarchy</a> · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#concurrent-kernel-execution">Concurrent launches</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html#features-and-technical-specifications">SM80 limits</a> · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/ampere-tuning-guide/index.html#occupancy">Ampere residency limits</a> · <a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/linalg/utils_gpu.mojo#L332" title="max/kernels/src/linalg/utils_gpu.mojo:332">kernel shared-memory calculation</a></p>
+<p><a href="#q-hardware-map">See the A100 SM resource diagram →</a> · <a href="#q-grid-explorer">Explore this launch's tiles, warps and threads →</a></p>
+</div>
+
 <div id="q-hardware-map" class="q-visual" aria-labelledby="q-hardware-title">
 <h4 id="q-hardware-title">Hardware example · NVIDIA A100 · Ampere / SM80</h4>
 <p><strong>Use one full A100 with 108 SMs</strong> as the hardware context for this walkthrough. A100 supports the BF16 Tensor Core math and asynchronous input copies used by this generic kernel.</p>

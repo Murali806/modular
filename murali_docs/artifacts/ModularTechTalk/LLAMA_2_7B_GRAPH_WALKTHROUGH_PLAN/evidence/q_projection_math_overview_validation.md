@@ -108,3 +108,50 @@ no-JavaScript reading. Existing topic DOM comparison and animation checks pass.
 Hardware screenshots inspected. Final HTML: 102,044 bytes, below 100 KiB.
 No original Python/Mojo/compiler implementation files changed. Browser checks
 and screenshots remain session-local.
+
+## Logical work, physical SMs and residency limits
+
+December 24, 2026. Baseline: `0672cfa6a4`. Same illustrative A100/SM80 hardware
+and selected GEMM configuration; no model compilation or GPU execution.
+
+SOURCE: Added a glossary for grid, block, warp, thread and SM before the hardware
+diagram. It separates launch-selected counts, physical resources and hardware
+rules. A schematic maps two independent grids' blocks onto SMs; launch overlap
+is conditional on dependencies and resources. The 128-resident-grid ceiling is
+explicitly per device. Grid dimension limits, block-size limits and per-SM
+residency limits have distinct scopes.
+
+The worked bound uses 128 threads, four warps and 64 KiB of shared memory per
+selected block. A100's ceilings yield min(32, 16, 16, 2, register limit) <= 2
+resident blocks per SM. The text describes an upper bound, with actual occupancy
+dependent on compiled allocation, shared-memory configuration and other work.
+`max/kernels/src/linalg/utils_gpu.mojo:332–345` confirms the 64 KiB request as
+max(input staging, output scratch, intra-block reduction scratch).
+
+Primary references checked December 24, 2026:
+
+- https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#thread-hierarchy
+- https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#concurrent-kernel-execution
+- https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html#features-and-technical-specifications
+- https://docs.nvidia.com/cuda/archive/11.8.0/ampere-tuning-guide/index.html#occupancy
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-execution-primer.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-visual-overview.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-animations.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-hardware-map.cjs
+```
+
+CPU-RUN: Browser checks passed for glossary/limit scopes, upper-bound arithmetic,
+direct fragments, links to hardware and tile views, unique IDs, all three themes,
+390/320-pixel widths, and no-JavaScript reading. Existing topic DOM comparisons,
+disclosures and both animations passed. Screenshots inspected. No browser errors
+or document-width overflow; tables and the schematic scroll on narrow screens.
+The expanded page is 109,083 bytes. Raised this reader's bounded HTML budget from
+100 to 112 KiB in its documentation builder and matching validator size guard.
+Changes are confined to documentation, its builder and validation metadata;
+original MAX/Mojo/compiler implementation files remain unchanged. Session-local
+checks and screenshots are not committed.
