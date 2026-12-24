@@ -35,3 +35,23 @@ new wrapper, cuBLAS call and compute callback links open their exact source line
 the phase F screenshot was inspected for connected indentation and legibility.
 Browser checker/screenshots remain session-local. Original implementation files
 were not modified.
+
+## Vendor explanation and architecture dispatch expansion
+
+December 24, 2026. Baseline: `ba864f6a14`. Same model/device context as above.
+SOURCE: copied the preceding user-facing technical explanation into the vendor
+branch, preserving its wording and tree. Expanded Blackwell/SM100, H100/SM90 and
+generic dispatch with source-linked gates, launch/configuration paths and
+fallback behavior. Links reuse existing offline sources; no catalog refresh was
+needed. SM100's internal fallback is distinguished from SM90's outer hit/miss
+continuation. BF16 examples evaluate the source's byte-alignment/shape gates;
+they are not measured GPU execution results.
+
+Reran the same `q_projection.py --call-stack-only`, Chromium checker and
+`git diff --check` commands above. CPU-RUN: PASS, 356 links/assets/fragments and
+66 offline sources match repository contents and manifest hashes. Navigation,
+disclosures, source popups, responsive/no-JavaScript reading and sections 01–05
+checks passed. Additional Chromium assertions checked the copied explanation's
+wording after removing tree prefixes, and six new source popups at exact lines.
+Inspected the architecture-dispatch screenshot for indentation and legibility.
+The final page remains below 144 KiB. Original implementation files are unchanged.

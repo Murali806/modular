@@ -551,6 +551,25 @@
 │  └─ [[gpu-dispatch|GPU specialization → _matmul_gpu → _matmul_gpu_impl]]
 │     IN: dimensions, dtype/layout, target information and selected output-fusion contract.
 │     ├─ [[vendor-forced|forced MODULE_USE_VENDOR_BLAS → vendor path, when configured]]
+│     │  <strong>Mojo still manages execution, but the vendor library performs the main GPU matrix multiplication.</strong>
+│     │
+│     │  For your NVIDIA BF16 example, the route is:
+│     │
+│     │  Mojo: _vendor_dispatch()
+│     │  └─ Mojo: vendor/matmul.mojo → vendor/blas.mojo
+│     │     └─ cuBLAS: cublasGemmEx(...)
+│     │        ├─ GPU reads existing X and W device buffers
+│     │        ├─ GPU computes C = X @ W.T
+│     │        └─ Optional Mojo GPU pass processes C afterward
+│     │
+│     │  The wrapper supplies device pointers, dimensions, transpose flags, and the execution stream
+│     │  to cuBLAS. cuBLAS launches its GPU implementation.
+│     │
+│     │  Two details are explained in the updated, source-linked phase F:
+│     │  • MODULE_USE_VENDOR_BLAS=True selects this branch at compilation, bypassing the later Mojo GEMM implementations.
+│     │  • An optional output callback runs in a <strong>separate Mojo elementwise pass</strong> after vendor GEMM.
+│     │    This wrapper does not fuse that callback into cuBLAS.
+│     │
 │     │  SOURCE · this is a compile-time Boolean define; the default at this check is False.
 │     │  True → return _vendor_dispatch(); skip the later SM100/SM90/generic selection below.
 │     │  This check reads a compiler define, not a per-request switch or a direct environment lookup.
@@ -592,8 +611,50 @@
 │     │  With the define False, normal dispatch continues. A [[q-vendor-fallback|later guarded vendor fallback]] also exists.
 │     │  Selecting vendor BLAS changes the implementation, while retaining the graph's matmul contract.
 │     ├─ [[sm100|Blackwell tcgen05 target → SM100 dispatch]]
+│     │  SOURCE · comptime ctx.target._has_blackwell_tcgen05(): select a target capability family.
+│     │  tcgen05 names fifth-generation Tensor Core instructions; SM100 names the GPU architecture family.
+│     │  └─ [[q-sm100-impl|return matmul_dispatch_sm100 → _matmul_dispatch_sm100_impl]]
+│     │     ├─ BF16/FP8 with M=1 or N=1 → internal dispatch_gemv; outer GEMV branch is never reached
+│     │     ├─ normal BF16 QKV: transpose_b=True; N*sizeof(C) and K*sizeof(A) divisible by 16
+│     │     │  Example: N=12288, K=4096, 2-byte BF16 → 24576 and 8192 bytes: both pass.
+│     │     │  └─ [[q-sm100-bf16|matmul_dispatch_sm100_bf16: small-shape table → heuristic/outlier configs → default config]]
+│     │     │     Config selects tile sizes, pipeline stages and scheduling for this M/N/K.
+│     │     │     └─ [[q-sm100-launch|blackwell_matmul_tma_umma_warp_specialized → ctx.enqueue_function[kernel](...)]]
+│     │     │        HOST: form tensor-map descriptors and launch arguments from A/B/C views.
+│     │     │        GPU: stage tiles → Tensor Core matrix multiply/accumulate → output/epilogue.
+│     │     └─ [[q-sm100-fallback|unhandled case → internal vendor fallback (normal configuration)]]
+│     │        This dispatch owns its fallbacks; it does not report a miss to the outer generic branch.
+│     │        A fallback-disabled configuration has separate guards/errors. Architecture selection alone
+│     │        does not prove which kernel executes; dtype, layout, shape and defines still matter.
 │     ├─ [[sm90|H100 record → try SM90 dispatch; return if it handles this case]]
+│     │  SOURCE · comptime ctx.default_device_info == H100 selects this Hopper-specific dispatcher.
+│     │  └─ status = matmul_dispatch_sm90(...): 1 means launched; 0 means this route declined
+│     │     ├─ [[q-sm90-constraints|check matching A/B dtype (BF16, FP32 or e4m3fn FP8), transpose_b and static N/K]]
+│     │     │  K byte alignment: FP8 requires a multiple of 16; BF16/FP32 require a multiple of 4.
+│     │     │  QKV BF16 with K=4096 gives 8192 bytes, so this gate passes when N/K are static.
+│     │     ├─ [[q-sm90-decode|BF16/FP32 and M=1 → DISPATCH_MISS, allowing the later fast GEMV route]]
+│     │     ├─ [[q-sm90-bf16|otherwise choose a tuning-table entry or a supported fallback configuration]]
+│     │     │  N/K narrow the choices; runtime M selects the appropriate row/tile configuration.
+│     │     │  └─ warp_specialize_gemm_with_multicasting → launch [[q-sm90-kernel|HopperMatmulSM90Kernel]]
+│     │     │     Producer work stages A/B tiles; consumer work performs matrix accumulation.
+│     │     │     For the aligned QKV example, TMA supplies tiles and WGMMA performs Tensor Core work.
+│     │     └─ HIT → outer function returns; MISS → continue to generic checks below.
+│     │        This status reports dispatch acceptance, not that asynchronous GPU work has finished.
 │     ├─ [[q-generic-gate|eligible remaining case → generic multistage GEMM selection]]
+│     │  SOURCE · reached only if an earlier branch did not return. Generic still has eligibility gates.
+│     │  ├─ compile time: supported dtype, accelerator, non-Apple target, use_tensor_core, static N/K
+│     │  │  Here NVIDIA A/B/C must each be BF16 or FP32; AMD has its own dtype/target rules.
+│     │  ├─ [[q-generic-conditions|runtime multi_gemm_cond, simplified for this NVIDIA case]]
+│     │  │  M > 1; N % 128 == 0 (or H100 BF16 with N % 8 == 0); K % 32 == 0 and K >= 128.
+│     │  │  Example: M=512, N=12288, K=4096 passes; M=1 fails and continues toward GEMV.
+│     │  │  Passing these checks matters only when SM100/SM90 or another earlier path has not handled it.
+│     │  └─ [[q-generic-config|choose MatmulConfig → multistage_gemm → _multistage_gemm_runtime_impl]]
+│     │     NVIDIA: try applicable A100 tuning entries, then select_config among compiled configurations.
+│     │     AMD: separate shape/tile rules can select specialized kernels before generic selection.
+│     │     Multistage means overlapping tile loads with computation through buffered pipeline stages:
+│     │       load next A/B tiles → wait for ready tiles → matrix accumulate → reuse buffer slots.
+│     │     Tile sizes, number of stages and split-K are configuration choices, not changes to X @ W.T.
+│     │     These are Mojo GPU implementations. Their launch and K-loop are expanded just below.
 │     │  WATCH: CPU, H100, Blackwell, AMD and other paths have their own tuning/guards.
 │     ├─ [[gemv|later m==1 or n==1 gate → GEMV, only if earlier branches did not return]]
 │     │  One-request decode has M=1; batching R requests can make M=R. Decode does not guarantee this branch.
