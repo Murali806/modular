@@ -110,6 +110,8 @@ PATHS = {
     "compiler": "GraphCompiler/lib/GraphCompiler.cpp",
     "mo_map": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
     "q_rmo_legalize": "GraphCompiler/lib/RMODialect/Transforms/LegalizeRMOOps.cpp",
+    "q_mo_ops": "GraphCompiler/include/GraphCompiler/MODialect/MOOps.td",
+    "q_concat_in_place": "GraphCompiler/lib/MGPDialect/Transforms/ConcatInPlacePass.cpp",
     "q_rmo_matmul_test": "GraphCompiler/test/mo-opt/RMODialect/Lowering/matmul.mlir",
     "q_map_lower_ops": "GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp",
     "q_outline_routines": "GraphCompiler/lib/MOGGDialect/Transforms/OutlineRoutines.cpp",

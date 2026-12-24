@@ -118,3 +118,9 @@ The focused browser checker and screenshots are session-local. PASS: 312 local l
 Additional Python checks passed for authoring syntax, changed-artifact sizes, output-size arithmetic (`512*12288*2 = 12,582,912` bytes), and unchanged phases A–C/E–H. Browser DOM comparison confirms sections 01–05 are unchanged. Every changed/added file is under this documentation artifact directory; original implementation files remain unchanged.
 
 A broader whole-directory size sweep encountered the pre-existing `rmsnorm_algo_py_mojo.html` size of 223,666 bytes, above the shared full-site 100 KiB check. Its bytes match the baseline exactly. This unrelated page was left unchanged; validation for this update uses the focused build and changed-artifact size checks above. No full-site rebuild, compiler/kernel test, model execution or GPU measurement was performed.
+
+## External weight, transfer and concat
+
+SOURCE · Baseline `88afc8419d`. The walkthrough follows one Llama 2 7B layer with separate BF16 Q/K/V weights on a single GPU. It shows how the graph records the external constant and CPU-to-GPU transfer, then how the compiler can redirect the three transfers into slices of the joined buffer. The allocation diagrams describe possible plans derived from the implementation.
+
+CPU-RUN · Reused the focused page generation and source explorer commands above. Checked the rendered page with `TMPDIR=/local/mnt/workspace/.codex-tmp-q-compile NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /local/mnt/workspace/.codex-tmp-q-compile/check-weight-flow.cjs` and ran `git diff --check`. Chromium verified the sky-blue text, source popups and new source explorer entries. All 332 links/assets/fragments and 60 referenced offline sources passed. The example computes 32 MiB per BF16 matrix and 96 MiB for the joined buffer. No compiled Llama graph or GPU allocation was inspected.

@@ -18,7 +18,7 @@
 │  D = 4096; Hq = Hkv = 32; Dh = 128; each head has 128 channels.
 │  T = current packed token rows; R = requests; M=T, N=12288, K=4096 for joined QKV.
 │  X[T,4096] is the preceding attention RMSNorm's OUTPUT, already normalized.
-│  C[T,12288] = X @ Wstack.T; Q = C[:,0:4096], before rotary position encoding.
+│  C[T,12288] = X @ <span class="qp-sky-highlight">Wstack</span>.T; Q = C[:,0:4096], before rotary position encoding.
 │  WATCH: the architecture table names Q separately; this route computes Q/K/V together.
 │  TensorValue = graph description; Weight = named declaration; Buffer = actual storage.
 │
@@ -175,13 +175,13 @@
 │              │     │  X is AttentionWithRope's local x; qkv is its local name for the joined result C.
 │              │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=403" data-source="llama_stacked" data-line="403" title="max/python/max/nn/stacked_linear.py:403">StackedLinear.__call__(x=X) — self now means that StackedLinear object</a>
 │              │     │     ├─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">first evaluate self.stacked_weight, then .to(x.device), to obtain w</a>
-│              │     │     │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">stacked_weight property: _stacked=True → self.weight; False → _concat_child_weights()</a>
-│              │     │     │  │  Here _stacked=False, so continue with the three child declarations:
+│              │     │     │  ├─ stacked_weight property: _stacked=True → self.weight; <span class="qp-sky-highlight"><a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">False → _concat_child_weights()</a></span>
+│              │     │     │  │  Here <span class="qp-sky-highlight">_stacked=False</span>, so continue with the three child declarations:
 │              │     │     │  │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=182" data-source="llama_stacked" data-line="182" title="max/python/max/nn/stacked_linear.py:182">weights = [self._child(n).weight for n in self._names</a>]
-│              │     │     │  │  │  <a href="../sources.html?file=llama_stacked&amp;line=163" data-source="llama_stacked" data-line="163" title="max/python/max/nn/stacked_linear.py:163">_child(n) = getattr(self,n) → q_proj, then k_proj, then v_proj.</a>
+│              │     │     │  │  │  <span class="qp-sky-highlight"><a href="../sources.html?file=llama_stacked&amp;line=163" data-source="llama_stacked" data-line="163" title="max/python/max/nn/stacked_linear.py:163">_child(n)</a></span> = getattr(self,n) → q_proj, then k_proj, then v_proj.
 │              │     │     │  │  │  The list holds three Weight references; child Linear.__call__ is not called.
 │              │     │     │  │  └─ <a href="../sources.html?file=llama_stacked&amp;line=212" data-source="llama_stacked" data-line="212" title="max/python/max/nn/stacked_linear.py:212">ops.concat(weights, axis=0) — default axis; clipping/quantization absent here</a>
-│              │     │     │  │     ├─ <a href="../sources.html?file=q_graph_concat&amp;line=76" data-source="q_graph_concat" data-line="76" title="max/python/max/graph/ops/concat.py:76">vals = [TensorValue(v) for v in original_vals] → wrap Q/K/V declarations</a>
+│              │     │     │  │     ├─ <span class="qp-sky-highlight"><a href="../sources.html?file=q_graph_concat&amp;line=76" data-source="q_graph_concat" data-line="76" title="max/python/max/graph/ops/concat.py:76">vals</a></span> = [TensorValue(v) for v in original_vals] → wrap Q/K/V declarations
 │              │     │     │  │     │  <a href="../sources.html?file=graph_value&amp;line=414" data-source="graph_value" data-line="414" title="max/python/max/graph/value.py:414">TensorValue(weight) reads weight._mlir_value; wrapping does not read the matrix entries.</a>
 <span id="q-external-weight" class="qp-phase"></span>│              │     │     │  │     │  └─ <a href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Weight._mlir_value → _add_weight_to_graph(weight) → Graph.current.add_weight(weight)</a>
 │              │     │     │  │     │     Follow WQ once; WK and WV repeat this process with their own keys:
@@ -191,11 +191,29 @@
 │              │     │     │  │     │     │  Weight._mlir_value is cached; graph lookup also protects symbol identity.
 │              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1669" data-source="graph" data-line="1669" title="max/python/max/graph/graph.py:1669">first use: TensorType(BF16, [4096,4096], device=CPU)</a>
 │              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1673" data-source="graph" data-line="1673" title="max/python/max/graph/graph.py:1673">Graph.current._add_op(mo.constant_external, result=tensor_type, name=weight.name, ...)</a>
-│              │     │     │  │     │     │  name="layers.7.self_attn.q_proj.weight"; align=1 from the loader; alias=False.
-│              │     │     │  │     │     │  <a href="../sources.html?file=graph&amp;line=1684" data-source="graph" data-line="1684" title="max/python/max/graph/graph.py:1684">InsertionPoint.at_block_begin(self._graph_body) puts the external reference near the start.</a>
-│              │     │     │  │     │     │  <span class="qp-state-note">This op declares a named external tensor; the graph does not embed WQ's 32 MiB of numbers.</span>
-│              │     │     │  │     │     │  Registry association at INIT: this name → GraphSpec weights[name] → WQ_host.
-│              │     │     │  │     │     │  "constant" means a fixed model input; "external" means values come from that registry.
+│              │     │     │  │     │     │  <span class="qp-state-note">The op adds one symbolic result for WQ. Its name tells INIT which weight to look up.</span>
+│              │     │     │  │     │     │  ├─ <a href="../sources.html?file=graph&amp;line=1281" data-source="graph" data-line="1281" title="max/python/max/graph/graph.py:1281">_add_op delegates to _add_op_get_op_with_results and returns only its result list</a>
+│              │     │     │  │     │     │  │  <a href="../sources.html?file=graph&amp;line=1309" data-source="graph" data-line="1309" title="max/python/max/graph/graph.py:1309">Unwrap graph API types/values for the MLIR binding.</a> The weight name stays a string argument.
+│              │     │     │  │     │     │  ├─ <a href="../sources.html?file=graph&amp;line=1684" data-source="graph" data-line="1684" title="max/python/max/graph/graph.py:1684">Use the supplied InsertionPoint.at_block_begin(self._graph_body)</a>
+│              │     │     │  │     │     │  │  <a href="../sources.html?file=graph&amp;line=1320" data-source="graph" data-line="1320" title="max/python/max/graph/graph.py:1320">Invoke mo.constant_external inside that insertion point, then verify the new op when enabled.</a>
+│              │     │     │  │     │     │  │  Verification here checks the graph op. Registry lookup comes later, when the model initializes.
+│              │     │     │  │     │     │  ├─ <a href="../sources.html?file=q_mo_ops&amp;line=940" data-source="q_mo_ops" data-line="940" title="GraphCompiler/include/GraphCompiler/MODialect/MOOps.td:940">The binding creates mo.constant.external in MLIR. Its result is a BF16 CPU tensor [4096,4096].</a>
+│              │     │     │  │     │     │  │  It has zero tensor operands and one result. Attributes identify its external data.
+│              │     │     │  │     │     │  │    name  = "layers.7.self_attn.q_proj.weight"  → registry key
+│              │     │     │  │     │     │  │    device = CPU(0)     → where the registry points in this example
+│              │     │     │  │     │     │  │    align = 1           → host pointer needs only byte alignment
+│              │     │     │  │     │     │  │    has_alias = False   → compiler can treat the values as fixed across invocations
+│              │     │     │  │     │     │  │  The graph records that metadata. The checkpoint supplies the 32 MiB of BF16 values.
+│              │     │     │  │     │     │  ├─ <a href="../sources.html?file=graph&amp;line=1356" data-source="graph" data-line="1356" title="max/python/max/graph/graph.py:1356">Wrap the MLIR result as a graph Value. [0] selects the one result, the whole symbolic tensor.</a>
+│              │     │     │  │     │     │  │  The transfer below uses this result as its input, creating a data edge in the graph.
+│              │     │     │  │     │     │  │  Schematic IR with attributes abbreviated:
+│              │     │     │  │     │     │  │    %wq_host = mo.constant.external [name="layers.7.self_attn.q_proj.weight", …]
+│              │     │     │  │     │     │  │    %wq_gpu, %ready = rmo.mo.transfer(%wq_host, %root)  → BF16[4096,4096] on GPU(0)
+│              │     │     │  │     │     │  └─ <a href="../sources.html?file=mogg_mgp&amp;line=850" data-source="mogg_mgp" data-line="850" title="GraphCompiler/lib/Conversion/MOGGToMGP/MOGGToMGP.cpp:850">Later in D, lower the external constant to a buffer lookup with the same name, byte size and alignment.</a>
+│              │     │     │  │     │     │     <a href="../sources.html?file=spec&amp;line=135" data-source="spec" data-line="135" title="max/python/max/pipelines/lib/graph_specs.py:135">GraphSpec supplies the name → Buffer entries.</a> <a href="../sources.html?file=engine&amp;line=1160" data-source="engine" data-line="1160" title="max/python/max/engine/api.py:1160">session.init_all passes them to INIT.</a>
+│              │     │     │  │     │     │     <a href="../sources.html?file=mgp_cpu_primitives&amp;line=127" data-source="mgp_cpu_primitives" data-line="127" title="GraphCompiler/lib/MGPDialect/Primitives/MGPCPUPrimitives.cpp:127">The CPU primitive resolves the key, checks pointer alignment and wraps the address.</a>
+│              │     │     │  │     │     │     <span class="qp-buffer-note">For this unchanged BF16 checkpoint buffer, the address is WQ's byte range in the earlier mmap.</span>
+│              │     │     │  │     │     │     TRACE: %wq_host ← named external op     INIT: registry[name] → mapped WQ bytes
 │              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1692" data-source="graph" data-line="1692" title="max/python/max/graph/graph.py:1692">graph._weights[name] = _GraphWeight(weight, weight_tensor)</a>
 │              │     │     │  │     │     │  <span class="qp-buffer-note">This graph cache holds the declaration + symbolic CPU tensor, not the host Buffer dictionary.</span>
 │              │     │     │  │     │     └─ <a href="../sources.html?file=graph&amp;line=1694" data-source="graph" data-line="1694" title="max/python/max/graph/graph.py:1694">initial_device != weight.device → weight_tensor = weight_tensor.to(weight.device)</a>
@@ -203,27 +221,49 @@
 │              │     │     │  │     │        └─ <a href="../sources.html?file=graph_value&amp;line=830" data-source="graph_value" data-line="830" title="max/python/max/graph/value.py:830">TensorValue.to(device) → ops.transfer_to(self, device)</a>
 │              │     │     │  │     │           ├─ <a href="../sources.html?file=graph_transfer&amp;line=69" data-source="graph_transfer" data-line="69" title="max/python/max/graph/ops/transfer_to.py:69">if source == destination: return x; otherwise construct a transfer node</a>
 │              │     │     │  │     │           ├─ <a href="../sources.html?file=graph_transfer&amp;line=79" data-source="graph_transfer" data-line="79" title="max/python/max/graph/ops/transfer_to.py:79">CPU → GPU uses in_chain = Graph.current.always_ready_chain</a>
-│              │     │     │  │     │           └─ <a href="../sources.html?file=graph_transfer&amp;line=88" data-source="graph_transfer" data-line="88" title="max/python/max/graph/ops/transfer_to.py:88">graph._add_op(rmo.mo_transfer, GPU TensorType, chain type, x, in_chain)</a>
-│              │     │     │  │     │              OUT: a symbolic BF16 GPU tensor of the same [4096,4096] shape.
-│              │     │     │  │     │              Graph.add_weight places the transfer after its external-constant op.
-│              │     │     │  │     │              <span class="qp-state-note">Records placement now; compiled INIT performs eligible allocation/copy later in D.</span>
-│              │     │     │  │     │              The always-ready root permits hoisting; the output still depends on the transfer.
+│              │     │     │  │     │           ├─ <a href="../sources.html?file=graph_transfer&amp;line=88" data-source="graph_transfer" data-line="88" title="max/python/max/graph/ops/transfer_to.py:88">graph._add_op(rmo.mo_transfer, GPU TensorType, chain type, x, in_chain)</a>
+│              │     │     │  │     │           │  OUT: a symbolic BF16 GPU tensor of the same [4096,4096] shape.
+│              │     │     │  │     │           │  Graph.add_weight places the transfer after its external-constant op.
+│              │     │     │  │     │           │  The always-ready root permits hoisting. The tensor still depends on the transfer.
+│              │     │     │  │     │           └─ Later in D, <a href="../sources.html?file=q_rmo_legalize&amp;line=418" data-source="q_rmo_legalize" data-line="418" title="GraphCompiler/lib/RMODialect/Transforms/LegalizeRMOOps.cpp:418">rmo.mo.transfer → mo.transfer</a> → <a href="../sources.html?file=mogg_mgp&amp;line=1086" data-source="mogg_mgp" data-line="1086" title="GraphCompiler/lib/Conversion/MOGGToMGP/MOGGToMGP.cpp:1086">createOutputStorage → host-to-device lowering</a>
+│              │     │     │  │     │              <span class="qp-state-note">Tracing records a move of one matrix. Compilation plans the storage and copy.</span>
+│              │     │     │  │     │              <a href="../sources.html?file=reg_primitives&amp;line=745" data-source="reg_primitives" data-line="745" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:745">mgp.buffer.alloc → mgp_buffer_alloc → device context allocates destination bytes</a>
+│              │     │     │  │     │              <a href="../sources.html?file=reg_primitives&amp;line=1165" data-source="reg_primitives" data-line="1165" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:1165">mgp.buffer.host_to_device → copy from the mapped host buffer into the GPU destination</a>
+│              │     │     │  │     │              WQ, WK and WV each describe 4096 × 4096 × 2 = 32 MiB. Concat decides the joined size.
 │              │     │     │  │     ├─ <a href="../sources.html?file=q_graph_concat&amp;line=76" data-source="q_graph_concat" data-line="76" title="max/python/max/graph/ops/concat.py:76">check matching rank, other dimensions and device; axis_attr = integer 0</a>
-<span id="q-concat-weights" class="qp-phase"></span>│              │     │     │  │     └─ <a href="../sources.html?file=q_graph_concat&amp;line=95" data-source="q_graph_concat" data-line="95" title="max/python/max/graph/ops/concat.py:95">Graph.current._add_op(rmo.concat, vals, axis=axis_attr)[0].tensor → Wstack</a>
-│              │     │     │  │        OUT: symbolic Wstack[12288,4096] on the common device.
+<span id="q-concat-weights" class="qp-phase"></span>│              │     │     │  │     └─ <a href="../sources.html?file=q_graph_concat&amp;line=95" data-source="q_graph_concat" data-line="95" title="max/python/max/graph/ops/concat.py:95">Graph.current._add_op(rmo.concat, vals, axis=axis_attr)[0].tensor</a> → <span class="qp-sky-highlight">Wstack</span>
+│              │     │     │  │        OUT: symbolic <span class="qp-sky-highlight">Wstack</span>[12288,4096] on GPU(0). Axis 0 adds the row counts.
 │              │     │     │  │        WHY: each projection uses the SAME X; concatenate their output-feature rows.
-│              │     │     │  │          Wstack = [ WQ rows 0:4096      ]    each row has 4096 input weights
+│              │     │     │  │          <span class="qp-sky-highlight">Wstack</span> = [ WQ rows 0:4096      ]    each row has 4096 input weights
 │              │     │     │  │                   [ WK rows 4096:8192   ]    three distinct learned matrices
 │              │     │     │  │                   [ WV rows 8192:12288  ]    preserved in Q → K → V order
-│              │     │     │  │          X @ Wstack.T = [ X@WQ.T | X@WK.T | X@WV.T ] = [ Q | K | V ].
+│              │     │     │  │          X @ <span class="qp-sky-highlight">Wstack</span>.T = [ X@WQ.T | X@WK.T | X@WV.T ] = [ Q | K | V ].
 │              │     │     │  │        One graph matmul expresses all three projections, with the same total dot products.
 │              │     │     │  │        Axis 1 would produce [4096,12288] weights and the wrong input-feature dimension.
 │              │     │     │  │        Tiny example: X=[2,3]; WQ rows=(1,0),(0,1); WK rows=(1,1),(1,-1); WV rows=(2,0),(0,2).
-│              │     │     │  │          stack rows → [6,2]; X @ Wstack.T = [2,3 | 5,-1 | 4,6]. No Q+K+V summation.
-│              │     │     │  │        <span class="qp-state-note">concat records how weights join; it does not concatenate trained arrays in Python per token.</span>
-│              │     │     │  │        Compiled preparation/hoisting decides when and where joined storage is formed (phase D).
-│              │     │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">w = returned_Wstack.to(x.device) → TensorValue.to → transfer_to</a>
-│              │     │     │     Wstack and X are both GPU(0) here: return the same symbolic value; no new transfer node.
+│              │     │     │  │          stack rows → [6,2]; X @ <span class="qp-sky-highlight">Wstack</span>.T = [2,3 | 5,-1 | 4,6]. No Q+K+V summation.
+│              │     │     │  │        ├─ <a href="../sources.html?file=q_rmo_legalize&amp;line=664" data-source="q_rmo_legalize" data-line="664" title="GraphCompiler/lib/RMODialect/Transforms/LegalizeRMOOps.cpp:664">Later in D, LowerConcat rewrites rmo.concat to mo.concat with the same axis and inputs.</a>
+│              │     │     │  │        ├─ <a href="../sources.html?file=rms_fusion&amp;line=645" data-source="rms_fusion" data-line="645" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp:645">If the axis-0 pattern matches, mo.concat becomes mogg.concat.</a>
+│              │     │     │  │        │  This pattern checks for distinct, same-device inputs in the same block and other constraints.
+│              │     │     │  │        │  <a href="../sources.html?file=gather_mogg_ops&amp;line=186" data-source="gather_mogg_ops" data-line="186" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp:186">MOGG lowering plans one output buffer and an mgp.buffer.concat guarded by the input chains.</a>
+│              │     │     │  │        │  <a href="../sources.html?file=reg_primitives&amp;line=991" data-source="reg_primitives" data-line="991" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:991">If that concat remains, the buffer primitive copies each input&#x27;s bytes into the joined output in order.</a>
+│              │     │     │  │        │    Q_host → Q_gpu ─┐
+│              │     │     │  │        │    K_host → K_gpu ─┼→ concat → [ Q | K | V ] in one 96 MiB GPU buffer
+│              │     │     │  │        │    V_host → V_gpu ─┘
+│              │     │     │  │        │  <a href="../sources.html?file=reg_gather_scatter&amp;line=2195" data-source="reg_gather_scatter" data-line="2195" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo:2195">A surviving mo.concat can instead use the registered Concat.execute → fused_concat implementation.</a>
+│              │     │     │  │        │  Example: output [4101,7] is WK[5,7] because K starts at row 4096.
+│              │     │     │  │        └─ <a href="../sources.html?file=q_concat_in_place&amp;line=175" data-source="q_concat_in_place" data-line="175" title="GraphCompiler/lib/MGPDialect/Transforms/ConcatInPlacePass.cpp:175">ConcatInPlacePass can replace the three allocations with slices of the joined output.</a>
+│              │     │     │  │           Requires suitable explicit allocations, distinct inputs and provably aligned slice offsets.
+│              │     │     │  │           If the inputs are these three transfers, the rewrite redirects their destinations:
+│              │     │     │  │              Q_host ── H→D ──→ GPU byte range [0 MiB, 32 MiB)
+│              │     │     │  │              K_host ── H→D ──→ GPU byte range [32 MiB, 64 MiB)
+│              │     │     │  │              V_host ── H→D ──→ GPU byte range [64 MiB, 96 MiB)
+│              │     │     │  │           <span class="qp-buffer-note">One contiguous logical GPU buffer holds 12288 × 4096 × 2 = 96 MiB of BF16 weights.</span>
+│              │     │     │  │           The slices share that allocation. The compiler removes the separate concat copy.
+│              │     │     │  │           <a href="../sources.html?file=compiler&amp;line=390" data-source="compiler" data-line="390" title="GraphCompiler/lib/GraphCompiler.cpp:390">ConcatInPlacePass runs before INIT hoisting and memory planning.</a>
+│              │     │     │  │           SOURCE · This is a possible compiled plan. The final plan depends on the passes and layouts.
+│              │     │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">w = self.stacked_weight.to(x.device) → TensorValue.to → transfer_to</a>
+│              │     │     │     <span class="qp-sky-highlight">Wstack</span> and X are both GPU(0) here, so transfer_to returns the same symbolic value.
 │              │     │     │     This is the SECOND placement site; each child was already placed inside Graph.add_weight.
 │              │     │     ├─ <a href="../sources.html?file=linear&amp;line=566" data-source="linear" data-line="566" title="max/python/max/nn/linear.py:566">result = linear(x, w, quant_config=None, input_scale=None, weight_scale=None, weight_scale_2=None)</a>
 │              │     │     │  └─ <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">unquantized branch → ops.matmul(x, weight.T, out_dtype=None)</a>
@@ -312,7 +352,7 @@
 │  │  │     Simplify graph expressions; common-subexpression elimination can share identical work.
 │  │  │     A recognized legal subgraph can be replaced with a registered composite operation.
 │  │  │     Here we follow the surviving mo.matmul; a different fused operation follows its own contract.
-│  │  │     Possible lowered weight form: B=Wstack[12288,4096], transpose_b=True.
+│  │  │     Possible lowered weight form: B=<span class="qp-sky-highlight">Wstack</span>[12288,4096], transpose_b=True.
 │  │  │     Another form exposes WT[4096,12288]. Read the shape/layout and transpose flag together.
 │  │  │     Constant folding may evaluate eligible constant subgraphs; request-dependent X stays symbolic.
 │  │  │

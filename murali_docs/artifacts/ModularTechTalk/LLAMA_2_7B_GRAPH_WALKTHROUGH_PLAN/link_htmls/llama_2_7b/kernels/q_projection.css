@@ -24,6 +24,8 @@
 .qp-guide .qp-full-stack{font:13px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}
 .qp-state-note{background:#f4b8d2;color:#18252d;padding:.1em .2em;border-radius:3px;print-color-adjust:exact}
 .qp-buffer-note{background:#f5dc9299;color:#392a08;padding:.1em .2em;border-radius:3px;print-color-adjust:exact}
+.qp-sky-highlight{background:skyblue;color:#172b37;padding:.1em .2em;border-radius:3px;print-color-adjust:exact}
+.qp-guide .qp-sky-highlight a{color:inherit}
 .qp-buffer-map{border-left:3px solid #99712c;padding:.8rem 1rem;background:#fbf5e8}
 .qp-buffer-map .qp-tree{margin-bottom:0}
 @media(max-width:1100px){.qp-code-grid{grid-template-columns:minmax(0,1fr)}}
