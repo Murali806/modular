@@ -554,6 +554,46 @@
 │  └─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=804" data-source="llama_matmul_gpu" data-line="804" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:804">GPU specialization → _matmul_gpu → _matmul_gpu_impl</a>
 │     IN: dimensions, dtype/layout, target information and selected output-fusion contract.
 │     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1040" data-source="llama_matmul_gpu" data-line="1040" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1040">forced MODULE_USE_VENDOR_BLAS → vendor path, when configured</a>
+│     │  SOURCE · this is a compile-time Boolean define; the default at this check is False.
+│     │  True → return _vendor_dispatch(); skip the later SM100/SM90/generic selection below.
+│     │  This check reads a compiler define, not a per-request switch or a direct environment lookup.
+│     │  └─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1032" data-source="llama_matmul_gpu" data-line="1032" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1032">_vendor_dispatch selects the overload matching the output callback contract</a>
+│     │     ├─ <a href="../sources.html?file=q_vendor_matmul&amp;line=71" data-source="q_vendor_matmul" data-line="71" title="max/kernels/src/linalg/matmul/vendor/matmul.mojo:71">vendor/matmul.mojo: matmul(c,a,b,[callback],ctx) → vendor_matmul(...)</a>
+│     │     │  This wrapper is Mojo code executing on the host. C is already caller-allocated.
+│     │     │  Pass TileTensor views + c_row_major=True + transpose_b to vendor/blas.mojo.
+│     │     │  No Python tensor loop or CPU copy of X/W is introduced by this call.
+│     │     ├─ <a href="../sources.html?file=q_vendor_blas&amp;line=199" data-source="q_vendor_blas" data-line="199" title="max/kernels/src/linalg/matmul/vendor/blas.mojo:199">vendor/blas.mojo: _resolve_backend[AUTOMATIC, a.dtype]()</a>
+│     │     │  ├─ NVIDIA BF16/FP16/FP32 here → CUBLAS
+│     │     │  ├─ NVIDIA float8 / packed uint8 route → CUBLASLT (subject to its dtype/layout contract)
+│     │     │  └─ AMD float32 → ROCBLAS; other AMD dtypes → HIPBLASLT
+│     │     │     Follow our NVIDIA BF16 QKV example: M=T, N=12288, K=4096.
+│     │     ├─ <a href="../sources.html?file=q_vendor_blas&amp;line=380" data-source="q_vendor_blas" data-line="380" title="max/kernels/src/linalg/matmul/vendor/blas.mojo:380">push device context; obtain/reuse the vendor library handle</a>
+│     │     │  └─ <a href="../sources.html?file=q_vendor_blas&amp;line=355" data-source="q_vendor_blas" data-line="355" title="max/kernels/src/linalg/matmul/vendor/blas.mojo:355">cublasSetStream(handle, ctx.stream()) associates it with this execution stream</a>
+│     │     │     A handle is library state; it does not own the trained W values.
+│     │     ├─ <a href="../sources.html?file=q_vendor_blas&amp;line=743" data-source="q_vendor_blas" data-line="743" title="max/kernels/src/linalg/matmul/vendor/blas.mojo:743">_cublas_matmul → cublasGemmEx(handle, flags, sizes, pointers, strides, ...)</a>
+│     │     │  IN: A=X[T,4096], B=Wstack[12288,4096], transpose_b=True; C[T,12288].
+│     │     │  Pass existing device addresses a.ptr, b.ptr, c.ptr; alpha=1, beta=0.
+│     │     │  Math: C = alpha * X @ Wstack.T + beta * C_old = X @ Wstack.T.
+│     │     │  Row-major adaptation swaps A/B and M/N for cuBLAS's column-major interface.
+│     │     │  This is an argument/layout reinterpretation, not a physical transpose copy.
+│     │     │  BOUNDARY · the native cuBLAS library selects/submits its own GPU GEMM implementation.
+│     │     │  Mojo manages the call; this branch does not run the later Mojo SM90/SM100 GEMM body.
+│     │     │  GPU: read X + W → accumulate dot products → write C on the associated stream.
+│     │     │  The host library call returning does not imply all GPU writes have completed.
+│     │     └─ SOURCE · what happens to an optional Mojo output callback?
+│     │        ├─ no callback: vendor GEMM writes C; wrapper returns
+│     │        ├─ <a href="../sources.html?file=q_vendor_matmul&amp;line=145" data-source="q_vendor_matmul" data-line="145" title="max/kernels/src/linalg/matmul/vendor/matmul.mojo:145">store callback: vendor GEMM → Mojo elementwise epilogue_wrapper</a>
+│     │        │  Read each raw C chunk → epilogue_fn(coords, value) → callback stores final output.
+│     │        └─ <a href="../sources.html?file=q_vendor_matmul&amp;line=193" data-source="q_vendor_matmul" data-line="193" title="max/kernels/src/linalg/matmul/vendor/matmul.mojo:193">compute callback: vendor GEMM → apply_compute_fn_in_place</a>
+│     │           Read C chunk → compute_fn(coords, value) → write transformed chunk back to C.
+│     │           These are follow-up Mojo GPU passes, ordered after GEMM on this context's stream.
+│     │           An arbitrary Mojo callback is not embedded inside the cuBLAS GEMM by this wrapper.
+│     │           Thus an output-fusion contract need not mean one physical GPU kernel on this route.
+│     │
+│     │  Dataflow: Mojo host wrapper → vendor API → vendor GPU GEMM → C_device
+│     │                                                           └─ optional Mojo GPU output pass
+│     │  With the define False, normal dispatch continues. A <a href="../sources.html?file=llama_matmul_gpu&amp;line=1793" data-source="llama_matmul_gpu" data-line="1793" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1793">later guarded vendor fallback</a> also exists.
+│     │  Selecting vendor BLAS changes the implementation, while retaining the graph's matmul contract.
 │     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1044" data-source="llama_matmul_gpu" data-line="1044" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1044">Blackwell tcgen05 target → SM100 dispatch</a>
 │     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1064" data-source="llama_matmul_gpu" data-line="1064" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1064">H100 record → try SM90 dispatch; return if it handles this case</a>
 │     ├─ <a href="../sources.html?file=llama_matmul_gpu&amp;line=1085" data-source="llama_matmul_gpu" data-line="1085" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1085">eligible remaining case → generic multistage GEMM selection</a>

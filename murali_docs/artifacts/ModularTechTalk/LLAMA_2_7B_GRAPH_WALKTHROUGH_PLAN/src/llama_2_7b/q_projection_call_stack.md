@@ -551,6 +551,46 @@
 │  └─ [[gpu-dispatch|GPU specialization → _matmul_gpu → _matmul_gpu_impl]]
 │     IN: dimensions, dtype/layout, target information and selected output-fusion contract.
 │     ├─ [[vendor-forced|forced MODULE_USE_VENDOR_BLAS → vendor path, when configured]]
+│     │  SOURCE · this is a compile-time Boolean define; the default at this check is False.
+│     │  True → return _vendor_dispatch(); skip the later SM100/SM90/generic selection below.
+│     │  This check reads a compiler define, not a per-request switch or a direct environment lookup.
+│     │  └─ [[q-vendor-dispatch|_vendor_dispatch selects the overload matching the output callback contract]]
+│     │     ├─ [[q-vendor-wrapper|vendor/matmul.mojo: matmul(c,a,b,[callback],ctx) → vendor_matmul(...)]]
+│     │     │  This wrapper is Mojo code executing on the host. C is already caller-allocated.
+│     │     │  Pass TileTensor views + c_row_major=True + transpose_b to vendor/blas.mojo.
+│     │     │  No Python tensor loop or CPU copy of X/W is introduced by this call.
+│     │     ├─ [[q-vendor-backend|vendor/blas.mojo: _resolve_backend[AUTOMATIC, a.dtype]()]]
+│     │     │  ├─ NVIDIA BF16/FP16/FP32 here → CUBLAS
+│     │     │  ├─ NVIDIA float8 / packed uint8 route → CUBLASLT (subject to its dtype/layout contract)
+│     │     │  └─ AMD float32 → ROCBLAS; other AMD dtypes → HIPBLASLT
+│     │     │     Follow our NVIDIA BF16 QKV example: M=T, N=12288, K=4096.
+│     │     ├─ [[q-vendor-handle|push device context; obtain/reuse the vendor library handle]]
+│     │     │  └─ [[q-vendor-stream|cublasSetStream(handle, ctx.stream()) associates it with this execution stream]]
+│     │     │     A handle is library state; it does not own the trained W values.
+│     │     ├─ [[q-vendor-gemm|_cublas_matmul → cublasGemmEx(handle, flags, sizes, pointers, strides, ...)]]
+│     │     │  IN: A=X[T,4096], B=Wstack[12288,4096], transpose_b=True; C[T,12288].
+│     │     │  Pass existing device addresses a.ptr, b.ptr, c.ptr; alpha=1, beta=0.
+│     │     │  Math: C = alpha * X @ Wstack.T + beta * C_old = X @ Wstack.T.
+│     │     │  Row-major adaptation swaps A/B and M/N for cuBLAS's column-major interface.
+│     │     │  This is an argument/layout reinterpretation, not a physical transpose copy.
+│     │     │  BOUNDARY · the native cuBLAS library selects/submits its own GPU GEMM implementation.
+│     │     │  Mojo manages the call; this branch does not run the later Mojo SM90/SM100 GEMM body.
+│     │     │  GPU: read X + W → accumulate dot products → write C on the associated stream.
+│     │     │  The host library call returning does not imply all GPU writes have completed.
+│     │     └─ SOURCE · what happens to an optional Mojo output callback?
+│     │        ├─ no callback: vendor GEMM writes C; wrapper returns
+│     │        ├─ [[q-vendor-epilogue|store callback: vendor GEMM → Mojo elementwise epilogue_wrapper]]
+│     │        │  Read each raw C chunk → epilogue_fn(coords, value) → callback stores final output.
+│     │        └─ [[q-vendor-compute|compute callback: vendor GEMM → apply_compute_fn_in_place]]
+│     │           Read C chunk → compute_fn(coords, value) → write transformed chunk back to C.
+│     │           These are follow-up Mojo GPU passes, ordered after GEMM on this context's stream.
+│     │           An arbitrary Mojo callback is not embedded inside the cuBLAS GEMM by this wrapper.
+│     │           Thus an output-fusion contract need not mean one physical GPU kernel on this route.
+│     │
+│     │  Dataflow: Mojo host wrapper → vendor API → vendor GPU GEMM → C_device
+│     │                                                           └─ optional Mojo GPU output pass
+│     │  With the define False, normal dispatch continues. A [[q-vendor-fallback|later guarded vendor fallback]] also exists.
+│     │  Selecting vendor BLAS changes the implementation, while retaining the graph's matmul contract.
 │     ├─ [[sm100|Blackwell tcgen05 target → SM100 dispatch]]
 │     ├─ [[sm90|H100 record → try SM90 dispatch; return if it handles this case]]
 │     ├─ [[q-generic-gate|eligible remaining case → generic multistage GEMM selection]]
