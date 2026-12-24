@@ -335,8 +335,11 @@
 │  │  │  │  ├─ fullRank == 2 → create MO::MatmulOp; higher rank → MO::BatchMatmulOp
 │  │  │  │  │  The new output type retains the requested BF16 dtype and has shape [T,12288].
 │  │  │  │  └─ [[q-replace-matmul|rewriter.replaceAllUsesWith(op, matmul) → reconnect every consumer to the new result]]
-│  │  │  │     Before: (X, WT) → rmo.matmul → %c_old → RoPE/split/KV
-│  │  │  │     After:  (X, WT) → mo.matmul  → %c_new → RoPE/split/KV
+│  │  │  │     Before: (X, WT) → <span class="qp-dialect-prefix">rmo</span>.matmul → %c_old → RoPE/split/KV
+│  │  │  │     After:  (X, WT) → <span class="qp-dialect-prefix">mo</span>.matmul  → %c_new → RoPE/split/KV
+│  │  │  │     Note: notice RMO → MO change, rmo.matmul is the general graph operation.
+│  │  │  │     It can express cases such as vector inputs and batch broadcasting. Here, both inputs
+│  │  │  │     are already 2D, so the compiler can use the more specific mo.matmul directly.
 │  │  │  │     %c is an IR result handle. Rewiring its uses edits the graph; it copies no C values.
 │  │  │  │     Cleanup removes dead/redundant operations. This is how an operation is transformed,
 │  │  │  │     not a Python call to MatmulGPU.execute while the pass walks the graph.
