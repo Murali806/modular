@@ -74,3 +74,47 @@ git diff --check
 The focused browser script and screenshots are session-local artifacts outside the repository. PASS: 277 local links/assets/fragments; 47 referenced offline sources match their manifest hashes and original repository contents. New source popups, all seven jump targets, direct-fragment reload, keyboard and bulk disclosures, responsive layouts at 1600/900/390 px, and no-JavaScript reading passed without browser errors. Long tree lines scroll within their panel. Inspected the constructor, mapped-buffer, concat, matmul-insertion and mobile screenshots.
 
 Python syntax checks passed. The small joined-projection example independently evaluates to `[2,3 | 5,-1 | 4,6]`. Generated HTML is 95,786 bytes, below 100 KiB. DOM comparisons confirm sections 01–05 are unchanged; authoring comparisons confirm phase A and phases D–H are unchanged. Original implementation source files under `max/`, `Mojo/` and `GraphCompiler/` have no changes. No model execution, kernel compilation, GPU work or performance measurement was performed.
+
+## December 24, 2026 — expand phase D compiler transformations
+
+SOURCE · Documentation baseline `dcd147c75fb19a3bbd8d0b2f6a0f7430d5c6bab8`; source-catalog revision remains `610f7111836d9a950d45ba52ec9b3e0ed589fe3f`. Model context remains `meta-llama/Llama-2-7b-hf`, one device, ordinary BF16 with no attention bias or Q/K norm.
+
+Expanded phase D in the existing connected tree with six directly linked parts:
+
+- RMO → MO: pass-manager execution, rank-2 matmul legalization, shape propagation, result-use replacement, layout and conditional graph rewrites.
+- MO → MAP: registry/contract matching, opaque matmul call, output-store region, and conditional accessor fusion. Explicitly distinguish this adapter's plain A/B inputs from contracts that permit fused input readers.
+- MAP → MOGG: pointer/dimension/context arguments, reconstructed tensor views, parameter/argument distinction, operand conformance and outlined callable bodies.
+- MOGG → MGP: output storage requirements, guarding chains, queue ordering, source lifetimes, INIT hoisting and later buffer reuse/planning.
+- Code generation: emitted implementation calls, specialization, host/device code, MEF serialization and named intermediate dump stages.
+- INIT: execution of the compiled setup program using the external weight registry, followed by repeated request execution.
+
+All IR and dependency diagrams are labeled schematic and source-derived. The matmul-then-scale fusion example is illustrative, not a claim about a fused Llama site. No compiled Llama IR, device launch trace or GPU timing was captured.
+
+Four new complete offline sources cover RMO legalization, its repository test, MAP operation lowering and routine outlining. `build_source_explorer` now allows refreshing the file selector without rebuilding unrelated lessons. Generated Q HTML is 115,555 bytes; this one complete lifecycle page has a 144 KiB limit in its builder and validators so it remains readable without JavaScript. Other artifact limits are unchanged.
+
+CPU-RUN · Python and headless Chromium on this host. Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection.py --call-stack-only
+
+PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import importlib, sys
+sys.path.insert(0, 'murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b')
+from catalog import HERE, load_sources
+from build import build_sources, build_source_explorer
+for filename in sorted(HERE.glob('chapters_*.py')):
+    importlib.import_module(filename.stem)
+build_source_explorer(build_sources(load_sources()))
+PY
+
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-compile NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules node /local/mnt/workspace/.codex-tmp-q-compile/check.cjs
+
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/validate_q_projection.cjs
+git diff --check
+```
+
+The focused browser checker and screenshots are session-local. PASS: 312 local links/assets/fragments; 55 referenced offline sources match manifest hashes and original repository contents. All six compiler jump targets, direct fragment reload, four new source explorer pages, source popups, native/keyboard/bulk disclosures, desktop/mobile containment and no-JavaScript reading passed. No browser errors. Inspected the compile overview, MAP accessor and MGP dependency diagrams and the mobile view.
+
+Additional Python checks passed for authoring syntax, changed-artifact sizes, output-size arithmetic (`512*12288*2 = 12,582,912` bytes), and unchanged phases A–C/E–H. Browser DOM comparison confirms sections 01–05 are unchanged. Every changed/added file is under this documentation artifact directory; original implementation files remain unchanged.
+
+A broader whole-directory size sweep encountered the pre-existing `rmsnorm_algo_py_mojo.html` size of 223,666 bytes, above the shared full-site 100 KiB check. Its bytes match the baseline exactly. This unrelated page was left unchanged; validation for this update uses the focused build and changed-artifact size checks above. No full-site rebuild, compiler/kernel test, model execution or GPU measurement was performed.

@@ -110,6 +110,36 @@ REFERENCES = SHARED_REFERENCES | {
     'q-graph-verify-generated': ('graph', '                self._verify_op(op)'),
     'q-graph-results': ('graph', '        return [Value.from_mlir(result) for result in op.results]'),
     'q-matmul-output-type': ('stage_graph_matmul', '    result.type = TensorType('),
+    'q-compile-run': ('compiler', '  return pm.run(moduleOp);'),
+    'q-compile-stages': ('compiler', '  buildStage([&](auto &p) { buildMoPipeline(p, moOpts); }, "mo-pre-map");'),
+    'q-legalize-matmul': ('q_rmo_legalize', 'struct LowerMatmul :'),
+    'q-replace-matmul': ('q_rmo_legalize', '    rewriter.replaceAllUsesWith(op, matmul);'),
+    'q-test-rmo-matmul': ('q_rmo_matmul_test', 'mo.graph @matmul_static('),
+    'q-shape-pipeline': ('compiler', 'void M::MO::buildShapeInferencePipeline('),
+    'q-layout-pipeline': ('compiler', '  pm.addPass(MO::createInferLayouts());'),
+    'q-map-worklist': ('mo_map', '  void runOnOperation() override {'),
+    'q-map-adaptor': ('mo_map', '      MOGG::getMojoKernelAdaptor(registry, op);'),
+    'q-map-epilogue': ('mo_map', 'MAP::IterEpilogueOp buildStoreEpilogue('),
+    'q-map-prologue': ('mo_map', 'MAP::IterPrologueOp buildLoadPrologue('),
+    'q-map-call': ('mo_map', '  auto callOp = MAP::CallOpaqueOp::create('),
+    'q-map-repeat': ('fusion', '    } while (fused > 0);'),
+    'q-map-stores': ('compiler', '  pm.addNestedPass<GraphOp>(MAP::createAllocateAccumulatingBuffers());'),
+    'q-map-routine': ('q_map_lower_ops', 'LogicalResult IterOpaqueOp::lowerToMOGG('),
+    'q-map-pointers': ('q_map_lower_ops', '  // Body block args: non-chain inputs, DPS outputs, dims, contexts.'),
+    'q-map-call-mogg': ('q_map_lower_ops', 'LogicalResult CallOpaqueOp::lowerToMOGG('),
+    'q-conform-call': ('conform', 'LogicalResult packCall(CallOpaqueOp call,'),
+    'q-outline-routine': ('q_outline_routines', 'void outlineKernel('),
+    'q-mgp-lower': ('gather_mogg_ops', 'RoutineOp::lowerToAsync('),
+    'q-mgp-guard': ('gather_lowering_state', 'Value MOOpLoweringState::getGuardChain('),
+    'q-mgp-storage': ('gather_lowering_state', 'MOOpLoweringState::createOutputStorage(Value inChain) {'),
+    'q-mgp-shape': ('gather_lowering_state', 'MOOpLoweringState::createTensorSpec('),
+    'q-mgp-output': ('gather_mogg_ops', '  st.createOutputs(region->getResult(0), storage);'),
+    'q-mgp-copy-order': ('mgp_buffer_builder', 'Value MGPBufferBuilder::bufferTransferFromHost('),
+    'q-mgp-memory': ('compiler', '  pm.addPass(MGP::createDynamicMemoryPlanningPass());'),
+    'q-emit-pass': ('compiler', '  pm.addPass(MOGG::createEmitMojo(emitMojoOptions));'),
+    'q-emit-call': ('gather_mogg_ops', 'LogicalResult CallOpaqueOp::emitMojo('),
+    'q-jit-parse': ('jit', '        KGEN::LIT::importMojoFile(maxContext, src, config, ts);'),
+    'q-compile-dumps': ('compiler', '      pm.addPass(MO::createDumpStagePass(dumpSuffix, dumpBaseName));'),
 }
 
 # Contiguous source slices, resolved by reviewed symbols; never hand-copy code.
@@ -245,7 +275,9 @@ def build_pages(folder, sources, md, shell, *, slugs=None):
         page = page.replace('</head>', '<link rel="stylesheet" href="rmsnorm_mojo.css">'
                             '<link rel="stylesheet" href="q_projection.css"></head>')
         page = page.replace('</body>', '<script src="q_projection.js"></script></body>')
-        assert len(page.encode()) <= 100 * 1024, (slug, 'reader size limit exceeded')
+        # The complete connected lifecycle includes the compiler deep dive.
+        limit = 144 * 1024 if slug == 'q_projection' else 100 * 1024
+        assert len(page.encode()) <= limit, (slug, 'reader size limit exceeded')
         (folder / f'{slug}.html').write_text(page)
     for asset in ('q_projection.css', 'q_projection.js', 'rmsnorm_mojo.css'):
         (folder / asset).write_text((HERE / asset).read_text())

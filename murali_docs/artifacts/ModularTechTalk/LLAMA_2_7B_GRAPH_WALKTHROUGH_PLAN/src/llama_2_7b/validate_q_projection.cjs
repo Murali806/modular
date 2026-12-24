@@ -80,7 +80,8 @@ async function checkLinks(page) {
 
     for (const name of ['q_projection', 'q_projection_algo_py_mojo']) {
       const relative = `kernels/${name}.html`;
-      assert(fs.statSync(path.join(out, relative)).size <= 100 * 1024);
+      const limit = relative === 'kernels/q_projection.html' ? 144 * 1024 : 100 * 1024;
+      assert(fs.statSync(path.join(out, relative)).size <= limit);
       await page.goto(url(relative));
       await checkLinks(page);
       const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));

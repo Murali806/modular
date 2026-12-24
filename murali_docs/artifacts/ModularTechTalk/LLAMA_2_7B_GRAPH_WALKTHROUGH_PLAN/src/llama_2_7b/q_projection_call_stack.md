@@ -8,6 +8,8 @@
 
 <nav class="qp-stack-nav" aria-label="Q projection construction and tracing details"><a href="#q-mapped-weights">Mapped buffer variables</a><a href="#q-stacked-config">Where stacked_qkv comes from</a><a href="#q-object-construction">Construct the objects</a><a href="#q-normalized-input">RMSNorm → attention</a><a href="#q-external-weight">Register / place weights</a><a href="#q-concat-weights">Why concatenate Q/K/V?</a><a href="#q-matmul-recording">Insert and return the matmul op</a></nav>
 
+<nav class="qp-stack-nav" aria-label="Q projection compiler transformations"><a href="#q-compile-mo">D1 · MO / rewrite</a><a href="#q-compile-map">D2 · MAP / accessors</a><a href="#q-compile-mogg">D3 · MOGG / typed calls</a><a href="#q-compile-mgp">D4 · MGP / dependencies</a><a href="#q-compile-codegen">D5 · Code / MEF</a><a href="#q-compile-init">D6 · INIT / buffers</a></nav>
+
 <pre class="qp-tree qp-full-stack" tabindex="0" aria-label="Full Q projection lifecycle call stack">LLAMA Q PROJECTION — one connected lifecycle tree
 │
 │  D = 4096; Hq = Hkv = 32; Dh = 128; each head has 128 channels.
@@ -262,30 +264,175 @@
 │
 <span id="q-stack-compile" class="qp-phase"></span>├─ [[session-compile|D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)]]
 │  IN: graph, target and compiler options; OUT: compiled executable or compatible cached MEF.
-│  ├─ [[compiler-rmo|Compile miss: legalize rmo.matmul; infer/propagate shapes, types and layouts]]
-│  │  ├─ [[map-lower|MOToMAP: select the surviving operation's implementation iterator]]
-│  │  │  Joined dimensions: M=T, N=12288, K=4096. K is the reduction axis, not the key tensor.
-│  │  │  GPU contract is mo.matmul → MatmulGPU; the CPU contract selects MatmulCPU.
-│  │  ├─ [[map-fusion|MAP passes: fuse eligible expressions, allocate stores and outline bodies]]
-│  │  │  WATCH: three concepts differ: joining QKV weights; matmul output fusion; fused RoPE/split/store.
-│  │  │  A joined matmul followed by a fused RoPE op does not prove both run in the same kernel.
-│  │  ├─ [[map-mogg|MAPToMOGG / ConformCallOperands: specialize implementation arguments]]
-│  │  │  SCHEMATIC: MatmulGPU.execute[transpose_b, packed_b=False, has_epilogue_fusion, target, trace](C,A,B,ctx).
-│  │  │  One possible layout: A=X[T,4096], B=Wstack[12288,4096], transpose_b=True.
-│  │  │  Another representation can expose B as [4096,12288]; follow the compiled layout and flag together.
-│  │  ├─ [[mgp-pipeline|MOGGToMGP / buildMgpPipeline: buffers, ready dependencies and executable routines]]
-│  │  │  ├─ [[hoist|ExecInvariantCodeMotion: eligible immutable weight preparation → INIT]]
-│  │  │  │  DO: reuse weight placement/join/layout preparation across requests when hoisted.
-│  │  │  │  WATCH: source alone does not establish whether the join is folded on CPU or performed on GPU in INIT.
-│  │  │  └─ [[buffer-planning|buffer reuse and memory planning: provide activation/result storage]]
-│  │  │     <span class="qp-buffer-note">C storage is provided by compiled allocation/reuse logic before MatmulGPU writes it.</span>
-│  │  │     The matmul adapter receives C; constructing its TileTensor view does not allocate C.
-│  │  ├─ [[emit-gather|CallOpaqueOp::emitMojo → generated host calls and specialized arguments]]
-│  │  │  └─ [[jit-library|JIT specialization / KGEN / LLVM → host code and target device kernels]]
-│  │  │     WATCH: callable names here are source ancestry, not a promise of separate machine-code stack frames.
-│  │  └─ [[mef-serialize|convertMGPToMEF → INIT/EXECUTE schedule, dependencies and code resources]]
-│  │     Trained weights still come from the supplied registry; runtime X arrives from preceding decoder work.
-│  └─ [[session-init-all|session.init_all(compiled, weights_registry=...) → initialized model]]
+│  <span class="qp-state-note">Phase C supplied symbolic tensors prepared for compilation. D transforms their IR, then INIT prepares model state.</span>
+│  IR = intermediate representation: typed operations, attributes, result handles and nested code regions.
+│  A dialect supplies operation/type names; a pass walks and rewrites that representation on the host.
+│  SOURCE · Diagrams below are schematic, based on linked passes; they are not a captured Llama IR dump.
+│  Compatible cache hit → reuse compiled work; compile miss → follow D1–D5 below. Both reach D6.
+│  ├─ [[q-compile-run|runGCPipeline → construct PassManager → pm.run(moduleOp)]]
+│  │  [[q-compile-stages|gcPipelineImpl appends these passes in order; the pass manager runs them.]]
+│  │
+│  │  tensor math → accessor regions → typed implementation calls → buffer/dependency program
+│  │       MO              MAP                  MOGG                       MGP
+│  │
+│  │  ┌────────────────────┐    ┌────────────────────┐    ┌────────────────────┐
+│  │  │ MO: C = X @ W.T    │ →  │ MAP: call + store  │ →  │ MOGG: views + call │
+│  │  │ shapes/dtype/device│    │ code for accessors │    │ pointers, T, ctx   │
+│  │  └────────────────────┘    └────────────────────┘    └──────────┬─────────┘
+│  │                                                                 ▼
+│  │  MEF + compiled code  ←  emit / specialize  ←  MGP: buffers + ordering + INIT/EXECUTE
+│  │  These are successive compiler views of the same work. Several dialects can coexist:
+│  │  MOGG code bodies remain inside the buffer/dependency program until code emission.
+│  │
+<span id="q-compile-mo" class="qp-phase"></span>│  │  ├─ [[compiler-rmo|D1 · buildMoPipeline: normalize and optimize the tensor math (RMO → MO)]]
+│  │  │  ├─ [[compiler-import|ImportPackages / VerifyKernels: load implementation declarations from Mojo packages]]
+│  │  │  │  The registry describes each kernel's name, parameters and input/output contract.
+│  │  │  │  For this route, mo.matmul on GPU has the MatmulGPU implementation from phase A.
+│  │  │  ├─ [[q-legalize-matmul|LegalizeRMOOps → LowerMatmul::matchAndRewrite(rmo.matmul, rewriter)]]
+│  │  │  │  ├─ inspect lhs/rhs ranks and shapes; introduce reshape/broadcast when needed
+│  │  │  │  │  Here both operands are rank 2: X[T,4096], WT[4096,12288]. No batch broadcast needed.
+│  │  │  │  ├─ fullRank == 2 → create MO::MatmulOp; higher rank → MO::BatchMatmulOp
+│  │  │  │  │  The new output type retains the requested BF16 dtype and has shape [T,12288].
+│  │  │  │  └─ [[q-replace-matmul|rewriter.replaceAllUsesWith(op, matmul) → reconnect every consumer to the new result]]
+│  │  │  │     Before: (X, WT) → rmo.matmul → %c_old → RoPE/split/KV
+│  │  │  │     After:  (X, WT) → mo.matmul  → %c_new → RoPE/split/KV
+│  │  │  │     %c is an IR result handle. Rewiring its uses edits the graph; it copies no C values.
+│  │  │  │     Cleanup removes dead/redundant operations. This is how an operation is transformed,
+│  │  │  │     not a Python call to MatmulGPU.execute while the pass walks the graph.
+│  │  │  │     [[q-test-rmo-matmul|SOURCE · repository test specifies this rank-2 RMO → MO rewrite; not executed here.]]
+│  │  │  ├─ [[q-shape-pipeline|Shape inference / propagation: solve shape expressions and constraints]]
+│  │  │  │  [T,K] @ [K,N] → [T,N]; K=4096, N=12288; T may remain a runtime dimension.
+│  │  │  │  T=512 is our example invocation. It does not mean the whole model is compiled only for 512.
+│  │  │  │  Knowing shapes/dtypes permits planning without reading the current token activations.
+│  │  │  └─ [[q-layout-pipeline|Symbolic optimization, constant folding when enabled, layout inference and pattern fusion]]
+│  │  │     Simplify graph expressions; common-subexpression elimination can share identical work.
+│  │  │     A recognized legal subgraph can be replaced with a registered composite operation.
+│  │  │     Here we follow the surviving mo.matmul; a different fused operation follows its own contract.
+│  │  │     Possible lowered weight form: B=Wstack[12288,4096], transpose_b=True.
+│  │  │     Another form exposes WT[4096,12288]. Read the shape/layout and transpose flag together.
+│  │  │     Constant folding may evaluate eligible constant subgraphs; request-dependent X stays symbolic.
+│  │  │
+<span id="q-compile-map" class="qp-phase"></span>│  │  ├─ [[q-map-worklist|D2 · MOToMAP → buildMapPipeline: expose accessors around the implementation]]
+│  │  │  ├─ walk MO operations → collect a worklist → lowerOp(op, registry)
+│  │  │  │  └─ [[q-map-adaptor|getMojoKernelAdaptor → mapMOOpToKernelImplementation → lowerToOpaque]]
+│  │  │  │     Match the operation/device to its registered execute signature; map inputs and outputs.
+│  │  │  │     [[gpu-adapter|MatmulGPU: c is _FusedComputeOutputTensor; a and b are plain InputTensor.]]
+│  │  │  │     The output supports an accessor body. This adapter does not take fused X/W readers.
+│  │  │  ├─ [[q-map-call|Create map.iter.opaque containing map.call.opaque for MatmulGPU]]
+│  │  │  │  "Opaque" keeps the matrix-multiply algorithm in the library; MAP does not expand its K loop.
+│  │  │  │  Source-derived region sketch; function/type syntax abbreviated:
+│  │  │  │
+│  │  │  │    map.iter.opaque: inputs X, B; result C
+│  │  │  │    ├─ input body arguments: A, B               ← ordinary tensor inputs
+│  │  │  │    ├─ output body argument: C                  ← logical destination
+│  │  │  │    ├─ map.iter.epilogue(value, index; captures C)
+│  │  │  │    │  └─ map.store C[index] = value             ← code for writing a result
+│  │  │  │    └─ map.call.opaque @MatmulGPU(... A, B ... output epilogue ...)
+│  │  │  │
+│  │  │  │    A, B ──→ library matmul ──→ (index, value) ──→ output region ──→ C
+│  │  │  │
+│  │  │  │  [[q-map-epilogue|buildStoreEpilogue creates the region arguments and map.store operation.]]
+│  │  │  │  A region is a nested IR body. Its block arguments describe the future callback's inputs.
+│  │  │  │  <span class="qp-state-note">Creating map.store records a future write; the compiler is not storing token results yet.</span>
+│  │  │  │  [[q-map-prologue|For a fused-input contract, buildLoadPrologue creates index → load → yield code.]]
+│  │  │  │  That generic read-accessor path is used by other contracts; A/B here remain plain inputs.
+│  │  │  ├─ [[map-fusion|FuseKernels: combine eligible producer/consumer code around accessors]]
+│  │  │  │  Teaching example only: matmul → multiply result by 2 → store Z.
+│  │  │  │    Before: matmul ─→ store C ─→ read C / multiply by 2 ─→ store Z
+│  │  │  │    If legal to fuse: matmul ─→ epilogue(value * 2) ─→ store Z
+│  │  │  │  Avoid the intermediate C write/read when the contract and remaining uses permit it.
+│  │  │  │  A live consumer of raw C can still require that value/storage to be preserved.
+│  │  │  │  [[q-map-repeat|Run elementwise/view/prologue/reduction/epilogue/horizontal fusion rounds until none fuse.]]
+│  │  │  │  Joining QKV weights, output fusion, and fused RoPE/split/KV store are separate decisions.
+│  │  │  │  Our graph has no attention bias. A following RoPE op does not establish matmul+RoPE fusion.
+│  │  │  └─ [[q-map-stores|After fusion: AllocateAccumulatingBuffers → RaiseBackContiguousViews → outline bodies]]
+│  │  │     Give output epilogues store targets; mixed-precision cases can also need accumulation storage.
+│  │  │     Here "allocate" builds IR for storage requirements. Actual GPU allocation happens at runtime.
+│  │  │     Cleanup deduplicates captures and moves eligible view metadata out of repeated element work.
+│  │  │
+<span id="q-compile-mogg" class="qp-phase"></span>│  │  ├─ [[map-mogg|D3 · MAPToMOGG → buildMoggPipeline: turn regions into typed implementation calls]]
+│  │  │  ├─ [[q-map-routine|IterOpaqueOp::lowerToMOGG → create mogg.routine and rebuild its body]]
+│  │  │  │  [[q-map-pointers|Tensor inputs/outputs become pointer arguments; add unique dynamic dimensions and context.]]
+│  │  │  │  MOGG body interface, schematic: (pX, pB, pC, T, ctx).
+│  │  │  │    pX + shape[T,4096] + dtype/layout ────→ input view A
+│  │  │  │    pB + shape[12288,4096] + dtype/layout → input view B, for the transposed-B form
+│  │  │  │    pC + shape[T,12288] + dtype/layout ───→ output view / epilogue C
+│  │  │  │  mogg.shape.create + mogg.tensor.create reconstruct these typed views in the generated body.
+│  │  │  │  <span class="qp-buffer-note">A pointer argument is future access to storage; view construction does not allocate the matrix.</span>
+│  │  │  │  T is passed once if it is dynamic and shared by X/C. Static dimensions live in the type/shape.
+│  │  │  ├─ [[q-map-call-mogg|map.call.opaque → mogg.call.opaque; carry parameters, operands, contexts and epilogue flag]]
+│  │  │  │  Map each old region value to its new MOGG value so loads, stores and calls remain connected.
+│  │  │  │  A pass-through store alone does not set has_epilogue_fusion; the epilogue must recompute a value.
+│  │  │  │  Eventual call, schematic: MatmulGPU.execute[transpose_b, packed_b=False,
+│  │  │  │                                  has_epilogue_fusion, target, trace](C, A, B, ctx).
+│  │  │  │    [parameters] specialize code: flags, target kind, trace label.
+│  │  │  │    (arguments) provide runtime views/context; BF16 and rank=2 are part of the tensor types.
+│  │  │  │  The routine's pointer order and execute's output-first argument order serve different interfaces.
+│  │  │  ├─ [[q-conform-call|ConformCallOperands → check/map operands against the registered execute contract]]
+│  │  │  │  Create trait/scalar/tuple wrappers where required; reconcile mutable/read-only views.
+│  │  │  │  Plain-output overload selection is conditional on kernel support and pass-through epilogues.
+│  │  │  │  This prepares the call's argument types; it does not choose a CUDA block size.
+│  │  │  └─ [[q-outline-routine|OutlineRoutines → move the routine body into a module-level mogg.func stub]]
+│  │  │     The routine keeps its tensor interface and calls the stub with pointers/dimensions/context.
+│  │  │     "Outline" means extract a callable body. No kernel has been submitted to the GPU yet.
+│  │  │
+<span id="q-compile-mgp" class="qp-phase"></span>│  │  ├─ [[mgp-pipeline|D4 · MOGGToMGP → buildMgpPipeline: make storage, ordering and lifetimes explicit]]
+│  │  │  ├─ [[q-mgp-lower|RoutineOp::lowerToAsync → gather input buffers, create output storage and an async routine]]
+│  │  │  │  ├─ [[q-mgp-guard|getGuardChain joins the chains guarding operands with the incoming execution chain]]
+│  │  │  │  │  The graph already says matmul reads RMSNorm's X and the initialized weight operand.
+│  │  │  │  │  Lowering makes those prerequisites explicit; no user-supplied Python dependency list is needed.
+│  │  │  │  ├─ [[q-mgp-storage|createOutputStorage → createOutputTensorSpecs → createBuffer]]
+│  │  │  │  │  [[q-mgp-shape|C's spec carries dtype, dimensions and byte size; dynamic T supplies runtime size arithmetic.]]
+│  │  │  │  │  BF16 C bytes = T * 12288 * 2; at T=512, 12,582,912 bytes = 12 MiB.
+│  │  │  │  │  <span class="qp-buffer-note">This creates allocation IR. The runtime later supplies C storage before the kernel can write it.</span>
+│  │  │  │  └─ [[q-mgp-output|Pass X/B as inputs and C as output; associate the result with the routine's outgoing chain]]
+│  │  │  │     Buffer handles become pointer arguments to the outlined stub; dimensions/context follow.
+│  │  │  │     A chain carries ordering/readiness, separate from the handle identifying the bytes.
+│  │  │  │
+│  │  │  │    DATA / STORAGE                                    REQUIRED ORDER
+│  │  │  │    X buffer [T,4096] ──────┐                         producer of X ──┐
+│  │  │  │    B buffer [12288,4096] ──┼─→ matmul → writes C     weight setup ───┼─→ submit matmul → ordered C consumer
+│  │  │  │    C buffer [T,12288] ─────┘                         C allocation ───┘
+│  │  │  │
+│  │  │  │  Same GPU queue: write X → matmul reads X/writes C → consumer reads C in device order.
+│  │  │  │  A host routine can finish enqueueing before those GPU writes complete.
+│  │  │  │  Cross-queue/device or host consumers need the appropriate wait/sync edges as well.
+│  │  │  │  [[q-mgp-copy-order|Concrete copy example: bufferTransferFromHost returns copyChain for same-context ordering;]]
+│  │  │  │  it also builds Sync + ExtendLifetime so host source bytes survive until the copy completes.
+│  │  │  │  Thus an ordering chain must not be read as "the CPU waited for all GPU work to finish."
+│  │  │  ├─ [[hoist|ExecInvariantCodeMotion: move eligible request-independent setup from EXECUTE into INIT]]
+│  │  │  │    INIT once:    external WQ/WK/WV → placement / eligible preparation → retained state
+│  │  │  │    EXECUTE each: current X + retained weight operand → current C → RoPE / split / KV
+│  │  │  │  A weight-only join/layout preparation can be reused when it meets the hoisting rules.
+│  │  │  │  X depends on current tokens; the matmul result cannot be precomputed during INIT.
+│  │  │  │  Source alone does not establish whether this weight join is folded on CPU or executed on GPU.
+│  │  │  └─ [[q-mgp-memory|SimpleBufferReuse → DynamicMemoryPlanning → DeferAllocs; then lower runtime primitives]]
+│  │  │     Hoisting runs before reuse, because reusing storage can obstruct moving setup to INIT.
+│  │  │     Reuse only compatible storage whose previous uses permit it; place allocations near their needs.
+│  │  │     <span class="qp-buffer-note">C gets caller-provided storage. MatmulGPU's to_tile_tensor view does not allocate that storage.</span>
+│  │  │     Device-graph/dependency passes and routine grouping further organize the executable schedule.
+│  │  │     Grouping host submissions does not by itself fuse their GPU numerical kernels.
+│  │  │
+<span id="q-compile-codegen" class="qp-phase"></span>│  │  └─ [[q-emit-pass|D5 · Final part of buildMgpPipeline → EmitMojo; then JitCompileKernels and MEF serialization]]
+│  │     ├─ [[q-emit-call|CallOpaqueOp::emitMojo: resolve implementation symbol, infer parameters, emit output-first call]]
+│  │     │  Generated glue reconstructs views/accessors and calls MatmulGPU.execute(C, A, B, ctx).
+│  │     │  The implementation comes from imported Mojo definitions; the compiler supplies specialization/glue.
+│  │     ├─ [[q-jit-parse|JitCompileKernels: parse generated Mojo → library generation / elaboration → target code]]
+│  │     │  [[jit-library|KGEN specializes the selected implementation and generated accessor code.]]
+│  │     │  Compile-time flags choose branches; runtime shape tests can remain in the generated host code.
+│  │     │  The matmul library's GPU target/shape dispatch in F determines the applicable numerical path.
+│  │     │  Host code submits work; target device code implements loads, dot products and stores.
+│  │     │  KGEN / LLVM / target backend produce executable code; inlining can combine source call frames.
+│  │     ├─ [[mef-serialize|convertMGPToMEF → serialize invokables, operands, dependencies, attributes and code resources]]
+│  │     │  Compiled model = executable schedule + code resources + model-state requirements.
+│  │     │  The external weight registry still supplies WQ/WK/WV bytes; current X arrives during execution.
+│  │     └─ [[q-compile-dumps|To verify an actual compile: pipeline supports named intermediate dumps when enabled]]
+│  │        mo-pre-map → mo-to-map → map-pre-mogg → map-to-mogg → mogg-pre-mgp → mogg-to-mgp → mgp.
+│  │        Inspect those for exact fused sites, transpose/layout choice, storage reuse and INIT placement.
+│  │        This page explains the source pipeline; it does not claim those choices were measured here.
+│  │
+<span id="q-compile-init" class="qp-phase"></span>│  └─ [[session-init-all|D6 · session.init_all(compiled, weights_registry=...) → initialized model]]
+│     The passes above created a program. INIT now executes its model-setup portion.
 │     ├─ [[registry-build|buildWeightsFromDict → named retained host Buffers]]
 │     │  EXAMPLE: layers.7.self_attn.q_proj.weight → the trained WQ payload.
 │     ├─ [[registry-lookup|INIT: external-constant lookup obtains the matching host tensor]]
