@@ -362,6 +362,38 @@
 │  │  │  │     Match the operation/device to its registered execute signature; map inputs and outputs.
 │  │  │  │     [[gpu-adapter|MatmulGPU: c is _FusedComputeOutputTensor; a and b are plain InputTensor.]]
 │  │  │  │     The output supports an accessor body. This adapter does not take fused X/W readers.
+│  │  │  │     ├─ SOURCE · why the compiler keeps this input boundary
+│  │  │  │     │  └─ [[q-input-fusion-contract|lowerToOpaque: inputFusible[idx] = arg.isFusedTensorType()]]
+│  │  │  │     │     Plain A/B → pass tensor arguments through; no input accessor body is created.
+│  │  │  │     │     Fused input type → buildLoadPrologue(index → load → yield), when supported.
+│  │  │  │     │     The compiler has a prologue mechanism; this registered signature does not opt in.
+│  │  │  │     ├─ SOURCE · follow A/B into the matrix-multiply implementation
+│  │  │  │     │  ├─ MatmulGPU.execute → a.to_tile_tensor() / b.to_tile_tensor() → matmul(...)
+│  │  │  │     │  │  These views provide storage, shape and layout; no A/B compute callback is passed.
+│  │  │  │     │  └─ [[q-shared-tiles|Example backend: stage A/B tiles in circular shared memory]] → [[q-k-loop|iterate K tiles]]
+│  │  │  │     │     Input storage → tile loads → shared tiles → matrix multiply / accumulation.
+│  │  │  │     │     Inference: an arbitrary fused reader needs an invocation point in this load path,
+│  │  │  │     │     plus a policy for staging and reusing its results. Changing the type alone is insufficient.
+│  │  │  │     ├─ SOURCE · output fusion already has an explicit callback path
+│  │  │  │     │  ├─ [[q-adapter-compute|has_epilogue_fusion + compute lambda → pass output_compute_fn]]
+│  │  │  │     │  └─ [[q-adapter-store|otherwise, with epilogue fusion → pass epilogue_fn for the result store]]
+│  │  │  │     │     Example if legal: completed matmul value → multiply by 2 → store Z.
+│  │  │  │     │     The callback receives an output coordinate and computed value. No fused flag → plain path.
+│  │  │  │     │     Supporting the callback does not promise that every following operation can fuse.
+│  │  │  │     ├─ Engineering inference · why RMSNorm input fusion requires more coordination
+│  │  │  │     │  Example: A[t,k] = H[t,k] * gamma[k] / sqrt(mean(H[t,:]^2) + eps).
+│  │  │  │     │  Each output A[t,k] needs a reduction across all 4096 features of H's row.
+│  │  │  │     │  Plain-input route, schematic:
+│  │  │  │     │    H + gamma → RMSNorm → A storage → matmul(A, W.T) → C
+│  │  │  │     │                                  ├─ output-column tile 0 reads A's row tiles
+│  │  │  │     │                                  └─ output-column tile 1 reuses the same A row
+│  │  │  │     │  A naive fused reader could repeat the row reduction for multiple output tiles.
+│  │  │  │     │  A specialized fused kernel must arrange reduction, synchronization and reuse.
+│  │  │  │     │  A simple elementwise input transform is easier, but still needs a supported load hook.
+│  │  │  │     └─ Verdict: an implemented interface choice / capability limit in this MatmulGPU route.
+│  │  │  │        The reviewed source does not document the original design rationale or establish a bug.
+│  │  │  │        The coordination explanation above is inference, not a measured fusion benchmark.
+│  │  │  │        Other registered or specialized kernels can expose different fusion contracts.
 │  │  │  ├─ [[q-map-call|Create map.iter.opaque containing map.call.opaque for MatmulGPU]]
 │  │  │  │  "Opaque" keeps the matrix-multiply algorithm in the library; MAP does not expand its K loop.
 │  │  │  │  Source-derived region sketch; function/type syntax abbreviated:

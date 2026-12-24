@@ -136,6 +136,7 @@ REFERENCES = SHARED_REFERENCES | {
     'q-map-adaptor': ('mo_map', '      MOGG::getMojoKernelAdaptor(registry, op);'),
     'q-map-epilogue': ('mo_map', 'MAP::IterEpilogueOp buildStoreEpilogue('),
     'q-map-prologue': ('mo_map', 'MAP::IterPrologueOp buildLoadPrologue('),
+    'q-input-fusion-contract': ('mo_map', '    inputFusible[idx] = arg.isFusedTensorType();'),
     'q-map-call': ('mo_map', '  auto callOp = MAP::CallOpaqueOp::create('),
     'q-map-repeat': ('fusion', '    } while (fused > 0);'),
     'q-map-stores': ('compiler', '  pm.addNestedPass<GraphOp>(MAP::createAllocateAccumulatingBuffers());'),
