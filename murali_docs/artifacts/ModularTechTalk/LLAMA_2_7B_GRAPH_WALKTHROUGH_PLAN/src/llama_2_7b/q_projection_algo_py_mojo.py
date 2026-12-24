@@ -32,6 +32,7 @@ REFERENCES = SHARED_REFERENCES | {
     "mma-call": ("llama_gemm_multistage", "        mma_op.mma("),
     "mma-shape": ("q_tensor_core", "def get_mma_shape["),
     "fragment-size": ("q_tensor_core", "def get_fragment_size["),
+    "accumulators": ("llama_gemm_multistage", "    comptime accum_type = get_accum_type[a_type]()"),
     "store-stage": ("llama_gemm_multistage", "    # Store FP32 mma results to half precision buffer in global memory."),
     "store-bounds": ("llama_gemm_multistage", "    var c_tile_in_range = ("),
     "store-coords": ("llama_gemm_multistage", "        var thread_row = warp_row + (Int(ln_id) // threads_n) * rows_per_vec"),
@@ -172,8 +173,8 @@ def build_page(folder, sources, md):
             '<a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav>'
             + render(sources, md)
             + '</main><script src="q_projection_algo_py_mojo.js"></script></body></html>')
-    # Includes the hardware glossary and residency explanation in 04a.00.
-    assert len(page.encode()) <= 112 * 1024, f"Page is {len(page.encode())} bytes"
+    # Includes the physical inventory and scheduling walkthrough in 04a.00.
+    assert len(page.encode()) <= 128 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in ("q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js"):
         (folder / name).write_text((HERE / name).read_text())

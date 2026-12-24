@@ -111,6 +111,30 @@
     };
   }
 
+  const scheduler = document.getElementById('q-scheduler-explorer');
+  const schedulerEvents = scheduler.querySelectorAll('.q-scheduler-events > li');
+  const stateLabels = {
+    queued: 'Queued · block not yet admitted',
+    eligible: 'Eligible · instruction ready',
+    issued: 'Issued · instruction sent to a pipeline',
+    waiting: 'Waiting · next instruction depends on unfinished work',
+    finished: 'Finished · block A has completed',
+    resident: 'Resident · block B continues'
+  };
+  createPlayer(scheduler, 'scheduler', schedulerEvents.length, 3200, frame => {
+    const current = schedulerEvents[frame];
+    schedulerEvents.forEach((event, index) => { event.hidden = index !== frame; });
+    for (const warp of ['a', 'b']) {
+      const card = scheduler.querySelector(`[data-scheduler-warp="${warp}"]`);
+      const state = current.dataset[warp];
+      card.dataset.state = state;
+      card.querySelector('span').textContent = stateLabels[state];
+    }
+    document.getElementById('q-scheduler-issued').textContent = current.dataset.issue;
+    document.getElementById('q-scheduler-progress').textContent = `${frame + 1} / ${schedulerEvents.length}`;
+  });
+  scheduler.querySelector('.q-scheduler-state').hidden = false;
+
   const grid = document.getElementById('q-grid-explorer');
   const rowInput = document.getElementById('q-tile-row');
   const columnInput = document.getElementById('q-tile-column');

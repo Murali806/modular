@@ -155,3 +155,56 @@ The expanded page is 109,083 bytes. Raised this reader's bounded HTML budget fro
 Changes are confined to documentation, its builder and validation metadata;
 original MAX/Mojo/compiler implementation files remain unchanged. Session-local
 checks and screenshots are not committed.
+
+## Physical A100 inventory and instruction scheduling
+
+December 24, 2026. Baseline: `3c554d2682`. Hardware example: full NVIDIA A100,
+SM80, 108 enabled SMs, no MIG partition; the memory sketch selects the 40 GB
+model. Workload remains the illustrative BF16 Llama 2 7B QKV product with
+512 tokens, 128x128 block tiles and 128 threads/block. No model compilation,
+GPU execution, register-allocation measurement or scheduling trace was run.
+
+SOURCE: Added per-SM and whole-GPU counts for register slots, arithmetic units,
+Tensor Cores, schedulers/dispatch, load/store units, and local versus global
+memory. The diagram expands the four SM processing partitions. Text separates
+thread contexts from execution units, shared-memory carveout from the combined
+L1/shared pool, and MAC throughput from physical unit counts and instruction
+latency. The whole-GPU numbers are arithmetic over NVIDIA's published counts.
+
+SOURCE: Scheduling explanation separates block admission from warp instruction
+issue. The seven-event animation shows resource reservation, a memory-dependent
+warp, another eligible warp, resumed work, an idle issue opportunity and block
+completion. A0/B0 assignments and event order are illustrative; playback is a
+reading aid, not a cycle-accurate simulation or measured scheduler policy.
+
+Primary references checked December 24, 2026:
+
+- https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/nvidia-ampere-architecture-whitepaper.pdf
+- https://developer.nvidia.com/blog/nvidia-ampere-architecture-in-depth/
+- https://docs.nvidia.com/cuda/ampere-tuning-guide/#occupancy
+- https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#hardware-multithreading
+- https://docs.nvidia.com/nsight-compute/ProfilingGuide/#sections-and-rules
+- https://docs.nvidia.com/nsight-compute/ProfilingGuide/#warp-stall-reasons
+- https://developer.download.nvidia.cn/video/gputechconf/gtc/2020/presentations/s21730-inside-the-nvidia-ampere-architecture.pdf
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-physical-scheduler.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-animations.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-visual-overview.cjs
+git diff --check -- '*q_projection*'
+```
+
+CPU-RUN: All checks above passed in Chromium 156.0.8078.4. Covered arithmetic,
+unique IDs/internal anchors, all seven events, controls and completion, keyboard
+operation, pause on collapse/scroll/reduced-motion change, dark/light/Codex,
+390/320-pixel widths, print, no-JavaScript reading, existing animations and
+unchanged detailed-topic DOM. No browser errors or document-width overflow.
+Screenshots inspected; warp cards stack vertically on narrow screens.
+HTML is 125,509 bytes; reader budget and matching validator guard are 128 KiB.
+The legacy full `validate_q_projection.cjs` was not run; its size guard was
+updated while current session-local browser checks validated this reader.
+Original MAX/Mojo/compiler implementation files remain unchanged. Unrelated
+architecture and heads/RoPE work is excluded from this change.

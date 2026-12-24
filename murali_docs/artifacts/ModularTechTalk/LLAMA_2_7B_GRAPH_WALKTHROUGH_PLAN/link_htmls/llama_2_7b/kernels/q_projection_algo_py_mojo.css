@@ -42,6 +42,14 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
 .q-residency-bound p:last-child { margin-bottom: 0; }
 .q-scroll-hint { display: none; }
 #q-execution-primer th[scope="row"] { min-width: 8.5rem; }
+#q-physical-inventory th[scope="row"] { min-width: 9rem; }
+.q-scheduler-state { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 1rem 0; }
+.q-scheduler-state > div { display: grid; gap: .5rem; padding: .85rem; border: 2px solid var(--border); border-radius: 6px; background: var(--note); }
+.q-scheduler-state > .q-scheduler-issue { grid-column: 1 / -1; border-color: var(--link); }
+.q-scheduler-state [data-state="eligible"] { background: var(--v-tint); }
+.q-scheduler-state [data-state="issued"] { background: var(--q-tint); border-color: var(--link); }
+.q-scheduler-state [data-state="waiting"] { background: var(--k-tint); border-style: dashed; }
+.q-scheduler-events li + li { margin-top: .6rem; }
 .q-animation-controls, .q-projection-picks {
   display: flex;
   align-items: center;
@@ -151,6 +159,7 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
   .q-launch-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .q-gpu-package, .q-sm-detail, .q-resident-block { padding: .5rem; }
   .q-sm-resources { grid-template-columns: 1fr; }
+  .q-scheduler-state { grid-template-columns: 1fr; }
   .q-visual { padding: .65rem; }
   .q-inspect-controls { grid-template-columns: 1fr; }
   .q-lanes { grid-template-columns: repeat(8, minmax(0, 1fr)); }
@@ -159,6 +168,7 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
 }
 @media print {
   .q-animation-controls, .q-inspect-controls { display: none; }
+  .q-scheduler-state { display: none; }
   .q-derivation li[hidden] { display: list-item !important; }
   .q-matrix-diagram { min-width: 0; }
 }
