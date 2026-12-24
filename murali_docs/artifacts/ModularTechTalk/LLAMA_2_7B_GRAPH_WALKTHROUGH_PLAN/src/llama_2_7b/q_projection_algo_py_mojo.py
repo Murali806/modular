@@ -1,4 +1,4 @@
-"""Build the focused Q projection reader without rebuilding adjacent lessons."""
+"""Build the Q projection reader and its linked A100 hardware guide."""
 
 import html
 import re
@@ -11,6 +11,7 @@ from q_projection import REFERENCES as SHARED_REFERENCES
 
 
 PAGE = "q_projection_algo_py_mojo.html"
+HARDWARE_PAGE = "a100_execution_hardware.html"
 EXTRA_SOURCES = {
     "q_config": "max/kernels/src/linalg/utils_gpu.mojo",
     "q_tensor_core": "max/kernels/src/layout/tensor_core.mojo",
@@ -81,13 +82,13 @@ def source_span(sources, key):
     return alias, start + 1, end + 1, textwrap.dedent("\n".join(lines[start:end + 1]))
 
 
-def source_url(sources, alias, line):
+def source_url(sources, alias, line, source_prefix="../"):
     if alias in EXTRA_SOURCES:
         return f'https://github.com/Murali806/modular/blob/{REVISION}/{sources[alias]["path"]}#L{line}'
-    return f"../sources.html?file={alias}&amp;line={line}"
+    return f"{source_prefix}sources.html?file={alias}&amp;line={line}"
 
 
-def render_text(raw, sources, md):
+def render_text(raw, sources, md, *, source_prefix="../"):
     held = {}
 
     def hold(value):
@@ -103,7 +104,7 @@ def render_text(raw, sources, md):
         highlight = highlighted_gather_python if language == "python" else highlighted_mojo
         return hold(
             '<figure class="q-source"><figcaption>SOURCE · '
-            f'<a href="{source_url(sources, alias, first)}">{path}:{first}–{last}</a>'
+            f'<a href="{source_url(sources, alias, first, source_prefix)}">{path}:{first}–{last}</a>'
             '</figcaption>'
             f'<pre tabindex="0" class="{language}-source unified-source" data-snippet="{key}" '
             f'data-file="{alias}" data-first="{first}" data-last="{last}">'
@@ -121,7 +122,7 @@ def render_text(raw, sources, md):
         else:
             line = hits[selector - 1] + 1
         title = html.escape(f'{sources[alias]["path"]}:{line}', quote=True)
-        return hold(f'<a href="{source_url(sources, alias, line)}" title="{title}">'
+        return hold(f'<a href="{source_url(sources, alias, line, source_prefix)}" title="{title}">'
                     + html.escape(match[2]) + '</a>')
 
     raw = re.sub(r"\[\[snippet:([a-z-]+)\]\]", snippet, raw)
@@ -154,6 +155,38 @@ def render(sources, md):
     return result
 
 
+def build_hardware_page(folder, sources, md):
+    hardware_folder = folder.parent.parent / "driver_hardware" / "nvidia"
+    raw = (HERE.parent / "driver_hardware" / "nvidia" / "a100_execution_hardware.md").read_text()
+    assets = "../../llama_2_7b/kernels/"
+    page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="color-scheme" content="light dark">'
+            '<title>NVIDIA A100 · execution hierarchy and physical hardware</title>'
+            f'<script src="{assets}gather_mojo_theme.js"></script>'
+            f'<link rel="stylesheet" href="{assets}gather_mojo_basics.css">'
+            f'<link rel="stylesheet" href="{assets}q_projection_algo_py_mojo.css"></head><body>'
+            '<label id="theme-picker" class="theme-picker" hidden>Theme '
+            '<select id="theme-select" aria-label="Choose page theme">'
+            '<option value="dark">VS Code dark</option><option value="light">Light</option>'
+            '<option value="codex">Codex CLI prompt shell</option></select></label>'
+            '<main id="main"><h1>NVIDIA A100 · execution hierarchy and physical hardware</h1>'
+            '<nav aria-label="Hardware guide pages">'
+            f'<a href="{assets}{PAGE}#q-math-overview">← Q projection · 04a.00</a> · '
+            '<a href="memory_access_for_kernels.html">GPU memory access</a></nav>'
+            '<nav class="q-nav" aria-label="A100 hardware sections">'
+            '<a href="#q-execution-primer">Grid → thread hierarchy</a>'
+            '<a href="#q-hardware-map">A100 hardware diagram</a>'
+            '<a href="#q-physical-inventory">Physical resource counts</a>'
+            '<a href="#q-scheduler-explorer">Scheduling animation</a></nav>'
+            '<div class="q-content">'
+            + render_text(raw, sources, md, source_prefix="../../llama_2_7b/")
+            + f'</div></main><script src="{assets}q_projection_algo_py_mojo.js"></script></body></html>')
+    assert len(page.encode()) <= 40 * 1024, f"Hardware page is {len(page.encode())} bytes"
+    hardware_folder.mkdir(parents=True, exist_ok=True)
+    (hardware_folder / HARDWARE_PAGE).write_text(page)
+
+
 def build_page(folder, sources, md):
     sources = sources | {alias: {"path": path, "text": (REPO / path).read_text()}
                          for alias, path in EXTRA_SOURCES.items()}
@@ -173,14 +206,14 @@ def build_page(folder, sources, md):
             '<a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav>'
             + render(sources, md)
             + '</main><script src="q_projection_algo_py_mojo.js"></script></body></html>')
-    # Includes the physical inventory and scheduling walkthrough in 04a.00.
-    assert len(page.encode()) <= 128 * 1024, f"Page is {len(page.encode())} bytes"
+    assert len(page.encode()) <= 100 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in ("q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js"):
         (folder / name).write_text((HERE / name).read_text())
+    build_hardware_page(folder, sources, md)
 
 
 if __name__ == "__main__":
     from build import md
     build_page(OUT / "kernels", load_sources(), md)
-    print(f"Built only {PAGE} and its two assets.")
+    print(f"Built {PAGE}, {HARDWARE_PAGE} and their shared assets.")

@@ -208,3 +208,46 @@ The legacy full `validate_q_projection.cjs` was not run; its size guard was
 updated while current session-local browser checks validated this reader.
 Original MAX/Mojo/compiler implementation files remain unchanged. Unrelated
 architecture and heads/RoPE work is excluded from this change.
+
+## Move the A100 material into the NVIDIA hardware guide
+
+December 24, 2026. Baseline: `b6366fb196`. Documentation relocation; no new
+hardware measurements or original implementation changes.
+
+Moved the execution hierarchy, A100 diagram, physical inventory and scheduler
+walkthrough to `link_htmls/driver_hardware/nvidia/a100_execution_hardware.html`.
+Its source is `src/driver_hardware/nvidia/a100_execution_hardware.md`. The Q
+projection builder generates both pages, including when called by the full
+site builder. Both use the existing theme, styles and animation controller.
+The controller initializes the components present on each page.
+
+04a.00 now links to the guide. Previous hardware fragment IDs remain on those
+links, so existing bookmarks lead to the corresponding section link. The guide
+links back to 04a.00 and the QKV tile explorer, and to the neighboring GPU memory
+guide. Repository source links resolve correctly from the deeper directory.
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-hardware-move.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-visual-overview.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-animations.cjs
+git diff --check -- '*q_projection*' '*a100_execution_hardware*'
+```
+
+CPU-RUN: Passed in Chromium 156.0.8078.4. Static DOM comparison confirms that
+all four moved sections retain their contents, allowing only the required link
+path changes. Verified old bookmarks, navigation in both directions, source
+explorer target line, local links/assets/fragments, all seven scheduler events,
+play/pause/restart/completion, keyboard and reduced-motion handling, theme
+persistence across both pages, 390/320-pixel layouts, print and no-JavaScript
+reading. Existing grid and chunk animations, disclosures and detailed-topic
+DOM checks passed. Screenshots inspected. No browser errors or document-width
+overflow. The animation regression's navigation selector was narrowed to the
+implementation navigation after adding the hardware-reference navigation.
+
+Q reader: 97,837 bytes, under its restored 100 KiB budget. Hardware guide:
+30,656 bytes, under 40 KiB. The legacy full validator was not run; its size
+guard matches the reader builder. Browser scripts and screenshots remain
+session-local. Unrelated architecture and heads/RoPE changes are preserved.
