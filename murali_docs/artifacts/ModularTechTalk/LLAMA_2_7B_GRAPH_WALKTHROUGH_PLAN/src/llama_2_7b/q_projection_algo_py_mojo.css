@@ -113,6 +113,22 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
 .q-lanes { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; }
 .q-lanes span { padding: .4rem 0; text-align: center; font: .8rem monospace; border: 1px solid var(--border); border-radius: 3px; background: var(--q-tint); }
 .q-visual-caption { font-size: .82rem; color: var(--comment); }
+.q-launch-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
+.q-launch-levels > div { display: grid; align-content: start; gap: .5rem; padding: .8rem; border: 1px solid var(--link); border-radius: 5px; background: var(--q-tint); }
+.q-launch-levels b { color: var(--link); }
+.q-launch-levels span { font-size: .85rem; }
+.q-hardware-arrow { text-align: center; color: var(--link); font-weight: 700; }
+.q-gpu-package { padding: 1rem; border: 2px solid var(--link); border-radius: 8px; }
+.q-sm-strip, .q-sm-resources, .q-hardware-warps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .8rem 0; }
+.q-sm-strip > span, .q-sm-resources > div, .q-hardware-warps > span { padding: .6rem; text-align: center; border: 1px solid var(--border); border-radius: 4px; background: var(--note); }
+.q-sm-detail { padding: .9rem; border: 1px dashed var(--link); border-radius: 5px; }
+.q-sm-detail > p { margin: .7rem 0; }
+.q-sm-resources { grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: .85rem; }
+.q-sm-resources > div { text-align: left; border-top: 3px solid var(--link); }
+.q-sm-resources p { margin: .5rem 0 0; }
+.q-resident-block { padding: .8rem; border: 2px solid var(--border); border-radius: 5px; background: var(--k-tint); }
+.q-resident-block > p { margin: .5rem 0 0; font-size: .85rem; }
+.q-hardware-warps { grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: .9rem; }
 #q-grid-explorer[data-stage="0"] .q-row-labels { outline: 2px solid var(--link); }
 #q-grid-explorer[data-stage="1"] .q-band-headings { outline: 2px solid var(--link); }
 #q-grid-explorer[data-stage="2"] .q-output-grid { outline: 2px solid var(--link); }
@@ -126,6 +142,9 @@ summary:focus-visible,select:focus-visible,pre:focus-visible,button:focus-visibl
 .q-chunk-flow span { font-size: .86rem; }
 #q-chunk-progress-bar { width: 100%; accent-color: var(--link); margin-bottom: 1rem; }
 @media (max-width: 650px) {
+  .q-launch-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .q-gpu-package, .q-sm-detail, .q-resident-block { padding: .5rem; }
+  .q-sm-resources { grid-template-columns: 1fr; }
   .q-visual { padding: .65rem; }
   .q-inspect-controls { grid-template-columns: 1fr; }
   .q-lanes { grid-template-columns: repeat(8, minmax(0, 1fr)); }

@@ -333,7 +333,47 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 <!-- q-topic:q-math-overview|04a.00 · The entire algorithm's math, in the order 04a.1 → 04a.9 -->
 **One connected calculation, without source code.** Follow the nine steps below in the same order as the detailed sections. Steps 1–6 complete the ordinary product; steps 7–8 explain boundaries and an optional alternate schedule; step 9 follows the result into attention.
 
-**SOURCE · illustrative arithmetic.** Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores. This is an explanation of that configuration, not a measured H100/B200 dispatch.
+**SOURCE · illustrative arithmetic.** Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores.
+
+<div id="q-hardware-map" class="q-visual" aria-labelledby="q-hardware-title">
+<h4 id="q-hardware-title">Hardware example · NVIDIA A100 · Ampere / SM80</h4>
+<p><strong>Use one full A100 with 108 SMs</strong> as the hardware context for this walkthrough. A100 supports the BF16 Tensor Core math and asynchronous input copies used by this generic kernel.</p>
+<p class="q-visual-caption">SOURCE · Selected teaching configuration: the tile sizes below come from MatmulConfig defaults. Actual MAX dispatch can choose other configurations. No A100 execution was measured here. The 108-SM diagram assumes the full GPU, with no MIG partition.</p>
+<div class="q-launch-levels">
+<div><strong>1 grid</strong><b>(96, 4, 1)</b><span>384 blocks for this launch</span></div>
+<div><strong>Each block</strong><b>(128, 1, 1) threads</b><span>4 warps = 128 threads</span></div>
+<div><strong>Each warp</strong><b>32 threads</b><span>Lane IDs 0–31</span></div>
+<div><strong>Each thread</strong><b>One execution lane</b><span>Its own registers and accumulator fragments</span></div>
+</div>
+<p class="q-hardware-arrow">↓ GPU scheduling assigns whole blocks to available SMs ↓</p>
+<div class="q-gpu-package">
+<strong>A100 GPU · 108 physical Streaming Multiprocessors (SMs)</strong>
+<div class="q-sm-strip"><span>SM 0</span><span>SM 1</span><span>…</span><span>SM 107</span></div>
+<div class="q-sm-detail">
+<strong>Zoom into one SM · schematic placement</strong>
+<p>An SM is a physical processor that runs resident blocks using the resources below.</p>
+<div class="q-sm-resources">
+<div><strong>Registers · 256 KiB per SM</strong><p>65,536 slots × 32 bits hold thread-local values: addresses, operands and partial sums. Here each thread logically holds 128 FP32 accumulator values; compiler allocation also needs other registers.</p></div>
+<div><strong>Shared memory · up to 164 KiB per SM</strong><p>Threads in a block exchange and reuse data here. This configuration uses 4 × 16 KiB = 64 KiB per block for staged A/B chunks. Waits and barriers make chunks ready before use or reuse.</p></div>
+<div><strong>4 warp schedulers per SM</strong><p>Each selects a ready warp from its assigned warps and issues its next instruction. A warp waiting for data lets another ready warp progress. These schedulers serve warps from resident blocks over time.</p></div>
+<div><strong>Arithmetic units per SM</strong><p>4 Tensor Cores execute matrix multiply-accumulate; BF16 products update FP32 sums here. 64 FP32 CUDA cores handle scalar float math; 64 INT32 units handle integer math such as indices. Load/store units move data.</p></div>
+</div>
+<p class="q-hardware-arrow">Global A/B → shared chunks → register operands → Tensor Core MMA → FP32 sums → BF16 shared tile → global C</p>
+<div class="q-resident-block">
+<strong>One resident block · all 128 threads run on this SM</strong>
+<div class="q-hardware-warps"><span><strong>Warp 0</strong><br>threads 0–31</span><span><strong>Warp 1</strong><br>threads 32–63</span><span><strong>Warp 2</strong><br>threads 64–95</span><span><strong>Warp 3</strong><br>threads 96–127</span></div>
+<p>Thread 77 → warp 2, lane 13: 77 = 2×32 + 13.</p>
+</div>
+<p class="q-visual-caption">An SM can host multiple blocks when registers, shared memory and thread limits permit. All four warps of one block stay together on one SM. Block-to-SM assignment and execution order are decided at runtime.</p>
+<p class="q-visual-caption">Four warps per block is this kernel's choice; four schedulers per SM is A100 hardware shared by resident warps.</p>
+</div>
+</div>
+<p><strong>Whole launch:</strong> 384 blocks × 4 warps = 1,536 warps; × 32 = <strong>49,152 logical threads</strong>. These are totals across the launch. The hardware reuses its execution resources as work progresses; a thread is not a dedicated CUDA core.</p>
+<p><strong>Keep the units clear:</strong> 128×128 is a block's <em>output tile</em> (16,384 values). (128,1,1) is its <em>thread layout</em> (128 threads). Likewise, a warp's 64×64 tile is computed cooperatively by 32 threads.</p>
+<p>The output shape and tile sizes determine the grid; SMs supply execution resources. <a href="#q-grid-explorer">Animate the counts and inspect a tile →</a></p>
+</div>
+
+SOURCE · [[config|selected tile configuration]] · [[config-grid|grid and block dimensions]] · [NVIDIA A100 hardware](https://developer.nvidia.com/blog/nvidia-ampere-architecture-in-depth/) · [Ampere features](https://docs.nvidia.com/cuda/archive/12.1.0/ampere-tuning-guide/index.html) · [SMs, blocks and warps](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)
 
 ```text
 A [512,4096]          normalized token activations

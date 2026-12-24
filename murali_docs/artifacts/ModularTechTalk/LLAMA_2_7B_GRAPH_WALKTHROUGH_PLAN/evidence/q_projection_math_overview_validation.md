@@ -63,3 +63,48 @@ view, reduced-motion preference, and no-JavaScript diagrams. Existing detailed
 topics pass DOM comparison. Dark/light/Codex and mobile screenshots were
 inspected. No browser errors or document-width overflow. The generated HTML is
 97,063 bytes, below 100 KiB. Original implementation files are unchanged.
+
+## A100 hardware and SM resource diagram
+
+December 24, 2026. Baseline: `6b5b05a9ee`. Same model geometry; no model loaded,
+compiled or run on a GPU. A full NVIDIA A100 (Ampere/SM80, no MIG partition) is
+the hardware illustration for the existing selected generic configuration.
+The page explicitly distinguishes these source-derived counts from an observed
+MAX dispatch. No change to the detailed kernel topics or their configuration.
+
+SOURCE: `max/kernels/src/linalg/utils_gpu.mojo:171–249` defines the example's
+tile defaults and grid/block/thread formulas. The A100 record in
+`max/mojo/max/_plugin/cuda/targets.mojo:236–248` specifies SM80 and 108 SMs.
+NVIDIA's Ampere architecture article (May 14, 2020), including its inspected
+SM figure, supplies the four warp schedulers, arithmetic units and register
+capacity; its tables and the Ampere tuning guide establish shared-memory
+capacity. The CUDA programming model documents block/SM scheduling and warps.
+
+Primary references checked December 24, 2026:
+
+- https://developer.nvidia.com/blog/nvidia-ampere-architecture-in-depth/
+- https://docs.nvidia.com/cuda/archive/12.1.0/ampere-tuning-guide/index.html
+- https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html
+
+The diagram connects the 384-block launch to the 108 physical SMs, then zooms
+into four SM resources and a resident 128-thread block. It explains thread-local
+registers, block-shared input chunks, issuing ready-warp instructions, scalar
+arithmetic and Tensor Core MMA. Hardware capacities and selected-kernel usage
+are labeled separately. Placement is schematic; actual occupancy is unmeasured.
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-visual-overview.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-animations.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-hardware-map.cjs
+```
+
+CPU-RUN: All checks passed in Chromium. New hardware-anchor navigation opens
+the parent disclosures; its link reaches the working grid animation. Verified
+all four resource explanations, dark/light/Codex themes, mobile width and
+no-JavaScript reading. Existing topic DOM comparison and animation checks pass.
+Hardware screenshots inspected. Final HTML: 102,044 bytes, below 100 KiB.
+No original Python/Mojo/compiler implementation files changed. Browser checks
+and screenshots remain session-local.
