@@ -6,6 +6,8 @@
 
 <nav class="qp-stack-nav" aria-label="Full Q projection call stack phases"><a href="#q-stack-build">A · Packages</a><a href="#q-stack-startup">B · Weights / objects</a><a href="#q-stack-trace">C · Graph</a><a href="#q-stack-compile">D · Compile / INIT</a><a href="#q-stack-execute">E · Execution</a><a href="#q-stack-math">F · Mojo / math</a><a href="#q-stack-consumers">G · Q / KV</a><a href="#q-stack-reuse">H · Reuse</a></nav>
 
+<nav class="qp-stack-nav" aria-label="Q projection construction and tracing details"><a href="#q-mapped-weights">Mapped buffer variables</a><a href="#q-stacked-config">Where stacked_qkv comes from</a><a href="#q-object-construction">Construct the objects</a><a href="#q-normalized-input">RMSNorm → attention</a><a href="#q-external-weight">Register / place weights</a><a href="#q-concat-weights">Why concatenate Q/K/V?</a><a href="#q-matmul-recording">Insert and return the matmul op</a></nav>
+
 <pre class="qp-tree qp-full-stack" tabindex="0" aria-label="Full Q projection lifecycle call stack">LLAMA Q PROJECTION — one connected lifecycle tree
 │
 │  D = 4096; Hq = Hkv = 32; Dh = 128; each head has 128 channels.
@@ -32,77 +34,231 @@
 │  ├─ [[session-constructor|InferenceSession(devices=..., ...) → compiler/runtime session]]
 │  ├─ [[paths|resolved_weight_paths() → local checkpoint shard paths]]
 │  │  └─ [[weights-load|load_weights(paths) → SafetensorWeights(paths)]]
-│  │     ├─ [[mapped-storage|safe_open → SafeTensor::get → device->memmapFile(path)]]
-│  │     │  <span class="qp-buffer-note">SET: host mapping of shard bytes; this is not GPU memory.</span>
-│  │     └─ [[safetensor-index|retain name → shard index and opened file handles]]
-│  │        EXAMPLE: model.layers.7.self_attn.q_proj.weight → one [4096,4096] tensor.
-│  │        WATCH: a shard can hold many tensors; q_proj is a layer object, not a shard handle.
+│  │     ├─ [[q-safe-open-cpu|safe_open(filepath) uses CPU device 0 when no device is supplied]]
+│  │     │  └─ [[mapped-storage|SafeTensor::get(path, device) → device->memmapFile(path)]]
+│  │     │     <span class="qp-buffer-note">SET: native SafeTensor.parentBuffer owns access to the mapped shard bytes on the host.</span>
+│  │     │     The file is mapped here, before building the Python state_dict.
+│  │     ├─ [[safetensor-index|self._tensors_to_file_idx[checkpoint_name] = shard_index]]
+│  │     └─ [[q-file-handles|self._st_file_handles[filepath] = SafeTensor handle from safe_open(filepath)]]
+│  │        EXAMPLE: checkpoint_name = "model.layers.7.self_attn.q_proj.weight".
+│  │        That name selects a tensor's byte range; a shard may contain many tensors.
 │  └─ [[llama-init|Llama3Model / LlamaModelBase.__init__ → load_model → load_graphs]]
-│     ├─ [[pipeline-state-parser|_load_state_dict → parse_state_dict_from_weights(...)]]
-│     │  └─ [[adapter-loop|convert_safetensor_state_dict → adapt names and materialize WeightData]]
-│     │     ├─ [[adapter|model.layers.7.self_attn.q_proj.weight → layers.7.self_attn.q_proj.weight]]
-│     │     │  K and V receive corresponding k_proj / v_proj names.
-│     │     └─ [[safetensors-data-call|value.data() → _load_tensor() → get_buffer(name)]]
-│     │        └─ [[safetensor-memory|getTensorMemory → parentBuffer.createSubBuffer(offset, size)]]
-│     │           <span class="qp-buffer-note">OUT: shaped host Buffer views of WQ, WK and WV; mapping owners retain bytes.</span>
-│     │           BF16 example: each 4096×4096 matrix = 33,554,432 bytes = 32 MiB.
-│     │           A configured conversion can allocate new host storage; it changes this representation.
-│     ├─ [[model-config-create|_create_model_config(state_dict) → finalized Llama3Config]]
-│     │  └─ [[q-stack-config|stacked_qkv = presence of layers.0.self_attn.qkv_proj.weight]]
-│     │     Ordinary separate Q/K/V checkpoint → False; a prejoined checkpoint can select True.
-│     │     WATCH: False describes stored weight organization, not three required runtime matmuls.
-│     └─ [[single-model|graph_specs → _single_device_spec → Llama3(config)]]
-│        ├─ [[q-create-attention|create each TransformerBlock(attention=AttentionWithRope(...), ...)]]
-│        │  IN: hidden_size=4096, query/KV heads=32, head_dim=128, dtype, device.
-│        │  └─ [[qkv-create|self.qkv_proj = StackedLinear(in_dim=4096, out_dims=[4096,4096,4096], ...)]]
-│        │     SET: names=[q_proj,k_proj,v_proj], stacked=config.stacked_qkv, has_bias=False here.
-│        │     ├─ [[q-stack-init|stacked=False: construct three Linear child objects]]
-│        │     │  ├─ [[q-linear-weight|each Linear owns Weight(name="weight", shape=[out_dim,in_dim], dtype, device)]]
-│        │     │  │  <span class="qp-buffer-note">Declarations describe WQ/WK/WV; construction does not allocate trained GPU payloads.</span>
-│        │     │  └─ [[q-omit-name|_omit_module_attr_name omits the qkv_proj container from child weight names]]
-│        │     │     Object access: layer.self_attn.qkv_proj.q_proj.weight.
-│        │     │     Registry key: layers.7.self_attn.q_proj.weight — no extra qkv_proj component.
-│        │     └─ [[q-stack-single|stacked=True: one Weight[12288,4096] instead of three children]]
-│        │        Registry key then includes self_attn.qkv_proj.weight.
-│        ├─ [[load-weight-helper|_load_weights(single_model, state_dict) → Module.load_state_dict(...)]]
-│        │  ├─ [[named-weights|walk module/weight declarations and match full checkpoint names]]
-│        │  └─ [[retain-weight|self._weight_values[full_weight_name] = data]]
-│        │     <span class="qp-buffer-note">SET: concrete host weight Buffers associated with declarations; no per-token Python list of weights.</span>
-│        └─ [[spec-constructor|GraphSpec(module, input_types, weights=module.state_dict())]]
-│           OUT: model objects + symbolic input types + named concrete weights for initialization.
-│           └─ [[compile-init-caller|compile_and_init_graphs(session, specs) → phases C and D]]
+<span id="q-mapped-weights" class="qp-phase"></span>│     ├─ [[pipeline-state-parser|state_dict = self._load_state_dict() → parse_state_dict_from_weights(...)]]
+│     │  ├─ [[adapter-loop|adapter: convert_safetensor_state_dict → _convert_safetensor_with_model_config]]
+│     │  │  IN: dict(weights.items()); values are per-name SafetensorWeights readers sharing file handles.
+│     │  │  ├─ [[adapter|max_name = "layers.7.self_attn.q_proj.weight" after removing "model."]]
+│     │  │  └─ [[q-adapter-buffer|new_state_dict[max_name] = value.data()]]
+│     │  │     ├─ [[safetensors-data-call|SafetensorWeights.data(): tensor = self._load_tensor()]]
+│     │  │     │  ├─ [[safetensor-file|filepath = self._filepaths[self._tensors_to_file_idx[self.name]]]]
+│     │  │     │  └─ [[safetensor-cache|tensor = self._st_file_handles[filepath].get_buffer(self.name)]]
+│     │  │     │     ├─ [[safetensor-memory|native getTensorMemory(info) → parentBuffer.createSubBuffer(...)]]
+│     │  │     │     │  offset = 8 + headerLength + info.offsets.first; size = info.getSizeInBytes().
+│     │  │     │     │  <span class="qp-buffer-note">subBuffer identifies WQ's 32 MiB range inside the full shard mapping.</span>
+│     │  │     │     └─ [[q-buffer-wrapper|BufferStorage(buffer, TensorSpec(shape, dtype)) → Python Buffer]]
+│     │  │     │        <span class="qp-buffer-note">tensor is this shaped host Buffer; _st_weight_map[self._prefix] caches it.</span>
+│     │  │     └─ [[q-weight-data|return WeightData(tensor, self.name, tensor.dtype, Shape(tensor.shape))]]
+│     │  │        <span class="qp-buffer-note">WeightData.data = tensor. This field carries the host buffer, not the dict key.</span>
+│     │  └─ [[retain-state|LlamaModelBase._load_state_dict: self.state_dict = super()._load_state_dict()]]
+│     │     Here self is the pipeline model; load_graphs' local state_dict references this dictionary.
+│     │     <span class="qp-buffer-note">self.state_dict["layers.7.self_attn.q_proj.weight"].data → WQ_host Buffer.</span>
+│     │     K and V have their own keys and Buffer views; this dictionary does not call mmap.
+│     │     [[adapter-cast|Conversion branch: weight_data.astype(...) can replace .data with converted host storage.]]
+│     │     The direct mapping arrows assume checkpoint dtype already matches BF16, with no conversion.
+│     │
+<span id="q-stacked-config" class="qp-phase"></span>│     ├─ [[model-config-create|_create_model_config(state_dict) → _finalized_config(context, state_dict)]]
+│     │  ├─ [[q-config-finalize|config = Llama3Config.initialize(...); config.finalize(..., state_dict=state_dict)]]
+│     │  │  IN: model config supplies dimensions, dtype and devices; checkpoint keys reveal weight organization.
+│     │  ├─ [[q-config-normalize|finalize normalizes optional language_model. / model. prefixes for inspection]]
+│     │  └─ [[q-stack-config|config.stacked_qkv = "layers.0.self_attn.qkv_proj.weight" in normalized_state_dict]]
+│     │     Separate q_proj.weight + k_proj.weight + v_proj.weight → False in this example.
+│     │     One prejoined qkv_proj.weight → True. The source checks layer 0's key, not tensor contents.
+│     │     This one config flag is passed to every layer; it is not chosen independently per token.
+│     │     False still reaches one joined graph matmul in phase C.
+│     │
+<span id="q-object-construction" class="qp-phase"></span>│     ├─ [[single-model|graph_specs(model_config) → _single_device_spec(model_config)]]
+│     │  IN: one device, data_parallel_degree=1; OUT: GraphSpec for the decoder.
+│     │  ├─ [[q-single-create|single_model = Llama3(model_config) → Llama3.__init__(config)]]
+│     │  │  ├─ [[q-rope-create|rope = create_rope_embedding(...) → rotary embedding helper shared by this model's layers]]
+│     │  │  ├─ [[q-norm-factory|create_norm = partial(RMSNorm, 4096, norm_dtype, eps, multiply_before_cast=False)]]
+│     │  │  ├─ [[q-linear-factory|linear_cls = partial(Linear, quant_config=None) for the ordinary BF16 path]]
+│     │  │  ├─ [[q-mlp-factory|select mlp_cls from config.stacked_mlp: ordinary separate-weight MLP in this example]]
+│     │  │  ├─ [[q-attention-factory|attention_cls = functools.partial(AttentionWithRope, ...)]]
+│     │  │  │  Binds: stacked_qkv=config.stacked_qkv, scale, clip_qkv, has_bias, quant_config.
+│     │  │  │  Here: stacked_qkv=False, has_bias=False, quant_config=None, clip_qkv=None.
+│     │  │  │  partial stores constructor arguments; attention_cls(...) creates the object later.
+│     │  │  ├─ [[q-layers-loop|layers = [TransformerBlock(...) for i in range(32)]]
+│     │  │  │  Each iteration creates its own attention, MLP and two norm objects; example i=7:
+│     │  │  │  ├─ [[q-create-attention|evaluate attention=attention_cls(...) before calling TransformerBlock.__init__]]
+│     │  │  │  │  IN: num_attention_heads=32, num_key_value_heads=32, hidden_size=4096,
+│     │  │  │  │      kv_params(head_dim=128, ...), dtype=BF16, rope, linear_cls, devices=[GPU(0)].
+│     │  │  │  │  └─ [[q-attention-fields|AttentionWithRope.__init__(...) → initialize a new attention object]]
+│     │  │  │  │     ├─ [[module-init|Module.__init__ creates registries: _sublayers, _layer_weights, _weight_values]]
+│     │  │  │  │     ├─ [[q-attention-fields|retain self.rope, self.n_heads, self.kv_params, self.devices, self.stacked_qkv]]
+│     │  │  │  │     │  rope is shared construction metadata; trained projection weights are per block.
+│     │  │  │  │     ├─ [[qkv-create|q_weight_dim = 128*32 = 4096; kv_weight_dim = 128*32 = 4096]]
+│     │  │  │  │     ├─ [[qkv-create|evaluate StackedLinear(in_dim=4096, out_dims=[4096,4096,4096], ...)]]
+│     │  │  │  │     │  IN: names=["q_proj","k_proj","v_proj"], dtype=BF16, device=GPU(0),
+│     │  │  │  │     │      stacked=stacked_qkv, has_bias=False, linear_cls, quant_config=None.
+│     │  │  │  │     │  ├─ [[q-stacked-fields|StackedLinear.__init__: retain _names, _stacked, _out_dims, _in_dim, options]]
+│     │  │  │  │     │  │  _names preserves Q → K → V order used later by concatenation.
+│     │  │  │  │     │  ├─ [[q-stack-init|stacked=False → for name, out_dim in zip(names, out_dims, strict=True)]]
+│     │  │  │  │     │  │  └─ [[q-children-setattr|child = linear_cls(...); setattr(self, name, child) — three iterations]]
+│     │  │  │  │     │  │     ├─ [[q-linear-weight|Linear.__init__ creates Weight("weight", BF16, [4096,4096], GPU(0))]]
+│     │  │  │  │     │  │     │  <span class="qp-buffer-note">A Weight declares name/shape/dtype/placement; trained values arrive via load_state_dict.</span>
+│     │  │  │  │     │  │     └─ [[module-setattr|Module.__setattr__: child.weight → _layer_weights; child → parent's _sublayers]]
+│     │  │  │  │     │  │        self.q_proj, self.k_proj, self.v_proj are distinct Linear objects.
+│     │  │  │  │     │  └─ [[q-stack-single|stacked=True alternative → total_out=12288; self.weight=Weight[12288,4096]]]
+│     │  │  │  │     │     No three Linear children on that branch; the checkpoint already supplies joined weights.
+│     │  │  │  │     ├─ [[module-setattr|assign the returned StackedLinear object to self.qkv_proj (self = attention)]]
+│     │  │  │  │     │  This retains the object and registers the qkv_proj submodule; no projection runs here.
+│     │  │  │  │     └─ [[q-output-projection|self.o_proj = linear_cls(4096,4096,...) → separate attention-output projection]]
+│     │  │  │  ├─ [[q-create-attention|evaluate mlp=mlp_cls(...), attention_norm=create_norm(), mlp_norm=create_norm()]]
+│     │  │  │  │  The two RMSNorm objects declare separate gamma[4096] weights at separate norm sites.
+│     │  │  │  └─ [[q-block-init|TransformerBlock.__init__(attention, mlp, attention_norm, mlp_norm, ...)]]
+│     │  │  │     SET: self.self_attn=attention; self.mlp=mlp; self.input_layernorm=attention_norm;
+│     │  │  │          self.post_attention_layernorm=mlp_norm; self.residual_multiplier=1.0 here.
+│     │  │  │     These are references to the just-created objects, not new copies of attention.
+│     │  │  └─ [[q-layer-list|super().__init__(...) → Transformer.__init__: self.layers = LayerList(layers) retains the 32 blocks]]
+│     │  │     Object path for Q's declaration:
+│     │  │       single_model.layers[7] → self_attn → qkv_proj → q_proj → weight
+│     │  │     [[q-omit-name|Weight naming: _omit_module_attr_name = not self._stacked → omit qkv_proj for False.]]
+│     │  │       Registry key = layers.7.self_attn.q_proj.weight (and equivalent K/V keys).
+│     │  │       True alternative = layers.7.self_attn.qkv_proj.weight for the single joined declaration.
+│     │  │
+│     │  ├─ [[load-weight-helper|_load_weights(single_model, self.state_dict) → single_model.load_state_dict(...)]]
+│     │  │  [[q-load-options|Options: override_quantization_encoding=True, weight_alignment=1, strict=False.]]
+│     │  │  ├─ [[named-weights|_iter_named_weights yields full_weight_name, Weight declaration, owning child layer]]
+│     │  │  │  Example full_weight_name = "layers.7.self_attn.q_proj.weight".
+│     │  │  ├─ [[matched-data|data = state_dict.get(full_weight_name) → WeightData for that name]]
+│     │  │  │  └─ [[loader-array|_array_from_weight_loader(weight, data, ...).data → raw host Buffer]]
+│     │  │  │     Check shape/dtype/encoding and alignment; use the mapped view when no conversion is needed.
+│     │  │  ├─ [[retain-weight|self._weight_values[full_weight_name] = data; here self is single_model]]
+│     │  │  │  <span class="qp-buffer-note">single_model._weight_values[key] → the Buffer reached by pipeline_model.state_dict[key].data.</span>
+│     │  │  │  The Weight declaration and actual Buffer are separate objects linked by the canonical key.
+│     │  │  └─ [[q-weight-full-name|weight.name = full_weight_name → the same key will appear in mo.constant_external]]
+│     │  │     <span class="qp-buffer-note">Dictionary assignment retains buffer access; it does not transfer WQ to GPU.</span>
+│     │  └─ [[spec-constructor|GraphSpec(single_model, "llama3", input_types, weights=single_model.state_dict())]]
+│     │     [[state-dict|state_dict() returns a new name → Buffer dictionary containing the already-loaded values.]]
+│     │     Buffer chain (unchanged checkpoint dtype): mapped shard → WQ subBuffer → Python Buffer
+│     │       → pipeline_model.state_dict[key].data → single_model._weight_values[key] → GraphSpec weights.
+│     │     OUT: Python model objects + input types + concrete host weights; GPU initialization is phase D.
+│     └─ [[compile-init-caller|load_graphs resumes: compile_and_init_graphs(session, specs) → phases C and D]]
 │
 <span id="q-stack-trace" class="qp-phase"></span>├─ [[spec-trace|C · TRACE: GraphSpec.trace → Llama3.trace → Graph(name, forward, input_types)]]
 │  IN: typed token/offset/KV placeholders; OUT: symbolic decoder graph.
 │  └─ [[graph-forward|forward(*graph.inputs) → Llama3 forward → Transformer.__call__]]
-│     └─ [[transformer-process|embedding → _process_hidden_states → iterate decoder layers]]
-│        └─ [[block-attention|TransformerBlock: self.self_attn(..., self.input_layernorm(x), ...)]]
-│           IN to attention: symbolic normalized X[T,4096]. Original x stays live for the residual.
-│           └─ [[qkv-call|AttentionWithRope.__call__: qkv = self.qkv_proj(X)]]
-│              └─ [[stack-call|StackedLinear.__call__(X)]]
-│                 ├─ [[stack-weight|self.stacked_weight → existing joined Weight OR _concat_child_weights()]]
-│                 │  ├─ [[q-stack-children|read child weights in names order: Q, K, V]]
-│                 │  │  └─ [[weight-register|Weight._mlir_value → _add_weight_to_graph → Graph.add_weight]]
-│                 │  │     ├─ [[weight-dedup|register mo.constant_external(name); reuse an already registered weight]]
-│                 │  │     │  DO: refer to a named tensor whose values the registry supplies at INIT.
-│                 │  │     └─ [[weight-placement|record transfer/placement to the declaration's target device]]
-│                 │  │        <span class="qp-state-note">This records graph operations; symbolic tensors are prepared for compilation.</span>
-│                 │  └─ [[stack-concat|ops.concat([WQ, WK, WV]) → Wstack[12288,4096]]]
-│                 │     Axis 0 joins OUTPUT-feature rows; each row still has K=4096 input weights.
-│                 │     rows 0:4096 = Q; 4096:8192 = K; 8192:12288 = V.
-│                 │     WATCH: the Python property records concat; trained arrays are not concatenated in Python per token.
-│                 ├─ [[q-stack-place|w = self.stacked_weight.to(X.device)]]
-│                 │  Same-device values can be reused; a graph placement request is not an immediate Python copy.
-│                 └─ [[linear-call|linear(X, w, quant_config=None, ...)]]
-│                    └─ [[linear-default|ops.matmul(X, w.T, out_dtype=out_dtype)]]
-│                       IN: X[T,4096] and logical w.T[4096,12288].
-│                       WATCH: .T specifies an operand view; lowering chooses flags/layout/preparation.
-│                       └─ [[graph-body|graph/ops/matmul.py: wrap inputs; check device and dtype]]
-│                          └─ [[graph-emit|Graph.current._add_op_generated(rmo.MatmulOp, input_x=X, input_y=w.T)]]
-│                             OUT: TensorValue C[T,12288], BF16 in this example.
-│                             <span class="qp-state-note">Records matrix multiplication; no token's 4096-term dot product runs during tracing.</span>
-│                             The no-bias branch returns C directly to AttentionWithRope.
-│                             C then feeds the symbolic RoPE/split/KV-store stage in phase G.
+│     └─ [[transformer-process|h = self.embed_tokens(tokens) → self._process_hidden_states(h, KV, ..., offsets)]]
+│        └─ [[q-trace-layer-loop|for idx, layer in enumerate(self.layers): h = layer(layer_idx, h, KV, freqs, offsets)]]
+│           layer_idx = ops.constant(idx, uint32, CPU); choose idx=7 for this walkthrough.
+│           For layer 7, incoming h is layer 6's output; all of these values are symbolic here.
+<span id="q-normalized-input" class="qp-phase"></span>│           └─ [[q-block-call|TransformerBlock.__call__(layer_idx, x=h, kv_collection, freqs_cis, input_row_offsets)]]
+│              self is block 7. x names its original input; X below names the norm result for clarity.
+│              ├─ [[q-rms-call|evaluate self.input_layernorm(x) → RMSNorm.__call__(x) before calling attention]]
+│              │  IN: symbolic x[T,4096] and this block's input_layernorm.weight gamma[4096].
+│              │  ├─ [[q-rms-call|validate last dimension; weight = self.weight.cast(x.dtype); weight.to(x.device)]]
+│              │  └─ [[q-rms-record|ops.rms_norm(x, weight, eps, weight_offset=0, multiply_before_cast=False) → X]]
+│              │     OUT: symbolic normalized X[T,4096], BF16 on GPU(0) in this example.
+│              │     <span class="qp-state-note">The norm op is recorded; symbolic tensors are prepared for compilation.</span>
+│              │     Data flow: x ──→ RMSNorm ──→ X ──→ attention; x also supplies the residual below.
+│              │     See <a href="rmsnorm.html#rmsnorm-call-stack">RMSNorm section 00</a> for the preceding operation's full tree.
+│              ├─ [[block-attention|self.self_attn(layer_idx, X, kv_collection, freqs_cis=freqs_cis, input_row_offsets=offsets)]]
+│              │  └─ [[q-attention-call|AttentionWithRope.__call__(...) — self is the AttentionWithRope object created in B]]
+│              │     IN: X; layer_idx selects cache layer; KV describes cache views; freqs/offsets serve RoPE/attention.
+│              │     ├─ [[q-attention-call|total_seq_len = x.shape[0] → symbolic T (512 when this prefill runs)]]
+│              │     ├─ [[qkv-call|qkv = self.qkv_proj(x) → call the stored StackedLinear object with normalized X]]
+│              │     │  X is AttentionWithRope's local x; qkv is its local name for the joined result C.
+│              │     │  └─ [[stack-call|StackedLinear.__call__(x=X) — self now means that StackedLinear object]]
+│              │     │     ├─ [[q-stack-place|first evaluate self.stacked_weight, then .to(x.device), to obtain w]]
+│              │     │     │  ├─ [[stack-weight|stacked_weight property: _stacked=True → self.weight; False → _concat_child_weights()]]
+│              │     │     │  │  Here _stacked=False, so continue with the three child declarations:
+│              │     │     │  │  ├─ [[q-stack-children|weights = [self._child(n).weight for n in self._names]]]
+│              │     │     │  │  │  [[q-child-get|_child(n) = getattr(self,n) → q_proj, then k_proj, then v_proj.]]
+│              │     │     │  │  │  The list holds three Weight references; child Linear.__call__ is not called.
+│              │     │     │  │  └─ [[stack-concat|ops.concat(weights, axis=0) — default axis; clipping/quantization absent here]]
+│              │     │     │  │     ├─ [[q-concat-args|vals = [TensorValue(v) for v in original_vals] → wrap Q/K/V declarations]]
+│              │     │     │  │     │  [[q-tensor-wrap|TensorValue(weight) reads weight._mlir_value; wrapping does not read the matrix entries.]]
+<span id="q-external-weight" class="qp-phase"></span>│              │     │     │  │     │  └─ [[weight-register|Weight._mlir_value → _add_weight_to_graph(weight) → Graph.current.add_weight(weight)]]
+│              │     │     │  │     │     Follow WQ once; WK and WV repeat this process with their own keys:
+│              │     │     │  │     │     ├─ [[q-weight-alias-route|force_initial_weight_on_host = not weight._has_alias → True here]]
+│              │     │     │  │     │     ├─ [[weight-dedup|lookup graph._weights[weight.name]: same name + same Weight → reuse external reference]]
+│              │     │     │  │     │     │  A different Weight with that name raises; equal matrix values do not merge names.
+│              │     │     │  │     │     │  Weight._mlir_value is cached; graph lookup also protects symbol identity.
+│              │     │     │  │     │     ├─ [[q-graph-weight-type|first use: TensorType(BF16, [4096,4096], device=CPU)]]
+│              │     │     │  │     │     ├─ [[q-graph-external|Graph.current._add_op(mo.constant_external, result=tensor_type, name=weight.name, ...)]]
+│              │     │     │  │     │     │  name="layers.7.self_attn.q_proj.weight"; align=1 from the loader; alias=False.
+│              │     │     │  │     │     │  [[q-graph-weight-ip|InsertionPoint.at_block_begin(self._graph_body) puts the external reference near the start.]]
+│              │     │     │  │     │     │  <span class="qp-state-note">This op declares a named external tensor; the graph does not embed WQ's 32 MiB of numbers.</span>
+│              │     │     │  │     │     │  Registry association at INIT: this name → GraphSpec weights[name] → WQ_host.
+│              │     │     │  │     │     │  "constant" means a fixed model input; "external" means values come from that registry.
+│              │     │     │  │     │     ├─ [[weight-graph-cache|graph._weights[name] = _GraphWeight(weight, weight_tensor)]]
+│              │     │     │  │     │     │  <span class="qp-buffer-note">This graph cache holds the declaration + symbolic CPU tensor, not the host Buffer dictionary.</span>
+│              │     │     │  │     │     └─ [[weight-placement|initial_device != weight.device → weight_tensor = weight_tensor.to(weight.device)]]
+│              │     │     │  │     │        Yes: .to(GPU(0)) occurs HERE, inside Graph.add_weight for each Q/K/V weight.
+│              │     │     │  │     │        └─ [[q-tensor-to|TensorValue.to(device) → ops.transfer_to(self, device)]]
+│              │     │     │  │     │           ├─ [[q-transfer-same|if source == destination: return x; otherwise construct a transfer node]]
+│              │     │     │  │     │           ├─ [[transfer-chain|CPU → GPU uses in_chain = Graph.current.always_ready_chain]]
+│              │     │     │  │     │           └─ [[q-transfer-op|graph._add_op(rmo.mo_transfer, GPU TensorType, chain type, x, in_chain)]]
+│              │     │     │  │     │              OUT: a symbolic BF16 GPU tensor of the same [4096,4096] shape.
+│              │     │     │  │     │              Graph.add_weight places the transfer after its external-constant op.
+│              │     │     │  │     │              <span class="qp-state-note">Records placement now; compiled INIT performs eligible allocation/copy later in D.</span>
+│              │     │     │  │     │              The always-ready root permits hoisting; the output still depends on the transfer.
+│              │     │     │  │     ├─ [[q-concat-args|check matching rank, other dimensions and device; axis_attr = integer 0]]
+<span id="q-concat-weights" class="qp-phase"></span>│              │     │     │  │     └─ [[q-concat-op|Graph.current._add_op(rmo.concat, vals, axis=axis_attr)[0].tensor → Wstack]]
+│              │     │     │  │        OUT: symbolic Wstack[12288,4096] on the common device.
+│              │     │     │  │        WHY: each projection uses the SAME X; concatenate their output-feature rows.
+│              │     │     │  │          Wstack = [ WQ rows 0:4096      ]    each row has 4096 input weights
+│              │     │     │  │                   [ WK rows 4096:8192   ]    three distinct learned matrices
+│              │     │     │  │                   [ WV rows 8192:12288  ]    preserved in Q → K → V order
+│              │     │     │  │          X @ Wstack.T = [ X@WQ.T | X@WK.T | X@WV.T ] = [ Q | K | V ].
+│              │     │     │  │        One graph matmul expresses all three projections, with the same total dot products.
+│              │     │     │  │        Axis 1 would produce [4096,12288] weights and the wrong input-feature dimension.
+│              │     │     │  │        Tiny example: X=[2,3]; WQ rows=(1,0),(0,1); WK rows=(1,1),(1,-1); WV rows=(2,0),(0,2).
+│              │     │     │  │          stack rows → [6,2]; X @ Wstack.T = [2,3 | 5,-1 | 4,6]. No Q+K+V summation.
+│              │     │     │  │        <span class="qp-state-note">concat records how weights join; it does not concatenate trained arrays in Python per token.</span>
+│              │     │     │  │        Compiled preparation/hoisting decides when and where joined storage is formed (phase D).
+│              │     │     │  └─ [[q-stack-place|w = returned_Wstack.to(x.device) → TensorValue.to → transfer_to]]
+│              │     │     │     Wstack and X are both GPU(0) here: return the same symbolic value; no new transfer node.
+│              │     │     │     This is the SECOND placement site; each child was already placed inside Graph.add_weight.
+│              │     │     ├─ [[linear-call|result = linear(x, w, quant_config=None, input_scale=None, weight_scale=None, weight_scale_2=None)]]
+│              │     │     │  └─ [[linear-default|unquantized branch → ops.matmul(x, weight.T, out_dtype=None)]]
+│              │     │     │     ├─ [[q-transpose-property|weight.T → TensorValue.transpose(-1,-2) → ops.transpose]]
+│              │     │     │     │  └─ [[q-transpose-op|record rmo.MoTransposeOp with shape [4096,12288] and permutation [1,0]]]
+│              │     │     │     │     A symbolic transpose is requested; lowering chooses a flag, view or layout preparation.
+<span id="q-matmul-recording" class="qp-phase"></span>│              │     │     │     └─ [[graph-body|ops.matmul(lhs=X, rhs=w.T) → graph/ops/matmul.py]]
+│              │     │     │        ├─ [[graph-body|lhs = TensorValue(lhs); rhs = TensorValue(rhs); assert_same_device(...)]]
+│              │     │     │        │  IN: symbolic X[T,4096] and w.T[4096,12288]; both on GPU(0).
+│              │     │     │        │  out_dtype=None → require equal input dtypes; choose out_dtype=BF16 here.
+│              │     │     │        ├─ [[graph-emit|inferred = Graph.current._add_op_generated(rmo.MatmulOp, input_x=lhs, input_y=rhs)[0].tensor]]
+│              │     │     │        │  └─ [[q-graph-generated|Graph._add_op_generated(...) — generic operation-insertion helper]]
+│              │     │     │        │     ├─ [[graph-op-builder|location = _location(...); builder = OpBuilder(Block._from_cmlir(self._current_block).end)]]
+│              │     │     │        │     │  Select the current graph block's end; location tracks Python source/profile information.
+│              │     │     │        │     ├─ [[q-graph-convert|_to_mlir(args/kwargs) recursively converts TensorValue operands via .to_mlir()]]
+│              │     │     │        │     │  <span class="qp-state-note">Pass IR value handles for X and w.T; no activation/weight payload is read here.</span>
+│              │     │     │        │     ├─ [[q-graph-create|op = rmo.MatmulOp(builder, location, input_x=X_handle, input_y=WT_handle)]]
+│              │     │     │        │     │  Generated binding constructs the rmo.matmul operation in the graph.
+│              │     │     │        │     │  Shape rule for these rank-2 inputs: [T,K] @ [K,N] → [T,N]; K=4096, N=12288.
+│              │     │     │        │     ├─ [[q-graph-verify-generated|self._verify_op(op) → verification helper; diagnostics become Python errors]]
+│              │     │     │        │     └─ [[q-graph-results|_set_output_param_decls(...); return [Value.from_mlir(result) for result in op.results]]]
+│              │     │     │        │        [0] selects the first operation result; .tensor exposes its TensorValue wrapper.
+│              │     │     │        │        [0] does not select token 0. This result represents the entire [T,12288] tensor.
+│              │     │     │        └─ [[q-matmul-output-type|result = inferred.to_mlir(); result.type = TensorType(out_dtype, inferred.shape, inferred.device)]]
+│              │     │     │           Return TensorValue(result); the wrapper applies the caller's output dtype after shape inference.
+│              │     │     │           OUT: C[T,12288], BF16 on GPU(0). out_dtype is not an argument to rmo.MatmulOp above.
+│              │     │     │           <span class="qp-state-note">Records matrix multiplication; no token's 4096-term dot product runs during tracing.</span>
+│              │     │     │           <span class="qp-buffer-note">C is a symbolic result, not an allocated output Buffer; compiled execution supplies storage in D/E.</span>
+│              │     │     └─ [[q-stack-bias|bias = self.stacked_bias → None because _has_bias=False; skip adding bias]]
+│              │     │        [[q-stack-return|return result → linear result C → StackedLinear result → AttentionWithRope local qkv.]]
+│              │     │        All these Python result names refer to the same logical matmul output in this no-bias case.
+│              │     └─ [[rope-call|continue AttentionWithRope: skip optional Q/K norm; record RoPE / split / KV store using qkv=C]]
+│              │        ├─ [[rope-helper|ops.cast(freqs_cis, qkv.dtype).to(qkv.device); rope_split_store_ragged(...) → rotated Q]]
+│              │        │  OUT: xq[T,4096] → reshape[T,32,128]; K/V are routed to the cache by the recorded consumer.
+│              │        └─ [[q-attention-return|flash_attention_ragged → reshape[T,4096] → self.o_proj(attn_out) → return to block]]
+│              │           The block receives the full attention output [T,4096], not the raw joined C[T,12288].
+│              │           Phase G expands the consumer's runtime work; recording it here still runs no GPU kernel.
+│              └─ [[q-block-residual|TransformerBlock resumes: h = x + attn_out; mlp = self.mlp(self.post_attention_layernorm(h)); return h + mlp]]
+│                 Residual multiplier is 1.0 here. The original x and normalized X are distinct graph values.
+│                 Symbolic branch: x ──────────────────→ add ←─ full attention(X); then norm → MLP → second add.
+│                 The loop assigns returned h for the next block; decoder outputs eventually become Graph outputs.
 │
 <span id="q-stack-compile" class="qp-phase"></span>├─ [[session-compile|D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)]]
 │  IN: graph, target and compiler options; OUT: compiled executable or compatible cached MEF.

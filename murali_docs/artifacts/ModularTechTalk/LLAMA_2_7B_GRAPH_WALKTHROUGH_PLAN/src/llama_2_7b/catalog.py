@@ -51,6 +51,8 @@ PATHS = {
     "graph_value": "max/python/max/graph/value.py",
     "graph_constant": "max/python/max/graph/ops/constant.py",
     "graph_gather": "max/python/max/graph/ops/gather.py",
+    "q_graph_concat": "max/python/max/graph/ops/concat.py",
+    "q_graph_transpose": "max/python/max/graph/ops/transpose.py",
     "mojo_materialization": "Mojo/docs/site/manual/metaprogramming/materialization.mdx",
     "mojo_materialize": "Mojo/stdlib/std/builtin/value.mojo",
     "mojo_copyable": "Mojo/stdlib/std/traits/copyable.mojo",

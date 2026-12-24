@@ -9,6 +9,8 @@
 <p><strong>Annotation key:</strong> <code>IN</code> = inputs; <code>OUT</code> = results; <code>SET</code> = stored state or writes; <code>DO</code> = work; <code>WHY</code> = purpose; <code>WATCH</code> = distinction to keep track of. Select a function name for source. Pink marks identify graph recording; amber marks identify buffers and ownership.</p>
 <nav class="qp-stack-nav" aria-label="Full Q projection call stack phases"><a href="#q-stack-build">A · Packages</a><a href="#q-stack-startup">B · Weights / objects</a><a href="#q-stack-trace">C · Graph</a><a href="#q-stack-compile">D · Compile / INIT</a><a href="#q-stack-execute">E · Execution</a><a href="#q-stack-math">F · Mojo / math</a><a href="#q-stack-consumers">G · Q / KV</a><a href="#q-stack-reuse">H · Reuse</a></nav>
 
+<nav class="qp-stack-nav" aria-label="Q projection construction and tracing details"><a href="#q-mapped-weights">Mapped buffer variables</a><a href="#q-stacked-config">Where stacked_qkv comes from</a><a href="#q-object-construction">Construct the objects</a><a href="#q-normalized-input">RMSNorm → attention</a><a href="#q-external-weight">Register / place weights</a><a href="#q-concat-weights">Why concatenate Q/K/V?</a><a href="#q-matmul-recording">Insert and return the matmul op</a></nav>
+
 <pre class="qp-tree qp-full-stack" tabindex="0" aria-label="Full Q projection lifecycle call stack">LLAMA Q PROJECTION — one connected lifecycle tree
 │
 │  D = 4096; Hq = Hkv = 32; Dh = 128; each head has 128 channels.
@@ -35,77 +37,231 @@
 │  ├─ <a href="../sources.html?file=engine&amp;line=664" data-source="engine" data-line="664" title="max/python/max/engine/api.py:664">InferenceSession(devices=..., ...) → compiler/runtime session</a>
 │  ├─ <a href="../sources.html?file=model_config&amp;line=1563" data-source="model_config" data-line="1563" title="max/python/max/pipelines/lib/config/model_config.py:1563">resolved_weight_paths() → local checkpoint shard paths</a>
 │  │  └─ <a href="../sources.html?file=weights_load&amp;line=24" data-source="weights_load" data-line="24" title="max/python/max/graph/weights/load.py:24">load_weights(paths) → SafetensorWeights(paths)</a>
-│  │     ├─ <a href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:206">safe_open → SafeTensor::get → device-&gt;memmapFile(path)</a>
-│  │     │  <span class="qp-buffer-note">SET: host mapping of shard bytes; this is not GPU memory.</span>
-│  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=136" data-source="weights_safetensors" data-line="136" title="max/python/max/graph/weights/load_safetensors.py:136">retain name → shard index and opened file handles</a>
-│  │        EXAMPLE: model.layers.7.self_attn.q_proj.weight → one [4096,4096] tensor.
-│  │        WATCH: a shard can hold many tensors; q_proj is a layer object, not a shard handle.
+│  │     ├─ <a href="../sources.html?file=safetensors_native&amp;line=100" data-source="safetensors_native" data-line="100" title="max/python/max/_core/max_license/modules/safetensors.cpp:100">safe_open(filepath) uses CPU device 0 when no device is supplied</a>
+│  │     │  └─ <a href="../sources.html?file=safetensors_storage&amp;line=206" data-source="safetensors_storage" data-line="206" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:206">SafeTensor::get(path, device) → device-&gt;memmapFile(path)</a>
+│  │     │     <span class="qp-buffer-note">SET: native SafeTensor.parentBuffer owns access to the mapped shard bytes on the host.</span>
+│  │     │     The file is mapped here, before building the Python state_dict.
+│  │     ├─ <a href="../sources.html?file=weights_safetensors&amp;line=136" data-source="weights_safetensors" data-line="136" title="max/python/max/graph/weights/load_safetensors.py:136">self._tensors_to_file_idx[checkpoint_name] = shard_index</a>
+│  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=146" data-source="weights_safetensors" data-line="146" title="max/python/max/graph/weights/load_safetensors.py:146">self._st_file_handles[filepath] = SafeTensor handle from safe_open(filepath)</a>
+│  │        EXAMPLE: checkpoint_name = "model.layers.7.self_attn.q_proj.weight".
+│  │        That name selects a tensor's byte range; a shard may contain many tensors.
 │  └─ <a href="../sources.html?file=model&amp;line=184" data-source="model" data-line="184" title="max/python/max/pipelines/architectures/llama3/model.py:184">Llama3Model / LlamaModelBase.__init__ → load_model → load_graphs</a>
-│     ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=1092" data-source="pipeline_model_base" data-line="1092" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:1092">_load_state_dict → parse_state_dict_from_weights(...)</a>
-│     │  └─ <a href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:57">convert_safetensor_state_dict → adapt names and materialize WeightData</a>
-│     │     ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">model.layers.7.self_attn.q_proj.weight → layers.7.self_attn.q_proj.weight</a>
-│     │     │  K and V receive corresponding k_proj / v_proj names.
-│     │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=214" data-source="weights_safetensors" data-line="214" title="max/python/max/graph/weights/load_safetensors.py:214">value.data() → _load_tensor() → get_buffer(name)</a>
-│     │        └─ <a href="../sources.html?file=safetensors_storage&amp;line=230" data-source="safetensors_storage" data-line="230" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:230">getTensorMemory → parentBuffer.createSubBuffer(offset, size)</a>
-│     │           <span class="qp-buffer-note">OUT: shaped host Buffer views of WQ, WK and WV; mapping owners retain bytes.</span>
-│     │           BF16 example: each 4096×4096 matrix = 33,554,432 bytes = 32 MiB.
-│     │           A configured conversion can allocate new host storage; it changes this representation.
-│     ├─ <a href="../sources.html?file=model&amp;line=228" data-source="model" data-line="228" title="max/python/max/pipelines/architectures/llama3/model.py:228">_create_model_config(state_dict) → finalized Llama3Config</a>
-│     │  └─ <a href="../sources.html?file=config&amp;line=468" data-source="config" data-line="468" title="max/python/max/pipelines/architectures/llama3/model_config.py:468">stacked_qkv = presence of layers.0.self_attn.qkv_proj.weight</a>
-│     │     Ordinary separate Q/K/V checkpoint → False; a prejoined checkpoint can select True.
-│     │     WATCH: False describes stored weight organization, not three required runtime matmuls.
-│     └─ <a href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">graph_specs → _single_device_spec → Llama3(config)</a>
-│        ├─ <a href="../sources.html?file=llama&amp;line=179" data-source="llama" data-line="179" title="max/python/max/pipelines/architectures/llama3/llama3.py:179">create each TransformerBlock(attention=AttentionWithRope(...), ...)</a>
-│        │  IN: hidden_size=4096, query/KV heads=32, head_dim=128, dtype, device.
-│        │  └─ <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">self.qkv_proj = StackedLinear(in_dim=4096, out_dims=[4096,4096,4096], ...)</a>
-│        │     SET: names=[q_proj,k_proj,v_proj], stacked=config.stacked_qkv, has_bias=False here.
-│        │     ├─ <a href="../sources.html?file=llama_stacked&amp;line=134" data-source="llama_stacked" data-line="134" title="max/python/max/nn/stacked_linear.py:134">stacked=False: construct three Linear child objects</a>
-│        │     │  ├─ <a href="../sources.html?file=linear&amp;line=149" data-source="linear" data-line="149" title="max/python/max/nn/linear.py:149">each Linear owns Weight(name=&quot;weight&quot;, shape=[out_dim,in_dim], dtype, device)</a>
-│        │     │  │  <span class="qp-buffer-note">Declarations describe WQ/WK/WV; construction does not allocate trained GPU payloads.</span>
-│        │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=150" data-source="llama_stacked" data-line="150" title="max/python/max/nn/stacked_linear.py:150">_omit_module_attr_name omits the qkv_proj container from child weight names</a>
-│        │     │     Object access: layer.self_attn.qkv_proj.q_proj.weight.
-│        │     │     Registry key: layers.7.self_attn.q_proj.weight — no extra qkv_proj component.
-│        │     └─ <a href="../sources.html?file=llama_stacked&amp;line=119" data-source="llama_stacked" data-line="119" title="max/python/max/nn/stacked_linear.py:119">stacked=True: one Weight[12288,4096] instead of three children</a>
-│        │        Registry key then includes self_attn.qkv_proj.weight.
-│        ├─ <a href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121" title="max/python/max/pipelines/architectures/llama3/model.py:121">_load_weights(single_model, state_dict) → Module.load_state_dict(...)</a>
-│        │  ├─ <a href="../sources.html?file=nn_layer&amp;line=702" data-source="nn_layer" data-line="702" title="max/python/max/nn/layer/layer.py:702">walk module/weight declarations and match full checkpoint names</a>
-│        │  └─ <a href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556" title="max/python/max/nn/layer/layer.py:556">self._weight_values[full_weight_name] = data</a>
-│        │     <span class="qp-buffer-note">SET: concrete host weight Buffers associated with declarations; no per-token Python list of weights.</span>
-│        └─ <a href="../sources.html?file=spec&amp;line=78" data-source="spec" data-line="78" title="max/python/max/pipelines/lib/graph_specs.py:78">GraphSpec(module, input_types, weights=module.state_dict())</a>
-│           OUT: model objects + symbolic input types + named concrete weights for initialization.
-│           └─ <a href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">compile_and_init_graphs(session, specs) → phases C and D</a>
+<span id="q-mapped-weights" class="qp-phase"></span>│     ├─ <a href="../sources.html?file=pipeline_model_base&amp;line=1092" data-source="pipeline_model_base" data-line="1092" title="max/python/max/pipelines/lib/interfaces/pipeline_model.py:1092">state_dict = self._load_state_dict() → parse_state_dict_from_weights(...)</a>
+│     │  ├─ <a href="../sources.html?file=adapter&amp;line=57" data-source="adapter" data-line="57" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:57">adapter: convert_safetensor_state_dict → _convert_safetensor_with_model_config</a>
+│     │  │  IN: dict(weights.items()); values are per-name SafetensorWeights readers sharing file handles.
+│     │  │  ├─ <a href="../sources.html?file=adapter&amp;line=33" data-source="adapter" data-line="33" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:33">max_name = &quot;layers.7.self_attn.q_proj.weight&quot; after removing &quot;model.&quot;</a>
+│     │  │  └─ <a href="../sources.html?file=adapter&amp;line=61" data-source="adapter" data-line="61" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:61">new_state_dict[max_name] = value.data()</a>
+│     │  │     ├─ <a href="../sources.html?file=weights_safetensors&amp;line=214" data-source="weights_safetensors" data-line="214" title="max/python/max/graph/weights/load_safetensors.py:214">SafetensorWeights.data(): tensor = self._load_tensor()</a>
+│     │  │     │  ├─ <a href="../sources.html?file=weights_safetensors&amp;line=208" data-source="weights_safetensors" data-line="208" title="max/python/max/graph/weights/load_safetensors.py:208">filepath = self._filepaths[self._tensors_to_file_idx[self.name</a>]]
+│     │  │     │  └─ <a href="../sources.html?file=weights_safetensors&amp;line=211" data-source="weights_safetensors" data-line="211" title="max/python/max/graph/weights/load_safetensors.py:211">tensor = self._st_file_handles[filepath].get_buffer(self.name)</a>
+│     │  │     │     ├─ <a href="../sources.html?file=safetensors_storage&amp;line=230" data-source="safetensors_storage" data-line="230" title="GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp:230">native getTensorMemory(info) → parentBuffer.createSubBuffer(...)</a>
+│     │  │     │     │  offset = 8 + headerLength + info.offsets.first; size = info.getSizeInBytes().
+│     │  │     │     │  <span class="qp-buffer-note">subBuffer identifies WQ's 32 MiB range inside the full shard mapping.</span>
+│     │  │     │     └─ <a href="../sources.html?file=safetensors_native&amp;line=77" data-source="safetensors_native" data-line="77" title="max/python/max/_core/max_license/modules/safetensors.cpp:77">BufferStorage(buffer, TensorSpec(shape, dtype)) → Python Buffer</a>
+│     │  │     │        <span class="qp-buffer-note">tensor is this shaped host Buffer; _st_weight_map[self._prefix] caches it.</span>
+│     │  │     └─ <a href="../sources.html?file=weights_safetensors&amp;line=217" data-source="weights_safetensors" data-line="217" title="max/python/max/graph/weights/load_safetensors.py:217">return WeightData(tensor, self.name, tensor.dtype, Shape(tensor.shape))</a>
+│     │  │        <span class="qp-buffer-note">WeightData.data = tensor. This field carries the host buffer, not the dict key.</span>
+│     │  └─ <a href="../sources.html?file=model&amp;line=284" data-source="model" data-line="284" title="max/python/max/pipelines/architectures/llama3/model.py:284">LlamaModelBase._load_state_dict: self.state_dict = super()._load_state_dict()</a>
+│     │     Here self is the pipeline model; load_graphs' local state_dict references this dictionary.
+│     │     <span class="qp-buffer-note">self.state_dict["layers.7.self_attn.q_proj.weight"].data → WQ_host Buffer.</span>
+│     │     K and V have their own keys and Buffer views; this dictionary does not call mmap.
+│     │     <a href="../sources.html?file=adapter&amp;line=80" data-source="adapter" data-line="80" title="max/python/max/pipelines/architectures/llama3/weight_adapters.py:80">Conversion branch: weight_data.astype(...) can replace .data with converted host storage.</a>
+│     │     The direct mapping arrows assume checkpoint dtype already matches BF16, with no conversion.
+│     │
+<span id="q-stacked-config" class="qp-phase"></span>│     ├─ <a href="../sources.html?file=model&amp;line=228" data-source="model" data-line="228" title="max/python/max/pipelines/architectures/llama3/model.py:228">_create_model_config(state_dict) → _finalized_config(context, state_dict)</a>
+│     │  ├─ <a href="../sources.html?file=model&amp;line=216" data-source="model" data-line="216" title="max/python/max/pipelines/architectures/llama3/model.py:216">config = Llama3Config.initialize(...); config.finalize(..., state_dict=state_dict)</a>
+│     │  │  IN: model config supplies dimensions, dtype and devices; checkpoint keys reveal weight organization.
+│     │  ├─ <a href="../sources.html?file=config&amp;line=430" data-source="config" data-line="430" title="max/python/max/pipelines/architectures/llama3/model_config.py:430">finalize normalizes optional language_model. / model. prefixes for inspection</a>
+│     │  └─ <a href="../sources.html?file=config&amp;line=468" data-source="config" data-line="468" title="max/python/max/pipelines/architectures/llama3/model_config.py:468">config.stacked_qkv = &quot;layers.0.self_attn.qkv_proj.weight&quot; in normalized_state_dict</a>
+│     │     Separate q_proj.weight + k_proj.weight + v_proj.weight → False in this example.
+│     │     One prejoined qkv_proj.weight → True. The source checks layer 0's key, not tensor contents.
+│     │     This one config flag is passed to every layer; it is not chosen independently per token.
+│     │     False still reaches one joined graph matmul in phase C.
+│     │
+<span id="q-object-construction" class="qp-phase"></span>│     ├─ <a href="../sources.html?file=model&amp;line=316" data-source="model" data-line="316" title="max/python/max/pipelines/architectures/llama3/model.py:316">graph_specs(model_config) → _single_device_spec(model_config)</a>
+│     │  IN: one device, data_parallel_degree=1; OUT: GraphSpec for the decoder.
+│     │  ├─ <a href="../sources.html?file=model&amp;line=317" data-source="model" data-line="317" title="max/python/max/pipelines/architectures/llama3/model.py:317">single_model = Llama3(model_config) → Llama3.__init__(config)</a>
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=95" data-source="llama" data-line="95" title="max/python/max/pipelines/architectures/llama3/llama3.py:95">rope = create_rope_embedding(...) → rotary embedding helper shared by this model&#x27;s layers</a>
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=114" data-source="llama" data-line="114" title="max/python/max/pipelines/architectures/llama3/llama3.py:114">create_norm = partial(RMSNorm, 4096, norm_dtype, eps, multiply_before_cast=False)</a>
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=136" data-source="llama" data-line="136" title="max/python/max/pipelines/architectures/llama3/llama3.py:136">linear_cls = partial(Linear, quant_config=None) for the ordinary BF16 path</a>
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=142" data-source="llama" data-line="142" title="max/python/max/pipelines/architectures/llama3/llama3.py:142">select mlp_cls from config.stacked_mlp: ordinary separate-weight MLP in this example</a>
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=169" data-source="llama" data-line="169" title="max/python/max/pipelines/architectures/llama3/llama3.py:169">attention_cls = functools.partial(AttentionWithRope, ...)</a>
+│     │  │  │  Binds: stacked_qkv=config.stacked_qkv, scale, clip_qkv, has_bias, quant_config.
+│     │  │  │  Here: stacked_qkv=False, has_bias=False, quant_config=None, clip_qkv=None.
+│     │  │  │  partial stores constructor arguments; attention_cls(...) creates the object later.
+│     │  │  ├─ <a href="../sources.html?file=llama&amp;line=201" data-source="llama" data-line="201" title="max/python/max/pipelines/architectures/llama3/llama3.py:201">layers = [TransformerBlock(...) for i in range(32)</a>
+│     │  │  │  Each iteration creates its own attention, MLP and two norm objects; example i=7:
+│     │  │  │  ├─ <a href="../sources.html?file=llama&amp;line=179" data-source="llama" data-line="179" title="max/python/max/pipelines/architectures/llama3/llama3.py:179">evaluate attention=attention_cls(...) before calling TransformerBlock.__init__</a>
+│     │  │  │  │  IN: num_attention_heads=32, num_key_value_heads=32, hidden_size=4096,
+│     │  │  │  │      kv_params(head_dim=128, ...), dtype=BF16, rope, linear_cls, devices=[GPU(0)].
+│     │  │  │  │  └─ <a href="../sources.html?file=attention&amp;line=109" data-source="attention" data-line="109" title="max/python/max/nn/attention/attention_with_rope.py:109">AttentionWithRope.__init__(...) → initialize a new attention object</a>
+│     │  │  │  │     ├─ <a href="../sources.html?file=nn_layer&amp;line=177" data-source="nn_layer" data-line="177" title="max/python/max/nn/layer/layer.py:177">Module.__init__ creates registries: _sublayers, _layer_weights, _weight_values</a>
+│     │  │  │  │     ├─ <a href="../sources.html?file=attention&amp;line=109" data-source="attention" data-line="109" title="max/python/max/nn/attention/attention_with_rope.py:109">retain self.rope, self.n_heads, self.kv_params, self.devices, self.stacked_qkv</a>
+│     │  │  │  │     │  rope is shared construction metadata; trained projection weights are per block.
+│     │  │  │  │     ├─ <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">q_weight_dim = 128*32 = 4096; kv_weight_dim = 128*32 = 4096</a>
+│     │  │  │  │     ├─ <a href="../sources.html?file=attention&amp;line=146" data-source="attention" data-line="146" title="max/python/max/nn/attention/attention_with_rope.py:146">evaluate StackedLinear(in_dim=4096, out_dims=[4096,4096,4096], ...)</a>
+│     │  │  │  │     │  IN: names=["q_proj","k_proj","v_proj"], dtype=BF16, device=GPU(0),
+│     │  │  │  │     │      stacked=stacked_qkv, has_bias=False, linear_cls, quant_config=None.
+│     │  │  │  │     │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=97" data-source="llama_stacked" data-line="97" title="max/python/max/nn/stacked_linear.py:97">StackedLinear.__init__: retain _names, _stacked, _out_dims, _in_dim, options</a>
+│     │  │  │  │     │  │  _names preserves Q → K → V order used later by concatenation.
+│     │  │  │  │     │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=134" data-source="llama_stacked" data-line="134" title="max/python/max/nn/stacked_linear.py:134">stacked=False → for name, out_dim in zip(names, out_dims, strict=True)</a>
+│     │  │  │  │     │  │  └─ <a href="../sources.html?file=llama_stacked&amp;line=135" data-source="llama_stacked" data-line="135" title="max/python/max/nn/stacked_linear.py:135">child = linear_cls(...); setattr(self, name, child) — three iterations</a>
+│     │  │  │  │     │  │     ├─ <a href="../sources.html?file=linear&amp;line=149" data-source="linear" data-line="149" title="max/python/max/nn/linear.py:149">Linear.__init__ creates Weight(&quot;weight&quot;, BF16, [4096,4096], GPU(0))</a>
+│     │  │  │  │     │  │     │  <span class="qp-buffer-note">A Weight declares name/shape/dtype/placement; trained values arrive via load_state_dict.</span>
+│     │  │  │  │     │  │     └─ <a href="../sources.html?file=nn_layer&amp;line=187" data-source="nn_layer" data-line="187" title="max/python/max/nn/layer/layer.py:187">Module.__setattr__: child.weight → _layer_weights; child → parent&#x27;s _sublayers</a>
+│     │  │  │  │     │  │        self.q_proj, self.k_proj, self.v_proj are distinct Linear objects.
+│     │  │  │  │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=119" data-source="llama_stacked" data-line="119" title="max/python/max/nn/stacked_linear.py:119">stacked=True alternative → total_out=12288; self.weight=Weight[12288,4096</a>]
+│     │  │  │  │     │     No three Linear children on that branch; the checkpoint already supplies joined weights.
+│     │  │  │  │     ├─ <a href="../sources.html?file=nn_layer&amp;line=187" data-source="nn_layer" data-line="187" title="max/python/max/nn/layer/layer.py:187">assign the returned StackedLinear object to self.qkv_proj (self = attention)</a>
+│     │  │  │  │     │  This retains the object and registers the qkv_proj submodule; no projection runs here.
+│     │  │  │  │     └─ <a href="../sources.html?file=attention&amp;line=163" data-source="attention" data-line="163" title="max/python/max/nn/attention/attention_with_rope.py:163">self.o_proj = linear_cls(4096,4096,...) → separate attention-output projection</a>
+│     │  │  │  ├─ <a href="../sources.html?file=llama&amp;line=179" data-source="llama" data-line="179" title="max/python/max/pipelines/architectures/llama3/llama3.py:179">evaluate mlp=mlp_cls(...), attention_norm=create_norm(), mlp_norm=create_norm()</a>
+│     │  │  │  │  The two RMSNorm objects declare separate gamma[4096] weights at separate norm sites.
+│     │  │  │  └─ <a href="../sources.html?file=transformer&amp;line=287" data-source="transformer" data-line="287" title="max/python/max/nn/transformer/transformer.py:287">TransformerBlock.__init__(attention, mlp, attention_norm, mlp_norm, ...)</a>
+│     │  │  │     SET: self.self_attn=attention; self.mlp=mlp; self.input_layernorm=attention_norm;
+│     │  │  │          self.post_attention_layernorm=mlp_norm; self.residual_multiplier=1.0 here.
+│     │  │  │     These are references to the just-created objects, not new copies of attention.
+│     │  │  └─ <a href="../sources.html?file=transformer&amp;line=594" data-source="transformer" data-line="594" title="max/python/max/nn/transformer/transformer.py:594">super().__init__(...) → Transformer.__init__: self.layers = LayerList(layers) retains the 32 blocks</a>
+│     │  │     Object path for Q's declaration:
+│     │  │       single_model.layers[7] → self_attn → qkv_proj → q_proj → weight
+│     │  │     <a href="../sources.html?file=llama_stacked&amp;line=150" data-source="llama_stacked" data-line="150" title="max/python/max/nn/stacked_linear.py:150">Weight naming: _omit_module_attr_name = not self._stacked → omit qkv_proj for False.</a>
+│     │  │       Registry key = layers.7.self_attn.q_proj.weight (and equivalent K/V keys).
+│     │  │       True alternative = layers.7.self_attn.qkv_proj.weight for the single joined declaration.
+│     │  │
+│     │  ├─ <a href="../sources.html?file=model&amp;line=121" data-source="model" data-line="121" title="max/python/max/pipelines/architectures/llama3/model.py:121">_load_weights(single_model, self.state_dict) → single_model.load_state_dict(...)</a>
+│     │  │  <a href="../sources.html?file=model&amp;line=125" data-source="model" data-line="125" title="max/python/max/pipelines/architectures/llama3/model.py:125">Options: override_quantization_encoding=True, weight_alignment=1, strict=False.</a>
+│     │  │  ├─ <a href="../sources.html?file=nn_layer&amp;line=702" data-source="nn_layer" data-line="702" title="max/python/max/nn/layer/layer.py:702">_iter_named_weights yields full_weight_name, Weight declaration, owning child layer</a>
+│     │  │  │  Example full_weight_name = "layers.7.self_attn.q_proj.weight".
+│     │  │  ├─ <a href="../sources.html?file=nn_layer&amp;line=536" data-source="nn_layer" data-line="536" title="max/python/max/nn/layer/layer.py:536">data = state_dict.get(full_weight_name) → WeightData for that name</a>
+│     │  │  │  └─ <a href="../sources.html?file=nn_layer&amp;line=763" data-source="nn_layer" data-line="763" title="max/python/max/nn/layer/layer.py:763">_array_from_weight_loader(weight, data, ...).data → raw host Buffer</a>
+│     │  │  │     Check shape/dtype/encoding and alignment; use the mapped view when no conversion is needed.
+│     │  │  ├─ <a href="../sources.html?file=nn_layer&amp;line=556" data-source="nn_layer" data-line="556" title="max/python/max/nn/layer/layer.py:556">self._weight_values[full_weight_name] = data; here self is single_model</a>
+│     │  │  │  <span class="qp-buffer-note">single_model._weight_values[key] → the Buffer reached by pipeline_model.state_dict[key].data.</span>
+│     │  │  │  The Weight declaration and actual Buffer are separate objects linked by the canonical key.
+│     │  │  └─ <a href="../sources.html?file=nn_layer&amp;line=557" data-source="nn_layer" data-line="557" title="max/python/max/nn/layer/layer.py:557">weight.name = full_weight_name → the same key will appear in mo.constant_external</a>
+│     │  │     <span class="qp-buffer-note">Dictionary assignment retains buffer access; it does not transfer WQ to GPU.</span>
+│     │  └─ <a href="../sources.html?file=spec&amp;line=78" data-source="spec" data-line="78" title="max/python/max/pipelines/lib/graph_specs.py:78">GraphSpec(single_model, &quot;llama3&quot;, input_types, weights=single_model.state_dict())</a>
+│     │     <a href="../sources.html?file=nn_layer&amp;line=591" data-source="nn_layer" data-line="591" title="max/python/max/nn/layer/layer.py:591">state_dict() returns a new name → Buffer dictionary containing the already-loaded values.</a>
+│     │     Buffer chain (unchanged checkpoint dtype): mapped shard → WQ subBuffer → Python Buffer
+│     │       → pipeline_model.state_dict[key].data → single_model._weight_values[key] → GraphSpec weights.
+│     │     OUT: Python model objects + input types + concrete host weights; GPU initialization is phase D.
+│     └─ <a href="../sources.html?file=spec&amp;line=183" data-source="spec" data-line="183" title="max/python/max/pipelines/lib/graph_specs.py:183">load_graphs resumes: compile_and_init_graphs(session, specs) → phases C and D</a>
 │
 <span id="q-stack-trace" class="qp-phase"></span>├─ <a href="../sources.html?file=spec&amp;line=114" data-source="spec" data-line="114" title="max/python/max/pipelines/lib/graph_specs.py:114">C · TRACE: GraphSpec.trace → Llama3.trace → Graph(name, forward, input_types)</a>
 │  IN: typed token/offset/KV placeholders; OUT: symbolic decoder graph.
 │  └─ <a href="../sources.html?file=graph&amp;line=922" data-source="graph" data-line="922" title="max/python/max/graph/graph.py:922">forward(*graph.inputs) → Llama3 forward → Transformer.__call__</a>
-│     └─ <a href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">embedding → _process_hidden_states → iterate decoder layers</a>
-│        └─ <a href="../sources.html?file=transformer&amp;line=306" data-source="transformer" data-line="306" title="max/python/max/nn/transformer/transformer.py:306">TransformerBlock: self.self_attn(..., self.input_layernorm(x), ...)</a>
-│           IN to attention: symbolic normalized X[T,4096]. Original x stays live for the residual.
-│           └─ <a href="../sources.html?file=attention&amp;line=511" data-source="attention" data-line="511" title="max/python/max/nn/attention/attention_with_rope.py:511">AttentionWithRope.__call__: qkv = self.qkv_proj(X)</a>
-│              └─ <a href="../sources.html?file=llama_stacked&amp;line=403" data-source="llama_stacked" data-line="403" title="max/python/max/nn/stacked_linear.py:403">StackedLinear.__call__(X)</a>
-│                 ├─ <a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">self.stacked_weight → existing joined Weight OR _concat_child_weights()</a>
-│                 │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=182" data-source="llama_stacked" data-line="182" title="max/python/max/nn/stacked_linear.py:182">read child weights in names order: Q, K, V</a>
-│                 │  │  └─ <a href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Weight._mlir_value → _add_weight_to_graph → Graph.add_weight</a>
-│                 │  │     ├─ <a href="../sources.html?file=graph&amp;line=1643" data-source="graph" data-line="1643" title="max/python/max/graph/graph.py:1643">register mo.constant_external(name); reuse an already registered weight</a>
-│                 │  │     │  DO: refer to a named tensor whose values the registry supplies at INIT.
-│                 │  │     └─ <a href="../sources.html?file=graph&amp;line=1694" data-source="graph" data-line="1694" title="max/python/max/graph/graph.py:1694">record transfer/placement to the declaration&#x27;s target device</a>
-│                 │  │        <span class="qp-state-note">This records graph operations; symbolic tensors are prepared for compilation.</span>
-│                 │  └─ <a href="../sources.html?file=llama_stacked&amp;line=212" data-source="llama_stacked" data-line="212" title="max/python/max/nn/stacked_linear.py:212">ops.concat([WQ, WK, WV]) → Wstack[12288,4096</a>]
-│                 │     Axis 0 joins OUTPUT-feature rows; each row still has K=4096 input weights.
-│                 │     rows 0:4096 = Q; 4096:8192 = K; 8192:12288 = V.
-│                 │     WATCH: the Python property records concat; trained arrays are not concatenated in Python per token.
-│                 ├─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">w = self.stacked_weight.to(X.device)</a>
-│                 │  Same-device values can be reused; a graph placement request is not an immediate Python copy.
-│                 └─ <a href="../sources.html?file=linear&amp;line=566" data-source="linear" data-line="566" title="max/python/max/nn/linear.py:566">linear(X, w, quant_config=None, ...)</a>
-│                    └─ <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">ops.matmul(X, w.T, out_dtype=out_dtype)</a>
-│                       IN: X[T,4096] and logical w.T[4096,12288].
-│                       WATCH: .T specifies an operand view; lowering chooses flags/layout/preparation.
-│                       └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=93" data-source="stage_graph_matmul" data-line="93" title="max/python/max/graph/ops/matmul.py:93">graph/ops/matmul.py: wrap inputs; check device and dtype</a>
-│                          └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=103" data-source="stage_graph_matmul" data-line="103" title="max/python/max/graph/ops/matmul.py:103">Graph.current._add_op_generated(rmo.MatmulOp, input_x=X, input_y=w.T)</a>
-│                             OUT: TensorValue C[T,12288], BF16 in this example.
-│                             <span class="qp-state-note">Records matrix multiplication; no token's 4096-term dot product runs during tracing.</span>
-│                             The no-bias branch returns C directly to AttentionWithRope.
-│                             C then feeds the symbolic RoPE/split/KV-store stage in phase G.
+│     └─ <a href="../sources.html?file=transformer&amp;line=670" data-source="transformer" data-line="670" title="max/python/max/nn/transformer/transformer.py:670">h = self.embed_tokens(tokens) → self._process_hidden_states(h, KV, ..., offsets)</a>
+│        └─ <a href="../sources.html?file=transformer&amp;line=635" data-source="transformer" data-line="635" title="max/python/max/nn/transformer/transformer.py:635">for idx, layer in enumerate(self.layers): h = layer(layer_idx, h, KV, freqs, offsets)</a>
+│           layer_idx = ops.constant(idx, uint32, CPU); choose idx=7 for this walkthrough.
+│           For layer 7, incoming h is layer 6's output; all of these values are symbolic here.
+<span id="q-normalized-input" class="qp-phase"></span>│           └─ <a href="../sources.html?file=transformer&amp;line=293" data-source="transformer" data-line="293" title="max/python/max/nn/transformer/transformer.py:293">TransformerBlock.__call__(layer_idx, x=h, kv_collection, freqs_cis, input_row_offsets)</a>
+│              self is block 7. x names its original input; X below names the norm result for clarity.
+│              ├─ <a href="../sources.html?file=norm&amp;line=72" data-source="norm" data-line="72" title="max/python/max/nn/norm/rms_norm.py:72">evaluate self.input_layernorm(x) → RMSNorm.__call__(x) before calling attention</a>
+│              │  IN: symbolic x[T,4096] and this block's input_layernorm.weight gamma[4096].
+│              │  ├─ <a href="../sources.html?file=norm&amp;line=72" data-source="norm" data-line="72" title="max/python/max/nn/norm/rms_norm.py:72">validate last dimension; weight = self.weight.cast(x.dtype); weight.to(x.device)</a>
+│              │  └─ <a href="../sources.html?file=norm&amp;line=87" data-source="norm" data-line="87" title="max/python/max/nn/norm/rms_norm.py:87">ops.rms_norm(x, weight, eps, weight_offset=0, multiply_before_cast=False) → X</a>
+│              │     OUT: symbolic normalized X[T,4096], BF16 on GPU(0) in this example.
+│              │     <span class="qp-state-note">The norm op is recorded; symbolic tensors are prepared for compilation.</span>
+│              │     Data flow: x ──→ RMSNorm ──→ X ──→ attention; x also supplies the residual below.
+│              │     See <a href="rmsnorm.html#rmsnorm-call-stack">RMSNorm section 00</a> for the preceding operation's full tree.
+│              ├─ <a href="../sources.html?file=transformer&amp;line=306" data-source="transformer" data-line="306" title="max/python/max/nn/transformer/transformer.py:306">self.self_attn(layer_idx, X, kv_collection, freqs_cis=freqs_cis, input_row_offsets=offsets)</a>
+│              │  └─ <a href="../sources.html?file=attention&amp;line=498" data-source="attention" data-line="498" title="max/python/max/nn/attention/attention_with_rope.py:498">AttentionWithRope.__call__(...) — self is the AttentionWithRope object created in B</a>
+│              │     IN: X; layer_idx selects cache layer; KV describes cache views; freqs/offsets serve RoPE/attention.
+│              │     ├─ <a href="../sources.html?file=attention&amp;line=498" data-source="attention" data-line="498" title="max/python/max/nn/attention/attention_with_rope.py:498">total_seq_len = x.shape[0] → symbolic T (512 when this prefill runs)</a>
+│              │     ├─ <a href="../sources.html?file=attention&amp;line=511" data-source="attention" data-line="511" title="max/python/max/nn/attention/attention_with_rope.py:511">qkv = self.qkv_proj(x) → call the stored StackedLinear object with normalized X</a>
+│              │     │  X is AttentionWithRope's local x; qkv is its local name for the joined result C.
+│              │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=403" data-source="llama_stacked" data-line="403" title="max/python/max/nn/stacked_linear.py:403">StackedLinear.__call__(x=X) — self now means that StackedLinear object</a>
+│              │     │     ├─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">first evaluate self.stacked_weight, then .to(x.device), to obtain w</a>
+│              │     │     │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=166" data-source="llama_stacked" data-line="166" title="max/python/max/nn/stacked_linear.py:166">stacked_weight property: _stacked=True → self.weight; False → _concat_child_weights()</a>
+│              │     │     │  │  Here _stacked=False, so continue with the three child declarations:
+│              │     │     │  │  ├─ <a href="../sources.html?file=llama_stacked&amp;line=182" data-source="llama_stacked" data-line="182" title="max/python/max/nn/stacked_linear.py:182">weights = [self._child(n).weight for n in self._names</a>]
+│              │     │     │  │  │  <a href="../sources.html?file=llama_stacked&amp;line=163" data-source="llama_stacked" data-line="163" title="max/python/max/nn/stacked_linear.py:163">_child(n) = getattr(self,n) → q_proj, then k_proj, then v_proj.</a>
+│              │     │     │  │  │  The list holds three Weight references; child Linear.__call__ is not called.
+│              │     │     │  │  └─ <a href="../sources.html?file=llama_stacked&amp;line=212" data-source="llama_stacked" data-line="212" title="max/python/max/nn/stacked_linear.py:212">ops.concat(weights, axis=0) — default axis; clipping/quantization absent here</a>
+│              │     │     │  │     ├─ <a href="../sources.html?file=q_graph_concat&amp;line=76" data-source="q_graph_concat" data-line="76" title="max/python/max/graph/ops/concat.py:76">vals = [TensorValue(v) for v in original_vals] → wrap Q/K/V declarations</a>
+│              │     │     │  │     │  <a href="../sources.html?file=graph_value&amp;line=414" data-source="graph_value" data-line="414" title="max/python/max/graph/value.py:414">TensorValue(weight) reads weight._mlir_value; wrapping does not read the matrix entries.</a>
+<span id="q-external-weight" class="qp-phase"></span>│              │     │     │  │     │  └─ <a href="../sources.html?file=graph_weight&amp;line=938" data-source="graph_weight" data-line="938" title="max/python/max/graph/weight.py:938">Weight._mlir_value → _add_weight_to_graph(weight) → Graph.current.add_weight(weight)</a>
+│              │     │     │  │     │     Follow WQ once; WK and WV repeat this process with their own keys:
+│              │     │     │  │     │     ├─ <a href="../sources.html?file=graph_weight&amp;line=954" data-source="graph_weight" data-line="954" title="max/python/max/graph/weight.py:954">force_initial_weight_on_host = not weight._has_alias → True here</a>
+│              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1643" data-source="graph" data-line="1643" title="max/python/max/graph/graph.py:1643">lookup graph._weights[weight.name]: same name + same Weight → reuse external reference</a>
+│              │     │     │  │     │     │  A different Weight with that name raises; equal matrix values do not merge names.
+│              │     │     │  │     │     │  Weight._mlir_value is cached; graph lookup also protects symbol identity.
+│              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1669" data-source="graph" data-line="1669" title="max/python/max/graph/graph.py:1669">first use: TensorType(BF16, [4096,4096], device=CPU)</a>
+│              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1673" data-source="graph" data-line="1673" title="max/python/max/graph/graph.py:1673">Graph.current._add_op(mo.constant_external, result=tensor_type, name=weight.name, ...)</a>
+│              │     │     │  │     │     │  name="layers.7.self_attn.q_proj.weight"; align=1 from the loader; alias=False.
+│              │     │     │  │     │     │  <a href="../sources.html?file=graph&amp;line=1684" data-source="graph" data-line="1684" title="max/python/max/graph/graph.py:1684">InsertionPoint.at_block_begin(self._graph_body) puts the external reference near the start.</a>
+│              │     │     │  │     │     │  <span class="qp-state-note">This op declares a named external tensor; the graph does not embed WQ's 32 MiB of numbers.</span>
+│              │     │     │  │     │     │  Registry association at INIT: this name → GraphSpec weights[name] → WQ_host.
+│              │     │     │  │     │     │  "constant" means a fixed model input; "external" means values come from that registry.
+│              │     │     │  │     │     ├─ <a href="../sources.html?file=graph&amp;line=1692" data-source="graph" data-line="1692" title="max/python/max/graph/graph.py:1692">graph._weights[name] = _GraphWeight(weight, weight_tensor)</a>
+│              │     │     │  │     │     │  <span class="qp-buffer-note">This graph cache holds the declaration + symbolic CPU tensor, not the host Buffer dictionary.</span>
+│              │     │     │  │     │     └─ <a href="../sources.html?file=graph&amp;line=1694" data-source="graph" data-line="1694" title="max/python/max/graph/graph.py:1694">initial_device != weight.device → weight_tensor = weight_tensor.to(weight.device)</a>
+│              │     │     │  │     │        Yes: .to(GPU(0)) occurs HERE, inside Graph.add_weight for each Q/K/V weight.
+│              │     │     │  │     │        └─ <a href="../sources.html?file=graph_value&amp;line=830" data-source="graph_value" data-line="830" title="max/python/max/graph/value.py:830">TensorValue.to(device) → ops.transfer_to(self, device)</a>
+│              │     │     │  │     │           ├─ <a href="../sources.html?file=graph_transfer&amp;line=69" data-source="graph_transfer" data-line="69" title="max/python/max/graph/ops/transfer_to.py:69">if source == destination: return x; otherwise construct a transfer node</a>
+│              │     │     │  │     │           ├─ <a href="../sources.html?file=graph_transfer&amp;line=79" data-source="graph_transfer" data-line="79" title="max/python/max/graph/ops/transfer_to.py:79">CPU → GPU uses in_chain = Graph.current.always_ready_chain</a>
+│              │     │     │  │     │           └─ <a href="../sources.html?file=graph_transfer&amp;line=88" data-source="graph_transfer" data-line="88" title="max/python/max/graph/ops/transfer_to.py:88">graph._add_op(rmo.mo_transfer, GPU TensorType, chain type, x, in_chain)</a>
+│              │     │     │  │     │              OUT: a symbolic BF16 GPU tensor of the same [4096,4096] shape.
+│              │     │     │  │     │              Graph.add_weight places the transfer after its external-constant op.
+│              │     │     │  │     │              <span class="qp-state-note">Records placement now; compiled INIT performs eligible allocation/copy later in D.</span>
+│              │     │     │  │     │              The always-ready root permits hoisting; the output still depends on the transfer.
+│              │     │     │  │     ├─ <a href="../sources.html?file=q_graph_concat&amp;line=76" data-source="q_graph_concat" data-line="76" title="max/python/max/graph/ops/concat.py:76">check matching rank, other dimensions and device; axis_attr = integer 0</a>
+<span id="q-concat-weights" class="qp-phase"></span>│              │     │     │  │     └─ <a href="../sources.html?file=q_graph_concat&amp;line=95" data-source="q_graph_concat" data-line="95" title="max/python/max/graph/ops/concat.py:95">Graph.current._add_op(rmo.concat, vals, axis=axis_attr)[0].tensor → Wstack</a>
+│              │     │     │  │        OUT: symbolic Wstack[12288,4096] on the common device.
+│              │     │     │  │        WHY: each projection uses the SAME X; concatenate their output-feature rows.
+│              │     │     │  │          Wstack = [ WQ rows 0:4096      ]    each row has 4096 input weights
+│              │     │     │  │                   [ WK rows 4096:8192   ]    three distinct learned matrices
+│              │     │     │  │                   [ WV rows 8192:12288  ]    preserved in Q → K → V order
+│              │     │     │  │          X @ Wstack.T = [ X@WQ.T | X@WK.T | X@WV.T ] = [ Q | K | V ].
+│              │     │     │  │        One graph matmul expresses all three projections, with the same total dot products.
+│              │     │     │  │        Axis 1 would produce [4096,12288] weights and the wrong input-feature dimension.
+│              │     │     │  │        Tiny example: X=[2,3]; WQ rows=(1,0),(0,1); WK rows=(1,1),(1,-1); WV rows=(2,0),(0,2).
+│              │     │     │  │          stack rows → [6,2]; X @ Wstack.T = [2,3 | 5,-1 | 4,6]. No Q+K+V summation.
+│              │     │     │  │        <span class="qp-state-note">concat records how weights join; it does not concatenate trained arrays in Python per token.</span>
+│              │     │     │  │        Compiled preparation/hoisting decides when and where joined storage is formed (phase D).
+│              │     │     │  └─ <a href="../sources.html?file=llama_stacked&amp;line=405" data-source="llama_stacked" data-line="405" title="max/python/max/nn/stacked_linear.py:405">w = returned_Wstack.to(x.device) → TensorValue.to → transfer_to</a>
+│              │     │     │     Wstack and X are both GPU(0) here: return the same symbolic value; no new transfer node.
+│              │     │     │     This is the SECOND placement site; each child was already placed inside Graph.add_weight.
+│              │     │     ├─ <a href="../sources.html?file=linear&amp;line=566" data-source="linear" data-line="566" title="max/python/max/nn/linear.py:566">result = linear(x, w, quant_config=None, input_scale=None, weight_scale=None, weight_scale_2=None)</a>
+│              │     │     │  └─ <a href="../sources.html?file=linear&amp;line=625" data-source="linear" data-line="625" title="max/python/max/nn/linear.py:625">unquantized branch → ops.matmul(x, weight.T, out_dtype=None)</a>
+│              │     │     │     ├─ <a href="../sources.html?file=graph_value&amp;line=1028" data-source="graph_value" data-line="1028" title="max/python/max/graph/value.py:1028">weight.T → TensorValue.transpose(-1,-2) → ops.transpose</a>
+│              │     │     │     │  └─ <a href="../sources.html?file=q_graph_transpose&amp;line=96" data-source="q_graph_transpose" data-line="96" title="max/python/max/graph/ops/transpose.py:96">record rmo.MoTransposeOp with shape [4096,12288] and permutation [1,0</a>]
+│              │     │     │     │     A symbolic transpose is requested; lowering chooses a flag, view or layout preparation.
+<span id="q-matmul-recording" class="qp-phase"></span>│              │     │     │     └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=93" data-source="stage_graph_matmul" data-line="93" title="max/python/max/graph/ops/matmul.py:93">ops.matmul(lhs=X, rhs=w.T) → graph/ops/matmul.py</a>
+│              │     │     │        ├─ <a href="../sources.html?file=stage_graph_matmul&amp;line=93" data-source="stage_graph_matmul" data-line="93" title="max/python/max/graph/ops/matmul.py:93">lhs = TensorValue(lhs); rhs = TensorValue(rhs); assert_same_device(...)</a>
+│              │     │     │        │  IN: symbolic X[T,4096] and w.T[4096,12288]; both on GPU(0).
+│              │     │     │        │  out_dtype=None → require equal input dtypes; choose out_dtype=BF16 here.
+│              │     │     │        ├─ <a href="../sources.html?file=stage_graph_matmul&amp;line=103" data-source="stage_graph_matmul" data-line="103" title="max/python/max/graph/ops/matmul.py:103">inferred = Graph.current._add_op_generated(rmo.MatmulOp, input_x=lhs, input_y=rhs)[0].tensor</a>
+│              │     │     │        │  └─ <a href="../sources.html?file=graph&amp;line=1246" data-source="graph" data-line="1246" title="max/python/max/graph/graph.py:1246">Graph._add_op_generated(...) — generic operation-insertion helper</a>
+│              │     │     │        │     ├─ <a href="../sources.html?file=graph&amp;line=1257" data-source="graph" data-line="1257" title="max/python/max/graph/graph.py:1257">location = _location(...); builder = OpBuilder(Block._from_cmlir(self._current_block).end)</a>
+│              │     │     │        │     │  Select the current graph block's end; location tracks Python source/profile information.
+│              │     │     │        │     ├─ <a href="../sources.html?file=graph&amp;line=478" data-source="graph" data-line="478" title="max/python/max/graph/graph.py:478">_to_mlir(args/kwargs) recursively converts TensorValue operands via .to_mlir()</a>
+│              │     │     │        │     │  <span class="qp-state-note">Pass IR value handles for X and w.T; no activation/weight payload is read here.</span>
+│              │     │     │        │     ├─ <a href="../sources.html?file=graph&amp;line=1258" data-source="graph" data-line="1258" title="max/python/max/graph/graph.py:1258">op = rmo.MatmulOp(builder, location, input_x=X_handle, input_y=WT_handle)</a>
+│              │     │     │        │     │  Generated binding constructs the rmo.matmul operation in the graph.
+│              │     │     │        │     │  Shape rule for these rank-2 inputs: [T,K] @ [K,N] → [T,N]; K=4096, N=12288.
+│              │     │     │        │     ├─ <a href="../sources.html?file=graph&amp;line=1261" data-source="graph" data-line="1261" title="max/python/max/graph/graph.py:1261">self._verify_op(op) → verification helper; diagnostics become Python errors</a>
+│              │     │     │        │     └─ <a href="../sources.html?file=graph&amp;line=1277" data-source="graph" data-line="1277" title="max/python/max/graph/graph.py:1277">_set_output_param_decls(...); return [Value.from_mlir(result) for result in op.results</a>]
+│              │     │     │        │        [0] selects the first operation result; .tensor exposes its TensorValue wrapper.
+│              │     │     │        │        [0] does not select token 0. This result represents the entire [T,12288] tensor.
+│              │     │     │        └─ <a href="../sources.html?file=stage_graph_matmul&amp;line=108" data-source="stage_graph_matmul" data-line="108" title="max/python/max/graph/ops/matmul.py:108">result = inferred.to_mlir(); result.type = TensorType(out_dtype, inferred.shape, inferred.device)</a>
+│              │     │     │           Return TensorValue(result); the wrapper applies the caller's output dtype after shape inference.
+│              │     │     │           OUT: C[T,12288], BF16 on GPU(0). out_dtype is not an argument to rmo.MatmulOp above.
+│              │     │     │           <span class="qp-state-note">Records matrix multiplication; no token's 4096-term dot product runs during tracing.</span>
+│              │     │     │           <span class="qp-buffer-note">C is a symbolic result, not an allocated output Buffer; compiled execution supplies storage in D/E.</span>
+│              │     │     └─ <a href="../sources.html?file=llama_stacked&amp;line=230" data-source="llama_stacked" data-line="230" title="max/python/max/nn/stacked_linear.py:230">bias = self.stacked_bias → None because _has_bias=False; skip adding bias</a>
+│              │     │        <a href="../sources.html?file=llama_stacked&amp;line=420" data-source="llama_stacked" data-line="420" title="max/python/max/nn/stacked_linear.py:420">return result → linear result C → StackedLinear result → AttentionWithRope local qkv.</a>
+│              │     │        All these Python result names refer to the same logical matmul output in this no-bias case.
+│              │     └─ <a href="../sources.html?file=attention&amp;line=525" data-source="attention" data-line="525" title="max/python/max/nn/attention/attention_with_rope.py:525">continue AttentionWithRope: skip optional Q/K norm; record RoPE / split / KV store using qkv=C</a>
+│              │        ├─ <a href="../sources.html?file=kernels&amp;line=438" data-source="kernels" data-line="438" title="max/python/max/nn/kernels.py:438">ops.cast(freqs_cis, qkv.dtype).to(qkv.device); rope_split_store_ragged(...) → rotated Q</a>
+│              │        │  OUT: xq[T,4096] → reshape[T,32,128]; K/V are routed to the cache by the recorded consumer.
+│              │        └─ <a href="../sources.html?file=attention&amp;line=557" data-source="attention" data-line="557" title="max/python/max/nn/attention/attention_with_rope.py:557">flash_attention_ragged → reshape[T,4096] → self.o_proj(attn_out) → return to block</a>
+│              │           The block receives the full attention output [T,4096], not the raw joined C[T,12288].
+│              │           Phase G expands the consumer's runtime work; recording it here still runs no GPU kernel.
+│              └─ <a href="../sources.html?file=transformer&amp;line=315" data-source="transformer" data-line="315" title="max/python/max/nn/transformer/transformer.py:315">TransformerBlock resumes: h = x + attn_out; mlp = self.mlp(self.post_attention_layernorm(h)); return h + mlp</a>
+│                 Residual multiplier is 1.0 here. The original x and normalized X are distinct graph values.
+│                 Symbolic branch: x ──────────────────→ add ←─ full attention(X); then norm → MLP → second add.
+│                 The loop assigns returned h for the next block; decoder outputs eventually become Graph outputs.
 │
 <span id="q-stack-compile" class="qp-phase"></span>├─ <a href="../sources.html?file=engine&amp;line=897" data-source="engine" data-line="897" title="max/python/max/engine/api.py:897">D · COMPILE / INIT: session.compile_reusing_mefs(traced_graph, ...)</a>
 │  IN: graph, target and compiler options; OUT: compiled executable or compatible cached MEF.
