@@ -424,16 +424,27 @@ The block and warp tile sizes are kernel configuration choices. Once those sizes
 ceil(513/128) = ceil(4.0078125) = 5
 ```
 
-The grid uses **(column tiles, row tiles, K partitions)** in this route. The final 1 means one grid partition covers the full reduction width. Applying these choices gives the original calculation below.
+The grid uses **(column tiles, row tiles, K partitions)** in this route. The final 1 means each output tile has one K partition covering all 4096 input features; no split-K.
 
 ```text
-row tiles    = ceil(512/128)   = 4
-column tiles = ceil(12288/128) = 96
-grid         = (96,4,1)       → 384 blocks
-warps/block  = (128/64) × (128/64) = 4
-threads/block = 4 × 32 = 128
+Output C: 512 rows × 12,288 columns
 
-column tiles 0…31 → Q     32…63 → K     64…95 → V
+Row tiles    = ceil(512 / 128)   = 4
+Column tiles = ceil(12288 / 128) = 96
+
+grid_dim = (96,4,1)
+            │  │ └─ one K partition
+            │  └─── four row tiles
+            └───── ninety-six column tiles
+
+Warps per block   = (128/64) × (128/64) = 4
+Threads per block = 4 × 32 = 128
+
+Total blocks           = 96 × 4 = 384
+Total launched threads = 384 × 128 = 49,152
+
+Column tiles:
+  0…31 → Q       32…63 → K       64…95 → V
 ```
 
 Column numbering starts at zero. Tile column j covers output columns 128j through 128j+127, which gives these boundaries.
@@ -444,23 +455,39 @@ Column numbering starts at zero. Tile column j covers output columns 128j throug
 | K | 4096–8191 | 32–63 | 63 − 32 + 1 = 32 |
 | V | 8192–12287 | 64–95 | 95 − 64 + 1 = 32 |
 
+**A warp tile is the rectangle of output values that one warp's 32 threads calculate together.** Here, 64×64 counts output values and 32 counts threads doing the work. One block's 128 threads compute 128×128 = 16,384 values; each of its four warps computes one 64×64 = 4,096-value part.
+
+For this diagram, take the **first Q tile: output rows 0–127 and columns 0–127**. Rows represent tokens; columns represent Q features. Select “First Q tile” in the explorer above to see the same coordinates.
+
 ```text
-one 128×128 output tile
-┌──────────────────┬──────────────────┐
-│ warp 0 · 64×64   │ warp 1 · 64×64   │ 64 rows
-│ 32 threads       │ 32 threads       │
-├──────────────────┼──────────────────┤
-│ warp 2 · 64×64   │ warp 3 · 64×64   │ 64 rows
-│ 32 threads       │ 32 threads       │
-└──────────────────┴──────────────────┘
-      64 columns         64 columns
+                 columns 0–63   columns 64–127
+                ┌──────────────┬──────────────┐
+                │    Warp 0    │    Warp 1    │
+   rows 0–63    │              │              │
+                │ 64×64 values │ 64×64 values │
+                │  32 threads  │  32 threads  │
+                ├──────────────┼──────────────┤
+                │    Warp 2    │    Warp 3    │
+   rows 64–127  │              │              │
+                │ 64×64 values │ 64×64 values │
+                │  32 threads  │  32 threads  │
+                └──────────────┴──────────────┘
+
+               Entire rectangle: BLOCK TILE
+               Each quadrant:    WARP TILE
 
 4 warps × 32 threads = 128 threads in this block
 ```
 
-Each block computes all 4096 input-feature contributions for its output tile. The 384 blocks describe the full launch. Hardware schedules those blocks across the available processing units.
+Warp 0 computes the first 64 Q features for the first 64 tokens. **Its 32 threads handle multiple values over many instructions.** They collectively hold 4,096 partial sums: 4,096 / 32 = 128 accumulator values per thread in this configuration. Those values are arranged in fragments for Tensor Core instructions.
+
+Each warp keeps updating its output region as the block moves through all 4096 input features in 128 chunks of 32. The completed regions form the block's output tile. The 384 blocks describe the full launch; hardware schedules them across the available SMs.
+
+SOURCE · [[config-grid|grid and block dimensions]] · [[block-map|warp coordinates]] · [[accumulators|partial sums and input chunks]]
 
 ### 2 · Locate Q[5,130] within a block and warp — [04a.2](#q-warp-map)
+
+Now move to the neighbouring Q tile, whose columns are 128–255. This is the explorer's initial selection and the example followed below.
 
 ```text
 output coordinate (row 5, column 130)
@@ -470,7 +497,7 @@ output coordinate (row 5, column 130)
   → warp 0's region C[0:64,128:192]
 ```
 
-These are logical tile coordinates after any block remapping. Warp 0's 32 lanes collectively hold its 64×64 = 4096 accumulators: 128 values per lane in this configuration. A lane holds fragments of the collective calculation.
+These are logical tile coordinates after any block remapping. A lane holds fragments of the collective calculation.
 
 ### 3 · Bring matching input chunks to the block — [04a.3](#q-input-staging)
 

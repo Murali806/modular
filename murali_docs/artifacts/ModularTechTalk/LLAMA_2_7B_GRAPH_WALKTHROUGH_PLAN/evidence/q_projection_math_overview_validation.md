@@ -306,3 +306,36 @@ row appears once in the first overview table, contains all three expected
 cells, and is visible when opening `#q-math-overview`. No document-width
 overflow at 390 pixels. Only the documentation source, generated Q reader
 and this evidence record changed; original implementation files are unchanged.
+
+## Warp-tile and full-grid diagrams in 04a.00
+
+December 26, 2026. Baseline: `992ee60008`. Expanded the existing static grid
+calculation and warp diagram using the user's requested examples. The grid
+diagram labels all three dimensions, 384 blocks, 49,152 launched threads and
+the Q/K/V tile-column bands. The warp diagram labels output rows/columns and
+distinguishes the whole block tile from its four warp tiles.
+
+SOURCE: Uses the existing full-A100 BF16 512-token QKV configuration, no
+split-K. Added the collective 32-thread / 4,096-output explanation and 128
+accumulator values per thread. The first-Q-tile diagram is explicitly separate
+from the following Q[5,130] example in the neighbouring tile. Added source
+links for grid dimensions, warp coordinates and accumulator construction.
+No model or GPU execution was performed.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node
+git diff --check -- '*q_projection*'
+```
+
+CPU-RUN: Build and whitespace checks passed. Inline Playwright checks passed
+in Chromium 156.0.8078.4 for both rendered diagrams, grid-arrow alignment,
+direct fragment opening, the explorer's initial neighbouring tile, selecting
+First Q tile and inspecting warp 3, all three themes, and 1440/390/320-pixel
+widths. No document-width overflow. Screenshots inspected in all themes.
+The no-JavaScript check initially closed a parent disclosure already opened
+by native fragment navigation; corrected the check to inspect its open state
+before clicking. Both diagrams then passed visibility and mobile checks with
+JavaScript disabled. No browser errors. Generated Q HTML: 100,257 bytes,
+within its 100 KiB budget. Existing animation code and styles are unchanged.
+Original MAX/Mojo implementation files and unrelated pending work are unchanged.
