@@ -175,6 +175,7 @@ def build_hardware_page(folder, sources, md):
             f'<a href="{assets}{PAGE}#q-math-overview">← Q projection · 04a.00</a> · '
             '<a href="memory_access_for_kernels.html">GPU memory access</a></nav>'
             '<nav class="q-nav" aria-label="A100 hardware sections">'
+            '<a href="#a100-sm-thread-counts">SM and thread counts</a>'
             '<a href="#q-execution-primer">Grid → thread hierarchy</a>'
             '<a href="#q-hardware-map">A100 hardware diagram</a>'
             '<a href="#q-physical-inventory">Physical resource counts</a>'

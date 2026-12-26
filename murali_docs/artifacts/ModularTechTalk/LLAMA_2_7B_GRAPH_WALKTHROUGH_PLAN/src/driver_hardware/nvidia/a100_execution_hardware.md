@@ -1,3 +1,20 @@
+<div id="a100-sm-thread-counts" class="q-visual" aria-labelledby="a100-sm-thread-title">
+<h4 id="a100-sm-thread-title">A100 at a glance · how many SMs and threads?</h4>
+<p><strong>A full NVIDIA A100 has 108 physical SMs and supports up to 2,048 resident threads per SM.</strong> These counts assume the full GPU, without a MIG partition.</p>
+<table>
+<thead><tr><th scope="col">What you are counting</th><th scope="col">Number</th></tr></thead>
+<tbody>
+<tr><th scope="row">Physical SMs</th><td><strong>108</strong> Streaming Multiprocessors.</td></tr>
+<tr><th scope="row">Maximum resident threads per SM</th><td><strong>2,048</strong> = 64 warps × 32 threads.</td></tr>
+<tr><th scope="row">Theoretical maximum resident threads across the GPU</th><td><strong>221,184</strong> = 108 SMs × 2,048 threads/SM.</td></tr>
+</tbody>
+</table>
+<p><strong>Resident threads have execution state allocated on an SM.</strong> They can be executing or waiting. The physical execution units serve those threads over time; the residency count does not mean 221,184 instructions execute simultaneously.</p>
+<p>Your kernel's register and shared-memory requirements, together with its block size, can reduce the number of threads resident at once. A launch can contain more threads than fit at once; pending blocks run as resources become available.</p>
+<p class="q-visual-caption">SOURCE · <a href="https://docs.nvidia.com/deeplearning/performance/dl-performance-gpu-background/index.html">NVIDIA A100: SM count and GPU execution model</a> · <a href="https://docs.nvidia.com/cuda/ampere-tuning-guide/#occupancy">Ampere occupancy limits</a>. The GPU-wide count is calculated from the architectural limits; it is not measured occupancy.</p>
+<p><a href="#q-execution-primer">Read the grid → thread hierarchy →</a> · <a href="#q-scheduler-explorer">See how resident warps are scheduled →</a></p>
+</div>
+
 **SOURCE · illustrative QKV configuration.** The examples use 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores. Return to [04a.00 · Q projection math](../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-math-overview) for the connected calculation.
 
 <div id="q-execution-primer" class="q-visual" aria-labelledby="q-execution-primer-title">

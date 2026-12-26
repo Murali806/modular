@@ -251,3 +251,38 @@ Q reader: 97,837 bytes, under its restored 100 KiB budget. Hardware guide:
 30,656 bytes, under 40 KiB. The legacy full validator was not run; its size
 guard matches the reader builder. Browser scripts and screenshots remain
 session-local. Unrelated architecture and heads/RoPE changes are preserved.
+
+## A100 SM and resident-thread summary
+
+December 26, 2026. Baseline: `928aa7a211`. Hardware: full NVIDIA A100,
+SM80, 108 enabled SMs, without MIG. This is a static documentation update;
+no model, GPU execution or occupancy measurement was run.
+
+SOURCE: Added a summary before the QKV example, with 108 SMs, the per-SM
+limit of 64 warps × 32 threads = 2,048 resident threads, and the calculated
+GPU-wide ceiling of 108 × 2,048 = 221,184. Explains execution state,
+resource-dependent residency and pending blocks, with links to the existing
+hierarchy and scheduler diagrams. Added a navigation anchor for the summary.
+
+Primary references checked December 26, 2026:
+
+- https://docs.nvidia.com/deeplearning/performance/dl-performance-gpu-background/index.html
+- https://docs.nvidia.com/cuda/archive/12.3.2/ampere-tuning-guide/index.html#occupancy
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node
+git diff --check -- '*q_projection*' '*a100_execution_hardware*'
+```
+
+CPU-RUN: The Node command received a session-local Playwright check on stdin.
+Passed in Chromium 156.0.8078.4: count arithmetic, 15 unique IDs, local links
+and assets, summary navigation in both directions, dark/light/Codex themes
+at 1440/390/320 pixels, and reading with JavaScript disabled. No browser errors
+or document-width overflow. Inspected screenshots of the new card in all
+three themes. Build passed; hardware HTML is 32,636 bytes, within 40 KiB.
+The Q projection HTML and shared assets have no generated changes. Original
+MAX/Mojo/compiler implementation files remain unchanged. Unrelated architecture
+and heads/RoPE work is excluded. Browser checks and screenshots are not committed.
