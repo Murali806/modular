@@ -84,13 +84,13 @@
       init:`Block (row ${s.blockRow}, column ${s.blockCol}) owns C rows ${s.row0}–${s.row0+2} and columns ${s.col0}–${s.col0+2}. Its nine threads each keep one private running sum.`,
       load:s.phase === 'load' ? `Copy A[${s.row0+r},${s.tile*3+c}]=${M.A[s.row0+r][s.tile*3+c]} into A_shared[${r},${c}], and B[${s.tile*3+r},${s.col0+c}]=${M.B[s.tile*3+r][s.col0+c]} into B_shared[${r},${c}]. ${s.worker+1} of 9 thread load-pairs are shown.` : '',
       ready:'All nine threads must finish their loads before any thread reads other threads’ shared values. Both 3 × 3 shared tiles are now complete.',
-      read:`For ${owner}, read A_shared[${s.localRow},${s.k}] and B_shared[${s.k},${s.localCol}]. Across the block, one A column and one B row supply all nine products.`,
+      read:`Each of the block’s 9 threads runs this code, using its own local_row, local_col and private acc. Here k = ${s.k}. This READ step fetches each thread’s two shared-memory operands; the next two steps show multiplication and addition. For ${owner}, thread (${s.localRow},${s.localCol}) reads a_shared[${s.localRow},${s.k}] and b_shared[${s.k},${s.localCol}]. Across the block, one A column and one B row supply all nine products.`,
       multiply:'Multiply the two operands for each thread. The product board shows all nine products. The separate addition step comes next in this teaching sequence.',
       add:`Add each product to that thread’s previous sum. ${s.completedK} of 9 input positions have now contributed. C in global memory is still waiting for the final stores.`,
       reuse:s.tile < 2 ? 'Wait until all threads finish reading the current shared tiles. The same shared slots can then be overwritten with the next input-tile pair; private acc values stay live.' : 'The source performs its second barrier for the last tile too. All nine input positions have contributed; each thread can now store its answer.',
       store:s.phase === 'store' ? `Write C[${s.row0+r},${s.col0+c}]=${M.C[s.row0+r][s.col0+c]} from thread (${r},${c})’s acc. ${s.worker+1} of this block’s 9 stores are shown. Other blocks own other output regions.` : ''
     }[s.phase];
-    return {title,desc};
+    return {title,desc,formula:s.phase === 'read' ? 'acc += a_shared[local_row, k] * b_shared[k, local_col]' : null};
   }
 
   function render(next, animate = true) {
@@ -104,6 +104,12 @@
     set('stage-label', labels[s.phase]);
     const message = phaseText(s);
     set('stage-title', message.title); set('stage-description', message.desc);
+    if (message.formula) {
+      const formula = document.createElement('code');
+      formula.className = 'stage-formula';
+      formula.textContent = message.formula;
+      $('stage-description').prepend(formula);
+    }
     set('floating-status',`Block ${s.block+1} / 9 · step ${s.step+1} / 70 · ${message.title}`);
     set('block-label', `Output block (row ${s.blockRow}, column ${s.blockCol}) · ${s.block+1} / 9`);
     set('thread-label', `Thread (local row ${s.localRow}, local column ${s.localCol}) → C[${s.row},${s.col}]`);

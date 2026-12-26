@@ -76,3 +76,26 @@ selection or timings. Shared-memory figures describe scalar payloads; actual
 allocation also follows alignment rules. Register payload is not measured
 register allocation. No Mojo compilation, GPU run or performance measurement
 was performed for this documentation change.
+
+## Step 12 banner clarification · 2026-12-26
+
+Baseline: `03772f0cd2`. SOURCE · the READ banner now displays the exact
+accumulation expression from upstream line 155 and explains that each of the
+block's nine threads runs it with its own coordinates and private accumulator.
+The text distinguishes the current operand-read step from the following
+multiply and add steps. The same explanation follows subsequent READ steps.
+
+CPU-RUN · build and JavaScript syntax checks passed:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.js
+```
+
+An inline Playwright check ran with `TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 node`
+and the same Playwright module recorded above (Chromium 156.0.8078.4).
+It verified displayed step `12 / 70` is READ, the formula and per-thread
+explanation are visible, selected-thread coordinates update, and Next/Previous
+remove and restore exactly one formula. All three themes passed at 1440, 390
+and 320 pixels with no page overflow or browser errors. The mobile banner
+screenshot was visually reviewed. `git diff --check` passed for the task files.
