@@ -90,6 +90,61 @@ async function step(page,value) {
     assert.match(await page.locator('#stage-description').innerText(),/A\[0,0\]=0/);
     await step(page,10);assert.equal(await page.locator('#tiling-animation').getAttribute('data-phase'),'ready');
     assert.equal(await page.locator('#shared-a td[data-state="current"]').count(),9);
+    // Every thread's operands and private sum must follow its own output cell.
+    const pretty = n=>n.toLocaleString('en-US');
+    for(const start of [0,6]) {
+      await page.selectOption('#output-row',String(start));
+      await page.selectOption('#output-col',String(start));
+      for(let tile=0;tile<3;tile++)for(let k=0;k<3;k++)for(let phase=0;phase<3;phase++) {
+        await step(page,11+tile*20+k*3+phase);
+        const cards=await page.locator('#products button').evaluateAll(nodes=>nodes.map(n=>({
+          address:n.querySelector('.thread-address').textContent,
+          output:n.querySelector('.thread-output').textContent,
+          factors:n.querySelector('.thread-factors').textContent,
+          sum:n.querySelector('.thread-sum').textContent
+        })));
+        for(let r=0;r<3;r++)for(let c=0;c<3;c++) {
+          const i=r*3+c, row=start+r, col=start+c, globalK=tile*3+k;
+          const a=9*row+globalK, b=18*globalK+2*col, product=a*b;
+          const before=reference(row,col,globalK), after=reference(row,col,globalK+1);
+          assert.equal(cards[i].address,`A[${r},${k}] × B[${k},${c}]`);
+          assert.equal(cards[i].output,`→ C[${row},${col}]`);
+          assert.equal(cards[i].factors,`${a} × ${b}${phase?` = ${pretty(product)}`:''}`);
+          assert.equal(cards[i].sum,phase===2?`${pretty(before)} + ${pretty(product)} = ${pretty(after)}`:`acc stays ${pretty(before)}`);
+        }
+      }
+    }
+    await page.locator('#restart').click();
+    await page.locator('#start-multiplying').click();
+    assert.equal(await page.locator('#step-number').innerText(),'12 / 70');
+    await page.locator('[data-thread-row="1"][data-thread-col="1"]').click();
+    assert.equal(await page.locator('#output-row').inputValue(),'1');
+    assert.equal(await page.locator('#output-col').inputValue(),'1');
+    assert.match(await page.locator('#selected-a-row').innerText(),/\[9, 10, 11\]/);
+    assert.match(await page.locator('#selected-b-col').innerText(),/\[2, 20, 38\]/);
+    assert.match(await page.locator('#tile-dot-product').innerText(),/9×2 \+ 10×20 \+ 11×38 = 636/);
+    assert.equal(await page.locator('#shared-a td.thread-route-cell').count(),3);
+    assert.equal(await page.locator('#shared-b td.thread-route-cell').count(),3);
+    await page.locator('[data-inner-k="1"]').click();
+    assert.equal(await page.locator('#step-range').inputValue(),'14');
+    assert.equal(await page.locator('#thread-loop tr[aria-current="step"]').getAttribute('data-loop-k'),'1');
+    assert.match(await page.locator('#acc-equation').innerText(),/acc = 18/);
+    await page.locator('#step-next').click();
+    assert.match(await page.locator('#acc-equation').innerText(),/10 × 20 = 200; acc still 18/);
+    await page.locator('#step-next').click();
+    assert.match(await page.locator('#acc-equation').innerText(),/18 \+ 200 = 218/);
+    await page.locator('[data-inner-k="2"]').click();
+    assert.equal(await page.locator('#thread-loop tr[aria-current="step"]').getAttribute('data-loop-k'),'2');
+    await step(page,19);assert.match(await page.locator('#acc-equation').innerText(),/218 \+ 418 = 636/);
+    await step(page,31);
+    assert.match(await page.locator('#thread-route').innerText(),/Carried in 636/);
+    assert.equal(await page.locator('#thread-loop [data-loop-k="0"] .loop-pair').innerText(),'12 × 56');
+    await page.locator('[data-thread-row="1"][data-thread-col="1"]').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#output-col').inputValue(),'2');
+    assert.equal(await page.locator('#step-range').inputValue(),'31');
+    console.log('PASS: all nine thread calculations across all k positions and tiles in two different output blocks; compact loop, thread selection, keyboard, step-12/k jumps and retained sums.');
+    await page.locator('#restart').click();
     await step(page,12);assert.match(await page.locator('#acc-equation').innerText(),/acc still 0/);
     await step(page,19);assert.match(await page.locator('#acc-equation').innerText(),/18 \+ 72 = 90/);
     await step(page,21);assert.equal(await page.locator('#shared-a td[data-state="old"]').count(),8);
@@ -130,6 +185,7 @@ async function step(page,value) {
     const screenshotDir=process.env.PUZZLE16_SCREENSHOTS;
     if(screenshotDir)fs.mkdirSync(screenshotDir,{recursive:true});
     for(const theme of ['dark','light','codex']) {
+      await page.setViewportSize({width:1440,height:1100});
       await page.selectOption('#theme-select',theme);
       assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
       await step(page,39);await page.locator('#shared-workbench').scrollIntoViewIfNeeded();

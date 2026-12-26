@@ -84,13 +84,78 @@
       init:`Block (row ${s.blockRow}, column ${s.blockCol}) owns C rows ${s.row0}–${s.row0+2} and columns ${s.col0}–${s.col0+2}. Its nine threads each keep one private running sum.`,
       load:s.phase === 'load' ? `Copy A[${s.row0+r},${s.tile*3+c}]=${M.A[s.row0+r][s.tile*3+c]} into A_shared[${r},${c}], and B[${s.tile*3+r},${s.col0+c}]=${M.B[s.tile*3+r][s.col0+c]} into B_shared[${r},${c}]. ${s.worker+1} of 9 thread load-pairs are shown.` : '',
       ready:'All nine threads must finish their loads before any thread reads other threads’ shared values. Both 3 × 3 shared tiles are now complete.',
-      read:`Each of the block’s 9 threads runs this code, using its own local_row, local_col and private acc. Here k = ${s.k}. This READ step fetches each thread’s two shared-memory operands; the next two steps show multiplication and addition. For ${owner}, thread (${s.localRow},${s.localCol}) reads a_shared[${s.localRow},${s.k}] and b_shared[${s.k},${s.localCol}]. Across the block, one A column and one B row supply all nine products.`,
-      multiply:'Multiply the two operands for each thread. The product board shows all nine products. The separate addition step comes next in this teaching sequence.',
+      read:`Each of the block’s 9 threads keeps its own row, column and acc. Only k changes. Here k = ${s.k}: thread (${s.localRow},${s.localCol}) reads A[${s.localRow},${s.k}] and B[${s.k},${s.localCol}] for ${owner}. See all nine pairs below. Next: multiply the pair, then add the product to that thread’s acc.`,
+      multiply:`At k = ${s.k}, each thread multiplies its own pair of numbers. The nine thread boxes show nine products. Their running sums stay unchanged until the next ADD step.`,
       add:`Add each product to that thread’s previous sum. ${s.completedK} of 9 input positions have now contributed. C in global memory is still waiting for the final stores.`,
       reuse:s.tile < 2 ? 'Wait until all threads finish reading the current shared tiles. The same shared slots can then be overwritten with the next input-tile pair; private acc values stay live.' : 'The source performs its second barrier for the last tile too. All nine input positions have contributed; each thread can now store its answer.',
       store:s.phase === 'store' ? `Write C[${s.row0+r},${s.col0+c}]=${M.C[s.row0+r][s.col0+c]} from thread (${r},${c})’s acc. ${s.worker+1} of this block’s 9 stores are shown. Other blocks own other output regions.` : ''
     }[s.phase];
     return {title,desc,formula:s.phase === 'read' ? 'acc += a_shared[local_row, k] * b_shared[k, local_col]' : null};
+  }
+
+  function renderThreadWorkbench(s) {
+    const math = ['read','multiply','add'].includes(s.phase);
+    const ready = !['init','load'].includes(s.phase);
+    const k0 = s.tile * 3, globalK = k0 + s.k;
+    const activeK = math ? s.k : 'k';
+    for (let r=0;r<3;r++) for (let c=0;c<3;c++) {
+      const td = cell('products',r,c), button = td.querySelector('button');
+      const acc = s.accumulators[r][c], selected = r===s.localRow && c===s.localCol;
+      button.querySelector('.thread-output').textContent = `→ C[${s.row0+r},${s.col0+c}]`;
+      button.querySelector('.math-a').textContent = `A[${r},${activeK}]`;
+      button.querySelector('.math-b').textContent = `B[${activeK},${c}]`;
+      let factors = 'Wait for the tiles', sum = `acc = ${pretty(acc)}`;
+      if (math) {
+        const a = M.A[s.row0+r][globalK], b = M.B[globalK][s.col0+c], product = s.products[r][c];
+        factors = `${a} × ${b}${s.phase==='read'?'':` = ${pretty(product)}`}`;
+        sum = s.phase==='add' ? `${pretty(s.previous[r][c])} + ${pretty(product)} = ${pretty(acc)}` : `acc stays ${pretty(acc)}`;
+      } else if (s.phase==='ready') factors = 'Start with k = 0';
+      else if (s.phase==='reuse') factors = `Tile adds ${pretty(s.partials[s.tile][r][c])}`;
+      else if (s.phase==='store') factors = s.output[s.row0+r][s.col0+c]===null?'Ready to store':'Stored in C';
+      button.querySelector('.thread-factors').textContent = factors;
+      button.querySelector('.thread-sum').textContent = sum;
+      button.setAttribute('aria-pressed',String(selected));
+      button.setAttribute('aria-label',`Follow thread (${r},${c}), C[${s.row0+r},${s.col0+c}]. ${factors}. ${sum}.`);
+      td.classList.toggle('selected',selected);
+      td.classList.toggle('updated',s.phase==='add');
+    }
+    set('selected-a-row',`A row ${s.localRow} → [${[0,1,2].map(k=>ready?s.sharedA[s.localRow][k].value:'·').join(', ')}]`);
+    set('selected-b-col',`B column ${s.localCol} ↓ [${[0,1,2].map(k=>ready?s.sharedB[k][s.localCol].value:'·').join(', ')}]`);
+    document.querySelectorAll('#thread-loop [data-loop-k]').forEach(tr=>{
+      const k=Number(tr.dataset.loopK), term=s.terms[k0+k];
+      const active=math && k===s.k, done=term.done;
+      const multiplied=done || (active && s.phase==='multiply');
+      tr.querySelector('.loop-pair').textContent=ready?`${term.a} × ${term.b}${multiplied?` = ${pretty(term.product)}`:''}`:'· × ·';
+      tr.querySelector('.loop-sum').textContent=done?pretty(term.running):active?`${s.phase==='read'?'read':'multiply'} · ${pretty(s.selectedAcc)}`:ready?'next':'waiting';
+      tr.classList.toggle('current',active);tr.classList.toggle('done',done);
+      if(active)tr.setAttribute('aria-current','step');else tr.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('[data-inner-k]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(math && Number(button.dataset.innerK)===s.k));
+    });
+    const added=Math.max(0,Math.min(3,s.completedK-k0));
+    const carried=s.partials.slice(0,s.tile).reduce((sum,p)=>sum+p[s.localRow][s.localCol],0);
+    const contribution=s.partials[s.tile][s.localRow][s.localCol];
+    const dot=$('tile-dot-product');
+    dot.textContent=ready?(added===3?'This tile added: ':'This tile will add: '):'One row × one column = three products added together.';
+    if(ready) {
+      const formula=document.createElement('span');formula.className='tile-dot-formula';
+      for(let k=0;k<3;k++) {
+        if(k)formula.append(' + ');
+        const term=document.createElement('span'), values=s.terms[k0+k];
+        term.textContent=`${values.a}×${values.b}`;
+        term.classList.toggle('current-term',math && k===s.k);formula.append(term);
+      }
+      formula.append(` = ${pretty(s.finalPartials[s.tile][s.localRow][s.localCol])}`);dot.append(formula);
+    }
+    set('thread-route',`Tile ${s.tile}: ${added}/3 products added. Carried in ${pretty(carried)} + this tile’s ${pretty(contribution)} = acc ${pretty(s.selectedAcc)}.`);
+    const next = s.phase==='read'?`k = ${s.k}: read the pair → next multiply → then add.`:
+      s.phase==='multiply'?`k = ${s.k}: product ready → next add it to each thread’s acc.`:
+      s.phase==='add'?(s.k<2?`k = ${s.k} finished. Next: k = ${s.k+1}; keep each thread’s running sum.`:s.tile<2?'k = 2 finished. Keep acc for the next input tile.':'k = 2 finished in the last tile. After the barrier, store each thread’s acc.'):
+      s.phase==='reuse'?(s.tile<2?'Next: load the next tiles, reset k to 0, keep acc.':'All three input tiles are complete. Next: store each thread’s acc in C.'):
+      s.phase==='store'?'All 9 products per thread have been added. Store the final sums in C.':
+      s.phase==='ready'?'Both tiles are ready. Begin the loop with k = 0.':'First load both shared tiles. Wait at the barrier before the k loop.';
+    set('loop-position',`Input tile ${s.tile} · ${next}`);
   }
 
   function render(next, animate = true) {
@@ -155,6 +220,7 @@
         node.classList.toggle('stale',value.state==='old');
         node.classList.toggle('in-tile',value.state==='current');
         node.classList.toggle('in-line',mathPhase && (name==='shared-a'?c===s.k:r===s.k));
+        node.classList.toggle('thread-route-cell',!['init','load'].includes(s.phase) && (name==='shared-a'?r===s.localRow:c===s.localCol));
         node.classList.toggle('hot',(s.phase==='load' && r===wr && c===wc) ||
           (mathPhase && (name==='shared-a'?r===s.localRow && c===s.k:r===s.k && c===s.localCol)));
         node.title = value.value===null?'Uninitialised slot':`${name==='shared-a'?'A':'B'}[${value.row},${value.col}] = ${value.value}${value.state==='old'?' · previous tile, do not use for the new tile':''}`;
@@ -164,14 +230,6 @@
       acc.classList.toggle('selected',r===s.localRow && c===s.localCol);
       acc.classList.toggle('updated',s.phase==='add');
       acc.title=`Thread (${r},${c}) acc for C[${s.row0+r},${s.col0+c}] = ${s.accumulators[r][c]}`;
-      const product = cell('products',r,c);
-      product.textContent = ['multiply','add'].includes(s.phase)?s.products[r][c]:'·';
-      if (mathPhase) {
-        const factors=document.createElement('small');
-        factors.textContent=`${M.A[s.row0+r][globalK]} × ${M.B[globalK][s.col0+c]}`;
-        product.append(factors);
-      }
-      product.classList.toggle('selected',r===s.localRow && c===s.localCol);
       for (let part = 0; part < 3; part++) {
         const done = Math.max(0, Math.min(3, s.completedK - part * 3));
         const node = cell(`partial-${part}`,r,c);
@@ -189,31 +247,31 @@
       set('shared-a-address',s.phase==='init'?'No A values loaded yet.':`Holds A[${s.row0}:${s.row0+3}, ${k0}:${k0+3}]`);
       set('shared-b-address',s.phase==='init'?'No B values loaded yet.':`Holds B[${k0}:${k0+3}, ${s.col0}:${s.col0+3}]`);
     }
-    set('acc-caption',`${s.completedK} / 9 products accumulated by each thread. These sums persist while shared tiles change.`);
+    set('acc-caption',`${s.completedK}/9 products added per thread. Keep these sums when tiles change.`);
     const barrier = s.phase==='ready'?'First barrier reached: all 18 shared values are ready. Every thread may now read values loaded by its neighbours.':
       s.phase==='reuse'?'Second barrier reached: every thread has finished reading this tile. Keep acc; shared slots may now be reused.':
       s.phase==='load' && s.tile>0?'Slots marked OLD still contain the previous tile. New loads replace them one by one in this animation. Wait at the first barrier before computing.':
       'One shared A buffer + one shared B buffer per block. The nine private acc values keep their running sums across tile changes.';
     set('barrier-note',barrier);
-    set('cell-title',`Zoom into C[${s.row},${s.col}]`);
-    set('cell-owner',`Thread (${s.localRow},${s.localCol}) owns this value for the entire calculation.`);
-    set('operand-a',mathPhase?`A operand · ${M.A[s.row][globalK]}`:'A operand · —');
-    set('operand-b',mathPhase?`B operand · ${M.B[globalK][s.col]}`:'B operand · —');
+    set('cell-title',`Thread (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]`);
+    set('cell-owner',`Fixed row = ${s.localRow}, fixed column = ${s.localCol}. Only k changes.`);
+    set('operand-a',mathPhase?`A · ${M.A[s.row][globalK]}`:'A · —');
+    set('operand-b',mathPhase?`B · ${M.B[globalK][s.col]}`:'B · —');
     const selectedProduct = mathPhase?s.products[s.localRow][s.localCol]:null;
-    set('product-value',['multiply','add'].includes(s.phase)?`product · ${selectedProduct}`:'product · —');
+    set('product-value',['multiply','add'].includes(s.phase)?String(selectedProduct):'—');
     const before = s.previous[s.localRow][s.localCol];
     const expression = s.phase==='add'?`${pretty(before)} + ${pretty(selectedProduct)} = ${pretty(s.selectedAcc)}`:
       s.phase==='multiply'?`${pretty(M.A[s.row][globalK])} × ${pretty(M.B[globalK][s.col])} = ${pretty(selectedProduct)}; acc still ${pretty(s.selectedAcc)}`:
       s.phase==='store'?`C[${s.row},${s.col}] = ${pretty(s.selectedAcc)}${s.output[s.row][s.col]===null?' · this thread’s store is next':' · stored'}`:
       `acc = ${pretty(s.selectedAcc)} · ${s.completedK} / 9 products added`;
     set('acc-equation',expression);
-    set('cell-detail',mathPhase?`Global input position ${globalK}: A[${s.row},${globalK}] × B[${globalK},${s.col}]. The other eight threads use their own row/column operands and private sums.`:
-      s.phase==='load'?`The loading thread is (${wr},${wc}). Our selected thread (${s.localRow},${s.localCol}) will read a shared row of A and a shared column of B after the barrier.`:
-      s.phase==='store'?'All three input-tile contributions have been added. The complete dot product can now be written to global C.':
-      'The same selected thread keeps this sum as the block moves across input positions 0–2, 3–5 and 6–8.');
-    set('thread-route',`C[${s.row},${s.col}] uses A row ${s.row} and B column ${s.col}. Output row = ${s.blockRow}×3+${s.localRow}; column = ${s.blockCol}×3+${s.localCol}.`);
-    set('products-title',mathPhase?`Inner k = ${s.k} · global k = ${globalK}`:'One inner step · nine products');
-    set('outer-product-note',mathPhase?`A_shared[:,${s.k}] × B_shared[${s.k},:] → nine products. Add each product to its matching thread’s acc.`:'Read one shared column from A and one shared row from B; their outer product supplies nine contributions.');
+    set('cell-detail',mathPhase?`k moves right across A’s row and down B’s column. The highlighted table row is ${s.phase==='add'?'now added':s.phase==='read'?'being read':'being multiplied'}.`:
+      s.phase==='load'?'Wait for both shared tiles. This thread will use one A row and one B column.':
+      s.phase==='store'?'All three tiles are complete. Store this thread’s final acc in its C cell.':
+      'Read a pair → multiply → add. Repeat for k = 0, 1, 2, then load the next tiles.');
+    set('products-title',mathPhase?`All 9 threads · k = ${s.k} · ${labels[s.phase].toLowerCase()}`:'All 9 threads · click one to follow it');
+    set('outer-product-note',mathPhase?`Each box is one thread, with its own numbers and acc. Click a box to trace its A row and B column. All threads repeat for k = 0, 1, 2.`:'A and B here mean the shared tiles above. Each box has its own fixed row, column and running sum.');
+    renderThreadWorkbench(s);
     set('contribution-formula',`C block (${s.blockRow},${s.blockCol}) = A(${s.blockRow},0)×B(0,${s.blockCol}) + A(${s.blockRow},1)×B(1,${s.blockCol}) + A(${s.blockRow},2)×B(2,${s.blockCol})`);
     for (let part=0;part<3;part++) {
       const done=Math.max(0,Math.min(3,s.completedK-part*3));
@@ -281,6 +339,25 @@
   $('output-col').addEventListener('change',()=>chooseCell(Number($('output-row').value),Number($('output-col').value)));
   $('play-speed').addEventListener('change',()=>{if(timer!==null){const old=mode;stop();play(old);}});
   $('motion').addEventListener('change',clearFlights);
+  $('start-multiplying').addEventListener('click',()=>{
+    stop();render(snapshot.block*M.PER_BLOCK+11,false);
+    $('shared-workbench').scrollIntoView({block:'start'});
+  });
+  document.querySelectorAll('[data-inner-k]').forEach(button=>button.addEventListener('click',()=>{
+    stop();render(snapshot.block*M.PER_BLOCK+snapshot.tile*20+11+Number(button.dataset.innerK)*3,false);
+  }));
+  document.querySelectorAll('[data-thread-row]').forEach(button=>{
+    button.addEventListener('click',()=>chooseCell(snapshot.row0+Number(button.dataset.threadRow),snapshot.col0+Number(button.dataset.threadCol)));
+    button.addEventListener('keydown',event=>{
+      const moves={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+      if(!moves[event.key])return;
+      event.preventDefault();
+      const [dr,dc]=moves[event.key];
+      const r=Math.max(0,Math.min(2,Number(button.dataset.threadRow)+dr));
+      const c=Math.max(0,Math.min(2,Number(button.dataset.threadCol)+dc));
+      chooseCell(snapshot.row0+r,snapshot.col0+c);cell('products',r,c).querySelector('button').focus();
+    });
+  });
   document.querySelectorAll('[data-jump]').forEach(button=>button.addEventListener('click',()=>{stop();render(snapshot.block*M.PER_BLOCK+Number(button.dataset.jump),false);}));
   document.querySelectorAll('[data-output-row]').forEach(button=>{
     button.addEventListener('click',()=>chooseCell(Number(button.dataset.outputRow),Number(button.dataset.outputCol)));
@@ -310,6 +387,7 @@
   }
   addEventListener('hashchange',reveal);
   $('player-controls').hidden=false;
+  $('start-multiplying').hidden=false;$('k-controls').hidden=false;
   render(0,false);
   if(location.hash)reveal();
 })();

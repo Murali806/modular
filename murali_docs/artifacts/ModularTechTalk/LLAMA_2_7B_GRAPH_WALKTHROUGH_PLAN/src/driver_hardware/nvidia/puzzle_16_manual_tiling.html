@@ -70,24 +70,34 @@
     <p class="legend"><span class="legend-a">A values</span><span class="legend-b">B values</span><span class="legend-acc">Thread accumulators</span><span class="legend-c">Stored C values</span><span>Thick borders divide the 3 × 3 tiles. Indices start at 0.</span></p>
 
     <div class="memory-flow" aria-label="Data path"><span>Global A and B</span><b>→ load →</b><span>Two shared tiles</span><b>→ read →</b><span>Thread operands → product → acc</span><b>→ final store →</b><span>Global C</span></div>
-    <div id="shared-workbench" class="workbench">
-      <figure class="matrix-card role-a"><figcaption><strong>A shared · 3 × 3</strong><span>One buffer shared by all 9 threads.</span></figcaption>@@SHARED_A@@<p id="shared-a-address" class="address">No values loaded yet.</p></figure>
-      <figure class="matrix-card role-b"><figcaption><strong>B shared · 3 × 3</strong><span>One buffer shared by all 9 threads.</span></figcaption>@@SHARED_B@@<p id="shared-b-address" class="address">No values loaded yet.</p></figure>
-      <figure class="matrix-card role-acc"><figcaption><strong>Nine private accumulators</strong><span>One acc per thread; this board collects them for display.</span></figcaption>@@ACCUMULATORS@@<p id="acc-caption">All start at zero. They survive across the three input-tile pairs.</p></figure>
-    </div>
-    <div class="barrier-line" id="barrier-note">The buffers are allocated once per block. Each later input tile overwrites those same slots.</div>
+    <section id="shared-workbench" class="thread-workbench" aria-labelledby="workbench-title">
+      <div class="workbench-heading"><div><h3 id="workbench-title">One thread → one output cell</h3><p>Each thread keeps its <strong>row and column fixed</strong>. Only <strong>k</strong> moves: <strong>0 → 1 → 2</strong>.</p></div><button type="button" id="start-multiplying" hidden>Start multiplying · step 12</button></div>
+      <div class="workbench">
+        <figure class="matrix-card role-a"><figcaption><strong>A shared · 3 × 3</strong><span>Selected thread follows a row →</span></figcaption>@@SHARED_A@@<p id="shared-a-address" class="address">No values loaded yet.</p></figure>
+        <figure class="matrix-card role-b"><figcaption><strong>B shared · 3 × 3</strong><span>Selected thread follows a column ↓</span></figcaption>@@SHARED_B@@<p id="shared-b-address" class="address">No values loaded yet.</p></figure>
+        <figure class="matrix-card role-acc"><figcaption><strong>9 private sums</strong><span>One acc for each thread.</span></figcaption>@@ACCUMULATORS@@<p id="acc-caption">Each sum survives tile changes.</p></figure>
+        <section class="loop-rule" aria-labelledby="loop-rule-title"><h3 id="loop-rule-title">The same small loop in all 9 threads</h3><pre><code>r = this thread’s row       # fixed
+c = this thread’s column    # fixed
+for k in [0, 1, 2]:
+    acc += A[r,k] * B[k,c]</code></pre><p><span class="math-a">A means A_shared.</span> <span class="math-b">B means B_shared.</span> Follow the highlighted pair, multiply it, then add to that thread’s sum.</p><div class="k-controls" id="k-controls" hidden aria-label="Choose an inner-loop position"><span>Watch:</span><button type="button" data-inner-k="0" aria-pressed="false">k = 0</button><span>→</span><button type="button" data-inner-k="1" aria-pressed="false">k = 1</button><span>→</span><button type="button" data-inner-k="2" aria-pressed="false">k = 2</button></div><p id="loop-position" class="small">Load the first pair of tiles, then start at k = 0.</p></section>
+      </div>
+      <div class="barrier-line" id="barrier-note">The buffers are allocated once per block. Each later input tile overwrites those same slots.</div>
 
-    <div id="thread-calculation" class="arithmetic-board">
-      <section class="cell-calculation" aria-labelledby="cell-title">
-        <h3 id="cell-title">Zoom into C[0,0]</h3>
-        <p id="cell-owner">Thread (0,0) owns this value for the entire calculation.</p>
-        <div class="operand-line"><span id="operand-a" class="operand role-a">A operand · —</span><b>×</b><span id="operand-b" class="operand role-b">B operand · —</span><b>=</b><span id="product-value" class="operand">product · —</span></div>
-        <div id="acc-equation" class="equation role-acc">acc starts at 0</div>
-        <p id="cell-detail">Advance through the loads. The first barrier makes both complete shared tiles available to all threads.</p>
-        <div class="thread-route" id="thread-route">C[0,0] will use A row 0 and B column 0, across all nine input positions.</div>
-      </section>
-      <figure class="matrix-card product-card"><figcaption><strong id="products-title">One inner step · nine products</strong><span id="products-caption">At inner k, each thread multiplies A_shared[its row,k] by B_shared[k,its column].</span></figcaption>@@PRODUCTS@@<p id="outer-product-note">One shared A column × one shared B row contributes to all nine outputs.</p></figure>
-    </div>
+      <div id="thread-calculation" class="arithmetic-board">
+        <figure class="matrix-card product-card"><figcaption><strong id="products-title">All 9 threads · click one to follow it</strong><span id="products-caption">Each box below is one thread. Its position is its fixed (row, column).</span></figcaption>@@PRODUCTS@@<p id="outer-product-note">All nine threads run their own k loop. Each adds to its own acc.</p></figure>
+        <section class="cell-calculation" aria-labelledby="cell-title">
+          <h3 id="cell-title">Thread (0,0) → C[0,0]</h3>
+          <p id="cell-owner">Fixed row = 0, fixed column = 0. Only k changes.</p>
+          <div class="thread-vectors"><span class="math-a" id="selected-a-row">A row 0 → [·, ·, ·]</span><span class="math-b" id="selected-b-col">B column 0 ↓ [·, ·, ·]</span></div>
+          <div class="operand-line"><span id="operand-a" class="operand role-a">A · —</span><b>×</b><span id="operand-b" class="operand role-b">B · —</span><b>=</b><span id="product-value" class="operand">—</span></div>
+          <div id="acc-equation" class="equation role-acc">acc starts at 0</div>
+          <table id="thread-loop" aria-label="Selected thread’s three inner-loop steps"><thead><tr><th>k</th><th>Pair to multiply</th><th>Running acc</th></tr></thead><tbody>@@THREAD_LOOP_ROWS@@</tbody></table>
+          <div id="tile-dot-product" class="tile-dot-product">One row × one column = three products added together.</div>
+          <p id="cell-detail">Advance through the loads. After the first barrier, this thread can read all three pairs.</p>
+          <div class="thread-route" id="thread-route">Repeat this loop for each of the three input-tile pairs. Keep the same acc.</div>
+        </section>
+      </div>
+    </section>
 
     <section class="tile-contributions" aria-labelledby="contributions-title">
       <h3 id="contributions-title">Three tile products add to this output tile</h3>

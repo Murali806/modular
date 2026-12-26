@@ -99,3 +99,42 @@ explanation are visible, selected-thread coordinates update, and Next/Previous
 remove and restore exactly one formula. All three themes passed at 1440, 390
 and 320 pixels with no page overflow or browser errors. The mobile banner
 screenshot was visually reviewed. `git diff --check` passed for the task files.
+
+## Compact shared tiles and per-thread loop · 2026-12-26
+
+Baseline: `e187bf3269`. The shared A/B tiles and private-sum matrix are now
+compact. Nine selectable thread boxes show each thread's fixed row/column,
+shared-memory operand addresses, numeric pair and private running sum. The
+selected-thread panel shows its full A row, B column, three k iterations and
+the tile's complete dot-product formula. A future tile result is explicitly
+labelled "will add"; the running accumulator changes only on ADD frames.
+
+SOURCE · row and column are fixed per thread; only k advances through each
+shared-tile pair. The current formula uses the same pinned upstream source.
+The original Mojo source snapshot and numerical teaching model are unchanged.
+
+CPU-RUN · exact commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.js
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Result: PASS. Generated HTML: 75,509 bytes. Chromium 156.0.8078.4.
+
+- For both the first and last output blocks, all nine displayed operand pairs
+  and accumulator values match independent arithmetic at every READ,
+  MULTIPLY and ADD position across all three input tiles.
+- Thread `(1,1)` in the first block uses `9×2 + 10×20 + 11×38 = 636`.
+  Its partial sums are 18, 218 and 636. The next input tile starts with the
+  carried sum 636 and reads the pair `12×56`.
+- Selecting a thread updates the global output selection, shared row/column
+  highlights, vectors, three-step table and full tile formula. Arrow-key
+  navigation preserves the animation position. Step-12 and k-jump buttons
+  select the intended READ frame.
+- All 630 numerical states, all 81 answers, complete browser playback,
+  pause/seek controls, three themes, 320/390-pixel layouts, reduced motion,
+  no-JavaScript content, source equality and local links still pass.
+- Desktop theme and mobile screenshots were reviewed. No page overflow or
+  browser errors were reported. No GPU execution was performed.

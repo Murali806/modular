@@ -15,10 +15,11 @@ sys.path.insert(0, str(PLAN / "src/llama_2_7b"))
 from gather_mojo_kernel import highlighted_mojo  # noqa: E402
 
 
-def matrix(name, values, *, small=False, output=False, final=False):
+def matrix(name, values, *, small=False, output=False, final=False, threads=False):
     n = len(values)
     classes = "matrix" + (" small-matrix" if small else "")
     classes += " final-matrix" if final else ""
+    classes += " thread-matrix" if threads else ""
     result = [f'<table class="{classes}" id="{name}" aria-label="{name.replace("-", " ")}">']
     result.append('<thead><tr><th scope="col" aria-label="row and column"></th>')
     result.extend(f'<th scope="col">{c}</th>' for c in range(n))
@@ -32,6 +33,17 @@ def matrix(name, values, *, small=False, output=False, final=False):
             if output:
                 text = (f'<button type="button" data-output-row="{r}" data-output-col="{c}" '
                         f'aria-label="Follow C[{r},{c}], not stored yet">{text}</button>')
+            if threads:
+                text = (
+                    f'<button type="button" class="thread-card" data-thread-row="{r}" '
+                    f'data-thread-col="{c}" aria-label="Follow thread ({r},{c})" aria-pressed="false">'
+                    f'<span class="thread-name">Thread ({r},{c})</span>'
+                    f'<span class="thread-output">C[{r},{c}]</span>'
+                    f'<span class="thread-address"><span class="math-a">A[{r},k]</span> × '
+                    f'<span class="math-b">B[k,{c}]</span></span>'
+                    '<span class="thread-factors">Wait for the tiles</span>'
+                    '<span class="thread-sum">acc = 0</span></button>'
+                )
             result.append(f'<td data-row="{r}" data-col="{c}" class="{borders.strip()}">{text}</td>')
         result.append('</tr>')
     result.append('</tbody></table>')
@@ -91,7 +103,12 @@ def build(out=OUT):
         "SHARED_A": matrix("shared-a", blank3, small=True),
         "SHARED_B": matrix("shared-b", blank3, small=True),
         "ACCUMULATORS": matrix("accumulators", zero3, small=True),
-        "PRODUCTS": matrix("products", blank3, small=True),
+        "PRODUCTS": matrix("products", blank3, small=True, threads=True),
+        "THREAD_LOOP_ROWS": ''.join(
+            f'<tr data-loop-k="{k}"><th scope="row">k = {k}</th>'
+            '<td class="loop-pair">· × ·</td><td class="loop-sum">waiting</td></tr>'
+            for k in range(3)
+        ),
         "TERM_ROWS": terms,
         "FINAL_MATRIX": matrix("complete-c", c, final=True),
         "STATIC_PARTIALS": ''.join(
