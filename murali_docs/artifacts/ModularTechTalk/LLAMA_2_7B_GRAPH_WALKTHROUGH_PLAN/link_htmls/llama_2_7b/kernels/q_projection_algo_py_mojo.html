@@ -573,6 +573,11 @@ K in the sum is the reduction width; the middle output slice is the key tensor.
 <td>NVIDIA's warp size</td>
 <td>Threads cooperating in one warp</td>
 </tr>
+<tr>
+<td><strong>Grid (96, 4, 1)</strong></td>
+<td>(ceil(12288/128), ceil(512/128), 1); no split-K</td>
+<td>Blocks along (columns, rows, K partitions): <strong>96×4×1 = 384 blocks</strong></td>
+</tr>
 </tbody>
 </table></div>
 <p>The block and warp tile sizes are kernel configuration choices. Once those sizes are selected, division tells us how many tiles cover the output. <strong>A tile is a rectangle of output values. A block is the group of threads that computes that rectangle.</strong></p>

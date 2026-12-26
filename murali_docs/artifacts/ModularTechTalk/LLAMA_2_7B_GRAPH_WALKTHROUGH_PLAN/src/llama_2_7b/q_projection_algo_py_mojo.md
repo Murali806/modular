@@ -367,6 +367,7 @@ K in the sum is the reduction width; the middle output slice is the key tensor.
 | 128×128 | The chosen block tile for this walkthrough | Output values covered by one block |
 | 64×64 | The chosen warp tile for this walkthrough | Output values covered by one warp |
 | 32 | NVIDIA's warp size | Threads cooperating in one warp |
+| **Grid (96, 4, 1)** | (ceil(12288/128), ceil(512/128), 1); no split-K | Blocks along (columns, rows, K partitions): **96×4×1 = 384 blocks** |
 
 The block and warp tile sizes are kernel configuration choices. Once those sizes are selected, division tells us how many tiles cover the output. **A tile is a rectangle of output values. A block is the group of threads that computes that rectangle.**
 

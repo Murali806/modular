@@ -286,3 +286,23 @@ three themes. Build passed; hardware HTML is 32,636 bytes, within 40 KiB.
 The Q projection HTML and shared assets have no generated changes. Original
 MAX/Mojo/compiler implementation files remain unchanged. Unrelated architecture
 and heads/RoPE work is excluded. Browser checks and screenshots are not committed.
+
+## Grid dimensions in the overview table
+
+December 26, 2026. Baseline: `c2d1494c0b`. Added one row to the first table
+in 04a.00: grid=(ceil(12288/128), ceil(512/128), 1)=(96,4,1), counting
+blocks along columns, rows and K partitions; 384 blocks total, no split-K.
+Uses the existing A100 BF16 512-token QKV example. No model or GPU execution.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node
+git diff --check -- '*q_projection*'
+```
+
+CPU-RUN: Build and whitespace checks passed. The Node command received an
+inline Playwright check on stdin. Chromium 156.0.8078.4 confirmed that the new
+row appears once in the first overview table, contains all three expected
+cells, and is visible when opening `#q-math-overview`. No document-width
+overflow at 390 pixels. Only the documentation source, generated Q reader
+and this evidence record changed; original implementation files are unchanged.
