@@ -338,6 +338,7 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 **SOURCE · illustrative arithmetic.** Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores.
 
 <p><strong>A100 hardware reference:</strong> the execution hierarchy, SM resources and scheduling walkthrough are in the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html">NVIDIA hardware guide</a>.</p>
+<p><a href="../../driver_hardware/nvidia/puzzle_16_manual_tiling.html">Puzzle 16 · animate manual tiling with the 9 × 9 input matrices →</a></p>
 <nav class="q-nav" aria-label="A100 hardware reference">
 <a id="q-execution-primer" href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-execution-primer">Grid → thread hierarchy ↗</a>
 <a id="q-hardware-map" href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-hardware-map">A100 hardware diagram ↗</a>

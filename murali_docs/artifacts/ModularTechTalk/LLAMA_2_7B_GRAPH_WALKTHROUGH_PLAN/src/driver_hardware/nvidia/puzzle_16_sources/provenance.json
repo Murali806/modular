@@ -1,0 +1,13 @@
+{
+  "repository": "modular/mojo-gpu-puzzles",
+  "branch": "stable",
+  "revision": "fe0d6ab9055eed734644792794418f6b2fb0a9a9",
+  "source_path": "solutions/p16/p16.mojo",
+  "source_sha256": "8878b247da9b5d07325c4148cc7ee07551d90b4f9c5b4633ad53072b64d2e9d2",
+  "retrieved": "2026-12-26",
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "lesson": "https://puzzles.modular.com/puzzle_16/tiled.html",
+  "manual_function": "matmul_tiled",
+  "manual_first_line": 108,
+  "manual_last_line": 161
+}

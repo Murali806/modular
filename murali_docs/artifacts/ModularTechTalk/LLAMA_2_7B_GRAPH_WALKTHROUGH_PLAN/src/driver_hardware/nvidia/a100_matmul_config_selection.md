@@ -19,6 +19,7 @@ M = 512 tokens     N = 12288 Q/K/V features     K = 4096 input features</code></
 
 <section id="a100-config-candidates" class="q-visual" aria-labelledby="a100-candidates-title">
 <h4 id="a100-candidates-title">2 · Start with three candidates</h4>
+<p><a href="puzzle_16_manual_tiling.html">See how tile multiplication works · Puzzle 16 animation with 9 × 9 matrices →</a></p>
 <p><strong>BM×BN</strong> = output values per block. <strong>BK</strong> = input-feature chunk per step. <strong>S</strong> = pipeline stages holding input chunks. The source fixes these candidates; selection picks among them.</p>
 <p class="q-scroll-hint q-visual-caption">Scroll the table sideways to see all columns.</p>
 <table>

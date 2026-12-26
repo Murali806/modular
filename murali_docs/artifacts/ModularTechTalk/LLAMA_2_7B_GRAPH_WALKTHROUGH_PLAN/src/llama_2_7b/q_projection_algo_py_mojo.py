@@ -2,6 +2,7 @@
 
 import html
 import re
+import runpy
 import textwrap
 
 from catalog import HERE, OUT, REPO, REVISION, load_sources
@@ -236,6 +237,10 @@ def build_page(folder, sources, md):
     for name in ("q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js"):
         (folder / name).write_text((HERE / name).read_text())
     build_hardware_page(folder, sources, md)
+    runpy.run_path(
+        str(HERE.parent / "driver_hardware/nvidia/puzzle_16_manual_tiling.py"),
+        run_name="puzzle_16_guide",
+    )["build"](folder.parent.parent / "driver_hardware/nvidia")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Puzzle 16 · manual matrix tiling, one operation at a time</title>
+  <script src="../../llama_2_7b/kernels/gather_mojo_theme.js"></script>
+  <link rel="stylesheet" href="../../llama_2_7b/kernels/gather_mojo_basics.css">
+  <link rel="stylesheet" href="puzzle_16_manual_tiling.css">
+</head>
+<body>
+<label id="theme-picker" class="theme-picker" hidden>Theme
+  <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select>
+</label>
+<main>
+  <header>
+    <p class="eyebrow">MOJO GPU PUZZLES · 16 · MANUAL TILING</p>
+    <h1>Small tiles. One complete matrix product.</h1>
+    <p>Watch your <strong>9 × 9 matrices</strong> multiply through <strong>3 × 3 tiles</strong>. Follow every load, wait, multiply, addition and final store.</p>
+    <nav class="page-links" aria-label="Related lessons"><a href="a100_matmul_config_selection.html">A100 tile selection</a><a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-math-overview">QKV math</a><a href="https://puzzles.modular.com/puzzle_16/tiled.html">Original Puzzle 16 ↗</a><a href="#manual-solution">Manual solution code ↓</a></nav>
+    <p class="source-note">SOURCE · official <code>matmul_tiled</code> solution · stable revision <a href="@@PINNED_URL@@">@@REVISION_SHORT@@</a>. The animation separates actions for learning; playback order and durations are illustrative.</p>
+  </header>
+
+  <div class="facts" aria-label="Puzzle configuration">
+    <div><strong>9 × 9</strong><span>A, B and C shapes</span></div>
+    <div><strong>3 × 3 blocks</strong><span>grid = (3,3,1)</span></div>
+    <div><strong>3 × 3 threads</strong><span>9 threads per block</span></div>
+    <div><strong>3 input-tile pairs</strong><span>9 input features ÷ 3</span></div>
+    <div><strong>72 bytes / block</strong><span>shared payload · two 3 × 3 FP32 tiles</span></div>
+  </div>
+  <p class="key-note"><strong>One thread owns one C value here.</strong> The threads use TileTensor views and scalar multiply-adds. This manual puzzle has no explicit Tensor Core MMA. Its 3 × 3 tile size is chosen for learning.</p>
+
+  <section id="tiling-animation" aria-labelledby="animation-title">
+    <h2 id="animation-title">01 · Follow the calculation</h2>
+    <p>Start with <strong>Next</strong>. Select any output cell to follow its thread. <strong>Play one block</strong> shows all 70 teaching steps for that block; <strong>Play all 9 blocks</strong> continues to the full result.</p>
+    <nav class="page-links view-links" aria-label="Choose what to watch"><a href="#global-memory">Watch global inputs</a><a href="#shared-workbench">Watch shared buffers</a><a href="#thread-calculation">Watch one thread’s maths</a><a href="#contributions-title">Watch tile products add up</a></nav>
+    <noscript><p class="key-note">JavaScript enables playback. Your input matrices, the complete output, a worked example and the exact solution remain readable below.</p></noscript>
+    <div id="player-controls" class="player-controls" hidden>
+      <div class="button-row">
+        <button id="step-back" type="button">← Previous</button>
+        <button id="play-block" class="primary" type="button" aria-pressed="false">Play one block</button>
+        <button id="step-next" type="button">Next →</button>
+        <button id="play-all" type="button" aria-pressed="false">Play all 9 blocks</button>
+        <button id="restart" type="button">Restart</button>
+        <button id="finish" type="button">Show complete C</button>
+      </div>
+      <div class="selection-row">
+        <label>Follow C row <select id="output-row" aria-label="Output row">@@OPTIONS_9@@</select></label>
+        <label>column <select id="output-col" aria-label="Output column">@@OPTIONS_9@@</select></label>
+        <label>Reading pace <select id="play-speed"><option value="2200">Slow · 2.2 s</option><option value="1200" selected>Normal · 1.2 s</option><option value="350">Fast · 0.35 s</option></select></label>
+        <label><input type="checkbox" id="motion" checked> Move values</label>
+      </div>
+      <div class="scrubber"><label for="step-range">Step within this block</label><input id="step-range" type="range" min="0" max="69" value="0"><output id="step-number" for="step-range">1 / 70</output></div>
+      <div class="jump-row" aria-label="Jump within this block"><span>Jump to:</span><button type="button" data-jump="0">Start</button><button type="button" data-jump="1">Input tile 0</button><button type="button" data-jump="21">Input tile 1</button><button type="button" data-jump="41">Input tile 2</button><button type="button" data-jump="61">Final stores</button></div>
+      <p class="small">Blocks are visited in row order for teaching. Real GPU blocks can execute in a different order. Seeking reconstructs all earlier steps; no GPU is running in this page.</p>
+    </div>
+
+    <div id="stage-banner" class="stage-banner" role="status" aria-live="polite" aria-atomic="true">
+      <span id="stage-label" class="badge">START</span>
+      <div><h3 id="stage-title">Each thread starts with acc = 0</h3><p id="stage-description">Block (row 0, column 0) owns C rows 0–2 and columns 0–2. Its nine threads will each calculate one output value.</p></div>
+    </div>
+    <div class="ownership"><span id="block-label">Output block (row 0, column 0) · 1 / 9</span><span id="thread-label">Thread (local row 0, local column 0) → C[0,0]</span><span id="operation-count">0 / 81 C values stored</span></div>
+
+    <div id="global-memory" class="global-matrices">
+      <figure class="matrix-card role-a"><figcaption><strong>A · global memory</strong><span>Each row is [9r, 9r+1, …, 9r+8].</span></figcaption>@@MATRIX_A@@<p class="matrix-hint" id="a-region">A rows 0–2 · input columns 0–2</p></figure>
+      <figure class="matrix-card role-b"><figcaption><strong>B · global memory</strong><span>B[r,c] = 2 × A[r,c].</span></figcaption>@@MATRIX_B@@<p class="matrix-hint" id="b-region">B input rows 0–2 · columns 0–2</p></figure>
+      <figure class="matrix-card role-c"><figcaption><strong>C · global output</strong><span>Select a cell. “·” means no store yet.</span></figcaption>@@MATRIX_C@@<p class="matrix-hint" id="c-region">This block writes its 3 × 3 region after all three input-tile pairs.</p></figure>
+    </div>
+    <p class="legend"><span class="legend-a">A values</span><span class="legend-b">B values</span><span class="legend-acc">Thread accumulators</span><span class="legend-c">Stored C values</span><span>Thick borders divide the 3 × 3 tiles. Indices start at 0.</span></p>
+
+    <div class="memory-flow" aria-label="Data path"><span>Global A and B</span><b>→ load →</b><span>Two shared tiles</span><b>→ read →</b><span>Thread operands → product → acc</span><b>→ final store →</b><span>Global C</span></div>
+    <div id="shared-workbench" class="workbench">
+      <figure class="matrix-card role-a"><figcaption><strong>A shared · 3 × 3</strong><span>One buffer shared by all 9 threads.</span></figcaption>@@SHARED_A@@<p id="shared-a-address" class="address">No values loaded yet.</p></figure>
+      <figure class="matrix-card role-b"><figcaption><strong>B shared · 3 × 3</strong><span>One buffer shared by all 9 threads.</span></figcaption>@@SHARED_B@@<p id="shared-b-address" class="address">No values loaded yet.</p></figure>
+      <figure class="matrix-card role-acc"><figcaption><strong>Nine private accumulators</strong><span>One acc per thread; this board collects them for display.</span></figcaption>@@ACCUMULATORS@@<p id="acc-caption">All start at zero. They survive across the three input-tile pairs.</p></figure>
+    </div>
+    <div class="barrier-line" id="barrier-note">The buffers are allocated once per block. Each later input tile overwrites those same slots.</div>
+
+    <div id="thread-calculation" class="arithmetic-board">
+      <section class="cell-calculation" aria-labelledby="cell-title">
+        <h3 id="cell-title">Zoom into C[0,0]</h3>
+        <p id="cell-owner">Thread (0,0) owns this value for the entire calculation.</p>
+        <div class="operand-line"><span id="operand-a" class="operand role-a">A operand · —</span><b>×</b><span id="operand-b" class="operand role-b">B operand · —</span><b>=</b><span id="product-value" class="operand">product · —</span></div>
+        <div id="acc-equation" class="equation role-acc">acc starts at 0</div>
+        <p id="cell-detail">Advance through the loads. The first barrier makes both complete shared tiles available to all threads.</p>
+        <div class="thread-route" id="thread-route">C[0,0] will use A row 0 and B column 0, across all nine input positions.</div>
+      </section>
+      <figure class="matrix-card product-card"><figcaption><strong id="products-title">One inner step · nine products</strong><span id="products-caption">At inner k, each thread multiplies A_shared[its row,k] by B_shared[k,its column].</span></figcaption>@@PRODUCTS@@<p id="outer-product-note">One shared A column × one shared B row contributes to all nine outputs.</p></figure>
+    </div>
+
+    <section class="tile-contributions" aria-labelledby="contributions-title">
+      <h3 id="contributions-title">Three tile products add to this output tile</h3>
+      <p id="contribution-formula" class="equation">C block (0,0) = A block (0,0) × B block (0,0) + A block (0,1) × B block (1,0) + A block (0,2) × B block (2,0)</p>
+      <div class="contribution-cards">
+        <figure class="matrix-card"><figcaption><strong>Tile 0 contribution</strong><span>input positions 0, 1, 2</span></figcaption>@@PARTIAL_0@@<p id="partial-state-0">Not calculated yet.</p></figure>
+        <span class="sum-sign" aria-hidden="true">+</span>
+        <figure class="matrix-card"><figcaption><strong>Tile 1 contribution</strong><span>input positions 3, 4, 5</span></figcaption>@@PARTIAL_1@@<p id="partial-state-1">Not calculated yet.</p></figure>
+        <span class="sum-sign" aria-hidden="true">+</span>
+        <figure class="matrix-card"><figcaption><strong>Tile 2 contribution</strong><span>input positions 6, 7, 8</span></figcaption>@@PARTIAL_2@@<p id="partial-state-2">Not calculated yet.</p></figure>
+      </div>
+      <p id="selected-contributions" class="equation">For C[0,0]: 0 + 0 + 0 = 0 so far</p>
+      <p class="small">These three contribution boards separate the maths for learning. The kernel keeps adding into the same acc; it does not allocate three extra output buffers.</p>
+    </section>
+
+    <details id="every-term"><summary>Every multiply and running sum for the selected C value</summary><div class="detail-body"><p id="term-heading">C[0,0] = A row 0 · B column 0</p><div class="table-scroll"><table id="term-table"><thead><tr><th>Input tile</th><th>Global k</th><th>A value</th><th>B value</th><th>Product</th><th>Running acc</th></tr></thead><tbody>@@TERM_ROWS@@</tbody></table></div></div></details>
+  </section>
+
+  <section id="why-tiling" aria-labelledby="reuse-title">
+    <h2 id="reuse-title">02 · What did sharing the tiles save?</h2>
+    <p><strong>Each loaded A value serves three output columns. Each loaded B value serves three output rows.</strong> The arithmetic still performs the same dot products.</p>
+    <div class="reuse-comparison"><div><strong>Read directly for every output</strong><p>9 outputs in a block × 9 input positions × 2 inputs</p><b>162 global scalar reads / output block</b></div><div><strong>Load, share and reuse</strong><p>3 input-tile pairs × (9 A values + 9 B values)</p><b>54 global scalar reads / output block</b></div></div>
+    <p class="equation">162 ÷ 54 = 3× fewer algorithmic global reads · same 81 multiply-adds per output block</p>
+    <p>Across all nine blocks: <strong>1,458 → 486 global scalar reads</strong>, with <strong>729 multiply-adds</strong> and <strong>81 output stores</strong>. These are source-level counts before cache effects, instruction combining or memory transactions.</p>
+    <p><strong>Full matrices in global memory:</strong> A, B and C each hold 9×9×4 = 324 bytes of FP32 values; together, 972 bytes. Shared memory holds the small input chunks copied from those buffers.</p>
+    <div class="memory-account"><p><strong>Shared payload per block:</strong> (3×3 A + 3×3 B) × 4 bytes = <strong>72 bytes</strong>. The same two arrays are reused three times. Actual reservation also follows alignment/allocation rules.</p><p><strong>Private accumulator values:</strong> 9 threads × 1 FP32 acc × 4 bytes = <strong>36 bytes of scalar payload</strong>. Compiled register allocation also includes addresses and other state.</p></div>
+    <div class="barrier-explainer"><div><h3>First barrier · wait before reading</h3><p>Thread (0,0) eventually needs A_shared[0,2], loaded by thread (0,2), and B_shared[2,0], loaded by thread (2,0). All loads must finish before those shared values are read.</p></div><div><h3>Second barrier · wait before overwriting</h3><p>Every thread must finish using the current shared tiles before any thread replaces slots with the next tile. The private accumulators keep their sums.</p></div></div>
+    <pre class="portable" aria-label="Portable tiling diagram"><code>One output block has 9 threads and owns 9 output cells.
+
+                 same shared buffers reused
+                ┌───────────────────────────┐
+input tile 0 ──► load → barrier → k=0,1,2 → barrier
+input tile 1 ──► load → barrier → k=0,1,2 → barrier
+input tile 2 ──► load → barrier → k=0,1,2 → barrier
+                └───────────────────────────┘
+                                │
+              each thread keeps ONE running acc
+                                │
+                                ▼
+                     store its final C value</code></pre>
+  </section>
+
+  <details id="complete-result"><summary>03 · Complete output and a worked C[0,0] calculation</summary><div class="detail-body">
+    <p><strong>C = A × B for your exact inputs:</strong></p>@@FINAL_MATRIX@@
+    <pre><code>Input tile 0: 0×0   + 1×18  + 2×36  =   90
+Input tile 1: 3×54  + 4×72  + 5×90  =  900
+Input tile 2: 6×108 + 7×126 + 8×144 = 2682
+
+C[0,0] = 90 + 900 + 2682 = 3672</code></pre>
+    <p>For the first output block, whole tile multiplication gives these three 3 × 3 contributions:</p>
+    <div class="static-contributions">@@STATIC_PARTIALS@@</div>
+    <p>Add corresponding cells across the three small result matrices. For example, their top-left cells give 90 + 900 + 2682 = 3672. Their other cells complete C[0:3,0:3].</p>
+  </div></details>
+
+  <details id="manual-solution"><summary>04 · Official manual-tiling solution · source follows the animation</summary><div class="detail-body">
+    <p>SOURCE · <a href="@@PINNED_URL@@#L108-L161">solutions/p16/p16.mojo:108–161</a> · <a href="puzzle_16_sources/p16.mojo.txt" download="p16.mojo">Download the complete upstream solution</a> · <a href="puzzle_16_sources/LICENSE.txt">Apache 2.0 with LLVM Exceptions</a>.</p>
+    <p><code>TPB=3</code>, <code>SIZE_TILED=9</code>, <code>dtype=float32</code>. The function below is unchanged. Highlighted lines match the current animation phase.</p>
+    <p class="small">Copyright © 2026 Modular Inc. Read, multiply and add share one source expression; the animation separates them to show the arithmetic. That separation does not specify the compiler's machine instructions.</p>
+    <pre class="solution-source" tabindex="0"><code id="manual-code" class="unified-source">@@MANUAL_SOURCE@@</code></pre>
+    <details id="launch-context"><summary>Input setup and launch from the same source file</summary><div class="detail-body">@@SOURCE_CONTEXT@@</div></details>
+  </div></details>
+  <p class="source-note">SOURCE · pinned upstream solution and your supplied matrices. CPU-RUN · independent numerical checks cover all 81 answers and every animation state. No GPU performance measurement. <a href="puzzle_16_sources/provenance.json">Source provenance</a></p>
+</main>
+<div id="floating-player" class="floating-player" hidden aria-label="Playback controls while viewing the calculation"><span id="floating-status">Block 1 / 9 · start</span><div><button type="button" id="floating-back">← Previous</button><button type="button" id="floating-play" aria-pressed="false">Play</button><button type="button" id="floating-next">Next →</button></div></div>
+<script id="puzzle-reference" type="application/json">@@REFERENCE_JSON@@</script>
+<script src="puzzle_16_manual_tiling_model.js"></script>
+<script src="puzzle_16_manual_tiling.js"></script>
+</body>
+</html>
