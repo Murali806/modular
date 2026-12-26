@@ -108,9 +108,9 @@ async function step(page,value) {
           const a=9*row+globalK, b=18*globalK+2*col, product=a*b;
           const before=reference(row,col,globalK), after=reference(row,col,globalK+1);
           assert.equal(cards[i].address,`A[${r},${k}] × B[${k},${c}]`);
-          assert.equal(cards[i].output,`→ C[${row},${col}]`);
+          assert.equal(cards[i].output,`C[${row},${col}] · pending`);
           assert.equal(cards[i].factors,`${a} × ${b}${phase?` = ${pretty(product)}`:''}`);
-          assert.equal(cards[i].sum,phase===2?`${pretty(before)} + ${pretty(product)} = ${pretty(after)}`:`acc stays ${pretty(before)}`);
+          assert.equal(cards[i].sum,phase===2?`acc: ${pretty(before)} + ${pretty(product)} = ${pretty(after)}`:`acc stays ${pretty(before)}`);
         }
       }
     }
@@ -144,6 +144,35 @@ async function step(page,value) {
     assert.equal(await page.locator('#output-col').inputValue(),'2');
     assert.equal(await page.locator('#step-range').inputValue(),'31');
     console.log('PASS: all nine thread calculations across all k positions and tiles in two different output blocks; compact loop, thread selection, keyboard, step-12/k jumps and retained sums.');
+    await page.locator('#restart').click();
+    // Reproduce the reported 18-versus-90 confusion without changing the maths.
+    await step(page,16);
+    assert.match(await page.locator('#cell-title').innerText(),/private running sum/);
+    assert.match(await page.locator('#acc-equation').innerText(),/Running acc: 0 \+ 18 = 18/);
+    assert.match(await page.locator('#output-status').innerText(),/C\[0,0\] has not been written · 2\/9/);
+    assert.equal(await page.locator('#global-c [data-output-row="0"][data-output-col="0"]').textContent(),'·');
+    assert.match(await page.locator('#tile-dot-product').innerText(),/Tile 0 only · preview after all 3 terms/);
+    assert.match(await page.locator('#tile-dot-product').innerText(),/0×0 \+ 1×18 \+ 2×36 = 90/);
+    assert.match(await page.locator('.answer-reference').innerText(),/90 \+ 900 \+ 2,682 = 3,672/);
+    await step(page,18);
+    assert.equal(await page.locator('#product-value').innerText(),'product · 72');
+    assert.match(await page.locator('#acc-equation').innerText(),/Product: 2 × 36 = 72; acc still 18/);
+    await step(page,19);
+    assert.match(await page.locator('#acc-equation').innerText(),/Running acc: 18 \+ 72 = 90/);
+    assert.match(await page.locator('#tile-dot-product').innerText(),/complete contribution \(3\/3 terms\)/);
+    assert.match(await page.locator('#output-status').innerText(),/has not been written · 3\/9/);
+    await step(page,60);
+    assert.match(await page.locator('#output-status').innerText(),/has not been written · 9\/9.*ready to store/);
+    assert.match(await page.locator('#selected-contributions').innerText(),/Final acc for C\[0,0\].*waiting to store/);
+    await step(page,61);
+    assert.match(await page.locator('#output-status').innerText(),/Stored C\[0,0\] = 3,672/);
+    assert.equal(await page.locator('[data-thread-row="0"][data-thread-col="0"] .thread-output').innerText(),'C[0,0] · stored');
+    await page.locator('[data-thread-row="1"][data-thread-col="1"]').click();
+    assert.match(await page.locator('#output-status').innerText(),/C\[1,1\] has not been written/);
+    assert.equal(await page.locator('#acc-equation').innerText(),`Final acc = ${pretty(reference(1,1))} · waiting to store`);
+    await step(page,65);
+    assert.match(await page.locator('#output-status').innerText(),/Stored C\[1,1\] = 9,738/);
+    console.log('PASS: 18 is labelled as a partial sum, 90 as the first-tile contribution, and 3672 as the full result; C is only labelled stored after that thread writes it.');
     await page.locator('#restart').click();
     await step(page,12);assert.match(await page.locator('#acc-equation').innerText(),/acc still 0/);
     await step(page,19);assert.match(await page.locator('#acc-equation').innerText(),/18 \+ 72 = 90/);

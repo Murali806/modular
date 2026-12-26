@@ -38,7 +38,7 @@ def matrix(name, values, *, small=False, output=False, final=False, threads=Fals
                     f'<button type="button" class="thread-card" data-thread-row="{r}" '
                     f'data-thread-col="{c}" aria-label="Follow thread ({r},{c})" aria-pressed="false">'
                     f'<span class="thread-name">Thread ({r},{c})</span>'
-                    f'<span class="thread-output">C[{r},{c}]</span>'
+                    f'<span class="thread-output">C[{r},{c}] · pending</span>'
                     f'<span class="thread-address"><span class="math-a">A[{r},k]</span> × '
                     f'<span class="math-b">B[k,{c}]</span></span>'
                     '<span class="thread-factors">Wait for the tiles</span>'

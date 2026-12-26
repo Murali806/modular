@@ -138,3 +138,45 @@ Result: PASS. Generated HTML: 75,509 bytes. Chromium 156.0.8078.4.
   no-JavaScript content, source equality and local links still pass.
 - Desktop theme and mobile screenshots were reviewed. No page overflow or
   browser errors were reported. No GPU execution was performed.
+
+## Partial sum versus tile contribution and stored C · 2026-12-26
+
+Baseline: `446bffe159`. The reported 18-versus-90 discrepancy was reproduced
+for thread `(0,0)` in the first output block. Independent arithmetic from the
+supplied inputs confirms that the numbers are correct:
+
+```text
+k=0: 0×0 = 0   -> acc = 0
+k=1: 1×18 = 18 -> acc = 18
+k=2: 2×36 = 72 -> acc = 90
+
+Complete input-tile contributions: 90, 900, 2682
+Full C[0,0]: 90 + 900 + 2682 = 3672
+```
+
+The presentation now identifies the selected panel as a private running sum,
+labels the current product and accumulator explicitly, shows pending/stored
+status for C, and labels a complete tile contribution as a preview until its
+three terms have been added. The full three-tile reference is shown separately.
+During the store sequence, selecting a thread that has not stored its value
+yet shows a ready accumulator rather than an apparent assignment to C.
+
+CPU-RUN · displayed steps 17–19 have acc=18 and C unwritten; step 20 has acc=90
+and C unwritten; step 62 stores C[0,0]=3672. Screenshots of these states were
+reviewed. Model arithmetic and the pinned source snapshot are unchanged.
+
+Commands, run from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.js
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Result: PASS. Generated HTML: 75,818 bytes. Chromium 156.0.8078.4. Regression
+checks cover partial 18, tile contribution 90, the final 3672 reference and
+per-thread pending/stored transitions. All 630 numerical states, 81 answers,
+complete browser playback, existing controls, all three themes, mobile
+layouts, source equality, no-JavaScript content and links still pass.
+No browser errors or page overflow. `git diff --check` passed for task files.
+No GPU execution was performed.

@@ -60,7 +60,7 @@
       <span id="stage-label" class="badge">START</span>
       <div><h3 id="stage-title">Each thread starts with acc = 0</h3><p id="stage-description">Block (row 0, column 0) owns C rows 0–2 and columns 0–2. Its nine threads will each calculate one output value.</p></div>
     </div>
-    <div class="ownership"><span id="block-label">Output block (row 0, column 0) · 1 / 9</span><span id="thread-label">Thread (local row 0, local column 0) → C[0,0]</span><span id="operation-count">0 / 81 C values stored</span></div>
+    <div class="ownership"><span id="block-label">Output block (row 0, column 0) · 1 / 9</span><span id="thread-label">Thread (local row 0, local column 0) · destination C[0,0]</span><span id="operation-count">0 / 81 C values stored</span></div>
 
     <div id="global-memory" class="global-matrices">
       <figure class="matrix-card role-a"><figcaption><strong>A · global memory</strong><span>Each row is [9r, 9r+1, …, 9r+8].</span></figcaption>@@MATRIX_A@@<p class="matrix-hint" id="a-region">A rows 0–2 · input columns 0–2</p></figure>
@@ -84,15 +84,16 @@ for k in [0, 1, 2]:
       <div class="barrier-line" id="barrier-note">The buffers are allocated once per block. Each later input tile overwrites those same slots.</div>
 
       <div id="thread-calculation" class="arithmetic-board">
-        <figure class="matrix-card product-card"><figcaption><strong id="products-title">All 9 threads · click one to follow it</strong><span id="products-caption">Each box below is one thread. Its position is its fixed (row, column).</span></figcaption>@@PRODUCTS@@<p id="outer-product-note">All nine threads run their own k loop. Each adds to its own acc.</p></figure>
+        <figure class="matrix-card product-card"><figcaption><strong id="products-title">All 9 threads · click one to follow it</strong><span id="products-caption">Each box is one thread. acc is its private running sum; C is written after all 9 products.</span></figcaption>@@PRODUCTS@@<p id="outer-product-note">All nine threads run their own k loop. Each adds to its own acc.</p></figure>
         <section class="cell-calculation" aria-labelledby="cell-title">
-          <h3 id="cell-title">Thread (0,0) → C[0,0]</h3>
+          <h3 id="cell-title">Thread (0,0) · private running sum</h3>
           <p id="cell-owner">Fixed row = 0, fixed column = 0. Only k changes.</p>
+          <p id="output-status" class="output-status">C[0,0] has not been written · 0/9 products added.</p>
           <div class="thread-vectors"><span class="math-a" id="selected-a-row">A row 0 → [·, ·, ·]</span><span class="math-b" id="selected-b-col">B column 0 ↓ [·, ·, ·]</span></div>
-          <div class="operand-line"><span id="operand-a" class="operand role-a">A · —</span><b>×</b><span id="operand-b" class="operand role-b">B · —</span><b>=</b><span id="product-value" class="operand">—</span></div>
-          <div id="acc-equation" class="equation role-acc">acc starts at 0</div>
+          <div class="operand-line"><span id="operand-a" class="operand role-a">A · —</span><b>×</b><span id="operand-b" class="operand role-b">B · —</span><b>=</b><span id="product-value" class="operand">product · —</span></div>
+          <div id="acc-equation" class="equation role-acc">Running acc starts at 0</div>
           <table id="thread-loop" aria-label="Selected thread’s three inner-loop steps"><thead><tr><th>k</th><th>Pair to multiply</th><th>Running acc</th></tr></thead><tbody>@@THREAD_LOOP_ROWS@@</tbody></table>
-          <div id="tile-dot-product" class="tile-dot-product">One row × one column = three products added together.</div>
+          <div id="tile-dot-product" class="tile-dot-product">Each input tile contributes 3 of the full dot product’s 9 terms.</div>
           <p id="cell-detail">Advance through the loads. After the first barrier, this thread can read all three pairs.</p>
           <div class="thread-route" id="thread-route">Repeat this loop for each of the three input-tile pairs. Keep the same acc.</div>
         </section>
@@ -109,7 +110,7 @@ for k in [0, 1, 2]:
         <span class="sum-sign" aria-hidden="true">+</span>
         <figure class="matrix-card"><figcaption><strong>Tile 2 contribution</strong><span>input positions 6, 7, 8</span></figcaption>@@PARTIAL_2@@<p id="partial-state-2">Not calculated yet.</p></figure>
       </div>
-      <p id="selected-contributions" class="equation">For C[0,0]: 0 + 0 + 0 = 0 so far</p>
+      <p id="selected-contributions" class="equation">Running acc for C[0,0]: 0 + 0 + 0 = 0 · 0/9 products added</p>
       <p class="small">These three contribution boards separate the maths for learning. The kernel keeps adding into the same acc; it does not allocate three extra output buffers.</p>
     </section>
 
