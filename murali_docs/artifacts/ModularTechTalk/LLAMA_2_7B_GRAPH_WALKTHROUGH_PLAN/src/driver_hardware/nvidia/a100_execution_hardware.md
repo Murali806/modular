@@ -66,7 +66,7 @@ Completed block releases resources → another block can start</code></pre>
 </div>
 <p><strong>Resident warps and warp schedulers count different things.</strong> A100 can retain up to 64 warps on an SM and has four schedulers that issue instructions from ready warps. Being resident does not mean all those warps issue an instruction in the same cycle.</p>
 <p class="q-visual-caption">SOURCE · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#thread-hierarchy">Thread hierarchy</a> · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/cuda-c-programming-guide/index.html#concurrent-kernel-execution">Concurrent launches</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html#features-and-technical-specifications">SM80 limits</a> · <a href="https://docs.nvidia.com/cuda/archive/11.8.0/ampere-tuning-guide/index.html#occupancy">Ampere residency limits</a> · [[config-shared|kernel shared-memory calculation]]</p>
-<p><a href="#q-hardware-map">See the A100 SM resource diagram →</a> · <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-grid-explorer">Explore this launch's tiles, warps and threads →</a></p>
+<p><a href="#q-hardware-map">See the A100 SM resource diagram →</a> · <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-tile-launch">Read this launch's tile, warp and thread calculation →</a></p>
 </div>
 
 <div id="q-hardware-map" class="q-visual" aria-labelledby="q-hardware-title">
@@ -105,7 +105,7 @@ Completed block releases resources → another block can start</code></pre>
 </div>
 <p><strong>Whole launch:</strong> 384 blocks × 4 warps = 1,536 warps; × 32 = <strong>49,152 logical threads</strong>. These are totals across the launch. The hardware reuses its execution resources as work progresses; a thread is not a dedicated CUDA core.</p>
 <p><strong>Keep the units clear:</strong> 128×128 is a block's <em>output tile</em> (16,384 values). (128,1,1) is its <em>thread layout</em> (128 threads). Likewise, a warp's 64×64 tile is computed cooperatively by 32 threads.</p>
-<p>The output shape and tile sizes determine the grid; SMs supply execution resources. <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-grid-explorer">Animate the counts and inspect a tile →</a></p>
+<p>The output shape and tile sizes determine the grid; SMs supply execution resources. <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-tile-launch">Read the grid, warp and thread calculation →</a></p>
 </div>
 
 SOURCE · [[config|selected tile configuration]] · [[config-grid|grid and block dimensions]] · [NVIDIA A100 hardware](https://developer.nvidia.com/blog/nvidia-ampere-architecture-in-depth/) · [Ampere features](https://docs.nvidia.com/cuda/archive/12.1.0/ampere-tuning-guide/index.html) · [SMs, blocks and warps](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)
@@ -228,5 +228,5 @@ Release block resources → admit another pending block</code></pre>
 </ol>
 <p><strong>For this GEMM:</strong> staged asynchronous copies bring later K chunks while ready chunks feed MMA. Copy waits and block barriers protect shared-memory reuse. The compiler supplies instructions and resource requirements; GPU scheduling decides which eligible instructions progress.</p>
 <p class="q-visual-caption">SOURCE · [[prefetch|input prefetch]] · [[mma-call|matrix instruction loop]] · <a href="https://docs.nvidia.com/nsight-compute/ProfilingGuide/#warp-stall-reasons">Warp waiting reasons</a>. Animation labels are a conceptual model, with no measured scheduling trace.</p>
-<p><a href="#q-physical-inventory">Back to physical resource counts ↑</a> · <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-grid-explorer">Continue with the QKV tile calculation →</a></p>
+<p><a href="#q-physical-inventory">Back to physical resource counts ↑</a> · <a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-tile-launch">Continue with the QKV tile calculation →</a></p>
 </div>

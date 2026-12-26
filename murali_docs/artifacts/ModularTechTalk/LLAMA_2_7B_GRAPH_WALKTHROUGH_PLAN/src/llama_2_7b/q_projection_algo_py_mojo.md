@@ -358,136 +358,27 @@ K in the sum is the reduction width; the middle output slice is the key tensor.
 
 ### 1 · Divide the output into block tiles — [04a.1](#q-tile-launch)
 
-**Begin with the output rectangle.** Its 512 rows represent 512 tokens. Each row contains 4096 Q features, 4096 K features and 4096 V features, giving 3×4096 = **12,288 columns**.
+<pre id="q-grid-explorer" style="white-space:pre-wrap" tabindex="0">Begin with the output rectangle. Its 512 rows represent 512 tokens. Each row contains 4096 Q features, 4096 K features and 4096 V features, giving 3×4096 = 12,288 columns.
 
-| Number | Where it comes from | What it counts |
-|---|---|---|
-| 512 | The example's prefill token count | Rows of the output matrix |
-| 12,288 | 4096 Q + 4096 K + 4096 V | Columns of the output matrix |
-| 128×128 | The chosen block tile for this walkthrough | Output values covered by one block |
-| 64×64 | The chosen warp tile for this walkthrough | Output values covered by one warp |
-| 32 | NVIDIA's warp size | Threads cooperating in one warp |
-| **Grid (96, 4, 1)** | (ceil(12288/128), ceil(512/128), 1); no split-K | Blocks along (columns, rows, K partitions): **96×4×1 = 384 blocks** |
+How Grid and Block dimensions are choosen for A100 hardware.
 
-The block and warp tile sizes are kernel configuration choices. Once those sizes are selected, division tells us how many tiles cover the output. **A tile is a rectangle of output values. A block is the group of threads that computes that rectangle.**
+A100 hadware has 108 SM&#x27;s, each has 2048 threads = 64 warps of * 32 threads in each/per warp.
+Shared Memory Requirement is -&gt;
+     A(512, 4096) * W(4096, 12288) = Output(512, 12288) of dtype BF16(i.e 2bytes).
+     = (512*4096)+(4096*12288)+(512*12288)*2
+     =  4MB      + 96MB       + 12MB
+     = (2097152   + 50331648   + 6291456)*2
+     = 58720256 * 2
+     = 117440512 bytes
+     = 112MB
 
-<div id="q-grid-explorer" class="q-visual" data-stage="0">
-<h4>Build the grid, then zoom into one block</h4>
-<p>Use Next to follow the six calculations. Play advances the explanation. Select a tile to inspect its output coordinates.</p>
-<div class="q-animation-controls" hidden>
-<button type="button" data-grid-action="back">Previous</button>
-<button type="button" data-grid-action="play" aria-pressed="false">Play</button>
-<button type="button" data-grid-action="next">Next</button>
-<button type="button" data-grid-action="reset">Restart</button>
-<span id="q-grid-progress">1 / 6</span>
-</div>
-<ol class="q-derivation" aria-live="polite">
-<li><strong>Divide the 512 rows into groups of 128.</strong><p>Rows 0–127, 128–255, 256–383 and 384–511 form four row tiles.</p><p class="q-equation">512 ÷ 128 = 4 row tiles</p></li>
-<li><strong>Divide the 12,288 columns into groups of 128.</strong><p>Each vertical strip is 128 output features wide. There are 96 strips across the entire QKV output.</p><p class="q-equation">12,288 ÷ 128 = 96 column tiles</p></li>
-<li><strong>Count the intersections of rows and columns.</strong><p>Every row tile crosses all 96 column tiles. Each intersection is one block's 128×128 output tile. Grid x counts columns, y counts rows, and z is 1 for this ordinary schedule.</p><p class="q-equation">grid = (96, 4, 1) → 96 × 4 × 1 = 384 blocks</p></li>
-<li><strong>Divide one block's tile among its warps.</strong><p>A 128×128 tile contains two 64-row groups and two 64-column groups. Their four intersections belong to warps 0, 1, 2 and 3.</p><p class="q-equation">(128 ÷ 64) × (128 ÷ 64) = 2 × 2 = 4 warps</p></li>
-<li><strong>Count the threads in those four warps.</strong><p>Each NVIDIA warp contains 32 threads. The four warps cooperate to compute the block's 16,384 output values, with distributed accumulators across their threads.</p><p class="q-equation">4 warps × 32 threads = 128 threads per block</p></li>
-<li><strong>Locate the Q, K and V column tiles.</strong><p>Each projection is 4096 columns wide. Dividing by 128 gives 32 tile columns per projection. Zero-based numbering puts Q first, then K, then V.</p><p class="q-equation">4096 ÷ 128 = 32 → Q 0–31 · K 32–63 · V 64–95</p></li>
-</ol>
-<div class="q-matrix-scroll" tabindex="0" aria-label="Output grid diagram, scroll horizontally on a narrow screen">
-<div class="q-matrix-diagram">
-<div class="q-matrix-heading">512 token rows ↓<br>12,288 output columns →</div>
-<div class="q-band-headings"><div>Q · 4096 columns<br>tile columns 0–31</div><div>K · 4096 columns<br>tile columns 32–63</div><div>V · 4096 columns<br>tile columns 64–95</div></div>
-<div class="q-row-labels"><span>rows 0–127</span><span>128–255</span><span>256–383</span><span>384–511</span></div>
-<div class="q-output-grid" role="img" aria-label="Four rows of tiles and 96 columns of tiles. Q, K and V each have 32 columns of tiles.">
-<div class="q-projection-band q-band-q"></div><div class="q-projection-band q-band-k"></div><div class="q-projection-band q-band-v"></div><div class="q-selected-tile" style="--tile-column:1;--tile-row:0"></div>
-</div>
-</div>
-</div>
-<p class="q-visual-caption">Each small rectangle represents one 128×128 output tile. The display enlarges the row height for readability. Scroll the grid horizontally on narrow screens.</p>
-<p id="q-selected-description" class="q-selection-readout" aria-live="polite">Selected Q tile (row 0, column 1) covers output rows 0–127 and columns 128–255.</p>
-<div class="q-inspect-controls" hidden>
-<label>Tile row <input id="q-tile-row" type="range" min="0" max="3" value="0"><output id="q-tile-row-value" for="q-tile-row">0</output></label>
-<label>Tile column <input id="q-tile-column" type="range" min="0" max="95" value="1"><output id="q-tile-column-value" for="q-tile-column">1</output></label>
-<div class="q-projection-picks"><button type="button" data-projection-column="0">First Q tile</button><button type="button" data-projection-column="32">First K tile</button><button type="button" data-projection-column="64">First V tile</button></div>
-<label>Inspect warp <select id="q-warp-choice"><option value="0">Warp 0</option><option value="1">Warp 1</option><option value="2">Warp 2</option><option value="3">Warp 3</option></select></label>
-</div>
-<div class="q-block-zoom">
-<p><strong>Zoom into the selected 128×128 output tile</strong><br>Split at 64 rows and 64 columns. Each rectangle below belongs to one warp.</p>
-<div class="q-warps"><div data-warp="0" class="q-active-warp"><strong>Warp 0 · 32 threads</strong><span>rows 0–63 · columns 128–191</span></div><div data-warp="1"><strong>Warp 1 · 32 threads</strong><span>rows 0–63 · columns 192–255</span></div><div data-warp="2"><strong>Warp 2 · 32 threads</strong><span>rows 64–127 · columns 128–191</span></div><div data-warp="3"><strong>Warp 3 · 32 threads</strong><span>rows 64–127 · columns 192–255</span></div></div>
-<div class="q-thread-panel" hidden><p id="q-thread-description">Warp 0 contains block-local threads 0–31.</p><div class="q-lanes" aria-hidden="true"></div><p>The chips show thread numbers. Together the 32 threads compute their 64×64 output region.</p></div>
-</div>
-<p class="q-visual-caption">The diagram shows logical output ownership. Playback advances teaching steps at a fixed reading pace.</p>
-</div>
+117440512
 
-**Why ceiling division?** Round up when a final partial tile is needed. Here both divisions are exact. With 513 tokens, four groups cover 512 rows and a fifth group covers the remaining row.
-
-```text
-512 rows = 128 + 128 + 128 + 128       → 4 row tiles
-513 rows = 128 + 128 + 128 + 128 + 1   → 5 row tiles
-
-ceil(513/128) = ceil(4.0078125) = 5
-```
-
-The grid uses **(column tiles, row tiles, K partitions)** in this route. The final 1 means each output tile has one K partition covering all 4096 input features; no split-K.
-
-```text
-Output C: 512 rows × 12,288 columns
-
-Row tiles    = ceil(512 / 128)   = 4
-Column tiles = ceil(12288 / 128) = 96
-
-grid_dim = (96,4,1)
-            │  │ └─ one K partition
-            │  └─── four row tiles
-            └───── ninety-six column tiles
-
-Warps per block   = (128/64) × (128/64) = 4
-Threads per block = 4 × 32 = 128
-
-Total blocks           = 96 × 4 = 384
-Total launched threads = 384 × 128 = 49,152
-
-Column tiles:
-  0…31 → Q       32…63 → K       64…95 → V
-```
-
-Column numbering starts at zero. Tile column j covers output columns 128j through 128j+127, which gives these boundaries.
-
-| Projection | Output columns | Tile columns | Number of tile columns |
-|---|---|---|---|
-| Q | 0–4095 | 0–31 | 31 − 0 + 1 = 32 |
-| K | 4096–8191 | 32–63 | 63 − 32 + 1 = 32 |
-| V | 8192–12287 | 64–95 | 95 − 64 + 1 = 32 |
-
-**A warp tile is the rectangle of output values that one warp's 32 threads calculate together.** Here, 64×64 counts output values and 32 counts threads doing the work. One block's 128 threads compute 128×128 = 16,384 values; each of its four warps computes one 64×64 = 4,096-value part.
-
-For this diagram, take the **first Q tile: output rows 0–127 and columns 0–127**. Rows represent tokens; columns represent Q features. Select “First Q tile” in the explorer above to see the same coordinates.
-
-```text
-                 columns 0–63   columns 64–127
-                ┌──────────────┬──────────────┐
-                │    Warp 0    │    Warp 1    │
-   rows 0–63    │              │              │
-                │ 64×64 values │ 64×64 values │
-                │  32 threads  │  32 threads  │
-                ├──────────────┼──────────────┤
-                │    Warp 2    │    Warp 3    │
-   rows 64–127  │              │              │
-                │ 64×64 values │ 64×64 values │
-                │  32 threads  │  32 threads  │
-                └──────────────┴──────────────┘
-
-               Entire rectangle: BLOCK TILE
-               Each quadrant:    WARP TILE
-
-4 warps × 32 threads = 128 threads in this block
-```
-
-Warp 0 computes the first 64 Q features for the first 64 tokens. **Its 32 threads handle multiple values over many instructions.** They collectively hold 4,096 partial sums: 4,096 / 32 = 128 accumulator values per thread in this configuration. Those values are arranged in fragments for Tensor Core instructions.
-
-Each warp keeps updating its output region as the block moves through all 4096 input features in 128 chunks of 32. The completed regions form the block's output tile. The 384 blocks describe the full launch; hardware schedules them across the available SMs.
-
-SOURCE · [[config-grid|grid and block dimensions]] · [[block-map|warp coordinates]] · [[accumulators|partial sums and input chunks]]
+we have output dimensions of 512 * 12288. Let&#x27;s say we need 1 thread to calculate each of them. so we need 512 * 12288 threads.</pre>
 
 ### 2 · Locate Q[5,130] within a block and warp — [04a.2](#q-warp-map)
 
-Now move to the neighbouring Q tile, whose columns are 128–255. This is the explorer's initial selection and the example followed below.
+Locate Q[5,130] in the Q tile whose columns are 128–255. This is the example followed below.
 
 ```text
 output coordinate (row 5, column 130)

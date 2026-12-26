@@ -339,3 +339,41 @@ before clicking. Both diagrams then passed visibility and mobile checks with
 JavaScript disabled. No browser errors. Generated Q HTML: 100,257 bytes,
 within its 100 KiB budget. Existing animation code and styles are unchanged.
 Original MAX/Mojo implementation files and unrelated pending work are unchanged.
+
+
+## Replace step 1 with the supplied notes
+
+December 26, 2026. Baseline: `09bae1e2ac`. Model geometry remains Llama 2 7B
+QKV projection with 512 tokens and BF16 operands/output. Model ID: none loaded.
+Device: CPU host for documentation/browser checks; no GPU execution.
+
+Replaced the contents of 04a.00 step 1 with the user's supplied text, preserving
+its wording and line breaks. Removed that step's tables, diagrams and grid
+explorer. The supplied notes are copied text, not newly verified hardware
+claims: the full-buffer calculation describes 112 MiB of combined matrix
+payload, and 2048 threads/SM is a maximum residency capacity. The mathematical
+clarification remains in the conversation as requested.
+
+The old `q-grid-explorer` fragment now targets the supplied notes. Hardware
+guide links target the unchanged detailed tile/warp calculation instead of the
+removed explorer. Removed the unused grid controller and made the remaining
+K-chunk player initialise independently. Updated step 2's introductory sentence
+to remove its reference to the old explorer.
+
+Commands from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/llama_2_7b/q_projection_algo_py_mojo.py
+TMPDIR=/local/mnt/workspace/.codex-tmp-q-projection-algo node /local/mnt/workspace/.codex-tmp-q-projection-algo/check-step-one-replacement.cjs
+git diff --check -- '*q_projection_algo_py_mojo*' '*a100_execution_hardware*' '*q_projection_math_overview_validation.md'
+```
+
+CPU-RUN: Passed exact rendered-text comparison against the request, step-1
+content replacement, nine overview steps, unchanged detailed-topic DOM, dark/
+light/Codex themes, 390-pixel width, working K-chunk controls, working A100
+scheduler controls, all three updated hardware links, old fragment navigation,
+no-JavaScript text and absence of browser errors. Inspected the dark-theme
+screenshot. Session-local checks and screenshots are not committed.
+
+Original MAX/Mojo/compiler implementation files are unchanged. Unrelated
+architecture and heads/RoPE documentation changes are excluded from this commit.

@@ -139,74 +139,8 @@
     scheduler.querySelector('.q-scheduler-state').hidden = false;
   }
 
-  const grid = document.getElementById('q-grid-explorer');
-  if (!grid) return;
-  const rowInput = document.getElementById('q-tile-row');
-  const columnInput = document.getElementById('q-tile-column');
-  const warpInput = document.getElementById('q-warp-choice');
-  const selectedTile = grid.querySelector('.q-selected-tile');
-  const steps = grid.querySelectorAll('.q-derivation > li');
-  const lanes = grid.querySelector('.q-lanes');
-  for (let lane = 0; lane < 32; lane++) {
-    const chip = document.createElement('span');
-    lanes.append(chip);
-  }
-
-  function renderSelection() {
-    const tileRow = Number(rowInput.value);
-    const tileColumn = Number(columnInput.value);
-    const selectedWarp = Number(warpInput.value);
-    const rowStart = tileRow * 128;
-    const columnStart = tileColumn * 128;
-    const projection = ['Q', 'K', 'V'][Math.floor(tileColumn / 32)];
-    selectedTile.style.setProperty('--tile-row', tileRow);
-    selectedTile.style.setProperty('--tile-column', tileColumn);
-    document.getElementById('q-tile-row-value').textContent = tileRow;
-    document.getElementById('q-tile-column-value').textContent = tileColumn;
-    document.getElementById('q-selected-description').textContent =
-      `Selected ${projection} tile (row ${tileRow}, column ${tileColumn}) covers output rows ${rowStart}–${rowStart + 127} and columns ${columnStart}–${columnStart + 127}.`;
-    grid.querySelectorAll('[data-warp]').forEach(cell => {
-      const warp = Number(cell.dataset.warp);
-      const warpRow = rowStart + Math.floor(warp / 2) * 64;
-      const warpColumn = columnStart + (warp % 2) * 64;
-      cell.classList.toggle('q-active-warp', warp === selectedWarp);
-      cell.querySelector('span').textContent =
-        `rows ${warpRow}–${warpRow + 63} · columns ${warpColumn}–${warpColumn + 63}`;
-    });
-    document.getElementById('q-thread-description').textContent =
-      `Warp ${selectedWarp} contains block-local threads ${selectedWarp * 32}–${selectedWarp * 32 + 31}.`;
-    [...lanes.children].forEach((chip, lane) => {
-      chip.textContent = selectedWarp * 32 + lane;
-    });
-  }
-
-  const gridPlayer = createPlayer(grid, 'grid', steps.length, 2600, frame => {
-    grid.dataset.stage = String(frame);
-    steps.forEach((step, index) => { step.hidden = index !== frame; });
-    document.getElementById('q-grid-progress').textContent = `${frame + 1} / ${steps.length}`;
-  });
-  grid.querySelector('.q-inspect-controls').hidden = false;
-  grid.querySelector('.q-thread-panel').hidden = false;
-  [rowInput, columnInput].forEach(input => {
-    input.addEventListener('input', () => {
-      gridPlayer.setFrame(2);
-      renderSelection();
-    });
-  });
-  warpInput.addEventListener('change', () => {
-    gridPlayer.setFrame(4);
-    renderSelection();
-  });
-  grid.querySelectorAll('[data-projection-column]').forEach(button => {
-    button.addEventListener('click', () => {
-      columnInput.value = button.dataset.projectionColumn;
-      gridPlayer.setFrame(5);
-      renderSelection();
-    });
-  });
-  renderSelection();
-
   const chunk = document.getElementById('q-chunk-explorer');
+  if (!chunk) return;
   const chunkInput = document.getElementById('q-chunk-count');
   const chunkPlayer = createPlayer(chunk, 'chunk', 129, 180, completed => {
     chunkInput.value = completed;
