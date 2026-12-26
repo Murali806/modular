@@ -308,6 +308,8 @@ One enqueue covers many output tiles. Return from `enqueue_function` means submi
 
 SOURCE · [[matmul-impl|shared dispatcher]] · [[gpu-dispatch|GPU dispatch]] · [[launch|runtime launcher]]
 
+[A100 only · how MAX selects the config, grid and block →](../../driver_hardware/nvidia/a100_matmul_config_selection.html)
+
 <!-- q-section:q-4a|04a · One Q projection kernel, step by step: tiles, threads, MMA and output -->
 **Start at [04a.00](#q-math-overview) for the entire math sequence without source code, then follow “Next” through 04a.1–04a.9.** The same value, `Q[5,130]`, connects the arithmetic, block, warp, accumulator and output buffer.
 

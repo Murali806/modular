@@ -1,4 +1,4 @@
-"""Build the Q projection reader and its linked A100 hardware guide."""
+"""Build the Q projection reader and its linked A100 guides."""
 
 import html
 import re
@@ -12,9 +12,12 @@ from q_projection import REFERENCES as SHARED_REFERENCES
 
 PAGE = "q_projection_algo_py_mojo.html"
 HARDWARE_PAGE = "a100_execution_hardware.html"
+CONFIG_PAGE = "a100_matmul_config_selection.html"
 EXTRA_SOURCES = {
     "q_config": "max/kernels/src/linalg/utils_gpu.mojo",
     "q_tensor_core": "max/kernels/src/layout/tensor_core.mojo",
+    "q_ampere_dispatch": "max/kernels/src/linalg/matmul/gpu/sm80/dispatch.mojo",
+    "q_cuda_targets": "max/mojo/max/_plugin/cuda/targets.mojo",
 }
 REFERENCES = SHARED_REFERENCES | {
     "attention-class": ("attention", "class AttentionWithRope("),
@@ -26,6 +29,11 @@ REFERENCES = SHARED_REFERENCES | {
     "config-threads": ("q_config", "    def num_threads(self)"),
     "config-grid": ("q_config", "    def grid_dim(self"),
     "config-shared": ("q_config", "def _shared_memory_usage["),
+    "config-select": ("q_config", "def select_config["),
+    "config-score": ("q_config", "            var work_per_SM ="),
+    "a100-lookup": ("llama_matmul_gpu", "                    comptime Ms: List[Int32] = ["),
+    "a100-table": ("q_ampere_dispatch", "def get_dispatch_table["),
+    "a100-target": ("q_cuda_targets", "comptime A100 ="),
     "block-map": ("llama_gemm_multistage", "    var block_idx_swizzle = block_swizzle("),
     "shared-buffers": ("llama_gemm_multistage", "    # Prepare circular shared memory buffer for A and B."),
     "input-tiles": ("llama_gemm_multistage", "    var a_row0 = block_m * BM"),
@@ -157,12 +165,33 @@ def render(sources, md):
 
 def build_hardware_page(folder, sources, md):
     hardware_folder = folder.parent.parent / "driver_hardware" / "nvidia"
-    raw = (HERE.parent / "driver_hardware" / "nvidia" / "a100_execution_hardware.md").read_text()
     assets = "../../llama_2_7b/kernels/"
-    page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
+    guides = (
+        (HARDWARE_PAGE, "NVIDIA A100 · execution hierarchy and physical hardware", 40,
+         CONFIG_PAGE, "How MAX selects a matmul config", "A100 hardware sections", (
+             ("a100-sm-thread-counts", "SM and thread counts"),
+             ("q-execution-primer", "Grid → thread hierarchy"),
+             ("q-hardware-map", "A100 hardware diagram"),
+             ("q-physical-inventory", "Physical resource counts"),
+             ("q-scheduler-explorer", "Scheduling animation"),
+         )),
+        (CONFIG_PAGE, "A100 · how MAX selects a matmul config", 24,
+         HARDWARE_PAGE, "A100 hardware guide", "A100 configuration sections", (
+             ("a100-config-route", "1 · Dispatch"),
+             ("a100-config-candidates", "2 · Candidates"),
+             ("a100-config-score", "3 · Selection"),
+             ("a100-config-launch", "4 · Launch"),
+             ("a100-config-residency", "5 · Residency"),
+         )),
+    )
+    hardware_folder.mkdir(parents=True, exist_ok=True)
+    for filename, title, budget_kib, other_page, other_label, nav_label, sections in guides:
+        raw = (HERE.parent / "driver_hardware" / "nvidia" / filename.replace(".html", ".md")).read_text()
+        section_nav = "".join(f'<a href="#{anchor}">{label}</a>' for anchor, label in sections)
+        page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="color-scheme" content="light dark">'
-            '<title>NVIDIA A100 · execution hierarchy and physical hardware</title>'
+            f'<title>{title}</title>'
             f'<script src="{assets}gather_mojo_theme.js"></script>'
             f'<link rel="stylesheet" href="{assets}gather_mojo_basics.css">'
             f'<link rel="stylesheet" href="{assets}q_projection_algo_py_mojo.css"></head><body>'
@@ -170,22 +199,17 @@ def build_hardware_page(folder, sources, md):
             '<select id="theme-select" aria-label="Choose page theme">'
             '<option value="dark">VS Code dark</option><option value="light">Light</option>'
             '<option value="codex">Codex CLI prompt shell</option></select></label>'
-            '<main id="main"><h1>NVIDIA A100 · execution hierarchy and physical hardware</h1>'
+            f'<main id="main"><h1>{title}</h1>'
             '<nav aria-label="Hardware guide pages">'
             f'<a href="{assets}{PAGE}#q-math-overview">← Q projection · 04a.00</a> · '
+            f'<a href="{other_page}">{other_label}</a> · '
             '<a href="memory_access_for_kernels.html">GPU memory access</a></nav>'
-            '<nav class="q-nav" aria-label="A100 hardware sections">'
-            '<a href="#a100-sm-thread-counts">SM and thread counts</a>'
-            '<a href="#q-execution-primer">Grid → thread hierarchy</a>'
-            '<a href="#q-hardware-map">A100 hardware diagram</a>'
-            '<a href="#q-physical-inventory">Physical resource counts</a>'
-            '<a href="#q-scheduler-explorer">Scheduling animation</a></nav>'
+            f'<nav class="q-nav" aria-label="{nav_label}">{section_nav}</nav>'
             '<div class="q-content">'
             + render_text(raw, sources, md, source_prefix="../../llama_2_7b/")
             + f'</div></main><script src="{assets}q_projection_algo_py_mojo.js"></script></body></html>')
-    assert len(page.encode()) <= 40 * 1024, f"Hardware page is {len(page.encode())} bytes"
-    hardware_folder.mkdir(parents=True, exist_ok=True)
-    (hardware_folder / HARDWARE_PAGE).write_text(page)
+        assert len(page.encode()) <= budget_kib * 1024, f"{filename} is {len(page.encode())} bytes"
+        (hardware_folder / filename).write_text(page)
 
 
 def build_page(folder, sources, md):
@@ -217,4 +241,4 @@ def build_page(folder, sources, md):
 if __name__ == "__main__":
     from build import md
     build_page(OUT / "kernels", load_sources(), md)
-    print(f"Built {PAGE}, {HARDWARE_PAGE} and their shared assets.")
+    print(f"Built {PAGE}, {HARDWARE_PAGE}, {CONFIG_PAGE} and their shared assets.")
