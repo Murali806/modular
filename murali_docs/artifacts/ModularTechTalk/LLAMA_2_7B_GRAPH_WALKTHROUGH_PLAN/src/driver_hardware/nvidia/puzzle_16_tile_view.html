@@ -43,11 +43,29 @@
         <span class="tile-copy-arrow" aria-hidden="true"><span class="tile-arrow-glyph">→</span><small>9 loads</small></span>
         <figure class="matrix-card tile-shared-card role-b"><figcaption><strong>b_shared · 3 × 3</strong><span id="tile-shared-b-caption">Local row and column indices · 0–2</span></figcaption>@@TILE_SHARED_B@@<p id="tile-b-read" class="address">No shared operands read yet.</p></figure>
       </div>
+      <div class="tile-store-path">
+        <figure class="matrix-card tile-private-card role-acc"><figcaption><strong>9 threads’ private acc</strong><span id="tile-path-acc-caption">Block 0 · one value per thread</span></figcaption>@@TILE_PATH_ACC@@</figure>
+        <span id="tile-store-arrow" class="tile-store-arrow" aria-hidden="true">↓ after all 3 input tiles</span>
+        <figure class="matrix-card tile-compact-output role-c"><figcaption><strong>C · full output · 9 × 9</strong><span id="tile-path-output-region">Block 0 owns rows 0–2, columns 0–2</span></figcaption>@@TILE_PATH_OUTPUT@@<p id="tile-path-status" class="tile-store-status" role="status" aria-live="polite">“·” = unwritten. Each acc will fill one C cell.</p><button id="tile-replay-store" type="button" hidden>↻ Replay 9 stores</button></figure>
+      </div>
     </div>
     <div id="tile-barrier" class="barrier-line">Two shared buffers belong to this block. Its nine private acc values survive every input-tile change.</div>
 
-    <div class="tile-thread-heading"><h3>Same work in all nine threads</h3><span id="tile-k-status">Click a thread to highlight its shared row and column.</span></div>
-    <div id="tile-threads" class="tile-thread-grid" aria-label="Nine threads of the selected block">@@TILE_THREADS@@</div>
+    <div class="tile-thread-workspace">
+      <div class="tile-thread-cards">
+        <div class="tile-thread-heading"><h3>All nine threads · compact view</h3><span id="tile-k-status">Select a thread to follow its code.</span></div>
+        <div id="tile-threads" class="tile-thread-grid" aria-label="Nine threads of the selected block">@@TILE_THREADS@@</div>
+        <p class="small">During calculation, each card shows the current k product and its running acc. Select a thread for its code explanation.</p>
+      </div>
+      <aside id="tile-thread-code-panel" class="tile-thread-code-panel" aria-labelledby="tile-thread-code-title">
+        <h3 id="tile-thread-code-title">Mojo code · runs separately in every thread</h3>
+        <p id="tile-thread-code-owner" class="small">Thread 0 · local_row=0, local_col=0 → C[0,0]</p>
+        <pre class="solution-source tile-thread-source" tabindex="0"><code id="tile-thread-code" class="unified-source">@@TILE_THREAD_SOURCE@@</code></pre>
+        <p id="tile-thread-code-explain">Line 134 creates one private acc for this thread, before the tile loop.</p>
+        <p id="tile-thread-code-example" class="equation">Thread 0: acc = 0</p>
+        <p class="source-note">SOURCE · <a href="@@PINNED_URL@@#L134-L161">exact Mojo excerpt · lines 134–161</a>. Highlighted lines follow the current step.</p>
+      </aside>
+    </div>
     <p id="tile-selected-math" class="equation">Thread (0,0) owns C[0,0]. Its private acc starts at 0.</p>
 
     <section id="tile-sum-view" aria-labelledby="tile-sum-title">

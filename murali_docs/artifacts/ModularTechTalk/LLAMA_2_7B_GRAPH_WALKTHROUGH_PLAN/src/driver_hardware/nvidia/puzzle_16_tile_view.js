@@ -24,18 +24,23 @@
   let timer = null, playMode = 'block';
   const flights = new Set();
 
-  function clearFlights() {
-    for (const item of flights) { item.animation.cancel(); item.node.remove(); }
-    flights.clear();
+  function finishFlight(item) {
+    if (!flights.delete(item)) return;
+    item.node.remove();
+    item.onFinish?.();
   }
-  function fly(from, to, value, role) {
-    if (!$('tile-motion').checked || motion.matches) return;
+  function clearFlights() {
+    for (const item of [...flights]) { item.animation.cancel(); finishFlight(item); }
+  }
+  function fly(from, to, value, role, onFinish) {
+    if (!$('tile-motion').checked || motion.matches) { onFinish?.(); return; }
     const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-    if (b.bottom <= 0 || b.top >= innerHeight) return;
+    if (b.bottom <= 0 || b.top >= innerHeight) { onFinish?.(); return; }
     if (a.bottom <= 0 || a.top >= innerHeight) {
       to.classList.remove('value-flash');
       void to.offsetWidth;
       to.classList.add('value-flash');
+      onFinish?.();
       return;
     }
     const node = document.createElement('span');
@@ -44,6 +49,10 @@
       node.classList.add('tile-load-value');
       node.style.width = `${Math.min(a.width - 2, 30)}px`;
       node.style.height = `${Math.min(a.height - 2, 24)}px`;
+    } else if (role === 'c') {
+      node.classList.add('tile-store-value');
+      node.style.width = `${Math.min(b.width - 2, 36)}px`;
+      node.style.height = `${Math.min(b.height - 2, 22)}px`;
     }
     node.dataset.from = `${from.closest('table')?.id || ''}:${from.dataset.row},${from.dataset.col}`;
     if (to.closest('table')) node.dataset.to = `${to.closest('table').id}:${to.dataset.row},${to.dataset.col}`;
@@ -60,9 +69,8 @@
       {transform: `translate(${dx}px,${dy}px)`, opacity: 1},
       {transform: `translate(${dx}px,${dy}px)`, opacity: 0}
     ], {duration: Math.min(1000, Number($('tile-speed').value) * .8), easing: 'ease-in-out'});
-    const item = {node, animation}; flights.add(item);
-    const remove = () => { node.remove(); flights.delete(item); };
-    animation.finished.then(remove, remove);
+    const item = {node, animation, onFinish}; flights.add(item);
+    animation.finished.then(() => finishFlight(item), () => finishFlight(item));
   }
   function stop(cancelMotion = true) {
     clearInterval(timer); timer = null;
@@ -95,17 +103,46 @@
     return messages[s.phase];
   }
 
+  function explainThreadCode(s, storing = false) {
+    const r = s.localRow, c = s.localCol, worker = r * 3 + c, k0 = s.tile * 3;
+    const held = pretty(s.selectedAcc), carried = pretty(s.carried[r][c]);
+    set('tile-thread-code-owner', `Thread ${worker} · local_row=${r}, local_col=${c} → C[${s.row},${s.col}]`);
+    const notes = {
+      init: ['Line 134 creates one private acc for this thread. It is outside the tile loop, so later tiles keep this same variable.',
+        `Thread ${worker}: acc = 0. The other eight threads have their own acc.`],
+      load: ['Lines 139–148: this thread copies one A value and one B value into shared slots (local_row, local_col). Loading the next tile keeps its previous acc.',
+        `a_shared[${r},${c}] ← A[${s.row},${k0+c}] = ${M.A[s.row][k0+c]}\nb_shared[${r},${c}] ← B[${k0+r},${s.col}] = ${M.B[k0+r][s.col]}\nacc stays ${held}`],
+      ready: ['Line 150 waits for all nine threads in this block to finish loading. This thread can then read shared values loaded by its neighbours.',
+        `Both shared tiles are ready. Next: k=0. acc stays ${held}.`],
+      compute: ['Lines 154–155: keep this thread’s row and column fixed; advance k through 0, 1, 2. Add each product to this same private acc.',
+        s.phase === 'compute' ? `k=${s.k}: a_shared[${r},${s.k}] × b_shared[${s.k},${c}]\nacc: ${pretty(s.previous[r][c])} + ${M.A[s.row][k0+s.k]} × ${M.B[k0+s.k][s.col]} = ${held}` : ''],
+      combine: ['Line 157 waits until all nine threads have finished reading this tile. The barrier performs no addition. Each thread keeps its own acc for the next tile or final store.',
+        `${carried} carried + ${pretty(s.partials[s.tile][r][c])} from tile ${s.tile} = ${held}\n${s.tile < 2 ? 'Next tile: reuse shared slots; keep acc.' : 'All three tiles are complete. Store this acc next.'}`],
+      store: ['Line 161 runs after the outer tile loop. This thread writes its final acc into one C cell. Different threads write different cells; their accumulators are not added together.',
+        `C[${s.row},${s.col}] ← acc ${held}\n${storing ? 'Final store in progress…' : '✓ final answer stored'}`]
+    };
+    const [note, example] = notes[s.phase];
+    set('tile-thread-code-explain', note);
+    set('tile-thread-code-example', example);
+  }
+
   function render(next = step, animate = true) {
     clearFlights();
     step = Math.max(0, Math.min(count - 1, Number(next)));
     const s = M.tileSnapshot(block, step, completed, Math.floor(selected / 3), selected % 3);
     completed = new Set(s.finishedBlocks);
     const k0 = s.tile * 3, isMath = s.phase === 'compute';
+    const storeMotion = s.phase === 'store' && animate && $('tile-motion').checked && !motion.matches;
+    const pendingStores = new Set(storeMotion ? [0,1,2,3,4,5,6,7,8] : []);
     const [badge, title, description, code] = explain(s);
     $('tile-wise-animation').dataset.phase = s.phase;
     $('tile-wise-animation').dataset.step = step;
     $('tile-wise-animation').dataset.block = block;
     $('tile-banner').dataset.phase = s.phase;
+    $('tile-store-arrow').textContent = s.phase === 'store' ? '↓ 9 separate final stores' : '↓ store after all 3 input tiles';
+    $('tile-replay-store').hidden = s.phase !== 'store';
+    set('tile-path-acc-caption', `Block ${block} · ${s.completedK}/9 products per thread`);
+    set('tile-path-output-region', `Block ${block}: rows ${s.row0}–${s.row0+2}, cols ${s.col0}–${s.col0+2}`);
     set('tile-badge', badge); set('tile-title', title);
     set('tile-description', description); set('tile-code', code);
     set('tile-floating-status', `Block ${block} · ${step + 1}/${count} · ${title}`);
@@ -124,7 +161,9 @@
       for (const td of tables[`tile-source-${which}`]) td.classList.remove('in-tile', 'hot', 'thread-route-cell');
     }
     const showRoute = !['init', 'load'].includes(s.phase);
-    set('tile-focus-note', s.phase === 'load' ?
+    set('tile-focus-note', s.phase === 'store' ?
+      'STORE: the nine private acc values above C move into nine separate output cells. Each arrival reveals its answer and marks that thread as stored. Completed blocks keep their values.' :
+      s.phase === 'load' ?
       'LOAD: follow the outlined 3 × 3 tiles inside A[9,9] and B[9,9]. All nine threads copy their slots together into shared indices 0–2; the full matrices stay in place.' :
       `Following thread ${selected} (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]: A shared row ${s.localRow} × B shared column ${s.localCol}. ` +
       (isMath ? `The bright pair is k=${s.k}; the two moving values go to this thread. All nine thread cards calculate together below.` : 'Select a thread card below to change this row and column.'));
@@ -156,7 +195,8 @@
       const gr = s.row0 + r, gc = s.col0 + c;
       thread.setAttribute('aria-pressed', String(i === selected));
       thread.dataset.phase = s.phase;
-      thread.querySelector('.tile-thread-owner').textContent = `C[${gr},${gc}] · ${s.phase === 'store' ? 'stored' : 'pending'}`;
+      thread.classList.remove('store-arrived');
+      thread.querySelector('.tile-thread-owner').textContent = `C[${gr},${gc}] · ${storeMotion ? 'storing' : s.phase === 'store' ? 'stored' : 'pending'}`;
       const action = thread.querySelector('.tile-thread-action');
       const terms = thread.querySelector('.tile-thread-terms');
       const sum = thread.querySelector('.tile-thread-acc');
@@ -170,7 +210,7 @@
       } else if (s.phase === 'ready') action.textContent = '✓ barrier reached';
       else if (isMath) action.textContent = `A shared row ${r} × B shared column ${c}`;
       else if (s.phase === 'combine') action.textContent = `Tile ${s.tile} adds ${pretty(s.partials[s.tile][r][c])} · barrier reached`;
-      else if (s.phase === 'store') action.textContent = '✓ final answer stored';
+      else if (s.phase === 'store') action.textContent = storeMotion ? 'Storing final answer…' : '✓ final answer stored';
       else action.textContent = 'Waiting to load both tiles';
       if (['compute', 'combine'].includes(s.phase)) {
         for (let k = 0; k < 3; k++) {
@@ -187,10 +227,14 @@
       sum.textContent = isMath ? `acc: ${pretty(s.previous[r][c])} + ${pretty(s.products[r][c])} = ${pretty(acc)}` :
         s.phase === 'combine' ? `${pretty(s.carried[r][c])} carried + ${pretty(s.partials[s.tile][r][c])} from tile = ${pretty(acc)}` : `acc = ${pretty(acc)}`;
       thread.setAttribute('aria-label', `Thread ${i} (${r},${c}), C[${gr},${gc}]. ${action.textContent}. ${sum.textContent}.`);
-      const accCell = cell('tile-sums', r, c);
-      accCell.textContent = acc;
-      accCell.classList.toggle('selected', i === selected);
-      accCell.classList.toggle('updated', isMath || s.phase === 'combine');
+      for (const id of ['tile-sums', 'tile-path-acc']) {
+        const accCell = cell(id, r, c);
+        accCell.textContent = acc;
+        accCell.classList.toggle('selected', i === selected);
+        accCell.classList.toggle('updated', isMath || s.phase === 'combine');
+        accCell.classList.remove('store-arrived');
+        accCell.title = `Thread ${i} (${r},${c}) · private acc = ${acc} → C[${gr},${gc}]`;
+      }
       for (let tile = 0; tile < 3; tile++) {
         const n = Math.max(0, Math.min(3, s.completedK - tile * 3));
         const td = cell(`tile-partial-${tile}`, r, c);
@@ -210,22 +254,30 @@
     const added = Math.max(0, Math.min(3, s.completedK - k0));
     const part = s.partials[s.tile][s.localRow][s.localCol];
     const selectedFormula = [0, 1, 2].map(k => `${M.A[s.row][k0 + k]}×${M.B[k0 + k][s.col]}`).join(' + ');
-    set('tile-selected-math', `Thread ${selected} (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]. ` +
+    const selectedMathPrefix = `Thread ${selected} (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]. ` +
       (['compute', 'combine'].includes(s.phase) ? `Tile ${s.tile}: ${selectedFormula}${added === 3 ? ` = ${pretty(part)}` : ` (${added}/3 terms added so far)`}. ` : '') +
-      `${pretty(s.carried[s.localRow][s.localCol])} carried + ${pretty(part)} from this tile = acc ${pretty(s.selectedAcc)}. ` +
-      (s.phase === 'store' ? 'C has now been written.' : 'C is still unwritten.'));
+      `${pretty(s.carried[s.localRow][s.localCol])} carried + ${pretty(part)} from this tile = acc ${pretty(s.selectedAcc)}. `;
+    set('tile-selected-math', selectedMathPrefix +
+      (storeMotion ? 'Its final store is in progress.' : s.phase === 'store' ? 'C has now been written.' : 'C is still unwritten.'));
     for (let tile = 0; tile < 3; tile++) {
       const terms = Math.max(0, Math.min(3, s.completedK - tile * 3));
       set(`tile-part-status-${tile}`, `${terms} / 3 terms added${terms === 3 ? ' · complete' : ''}`);
     }
     set('tile-acc-status', `${s.completedK} / 9 terms per thread${s.phase === 'store' ? ' · stored' : ''}`);
-    set('tile-sum-equation', `C[${s.row},${s.col}] ${s.phase === 'store' ? 'stored value' : 'running acc'}: ` +
-      s.partials.map(p => pretty(p[s.localRow][s.localCol])).join(' + ') + ` = ${pretty(s.selectedAcc)}. ` +
-      (s.phase === 'store' ? 'All three input tiles contributed.' : 'C has not been written.'));
+    const contributionSum = s.partials.map(p => pretty(p[s.localRow][s.localCol])).join(' + ') + ` = ${pretty(s.selectedAcc)}. `;
+    set('tile-sum-equation', `C[${s.row},${s.col}] ${s.phase === 'store' && !storeMotion ? 'stored value' : 'running acc'}: ` +
+      contributionSum + (storeMotion ? 'The final store is in progress.' : s.phase === 'store' ? 'All three input tiles contributed.' : 'C has not been written.'));
     const sourceLines = {init:[134], load:[137,139,140,141,142,145,146,147,148], ready:[150], compute:[154,155], combine:[157], store:[160,161]};
-    $('tile-acc-code').querySelectorAll('.source-line').forEach(line => {
+    document.querySelectorAll('#tile-acc-code .source-line, #tile-thread-code .source-line').forEach(line => {
       line.classList.toggle('active-code', sourceLines[s.phase].includes(Number(line.dataset.line)));
     });
+    explainThreadCode(s, storeMotion);
+    const codePane = $('tile-thread-code').parentElement;
+    const activeCode = [...$('tile-thread-code').querySelectorAll('.active-code')];
+    const firstLine = activeCode[0], lastLine = activeCode[activeCode.length - 1];
+    if (firstLine.offsetTop < codePane.scrollTop || lastLine.offsetTop + lastLine.offsetHeight > codePane.scrollTop + codePane.clientHeight) {
+      codePane.scrollTop = Math.max(0, firstLine.offsetTop - 18);
+    }
     const held = pretty(s.selectedAcc);
     const carried = pretty(s.carried[s.localRow][s.localCol]);
     set('tile-acc-code-state', `Thread ${selected} → C[${s.row},${s.col}]. ` +
@@ -235,21 +287,69 @@
        s.phase === 'store' ? `Line 161 writes acc = ${held} into C[${s.row},${s.col}] after the outer loop finishes all three tiles.` :
        `Tile ${s.tile} starts with acc = ${carried} from earlier tiles. ${s.phase === 'load' ? 'Loading a_shared and b_shared' : 'The first barrier'} keeps acc = ${held}. Line 134 is outside this loop, so it does not reset the sum.`));
     for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
-      const td = cell('tile-output', r, c), value = s.output[r][c];
       const owned = Math.floor(r / 3) === s.blockRow && Math.floor(c / 3) === s.blockCol;
-      td.textContent = value === null ? '·' : value;
-      td.classList.toggle('in-tile', owned);
-      td.classList.toggle('stored', value !== null);
-      td.classList.toggle('selected', r === s.row && c === s.col);
-      td.title = `C[${r},${c}] ${value === null ? 'has not been written' : `= ${value}`}`;
+      const waiting = storeMotion && owned;
+      const value = waiting ? null : s.output[r][c];
+      for (const id of ['tile-output', 'tile-path-output']) {
+        const td = cell(id, r, c);
+        td.textContent = value === null ? '·' : value;
+        td.classList.toggle('in-tile', owned);
+        td.classList.toggle('stored', value !== null);
+        td.classList.toggle('store-pending', waiting);
+        td.classList.remove('store-arrived');
+        td.classList.toggle('selected', r === s.row && c === s.col);
+        td.title = `C[${r},${c}] ${waiting ? 'store in progress' : value === null ? 'has not been written' : `= ${value}`}`;
+      }
     }
     document.querySelectorAll('[data-tile-block]').forEach(button => {
       const b = Number(button.dataset.tileBlock);
       button.setAttribute('aria-pressed', String(b === block));
-      button.classList.toggle('complete-block', completed.has(b));
-      button.setAttribute('aria-label', `Block ${b}, row ${Math.floor(b / 3)}, column ${b % 3}${completed.has(b) ? ', stored' : ', unfinished'}`);
+      const stored = completed.has(b) && !(b === block && storeMotion);
+      button.classList.toggle('complete-block', stored);
+      button.setAttribute('aria-label', `Block ${b}, row ${Math.floor(b / 3)}, column ${b % 3}${stored ? ', stored' : ', unfinished'}`);
     });
-    set('tile-written', `${completed.size} / 9 blocks stored · ${s.totalStores} / 81 output values${completed.size === 9 ? ' · full C is complete' : ''}`);
+    function updateStoreStatus() {
+      const written = s.totalStores - pendingStores.size;
+      const doneBlocks = completed.size - (pendingStores.size ? 1 : 0);
+      set('tile-written', `${doneBlocks} / 9 blocks stored · ${written} / 81 output values${doneBlocks === 9 ? ' · full C is complete' : ''}`);
+      set('tile-path-status', s.phase === 'store' ?
+        (pendingStores.size ? `Storing this block: ${9-pendingStores.size}/9 answers arrived.` : `✓ 9 final answers stored · ${written}/81 C cells filled`) :
+        `${written}/81 C cells filled. “·” = unwritten; this block’s acc values are still private.`);
+      if (s.phase === 'store') {
+        set('tile-k-status', pendingStores.size ? `Final stores: ${9-pendingStores.size}/9 arrived` : '✓ 9 final values written into C');
+        set('tile-acc-status', pendingStores.size ? '9 / 9 terms per thread · final stores in progress' : '9 / 9 terms per thread · stored');
+      }
+    }
+    function finishStore(r, c) {
+      const i = r * 3 + c;
+      if (!pendingStores.delete(i)) return;
+      const gr = s.row0 + r, gc = s.col0 + c, value = s.accumulators[r][c];
+      for (const id of ['tile-output', 'tile-path-output']) {
+        const td = cell(id, gr, gc);
+        td.textContent = value; td.title = `C[${gr},${gc}] = ${value}`;
+        td.classList.remove('store-pending');
+        td.classList.add('stored', 'store-arrived');
+      }
+      cell('tile-path-acc', r, c).classList.add('store-arrived');
+      const thread = threads[i];
+      thread.classList.add('store-arrived');
+      thread.querySelector('.tile-thread-owner').textContent = `C[${gr},${gc}] · stored`;
+      thread.querySelector('.tile-thread-action').textContent = '✓ final answer stored';
+      thread.setAttribute('aria-label', `Thread ${i} (${r},${c}), C[${gr},${gc}]. Final answer stored: ${value}.`);
+      if (i === s.localRow * 3 + s.localCol) {
+        set('tile-selected-math', selectedMathPrefix + 'C has now been written.');
+        set('tile-sum-equation', `C[${s.row},${s.col}] stored value: ` + contributionSum + 'All three input tiles contributed.');
+        explainThreadCode(s);
+      }
+      if (!pendingStores.size) {
+        const ownerBlock = s.blockRow * 3 + s.blockCol;
+        const button = document.querySelector(`[data-tile-block="${ownerBlock}"]`);
+        button.classList.add('complete-block');
+        button.setAttribute('aria-label', `Block ${ownerBlock}, row ${s.blockRow}, column ${s.blockCol}, stored`);
+      }
+      updateStoreStatus();
+    }
+    updateStoreStatus();
     if (animate) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
       if (s.phase === 'load') {
         fly(cell('tile-source-a', s.row0 + r, k0 + c), cell('tile-shared-a', r, c), s.sharedA[r][c].value, 'a');
@@ -260,7 +360,7 @@
       } else if (s.phase === 'combine') {
         fly(cell(`tile-partial-${s.tile}`, r, c), cell('tile-sums', r, c), s.partials[s.tile][r][c], 'acc');
       } else if (s.phase === 'store') {
-        fly(cell('tile-sums', r, c), cell('tile-output', s.row0 + r, s.col0 + c), s.accumulators[r][c], 'c');
+        fly(cell('tile-path-acc', r, c), cell('tile-path-output', s.row0 + r, s.col0 + c), s.accumulators[r][c], 'c', () => finishStore(r, c));
       }
     }
   }
@@ -294,6 +394,7 @@
   for (const id of ['tile-next', 'tile-floating-next']) $(id).addEventListener('click', () => { stop(); render(step + 1); });
   for (const id of ['tile-back', 'tile-floating-back']) $(id).addEventListener('click', () => { stop(); render(step - 1); });
   $('tile-restart').addEventListener('click', () => chooseBlock(block));
+  $('tile-replay-store').addEventListener('click', () => { stop(); render(count - 1); });
   $('tile-block').addEventListener('change', event => chooseBlock(event.target.value));
   $('tile-input').addEventListener('change', event => { stop(); render(1 + Number(event.target.value) * 6); });
   $('tile-range').addEventListener('input', event => { stop(); render(event.target.value, false); });

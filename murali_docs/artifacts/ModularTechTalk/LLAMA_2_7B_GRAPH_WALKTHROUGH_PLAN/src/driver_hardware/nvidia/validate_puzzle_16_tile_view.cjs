@@ -68,6 +68,7 @@ async function seek(page, value) {
     assert.equal(await page.locator('#tile-play').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#tile-block option').count(), 9);
     assert.equal(await page.locator('#tile-acc-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
+    assert.equal(await page.locator('#tile-thread-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
     assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '134');
     await page.locator('#tile-motion').uncheck();
     for (let block = 0; block < 9; block++) {
@@ -82,7 +83,11 @@ async function seek(page, value) {
           globalA: [...document.querySelectorAll('#tile-source-a td')].map(n => Number(n.textContent)),
           globalB: [...document.querySelectorAll('#tile-source-b td')].map(n => Number(n.textContent)),
           acc: [...document.querySelectorAll('#tile-sums td')].map(n => Number(n.textContent)),
+          compactAcc: [...document.querySelectorAll('#tile-path-acc td')].map(n => Number(n.textContent)),
           c: [...document.querySelectorAll('#tile-output td')].map(n => n.textContent),
+          compactC: [...document.querySelectorAll('#tile-path-output td')].map(n => n.textContent),
+          codeLines: [...document.querySelectorAll('#tile-thread-code .active-code')].map(n => Number(n.dataset.line)),
+          fullCodeLines: [...document.querySelectorAll('#tile-acc-code .active-code')].map(n => Number(n.dataset.line)),
           threads: [...document.querySelectorAll('[data-tile-thread]')].map(n => ({
             owner: n.querySelector('.tile-thread-owner').textContent,
             action: n.querySelector('.tile-thread-action').textContent,
@@ -92,6 +97,9 @@ async function seek(page, value) {
         const tile = step === 0 ? 0 : Math.min(2, Math.floor((step - 1) / 6));
         assert.deepEqual(displayed.globalA, Array.from({length:81}, (_, i) => i));
         assert.deepEqual(displayed.globalB, Array.from({length:81}, (_, i) => i*2));
+        assert.deepEqual(displayed.compactAcc, displayed.acc);
+        assert.deepEqual(displayed.compactC, displayed.c);
+        assert.deepEqual(displayed.codeLines, displayed.fullCodeLines);
         for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
           const i = r*3+c, gr = row0+r, gc = col0+c;
           assert.equal(displayed.acc[i], reference(gr, gc, counts[step]));
@@ -134,6 +142,8 @@ async function seek(page, value) {
               sharedA: inspect('tile-shared-a'), sharedB: inspect('tile-shared-b'),
               aRead: document.getElementById('tile-a-read').textContent,
               bRead: document.getElementById('tile-b-read').textContent,
+              codeOwner: document.getElementById('tile-thread-code-owner').textContent,
+              codeExample: document.getElementById('tile-thread-code-example').textContent,
               lines: [...document.querySelectorAll('#tile-acc-code .active-code')].map(n => Number(n.dataset.line))};
           }, thread);
           const r = Math.floor(thread/3), c = thread%3, gk = tile*3+k;
@@ -157,6 +167,8 @@ async function seek(page, value) {
           }
           assert.equal(shown.aRead, `a_shared[${r},${k}] = A[${row0+r},${gk}] = ${a}`);
           assert.equal(shown.bRead, `b_shared[${k},${c}] = B[${gk},${col0+c}] = ${b}`);
+          assert.equal(shown.codeOwner, `Thread ${thread} · local_row=${r}, local_col=${c} → C[${row0+r},${col0+c}]`);
+          assert.equal(shown.codeExample, `k=${k}: a_shared[${r},${k}] × b_shared[${k},${c}]\nacc: ${pretty(reference(row0+r,col0+c,gk))} + ${a} × ${b} = ${pretty(reference(row0+r,col0+c,gk+1))}`);
           assert.deepEqual(shown.lines, [154,155]);
         }
       }
@@ -276,6 +288,75 @@ async function seek(page, value) {
       await page.locator('#tile-motion').uncheck();
     }
     console.log('PASS: all 486 load flights (27 tile pairs × 18 copies) start at the correct global cells and finish in the correct local shared slots.');
+    // Final stores travel from the compact private-acc view to the matching C cells.
+    // Arrival reveals each result in both C views and changes only that thread's status.
+    await page.reload();
+    await page.locator('#tile-motion').check();
+    for (let block = 0; block < 9; block++) {
+      await page.selectOption('#tile-block', String(block));
+      await seek(page, 18);
+      await page.locator('.tile-store-path').evaluate(n => n.scrollIntoView({block:'center'}));
+      const row0 = Math.floor(block/3)*3, col0 = block%3*3;
+      const paths = await page.evaluate(() => {
+        document.getElementById('tile-next').click();
+        return [...document.querySelectorAll('.flying-value.role-c')].map(n => {
+          for (const animation of n.getAnimations()) { animation.pause(); animation.currentTime = 0; }
+          return {from:n.dataset.from, to:n.dataset.to, value:Number(n.textContent)};
+        });
+      });
+      assert.deepEqual(paths, Array.from({length:9}, (_, i) => ({
+        from:`tile-path-acc:${Math.floor(i/3)},${i%3}`,
+        to:`tile-path-output:${row0+Math.floor(i/3)},${col0+i%3}`,
+        value:reference(row0+Math.floor(i/3),col0+i%3)
+      })));
+      for (const id of ['tile-path-output', 'tile-output']) {
+        assert.equal(await page.locator(`#${id} td.store-pending`).count(), 9);
+        assert.deepEqual(await page.locator(`#${id} td.in-tile`).allTextContents(), Array(9).fill('·'));
+      }
+      assert.equal(await page.locator('.tile-thread-action').filter({hasText:'✓ final answer stored'}).count(), 0);
+      assert.match(await page.locator('#tile-path-status').innerText(), /0\/9 answers arrived/);
+      await page.evaluate(async () => {
+        const node = document.querySelector('.flying-value[data-from="tile-path-acc:0,0"]');
+        const animation = node.getAnimations()[0], done = animation.finished;
+        animation.finish(); await done;
+      });
+      assert.equal(await page.locator('#tile-path-output td.in-tile.stored').count(), 1);
+      assert.equal(await page.locator('#tile-output td.in-tile.stored').count(), 1);
+      assert.equal(await page.locator('[data-tile-thread="0"] .tile-thread-action').innerText(), '✓ final answer stored');
+      assert.equal(await page.locator('.tile-thread-action').filter({hasText:'✓ final answer stored'}).count(), 1);
+      assert.match(await page.locator('#tile-thread-code-example').innerText(), /✓ final answer stored/);
+      assert.match(await page.locator('#tile-path-status').innerText(), /1\/9 answers arrived/);
+      await page.evaluate(async () => {
+        const animations = [...document.querySelectorAll('.flying-value.role-c')].flatMap(n => n.getAnimations());
+        const done = animations.map(a => a.finished);
+        for (const animation of animations) animation.finish();
+        await Promise.all(done);
+      });
+      assert.equal(await page.locator('#tile-path-output td.store-pending').count(), 0);
+      assert.equal(await page.locator('.tile-thread-action').filter({hasText:'✓ final answer stored'}).count(), 9);
+      assert.match(await page.locator('#tile-path-status').innerText(), /✓ 9 final answers stored/);
+      assert.deepEqual(await page.locator('#tile-path-output td').allTextContents(), await page.locator('#tile-output td').allTextContents());
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+        assert.equal(await page.locator(`#tile-path-output td[data-row="${row0+r}"][data-col="${col0+c}"]`).innerText(), String(reference(row0+r,col0+c)));
+      }
+    }
+    assert.deepEqual((await page.locator('#tile-path-output td').allTextContents()).map(Number), M.C.flat());
+    // Replay and interruption must settle pending stores without stale callbacks.
+    await page.locator('#tile-replay-store').evaluate(n => n.click());
+    assert.equal(await page.locator('#tile-path-output td.store-pending').count(), 9);
+    await page.locator('#tile-motion').uncheck();
+    assert.equal(await page.locator('#tile-path-output td.store-pending').count(), 0);
+    assert.deepEqual((await page.locator('#tile-path-output td').allTextContents()).map(Number), M.C.flat());
+    await page.locator('#tile-motion').check();
+    await page.locator('.tile-store-path').evaluate(n => n.scrollIntoView({block:'center'}));
+    await page.locator('#tile-replay-store').evaluate(n => n.click());
+    await seek(page, 18);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.deepEqual(await page.locator('#tile-path-output td.in-tile').allTextContents(), Array(9).fill('·'));
+    assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '18');
+    assert.equal(await page.locator('.flying-value.role-c').count(), 0);
+    await page.locator('#tile-motion').uncheck();
+    console.log('PASS: 81 final store paths, per-thread arrival marks, matching compact/full C, replay and interrupted-store cleanup; code explanations follow the selected thread.');
     // Reproduce the reported route mismatch at a nonzero block and tile.
     await page.selectOption('#tile-block', '4');
     await page.locator('[data-tile-thread="0"]').evaluate(n => n.click());
@@ -302,6 +383,8 @@ async function seek(page, value) {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme}: page overflow at ${width}`);
         assert(await page.evaluate(() => [...document.querySelectorAll('#tile-wise-animation .tile-thread')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: thread-card overflow at ${width}`);
         assert(await page.evaluate(() => [...document.querySelectorAll('.tile-global-card td')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: global matrix text overflow at ${width}`);
+        assert(await page.evaluate(() => [...document.querySelectorAll('#tile-path-output td, #tile-path-acc td')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: compact output/acc overflow at ${width}`);
+        assert(await page.evaluate(() => { const n=document.getElementById('tile-thread-code-panel'); return n.scrollWidth<=n.clientWidth; }), `${theme}: code-panel overflow at ${width}`);
       }
     }
     await page.setViewportSize({width:390, height:900});
@@ -327,6 +410,9 @@ async function seek(page, value) {
     assert(await plain.locator('#tile-view-title').isVisible());
     assert.equal(await plain.locator('#tile-source-a td').count(), 81);
     assert.equal(await plain.locator('#tile-source-b td').count(), 81);
+    assert.equal(await plain.locator('#tile-path-output td').count(), 81);
+    assert.equal(await plain.locator('#tile-path-acc td').count(), 9);
+    assert.equal(await plain.locator('#tile-thread-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
     const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));
     assert.equal(new Set(ids).size, ids.length, 'duplicate HTML IDs');
     assert.deepEqual(errors, []);

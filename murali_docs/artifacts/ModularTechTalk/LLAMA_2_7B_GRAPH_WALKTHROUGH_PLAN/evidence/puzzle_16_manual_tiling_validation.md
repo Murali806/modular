@@ -348,3 +348,62 @@ Generated HTML: 114,962 bytes. Chromium 156.0.8078.4, Node v22.11.0.
 CPU-only documentation simulation; no model or GPU execution. Original MAX,
 Mojo and compiler sources are unchanged. Unrelated pending documentation
 edits are preserved.
+
+## Compact output stores and thread/code workspace · 2026-12-27
+
+Baseline: `f393069a6b`. Added a compressed 9×9 C matrix to the tile-load
+paths, alongside smaller A/B inputs and shared tiles. A small board above C
+shows the selected block's nine private accumulators, one per thread. It
+mirrors the existing accumulator view; it is not an additional shared buffer.
+
+SOURCE · the final-store step follows the same pinned line 161,
+`output[tiled_row, tiled_col] = acc`. Nine animated values travel from the
+private-acc board to their separate C cells. Each arrival reveals one answer
+in both C views, flashes its destination and changes that thread's label to
+“✓ final answer stored”. Earlier blocks remain visible. A replay button
+repeats these stores. Pausing or disabling motion settles pending visual
+stores; seeking rebuilds the requested state without stale arrival updates.
+
+The thread area now uses compact cards beside a code explanation panel.
+Cards show the current k product and running acc during multiplication.
+The panel contains exact pinned source lines 134–161 with distinct IDs,
+phase-dependent highlights and scrolling to the active code. Selecting a
+thread updates its local/global coordinates, operand example and private
+accumulator explanation. Notes cover initialization, loading, both barriers,
+accumulation and the final store. On narrow screens, code follows the cards.
+
+CPU-RUN · PASS:
+
+- All 180 grouped states keep the compact accumulator and C views equal
+  to their existing counterparts, including pending and stored output cells.
+- All 729 block/tile/k/thread combinations retain correct operand
+  highlights and show the selected thread's exact coordinates and arithmetic
+  beside the code. Both rendered source excerpts match the pinned text.
+- All 486 input loads still animate between the correct global and shared
+  slots. All 81 final stores have correct source, destination and value.
+- Arrival tests finish one store first: exactly one C cell appears in both
+  views and exactly one thread receives its stored check mark. Finishing the
+  other eight completes that block. All nine blocks reconstruct the full C.
+- Store replay, motion cancellation and seeking during an active store
+  preserve correct state. Cancelled callbacks do not overwrite a newer frame.
+- Dark, light and Codex themes pass at widths 1440, 1101, 768, 390 and 320
+  pixels, without page, thread-card, compact-number or code-panel overflow.
+  Desktop/mobile and moving/completed-store screenshots were reviewed.
+- The original 630-state animation suite, full playback, keyboard controls,
+  source hash, local links, reduced motion and no-JavaScript content pass.
+  No browser errors or duplicate HTML IDs were reported.
+
+Commands from the repository root:
+
+```bash
+python3 -B murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_tile_view.js
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Generated HTML: 127,260 bytes. Chromium 156.0.8078.4, Node v22.11.0.
+CPU-only browser simulation; no model, GPU execution or GPU timing.
+Original MAX, Mojo and compiler sources and the numerical model are
+unchanged. Unrelated pending documentation edits are preserved.

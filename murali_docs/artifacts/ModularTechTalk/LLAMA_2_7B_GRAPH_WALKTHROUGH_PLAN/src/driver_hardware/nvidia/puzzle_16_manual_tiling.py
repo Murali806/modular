@@ -120,6 +120,7 @@ def build(out=OUT):
         ),
         "MANUAL_SOURCE": source_lines(lines, first, last),
         "TILE_ACC_SOURCE": source_lines(lines, 134, 161, prefix="tile-acc"),
+        "TILE_THREAD_SOURCE": source_lines(lines, 134, 161, prefix="tile-thread"),
         "SOURCE_CONTEXT": ''.join(context),
         "REFERENCE_JSON": json.dumps({"A": a, "B": b, "C": c}, separators=(',', ':')),
     }
@@ -133,6 +134,8 @@ def build(out=OUT):
         "TILE_SHARED_B": matrix("tile-shared-b", blank3, small=True),
         "TILE_SUMS": matrix("tile-sums", zero3, small=True),
         "TILE_OUTPUT": matrix("tile-output", blank9),
+        "TILE_PATH_ACC": matrix("tile-path-acc", zero3, small=True),
+        "TILE_PATH_OUTPUT": matrix("tile-path-output", blank9),
         "TILE_BLOCK_OPTIONS": ''.join(
             f'<option value="{i}">Block {i} · row {i // 3}, column {i % 3}</option>'
             for i in range(9)
