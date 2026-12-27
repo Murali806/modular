@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {pathToFileURL} = require('node:url');
+const {pathToFileURL, fileURLToPath} = require('node:url');
 const M = require('./puzzle_16_manual_tiling_model.js');
 const plan = path.resolve(__dirname, '../../..');
 const output = path.join(plan, 'link_htmls/driver_hardware/nvidia');
@@ -67,9 +67,8 @@ async function seek(page, value) {
     assert(await page.locator('#tile-controls').isVisible());
     assert.equal(await page.locator('#tile-play').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#tile-block option').count(), 9);
-    assert.equal(await page.locator('#tile-acc-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
-    assert.equal(await page.locator('#tile-thread-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
-    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '134');
+    assert.equal((await page.locator('#tile-thread-code .source-line').allTextContents()).join(''), source.split('\n').slice(133,161).join('\n')+'\n');
+    assert.equal(await page.locator('#tile-thread-code .active-code').getAttribute('data-line'), '134');
     await page.locator('#tile-motion').uncheck();
     for (let block = 0; block < 9; block++) {
       await page.selectOption('#tile-block', String(block));
@@ -82,12 +81,12 @@ async function seek(page, value) {
           b: [...document.querySelectorAll('#tile-shared-b td')].map(n => n.textContent),
           globalA: [...document.querySelectorAll('#tile-source-a td')].map(n => Number(n.textContent)),
           globalB: [...document.querySelectorAll('#tile-source-b td')].map(n => Number(n.textContent)),
-          acc: [...document.querySelectorAll('#tile-sums td')].map(n => Number(n.textContent)),
-          compactAcc: [...document.querySelectorAll('#tile-path-acc td')].map(n => Number(n.textContent)),
-          c: [...document.querySelectorAll('#tile-output td')].map(n => n.textContent),
-          compactC: [...document.querySelectorAll('#tile-path-output td')].map(n => n.textContent),
+          acc: [...document.querySelectorAll('#tile-path-acc td')].map(n => Number(n.textContent)),
+          c: [...document.querySelectorAll('#tile-path-output td')].map(n => n.textContent),
           codeLines: [...document.querySelectorAll('#tile-thread-code .active-code')].map(n => Number(n.dataset.line)),
-          fullCodeLines: [...document.querySelectorAll('#tile-acc-code .active-code')].map(n => Number(n.dataset.line)),
+          watches: Object.fromEntries([...document.querySelectorAll('[data-watch]')].map(n=>[n.dataset.watch,n.textContent])),
+          note: document.getElementById('tile-code-comment').textContent,
+          noteLine: document.getElementById('tile-code-comment').nextElementSibling.dataset.line,
           threads: [...document.querySelectorAll('[data-tile-thread]')].map(n => ({
             owner: n.querySelector('.tile-thread-owner').textContent,
             action: n.querySelector('.tile-thread-action').textContent,
@@ -97,9 +96,14 @@ async function seek(page, value) {
         const tile = step === 0 ? 0 : Math.min(2, Math.floor((step - 1) / 6));
         assert.deepEqual(displayed.globalA, Array.from({length:81}, (_, i) => i));
         assert.deepEqual(displayed.globalB, Array.from({length:81}, (_, i) => i*2));
-        assert.deepEqual(displayed.compactAcc, displayed.acc);
-        assert.deepEqual(displayed.compactC, displayed.c);
-        assert.deepEqual(displayed.codeLines, displayed.fullCodeLines);
+        assert.deepEqual(displayed.watches, {
+          tile:['init','store'].includes(displayed.phase)?'—':String(tile),
+          k:displayed.phase==='compute'?String(counts[step]-1-tile*3):'—',
+          local_row:'0',local_col:'0',tiled_row:String(row0),tiled_col:String(col0),
+          acc:pretty(reference(row0,col0,counts[step]))
+        });
+        assert.equal(displayed.noteLine, String({init:134,load:137,ready:150,compute:154,combine:157,store:161}[displayed.phase]));
+        assert(displayed.note.includes('block '+block+' · thread 0 → C['+row0+','+col0+']'));
         for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
           const i = r*3+c, gr = row0+r, gc = col0+c;
           assert.equal(displayed.acc[i], reference(gr, gc, counts[step]));
@@ -144,7 +148,12 @@ async function seek(page, value) {
               bRead: document.getElementById('tile-b-read').textContent,
               codeOwner: document.getElementById('tile-thread-code-owner').textContent,
               codeExample: document.getElementById('tile-thread-code-example').textContent,
-              lines: [...document.querySelectorAll('#tile-acc-code .active-code')].map(n => Number(n.dataset.line))};
+              watches: Object.fromEntries([...document.querySelectorAll('[data-watch]')].map(n=>[n.dataset.watch,n.textContent])),
+              note: document.getElementById('tile-code-comment').textContent,
+              pairs: [...document.querySelectorAll('.tile-comment-pair')].map(n=>n.textContent),
+              progress: [...document.querySelectorAll('[data-comment-tile]')].map(n=>Number(n.dataset.terms)),
+              activePair: document.querySelector('[data-comment-tile][aria-current]').dataset.commentTile,
+              lines: [...document.querySelectorAll('#tile-thread-code .active-code')].map(n => Number(n.dataset.line))};
           }, thread);
           const r = Math.floor(thread/3), c = thread%3, gk = tile*3+k;
           const a = 9*(row0+r)+gk, b = 18*gk+2*(col0+c);
@@ -170,10 +179,17 @@ async function seek(page, value) {
           assert.equal(shown.codeOwner, `Thread ${thread} · local_row=${r}, local_col=${c} → C[${row0+r},${col0+c}]`);
           assert.equal(shown.codeExample, `k=${k}: a_shared[${r},${k}] × b_shared[${k},${c}]\nacc: ${pretty(reference(row0+r,col0+c,gk))} + ${a} × ${b} = ${pretty(reference(row0+r,col0+c,gk+1))}`);
           assert.deepEqual(shown.lines, [154,155]);
+          assert.deepEqual(shown.watches, {tile:String(tile),k:String(k),local_row:String(r),local_col:String(c),tiled_row:String(row0+r),tiled_col:String(col0+c),acc:pretty(reference(row0+r,col0+c,gk+1))});
+          assert.deepEqual(shown.pairs, [0,1,2].map(t=>'Atile('+Math.floor(block/3)+','+t+') × Btile('+t+','+(block%3)+')'));
+          assert.deepEqual(shown.progress,[0,1,2].map(t=>Math.max(0,Math.min(3,gk+1-t*3))));
+          assert.equal(shown.activePair,String(tile));
+          assert(shown.note.includes('a_shared['+r+','+k+'] = '+a));
+          assert(shown.note.includes('b_shared['+k+','+c+'] = '+b));
+          assert(shown.note.includes('acc: '+pretty(reference(row0+r,col0+c,gk))+' + '+a+'×'+b+' = '+pretty(reference(row0+r,col0+c,gk+1))));
         }
       }
     }
-    console.log('PASS: full 9×9 inputs stay unchanged; 729 selected-thread routes, exact 3×3 regions, global/local operands, fixed axes and source-line highlighting.');
+    console.log('PASS: 729 selected-thread routes, live watches, moving-comment operands, three tile pairs, partial sums, fixed axes and source-line highlighting.');
     // Restart into a single fresh block to check navigation and the reported sums.
     await page.reload();
     await page.locator('#tile-motion').uncheck();
@@ -183,38 +199,40 @@ async function seek(page, value) {
     assert.equal(await page.locator('#tile-shared-b td[data-loaded="true"]').count(), 9);
     await page.locator('#tile-next').click();
     assert.equal(await page.locator('[data-tile-stage="2"]').getAttribute('aria-current'), 'step');
-    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '150');
+    assert.equal(await page.locator('#tile-thread-code .active-code').getAttribute('data-line'), '150');
     assert.equal(await page.locator('.tile-load-paths td.hot').count(), 0);
     await page.locator('[data-tile-stage="3"]').click();
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '3');
     await page.locator('#tile-next').click();
-    assert.match(await page.locator('#tile-sum-equation').innerText(), /running acc: 18 \+ 0 \+ 0 = 18/);
+    assert.equal(await page.locator('#tile-path-acc td').first().innerText(), '18');
+    assert.match(await page.locator('#tile-thread-code-example').innerText(), /acc: 0 \+ 1 × 18 = 18/);
     await page.locator('#tile-next').click();
-    assert.match(await page.locator('#tile-selected-math').innerText(), /0×0 \+ 1×18 \+ 2×36 = 90/);
-    assert.match(await page.locator('#tile-sum-equation').innerText(), /running acc: 90 \+ 0 \+ 0 = 90/);
+    assert.equal(await page.locator('#tile-path-acc td').first().innerText(), '90');
+    assert.match(await page.locator('#tile-thread-code-example').innerText(), /acc: 18 \+ 2 × 36 = 90/);
     await page.locator('[data-tile-stage="4"]').click();
-    assert.match(await page.locator('#tile-barrier').innerText(), /SECOND barrier/);
-    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '157');
-    assert.match(await page.locator('#tile-acc-code-state').innerText(), /acc stays 90 when the loop starts tile 1/);
+    assert.match(await page.locator('#tile-thread-code-explain').innerText(), /barrier performs no addition/);
+    assert.equal(await page.locator('#tile-thread-code .active-code').getAttribute('data-line'), '157');
+    assert.match(await page.locator('#tile-thread-code-example').innerText(), /0 carried \+ 90 from tile 0 = 90/);
     await page.locator('#tile-next').click();
-    assert.match(await page.locator('#tile-selected-math').innerText(), /90 carried \+ 0 from this tile = acc 90/);
-    assert.match(await page.locator('#tile-acc-code-state').innerText(), /Tile 1 starts with acc = 90 from earlier tiles/);
+    assert.equal(await page.locator('#tile-path-acc td').first().innerText(), '90');
+    assert.match(await page.locator('#tile-thread-code-example').innerText(), /acc stays 90/);
     await seek(page, 11);
-    assert.match(await page.locator('#tile-sum-equation').innerText(), /90 \+ 900 \+ 0 = 990/);
+    assert.equal(await page.locator('#tile-path-acc td').first().innerText(), '990');
     await seek(page, 17);
-    assert.match(await page.locator('#tile-sum-equation').innerText(), /90 \+ 900 \+ 2,682 = 3,672.*not been written/);
+    assert.equal(await page.locator('#tile-path-acc td').first().innerText(), '3672');
+    assert.equal(await page.locator('#tile-path-output td').first().innerText(), '·');
     await seek(page, 19);
-    assert.match(await page.locator('#tile-sum-equation').innerText(), /stored value: 90 \+ 900 \+ 2,682 = 3,672/);
-    assert.match(await page.locator('#tile-acc-code-state').innerText(), /Line 161 writes acc = 3,672/);
-    await page.locator('[data-tile-block="8"]').click();
-    assert.equal(await page.locator('#tile-block').inputValue(), '8');
+    assert.equal(await page.locator('#tile-path-output td').first().innerText(), '3672');
+    assert.match(await page.locator('[data-tile-thread="0"] .tile-thread-terms').innerText(), /90 \+ 900 \+ 2,682/);
+    assert.match(await page.locator('#tile-thread-code-example').innerText(), /C\[0,0\] ← acc 3,672/);
+    await page.selectOption('#tile-block', '8');
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '0');
-    assert.match(await page.locator('#tile-written').innerText(), /1 \/ 9 blocks stored/);
+    assert.match(await page.locator('#tile-path-status').innerText(), /9\/81 C cells filled/);
     await page.selectOption('#tile-input', '1');
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '7');
-    assert((await page.locator('#tile-selected-math').innerText()).includes(`${pretty(reference(6,6,3))} carried`));
+    assert((await page.locator('#tile-thread-code-example').innerText()).includes('acc stays ' + pretty(reference(6,6,3))));
     await page.locator('[data-tile-thread="4"]').click();
-    assert.match(await page.locator('#tile-selected-math').innerText(), /Thread 4 \(1,1\) → C\[7,7\]/);
+    assert.match(await page.locator('#tile-thread-code-owner').innerText(), /Thread 4 · local_row=1, local_col=1 → C\[7,7\]/);
     await page.locator('[data-tile-thread="4"]').focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.locator('[data-tile-thread="5"]').getAttribute('aria-pressed'), 'true');
@@ -229,10 +247,10 @@ async function seek(page, value) {
     await page.clock.runFor(350*180);
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-block'), '8');
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '19');
-    assert.match(await page.locator('#tile-written').innerText(), /9 \/ 9 blocks stored · 81 \/ 81.*full C is complete/);
-    assert.deepEqual((await page.locator('#tile-output td').allTextContents()).map(Number), M.C.flat());
+    assert.match(await page.locator('#tile-path-status').innerText(), /81\/81 C cells filled/);
+    assert.deepEqual((await page.locator('#tile-path-output td').allTextContents()).map(Number), M.C.flat());
     await page.locator('#tile-restart').click();
-    assert.match(await page.locator('#tile-written').innerText(), /8 \/ 9 blocks stored/);
+    assert.match(await page.locator('#tile-path-status').innerText(), /72\/81 C cells filled/);
     await page.locator('#tile-play').click();
     await page.clock.runFor(350);
     await page.locator('#tile-play').click();
@@ -289,7 +307,7 @@ async function seek(page, value) {
     }
     console.log('PASS: all 486 load flights (27 tile pairs × 18 copies) start at the correct global cells and finish in the correct local shared slots.');
     // Final stores travel from the compact private-acc view to the matching C cells.
-    // Arrival reveals each result in both C views and changes only that thread's status.
+    // Arrival reveals one C result and changes only that thread's status.
     await page.reload();
     await page.locator('#tile-motion').check();
     for (let block = 0; block < 9; block++) {
@@ -309,7 +327,7 @@ async function seek(page, value) {
         to:`tile-path-output:${row0+Math.floor(i/3)},${col0+i%3}`,
         value:reference(row0+Math.floor(i/3),col0+i%3)
       })));
-      for (const id of ['tile-path-output', 'tile-output']) {
+      for (const id of ['tile-path-output']) {
         assert.equal(await page.locator(`#${id} td.store-pending`).count(), 9);
         assert.deepEqual(await page.locator(`#${id} td.in-tile`).allTextContents(), Array(9).fill('·'));
       }
@@ -321,7 +339,6 @@ async function seek(page, value) {
         animation.finish(); await done;
       });
       assert.equal(await page.locator('#tile-path-output td.in-tile.stored').count(), 1);
-      assert.equal(await page.locator('#tile-output td.in-tile.stored').count(), 1);
       assert.equal(await page.locator('[data-tile-thread="0"] .tile-thread-action').innerText(), '✓ final answer stored');
       assert.equal(await page.locator('.tile-thread-action').filter({hasText:'✓ final answer stored'}).count(), 1);
       assert.match(await page.locator('#tile-thread-code-example').innerText(), /✓ final answer stored/);
@@ -335,7 +352,6 @@ async function seek(page, value) {
       assert.equal(await page.locator('#tile-path-output td.store-pending').count(), 0);
       assert.equal(await page.locator('.tile-thread-action').filter({hasText:'✓ final answer stored'}).count(), 9);
       assert.match(await page.locator('#tile-path-status').innerText(), /✓ 9 final answers stored/);
-      assert.deepEqual(await page.locator('#tile-path-output td').allTextContents(), await page.locator('#tile-output td').allTextContents());
       for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
         assert.equal(await page.locator(`#tile-path-output td[data-row="${row0+r}"][data-col="${col0+c}"]`).innerText(), String(reference(row0+r,col0+c)));
       }
@@ -356,7 +372,7 @@ async function seek(page, value) {
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '18');
     assert.equal(await page.locator('.flying-value.role-c').count(), 0);
     await page.locator('#tile-motion').uncheck();
-    console.log('PASS: 81 final store paths, per-thread arrival marks, matching compact/full C, replay and interrupted-store cleanup; code explanations follow the selected thread.');
+    console.log('PASS: 81 final store paths, per-thread arrival marks, correct C values, replay and interrupted-store cleanup; code explanations follow the selected thread.');
     // Reproduce the reported route mismatch at a nonzero block and tile.
     await page.selectOption('#tile-block', '4');
     await page.locator('[data-tile-thread="0"]').evaluate(n => n.click());
@@ -370,52 +386,165 @@ async function seek(page, value) {
       {from:'tile-shared-b:1,0', to:'0', value:'78'}
     ]);
     await page.locator('#tile-motion').uncheck();
+    // Teaching comments move to the executing line; the pair marker and watch values animate.
+    await page.selectOption('#tile-block','0');
+    await page.locator('[data-tile-thread="0"]').evaluate(n=>n.click());
+    await seek(page,2);
+    await page.locator('#tile-motion').check();
+    const codeMotion=await page.evaluate(()=>{
+      document.getElementById('tile-next').click();
+      const note=document.getElementById('tile-code-comment');
+      const result={
+        line:note.nextElementSibling.dataset.line,
+        noteAnimations:note.getAnimations().length,
+        watchAnimations:[...document.querySelectorAll('[data-watch]')].flatMap(n=>n.getAnimations()).length,
+        k:document.querySelector('[data-watch="k"]').textContent
+      };
+      for(const node of document.querySelectorAll('#tile-code-comment, [data-watch]')) {
+        for(const animation of node.getAnimations()) animation.pause();
+      }
+      return result;
+    });
+    assert.equal(codeMotion.line,'154');
+    assert.equal(codeMotion.noteAnimations,1);
+    assert(codeMotion.watchAnimations>0);
+    assert.equal(codeMotion.k,'0');
+    await seek(page,6);
+    const pairMotion=await page.evaluate(()=>{
+      document.getElementById('tile-next').click();
+      const marker=document.getElementById('tile-comment-marker');
+      const animation=marker.getAnimations()[0];
+      const transforms=animation.effect.getKeyframes().map(k=>k.transform);
+      animation.pause();
+      return {
+        transforms,
+        pair:document.querySelector('[data-comment-tile][aria-current]').dataset.commentTile,
+        line:document.getElementById('tile-code-comment').nextElementSibling.dataset.line,
+        tile:document.querySelector('[data-watch="tile"]').textContent,
+        acc:document.querySelector('[data-watch="acc"]').textContent,
+        note:document.getElementById('tile-code-comment').textContent
+      };
+    });
+    assert.notEqual(pairMotion.transforms[0],pairMotion.transforms[1]);
+    assert.equal(pairMotion.pair,'1'); assert.equal(pairMotion.tile,'1');
+    assert.equal(pairMotion.line,'137'); assert.equal(pairMotion.acc,'90');
+    assert(pairMotion.note.includes('Atile(0,1) × Btile(1,0)'));
+    await page.locator('#tile-motion').uncheck();
+    assert.equal(await page.locator('#tile-code-comment, #tile-comment-marker, [data-watch]').evaluateAll(nodes=>nodes.flatMap(n=>n.getAnimations()).length),0);
+    console.log('PASS: real moving code comments, three-pair marker motion, watch-value changes and motion cancellation; tile 1 carries acc=90 into the next load.');
     const screenshots = process.env.PUZZLE16_SCREENSHOTS;
     if (screenshots) fs.mkdirSync(screenshots, {recursive:true});
+    const panelIds = ['tile-controls', 'tile-banner', 'tile-load-paths', 'tile-thread-workspace'];
+    assert.deepEqual(await page.locator('#tile-wise-animation > *').evaluateAll(nodes => nodes.map(n => n.id)), panelIds);
+    assert.equal(await page.locator('table.matrix').count(), 6);
+    assert.equal(await page.locator('#tiling-animation, #why-tiling, #complete-result, #manual-solution, #tile-sum-view, #tile-full-output, #tile-floating, #floating-player').count(), 0);
+    assert.equal(await page.locator('script[src="puzzle_16_manual_tiling.js"]').count(), 0);
+    const referenceData = JSON.parse(await page.locator('#puzzle-reference').textContent());
+    assert.deepEqual(referenceData, {A:M.A, B:M.B, C:M.C});
     for (const theme of ['dark', 'light', 'codex']) {
       await page.selectOption('#theme-select', theme);
-      await page.setViewportSize({width:1440, height:1200});
-      await seek(page, 10);
-      await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
-      if (screenshots) await page.screenshot({path:path.join(screenshots, `tile-focus-${theme}.png`)});
-      for (const width of [1440, 1101, 768, 390, 320]) {
-        await page.setViewportSize({width, height:1000});
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme}: page overflow at ${width}`);
-        assert(await page.evaluate(() => [...document.querySelectorAll('#tile-wise-animation .tile-thread')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: thread-card overflow at ${width}`);
-        assert(await page.evaluate(() => [...document.querySelectorAll('.tile-global-card td')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: global matrix text overflow at ${width}`);
-        assert(await page.evaluate(() => [...document.querySelectorAll('#tile-path-output td, #tile-path-acc td')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: compact output/acc overflow at ${width}`);
-        assert(await page.evaluate(() => { const n=document.getElementById('tile-thread-code-panel'); return n.scrollWidth<=n.clientWidth; }), `${theme}: code-panel overflow at ${width}`);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      for (const [width, height] of [[1440,900], [1366,768], [1280,720]]) {
+        await page.setViewportSize({width, height});
+        await page.evaluate(() => scrollTo(0, 0));
+        for (const block of [0,8]) {
+          await page.selectOption('#tile-block', String(block));
+          await page.locator('[data-tile-thread="8"]').evaluate(n => n.click());
+          const bad = await page.evaluate(() => {
+            const results = [];
+            const range = document.getElementById('tile-range');
+            for (let step=0;step<20;step++) {
+              range.value = step; range.dispatchEvent(new Event('input'));
+              const panels = [...document.querySelector('#tile-wise-animation').children];
+              const outside = panels.filter(n => {
+                const r=n.getBoundingClientRect();
+                return r.top < -1 || r.bottom > innerHeight+1 || r.left < -1 || r.right > innerWidth+1;
+              }).map(n => n.id);
+              const clipped = [...document.querySelectorAll('.tile-thread, .tile-global-card td, #tile-path-output td, #tile-path-acc td, #tile-thread-code-panel')].filter(n =>
+                n.scrollWidth>n.clientWidth+1 || n.matches('.tile-thread') && n.scrollHeight>n.clientHeight+1
+              ).map(n=>n.id || n.className);
+              if (outside.length || clipped.length || document.documentElement.scrollWidth>innerWidth || document.documentElement.scrollHeight>innerHeight) {
+                results.push({step,outside,clipped,pageHeight:document.documentElement.scrollHeight});
+              }
+            }
+            return results;
+          });
+          assert.deepEqual(bad, [], theme + ': desktop fit at ' + width + '×' + height + ', block ' + block);
+        }
+        const controls = await page.locator('#tile-controls').boundingBox();
+        const banner = await page.locator('#tile-banner').boundingBox();
+        assert(controls.height <= 80, 'compact desktop toolbar');
+        assert(banner.height <= 90, 'compact desktop banner');
+      }
+      await page.setViewportSize({width:1366, height:768});
+      await seek(page, 17);
+      await page.evaluate(() => scrollTo(0, 0));
+      if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-compact-' + theme + '.png')});
+      await seek(page, 19);
+      if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-stored-' + theme + '.png')});
+      for (const width of [1101,768,390,320]) {
+        await page.setViewportSize({width,height:900});
+        for (const step of [1,3,18,19]) {
+          await seek(page, step);
+          const overflow = await page.evaluate(() => ({
+            page:document.documentElement.scrollWidth>innerWidth,
+            items:[...document.querySelectorAll('.tile-thread, .tile-global-card td, #tile-path-output td, #tile-path-acc td, #tile-thread-code-panel')].filter(n =>
+              n.scrollWidth>n.clientWidth+1 || n.matches('.tile-thread') && n.scrollHeight>n.clientHeight+1
+            ).map(n=>n.id || n.className)
+          }));
+          assert.deepEqual(overflow, {page:false,items:[]}, theme + ': responsive layout at ' + width + ', step ' + step);
+        }
       }
     }
-    await page.setViewportSize({width:390, height:900});
-    await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
-    if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-full-inputs-mobile.png')});
-    await page.locator('#tile-threads').evaluate(n => n.scrollIntoView({block:'start'}));
-    if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-focus-mobile.png')});
-    await page.waitForFunction(() => !document.getElementById('tile-floating').hidden);
-    await page.locator('#tile-floating-next').click();
+    const captions = await page.locator('.tile-global-card figcaption').evaluateAll(nodes => nodes.map(n => ({
+      heading:parseFloat(getComputedStyle(n.querySelector('strong')).fontSize),
+      region:parseFloat(getComputedStyle(n.querySelector('span')).fontSize)
+    })));
+    assert(captions.every(n=>n.heading<=10 && n.region<=9), 'full-matrix captions stay small');
+
+    // The same compact controls remain usable while the mobile page scrolls.
+    await page.setViewportSize({width:390,height:844});
+    await seek(page, 10);
+    await page.locator('#tile-thread-workspace').evaluate(n=>n.scrollIntoView({block:'start'}));
+    const toolbar = await page.locator('#tile-controls').boundingBox();
+    assert(toolbar.y>=0 && toolbar.y<=7 && toolbar.height<180, 'sticky compact toolbar');
+    assert(await page.evaluate(()=>scrollY>500), 'page actually scrolled');
+    await page.locator('#tile-next').click();
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '11');
-    await page.locator('#tile-floating-play').click();
-    await page.locator('#why-tiling').evaluate(n => n.scrollIntoView({block:'start'}));
-    await page.waitForFunction(() => document.getElementById('tile-play').getAttribute('aria-pressed') === 'false');
-    await page.setViewportSize({width:1440,height:1200});
-    await page.selectOption('#tile-block','0');
-    await seek(page,12);
-    await page.locator('#tile-accumulation-source').evaluate(n => n.scrollIntoView({block:'start'}));
-    if (screenshots) await page.screenshot({path:path.join(screenshots,'tile-accumulation-code.png')});
+    if (screenshots) await page.screenshot({path:path.join(screenshots,'tile-sticky-mobile.png')});
+    await page.selectOption('#tile-speed','2200');
+    await page.locator('#tile-play').click();
+    await page.evaluate(()=>dispatchEvent(new Event('beforeprint')));
+    assert.equal(await page.locator('#tile-play').getAttribute('aria-pressed'),'false');
+    await page.locator('#tile-range').focus(); await page.keyboard.press('End');
+    assert.equal(await page.locator('#tile-range').inputValue(),'19');
+    await page.evaluate(()=>scrollTo(0,0));
+    if (screenshots) await page.screenshot({path:path.join(screenshots,'tile-compact-mobile.png'),fullPage:true});
+    await page.reload();
+    assert.equal(await page.locator('#theme-select').inputValue(),'codex', 'theme choice persists');
     const reduced = await browser.newPage({reducedMotion:'reduce'});
     await reduced.goto(url);
-    assert.equal(await reduced.locator('#tile-motion').isChecked(), false);
+    assert.equal(await reduced.locator('#tile-motion').isChecked(),false);
+    await reduced.locator('#tile-next').click();
+    assert.equal(await reduced.locator('.flying-value').count(),0);
+    assert.equal(await reduced.locator('#tile-code-comment, #tile-comment-marker, [data-watch]').evaluateAll(nodes=>nodes.flatMap(n=>n.getAnimations()).length),0);
     const plain = await browser.newPage({javaScriptEnabled:false}); await plain.goto(url);
-    assert(await plain.locator('#tile-view-title').isVisible());
-    assert.equal(await plain.locator('#tile-source-a td').count(), 81);
-    assert.equal(await plain.locator('#tile-source-b td').count(), 81);
-    assert.equal(await plain.locator('#tile-path-output td').count(), 81);
-    assert.equal(await plain.locator('#tile-path-acc td').count(), 9);
-    assert.equal(await plain.locator('#tile-thread-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
-    const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));
-    assert.equal(new Set(ids).size, ids.length, 'duplicate HTML IDs');
-    assert.deepEqual(errors, []);
-    console.log(`PASS: Chromium ${browser.version()}; 18 cooperative loads, two selected-thread operand flights, exact source excerpt, 3 themes, desktop/mobile, reduced motion, no-JS, floating controls and offscreen pause. No browser errors.`);
+    assert(await plain.locator('#tile-title').isVisible());
+    assert.equal(await plain.locator('#tile-source-a td').count(),81);
+    assert.equal(await plain.locator('#tile-source-b td').count(),81);
+    assert.equal(await plain.locator('#tile-path-output td').count(),81);
+    assert.equal(await plain.locator('#tile-path-acc td').count(),9);
+    assert.equal((await plain.locator('#tile-thread-code .source-line').allTextContents()).join(''),source.split('\n').slice(133,161).join('\n')+'\n');
+    assert(await plain.locator('noscript').isVisible());
+    const ids=await page.locator('[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
+    assert.equal(new Set(ids).size,ids.length,'duplicate HTML IDs');
+    const links=await page.locator('a[href],script[src],link[href]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')||n.getAttribute('src')));
+    for (const href of links) {
+      const target=new URL(href,url);
+      if (target.protocol==='file:') assert(fs.existsSync(fileURLToPath(target)), 'missing local target '+href);
+      if (href.startsWith('#')) assert(ids.includes(decodeURIComponent(href.slice(1))), 'missing fragment '+href);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS: Chromium '+browser.version()+'; only four panels, desktop fit at 1440×900 / 1366×768 / 1280×720 through every phase, small matrix captions, sticky mobile controls, 3 themes, keyboard, reduced motion, no-JS, source/links and no browser errors.');
   } finally { await browser.close(); }
-})().catch(error => { console.error(error); process.exit(1); });
+})().catch(error=>{ console.error(error); process.exit(1); });

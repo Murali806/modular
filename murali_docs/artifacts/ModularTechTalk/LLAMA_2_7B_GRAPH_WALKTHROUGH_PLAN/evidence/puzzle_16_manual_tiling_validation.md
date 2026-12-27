@@ -407,3 +407,71 @@ Generated HTML: 127,260 bytes. Chromium 156.0.8078.4, Node v22.11.0.
 CPU-only browser simulation; no model, GPU execution or GPU timing.
 Original MAX, Mojo and compiler sources and the numerical model are
 unchanged. Unrelated pending documentation edits are preserved.
+
+## Four-area layout and animated thread watches · 2026-12-27
+
+Baseline: `ac7cdbcf176da60d62b37917e1dc5a6ad5d819da`.
+
+The page now contains only `tile-controls`, `tile-banner`, `tile-load-paths`
+and `tile-thread-workspace`. Removed the legacy detailed animation, duplicate
+output/contribution boards, surrounding article and separate floating players.
+The retained toolbar is compact and sticky; themes, block/tile selection,
+playback, seeking and motion controls remain available there. Full-matrix
+headings use 10 px type and region labels use 9 px type. Source code scrolls
+inside its panel; narrow layouts stack the panels.
+
+SOURCE · the displayed source lines 134–161 still match the pinned
+`fe0d6ab9055eed734644792794418f6b2fb0a9a9` solution. Animated teaching
+comments are separate DOM nodes and move beside the active source line.
+They show the selected thread's tile pair, actual shared operands, product
+and accumulator update. The live Watch row shows `tile`, `k`, `local_row`,
+`local_col`, `tiled_row`, `tiled_col` and `acc`; inactive loop indices show
+`—`. These are values from the browser's teaching model.
+
+The three-pair guide follows
+`Atile(block_row,tile) × Btile(tile,block_col)`. It marks the active pair
+and records that thread's contribution and cumulative sum. For block 0,
+thread 0, the pairs are `(0,0)×(0,0)`, `(0,1)×(1,0)`, `(0,2)×(2,0)`.
+The thread uses row 0 and column 0 inside each pair; its tile contributions
+are 90, 900 and 2,682, yielding running totals 90, 990 and 3,672.
+C remains unwritten until the final store.
+
+CPU-RUN · PASS:
+
+- All 180 cooperative states match independent dot-product arithmetic.
+  Watches agree with the selected state, including both barriers and stores.
+- All 729 block/tile/k/thread combinations show the correct tile pairs,
+  progress, local/global coordinates, shared operands, watches and sums.
+- All 486 input-load flights and 81 final-store flights retain correct
+  origins, destinations and values. Individual arrivals, replay and
+  interrupted-store cleanup pass.
+- Real browser animations move the in-code comment, the active-pair
+  marker and changed watch values. Disabling motion cancels them; reduced
+  motion creates none. Tile 1 correctly carries acc=90 after tile 0.
+- Only the four requested top-level panels and six matrix tables remain.
+  In all three themes, every phase of corner blocks 0 and 8 fits at
+  1440×900, 1366×768 and 1280×720 without page or cell/card overflow.
+  Toolbar height is at most 80 px; banner height is at most 90 px.
+- Responsive checks pass at widths 1101, 768, 390 and 320. The same
+  toolbar remains visible and usable after scrolling the mobile page.
+  Desktop dark/light/Codex and mobile screenshots were reviewed.
+- The 630 underlying numerical-model states, pinned source hash,
+  generated/source asset equality, source text, keyboard controls,
+  all-block playback, links, unique IDs, theme persistence and no-JavaScript
+  content pass. No browser errors. No incoming links used removed anchors.
+
+Commands from the repository root:
+
+```bash
+python3 -B murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_tile_view.js
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs --math-only
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+git diff --check -- murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN
+```
+
+Generated HTML: 35,907 bytes (previously 127,260). Chromium 156.0.8078.4;
+Node v22.11.0. CPU browser simulation; no GPU execution or timing.
+Original MAX, Mojo and compiler sources, the pinned solution and the
+numerical model are unchanged. Unrelated documentation edits are preserved.
