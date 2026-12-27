@@ -1,4 +1,4 @@
-<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Q projection · Python, Mojo and one kernel step by step</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Q projection · Python ↔ Mojo</h1><nav aria-label="Q projection pages"><a href="q_projection.html">Q call stack</a> · <a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav><p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Q projection · Python, Mojo and one kernel step by step</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"><link rel="stylesheet" href="qkv_projection_animation.css"></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Q projection · Python ↔ Mojo</h1><nav aria-label="Q projection pages"><a href="q_projection.html">Q call stack</a> · <a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav><p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
 
 <nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a></nav>
 <div class="q-controls" hidden><button type="button" data-open="true">Expand all</button><button type="button" data-open="false">Collapse all</button></div><details class="q-section" id="q-equation"><summary>00 · One connected object map: Python → graph → Mojo → query values</summary><div class="q-content"><p><strong>The Q projection is the first third of a joined Q/K/V matrix product in this source path.</strong> <code>q_proj</code> names learned weights; it does not mean that Python launches a separate Q kernel on every call.</p>
@@ -518,7 +518,153 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 04a.8       : optional split-K schedule
 04a.9       : execution timeline and the next Python-described operation
 </code></pre>
-<p><strong>Illustrative selected configuration:</strong> generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, <code>transpose_b=True</code>, no output fusion, no split-K, one warp K partition. Use the <code>MatmulConfig</code> constructor's block <code>[128,128,32]</code>, warp <code>[64,64,32]</code>, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.</p><details class="q-topic" id="q-math-overview"><summary>04a.00 · The entire algorithm&#x27;s math, in the order 04a.1 → 04a.9</summary><div class="q-content"><p><strong>One connected calculation, without source code.</strong> Follow the nine steps below in the same order as the detailed sections. Steps 1–6 complete the ordinary product; steps 7–8 explain boundaries and an optional alternate schedule; step 9 follows the result into attention.</p>
+<p><strong>Illustrative selected configuration:</strong> generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, <code>transpose_b=True</code>, no output fusion, no split-K, one warp K partition. Use the <code>MatmulConfig</code> constructor's block <code>[128,128,32]</code>, warp <code>[64,64,32]</code>, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.</p><details class="q-topic" id="q-math-overview"><summary>04a.00 · The entire algorithm&#x27;s math, in the order 04a.1 → 04a.9</summary><div class="q-content"><p><strong>Play the QKV calculation, then follow the nine math steps below.</strong> Select a Q/K/V block, watch input chunks reach shared memory, follow the warp's partial sums, and store the output. “Finish K” includes the remaining chunks and stops before the store.</p>
+<section id="qkv-animation" class="qkv-animation" aria-label="QKV projection: inputs, shared tiles, warp calculation and output">
+  <div class="qkv-controls" id="qkv-controls" hidden>
+    <div class="qkv-controls-row">
+      <strong>QKV · one block at a time</strong>
+      <button type="button" id="qkv-back" aria-label="Previous animation step">←</button>
+      <button type="button" id="qkv-play" aria-pressed="false">Play</button>
+      <button type="button" id="qkv-next" aria-label="Next animation step">→</button>
+      <button type="button" id="qkv-reset">↺ Reset</button>
+      <button type="button" id="qkv-finish" title="Calculate the remaining K chunks and stop before the output store">Finish K</button>
+      <label>Pace <select id="qkv-speed"><option value="1800">Slow</option><option value="950" selected>Normal</option><option value="100">Fast</option></select></label>
+      <label><input id="qkv-motion" type="checkbox" checked> Motion</label>
+    </div>
+    <div class="qkv-controls-row">
+      <label>Block row <select id="qkv-row"><option value="0">0 · tokens 0–127</option><option value="1">1 · 128–255</option><option value="2">2 · 256–383</option><option value="3">3 · 384–511</option></select></label>
+      <label>Projection <select id="qkv-projection"><option value="0">Q</option><option value="1">K</option><option value="2">V</option></select></label>
+      <label>Column tile <select id="qkv-column" aria-label="Column tile within selected projection"></select></label>
+      <label>Chunk <input id="qkv-chunk" type="number" min="0" max="127" value="0" aria-label="Input chunk, from 0 to 127"></label>
+      <button type="button" id="qkv-next-chunk">Next chunk</button>
+      <label>Values <select id="qkv-fixture"><option value="dense">Every chunk contributes</option><option value="sparse">Page's 7.5 example</option></select></label>
+    </div>
+    <div class="qkv-controls-row qkv-progress-row">
+      <label for="qkv-step">Step</label><input id="qkv-step" type="range" min="0" max="903" value="0"><output id="qkv-position" for="qkv-step">1 / 904</output>
+      <span>CPU-RUN · teaching animation</span>
+    </div>
+  </div>
+  <div class="qkv-banner" role="status" aria-live="polite" aria-atomic="true">
+    <span id="qkv-badge">PLAN</span>
+    <div><h4 id="qkv-title">Choose one 128 × 128 output tile</h4>
+      <p id="qkv-description">A100 / SM80 example: 128 threads in four warps cooperate on 16,384 output values. Each block processes all 128 input chunks.</p>
+      <p id="qkv-formula" class="qkv-formula">C[m,n] = Σ X[m,k] × Wstack[n,k], k = 0…4095</p>
+    </div>
+    <a id="qkv-detail" href="#q-tile-launch">Detailed step ↗</a>
+  </div>
+  <div class="qkv-facts">
+    <span>Grid <b>(96,4,1) = 384 blocks</b></span>
+    <span>Block <b>(128,1,1) = 4 × 32 threads</b></span>
+    <span>Output / block <b>128 × 128 values</b></span>
+    <span>Shared / block <b>4 × 16 KiB = 64 KiB</b></span>
+  </div>
+  <div class="qkv-maps" aria-label="Full matrices shown as maps of tiles">
+    <figure class="qkv-map qkv-role-a">
+      <figcaption><strong>X · activations [512,4096] · BF16</strong><span id="qkv-a-region">X rows 0–127 · k 0–31</span></figcaption>
+      <svg id="qkv-map-a" viewBox="0 0 384 96" role="img" aria-label="X: four token tiles by 128 input chunks">
+        <defs><pattern id="qkv-a-grid" width="3" height="24" patternUnits="userSpaceOnUse"><path d="M3 0H0V24" class="qkv-grid-line"/></pattern></defs>
+        <rect width="384" height="96" class="qkv-map-bg"/><rect width="384" height="96" fill="url(#qkv-a-grid)"/>
+        <rect id="qkv-a-row" x="0" y="0" width="384" height="24" class="qkv-band"/>
+        <rect id="qkv-a-select" x="0" y="0" width="3" height="24" class="qkv-selection"/>
+      </svg>
+      <small>→ 128 chunks of 32 features · ↓ 4 tiles of 128 tokens</small>
+    </figure>
+    <figure class="qkv-map qkv-role-w">
+      <figcaption><strong>Wstack · stored weights [12288,4096] · BF16</strong><span id="qkv-w-region">Wstack rows 128–255 · k 0–31</span></figcaption>
+      <svg id="qkv-map-w" viewBox="0 0 384 96" role="img" aria-label="Stored weights: Q, K, V stacked vertically, input features across columns">
+        <defs><pattern id="qkv-w-grid" width="3" height="1" patternUnits="userSpaceOnUse"><path d="M3 0H0V1" class="qkv-grid-line qkv-fine-grid"/></pattern></defs>
+        <rect width="384" height="32" class="qkv-q-band"/><rect y="32" width="384" height="32" class="qkv-k-band"/><rect y="64" width="384" height="32" class="qkv-v-band"/>
+        <rect width="384" height="96" fill="url(#qkv-w-grid)"/>
+        <text x="348" y="20">Q</text><text x="348" y="52">K</text><text x="348" y="84">V</text>
+        <rect id="qkv-w-row" x="0" y="1" width="384" height="1" class="qkv-band"/>
+        <rect id="qkv-w-select" x="0" y="1" width="3" height="1" class="qkv-selection"/>
+      </svg>
+      <small>Each cell: 128 weight rows × 32 features · MMA uses Wchunkᵀ</small>
+    </figure>
+    <figure class="qkv-map qkv-role-c">
+      <figcaption><strong>C = [Q | K | V] · [512,12288] · BF16</strong><span id="qkv-c-region">Output tile C[0:128,128:256] · unwritten</span></figcaption>
+      <svg id="qkv-map-c" viewBox="0 0 384 96" role="img" aria-label="Output: four token tiles by 96 column tiles, Q then K then V">
+        <defs><pattern id="qkv-c-grid" width="4" height="24" patternUnits="userSpaceOnUse"><path d="M4 0H0V24" class="qkv-grid-line"/></pattern></defs>
+        <rect width="128" height="96" class="qkv-q-band"/><rect x="128" width="128" height="96" class="qkv-k-band"/><rect x="256" width="128" height="96" class="qkv-v-band"/>
+        <rect id="qkv-all-stored" width="384" height="96" class="qkv-all-stored" visibility="hidden"/>
+        <rect id="qkv-c-stored" width="4" height="24" class="qkv-stored" visibility="hidden"/>
+        <rect width="384" height="96" fill="url(#qkv-c-grid)"/>
+        <text x="57" y="56">Q</text><text x="185" y="56">K</text><text x="313" y="56">V</text>
+        <rect id="qkv-c-select" x="4" y="0" width="4" height="24" class="qkv-selection"/>
+      </svg>
+      <small id="qkv-store-status">Tile columns: 0–31 Q · 32–63 K · 64–95 V</small>
+    </figure>
+  </div>
+  <div class="qkv-memory">
+    <div class="qkv-shared-sample" id="qkv-shared-sample">
+      <strong id="qkv-shared-title">Selected shared slot · 16 KiB</strong>
+      <span id="qkv-sample-label">A few values from two 128 × 32 chunks</span>
+      <div class="qkv-sample-row qkv-role-a"><b id="qkv-sample-a-label">X[5,k]</b><div id="qkv-sample-a" class="qkv-sample-values"><span>—</span><span>—</span><span>—</span><span>—</span></div><small>8 KiB / chunk</small></div>
+      <div class="qkv-sample-row qkv-role-w"><b id="qkv-sample-w-label">W[130,k]</b><div id="qkv-sample-w" class="qkv-sample-values"><span>—</span><span>—</span><span>—</span><span>—</span></div><small>8 KiB / chunk</small></div>
+    </div>
+    <div class="qkv-ring">
+      <strong>Four reusable shared slots · one set per block</strong>
+      <div id="qkv-slots" class="qkv-slots">
+        <div data-qkv-slot="0"><b>Slot 0</b><span>empty</span><small>16 KiB</small></div>
+        <div data-qkv-slot="1"><b>Slot 1</b><span>empty</span><small>16 KiB</small></div>
+        <div data-qkv-slot="2"><b>Slot 2</b><span>empty</span><small>16 KiB</small></div>
+        <div data-qkv-slot="3"><b>Slot 3</b><span>empty</span><small>16 KiB</small></div>
+      </div>
+      <small id="qkv-ring-note">Initially prefetch chunks 0, 1, 2. Chunk j uses slot j mod 4.</small>
+    </div>
+  </div>
+  <div class="qkv-workspace">
+    <div class="qkv-work qkv-ownership">
+      <strong>Block tile → four 64 × 64 warp tiles</strong>
+      <div class="qkv-warps" id="qkv-warps">
+        <button type="button" data-qkv-warp="0" aria-pressed="true">Warp 0<small>32 threads</small></button>
+        <button type="button" data-qkv-warp="1" aria-pressed="false">Warp 1<small>32 threads</small></button>
+        <button type="button" data-qkv-warp="2" aria-pressed="false">Warp 2<small>32 threads</small></button>
+        <button type="button" data-qkv-warp="3" aria-pressed="false">Warp 3<small>32 threads</small></button>
+      </div>
+      <span id="qkv-warp-region">Warp 0: C[0:64,128:192]</span>
+      <div class="qkv-lanes" id="qkv-lanes" aria-label="32 lanes cooperating in the selected warp"></div>
+      <small id="qkv-thread-note">Each thread holds 128 FP32 accumulator values. Highlight: lane 21, one tracked value.</small>
+      <div class="qkv-peers" id="qkv-peers" aria-label="Four values in the selected lane's first output fragment"></div>
+      <small>One 16 × 8 output fragment = 128 values across 32 lanes. Each lane holds 4; 32 such fragments cover a warp tile.</small>
+    </div>
+    <div class="qkv-work qkv-calculation">
+      <strong id="qkv-dot-heading">Watch Q[5,130] · one value in the block</strong>
+      <div class="qkv-watches" id="qkv-watches">
+        <span>m <b id="qkv-watch-m">5</b></span><span>n <b id="qkv-watch-n">130</b></span>
+        <span>chunk j <b id="qkv-watch-j">0</b></span><span>done k <b id="qkv-watch-k">0 / 4096</b></span>
+        <span>acc <b id="qkv-watch-acc">0</b></span>
+      </div>
+      <p id="qkv-products-label">Sixteen products for the first half of this chunk</p>
+      <div id="qkv-products" class="qkv-products" aria-label="Products for one tracked output, sixteen input features"></div>
+      <div id="qkv-acc-equation" class="qkv-acc-equation">acc = 0</div>
+      <small id="qkv-collective-note">The warp performs 32 m16n8k16 updates to cover its 64 × 64 output tile for these 16 features. Another 16 features finish this chunk.</small>
+    </div>
+    <div class="qkv-work qkv-result">
+      <strong>Keep the sum → round → store</strong>
+      <div class="qkv-sum-line"><span>Earlier chunks</span><b id="qkv-carried">0</b></div>
+      <div class="qkv-sum-line"><span>Current chunk total when complete</span><b id="qkv-contribution">60</b></div>
+      <div class="qkv-sum-line"><span>Accumulated so far</span><b id="qkv-acc">0</b></div>
+      <progress id="qkv-k-progress" max="4096" value="0" aria-label="Input features accumulated"></progress>
+      <div id="qkv-output-stage" class="qkv-output-stage"><b id="qkv-output-label">Global C: unwritten</b><span id="qkv-output-value">acc stays in the block until all chunks finish.</span></div>
+      <p id="qkv-handoff">FP32 lane fragments → BF16 shared output staging → wider global stores.</p>
+      <button type="button" id="qkv-whole-grid" disabled>Show all 384 completed blocks</button>
+      <small id="qkv-grid-note">Blocks write separate C tiles. Each block keeps its own sums across k.</small>
+    </div>
+  </div>
+  <div class="qkv-footnotes">
+    <p><strong>SOURCE · A100 / SM80 teaching configuration:</strong> generic multistage BF16 GEMM, FP32 accumulation, direct store, no split-K. MAX dispatch can select another configuration. Maps compress tiles; moving packets show dependencies and buffer reuse. Copies and MMA overlap in the kernel.</p>
+    <p><strong>Memory:</strong> X 4 MiB + Wstack 96 MiB + C 12 MiB = 112 MiB in global memory. The reusable input stages use 64 KiB of shared memory per block; the 32 KiB output staging reuses that storage.</p>
+    <details class="qkv-values-note"><summary>Teaching values and source links</summary>
+      <p>Animation values are generated, not trained weights. For “Every chunk contributes”: X[m,k] = (m mod 4 + 1) × (k mod 4 + 1); Wstack[n,k] = (n mod 4 + 1) × (projection + 1) × (j mod 3 + 1) / 8. Here projection is 0/1/2 for Q/K/V and j = floor(k/32). These inputs are exactly representable in BF16.</p>
+      <p>Q[5,130]: chunk contributions 60, 120, 180, 60, …; all 128 chunks sum to FP32 15300, stored as BF16 15296. Choose “Page's 7.5 example” to use the worked example below: the first four products are 0.5, 2, −3, 8 and the rest are zero.</p>
+      <p><a href="https://github.com/Murali806/modular/blob/610f7111836d9a950d45ba52ec9b3e0ed589fe3f/max/kernels/src/linalg/utils_gpu.mojo#L241" title="max/kernels/src/linalg/utils_gpu.mojo:241">Grid and block formulas</a> · <a href="../sources.html?file=llama_gemm_multistage&amp;line=359" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:359">Prefetch and waits</a> · <a href="../sources.html?file=llama_gemm_multistage&amp;line=1056" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1056">Shared slots</a> · <a href="../sources.html?file=llama_gemm_multistage&amp;line=468" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:468">Warp MMA</a> · <a href="../sources.html?file=llama_gemm_multistage&amp;line=1289" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1289">Output staging and store</a></p>
+      <p><a href="../../driver_hardware/nvidia/puzzle_16_manual_tiling.html">Manual 3 × 3 tiles</a> · <a href="../../driver_hardware/nvidia/puzzle_16_idiomatic_tiling.html">Idiomatic tile copying</a> · <a href="../../driver_hardware/nvidia/a100_matmul_config_selection.html">How a configuration is selected</a></p>
+    </details>
+  </div>
+  <noscript><p>Enable JavaScript to step through the matrices. Static path: select C tile → prefetch three chunks → wait → shared values to warp fragments → add 32-feature contributions 128 times → round to BF16 → store C tile → Q/K/V consumers. The nine math steps below remain readable.</p></noscript>
+</section>
+
 <p><strong>SOURCE · illustrative arithmetic.</strong> Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores.</p>
 <p><strong>A100 hardware reference:</strong> the execution hierarchy, SM resources and scheduling walkthrough are in the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html">NVIDIA hardware guide</a>.</p>
 <p><a href="../../driver_hardware/nvidia/puzzle_16_manual_tiling.html">Puzzle 16 · animate manual tiling with the 9 × 9 input matrices →</a></p>
@@ -590,17 +736,7 @@ Sⱼ₊₁ = Sⱼ + A chunk j × Wstack chunk jᵀ       j = 0…127
 S₁₂₈ = complete FP32 accumulated tile
 </code></pre>
 <p>Keep the same accumulators across all chunks. In real floating-point execution, the hardware's accumulation order and rounding matter; these equations describe the mathematical reduction.</p>
-<div id="q-chunk-explorer" class="q-visual">
-<h4>Advance through the 128 input chunks</h4>
-<p>Follow the same block (0,1) and the synthetic Q[5,130] example below. The first four products sum to 7.5, and all later products are zero.</p>
-<div class="q-animation-controls" hidden><button type="button" data-chunk-action="reset">Restart chunks</button><button type="button" data-chunk-action="play" aria-pressed="false">Play chunks</button><button type="button" data-chunk-action="next">Next chunk</button><label>Completed chunks <input id="q-chunk-count" type="range" min="0" max="128" value="0"></label></div>
-<p id="q-chunk-progress" class="q-selection-readout" aria-live="polite">0 / 128 chunks · 0 / 4096 input features accumulated</p>
-<progress id="q-chunk-progress-bar" max="128" value="0" aria-label="Completed K chunks"></progress>
-<div class="q-chunk-flow"><div><strong>A input chunk</strong><span>[128 rows × 32 features]</span><span id="q-chunk-a">Next · A rows 0–127, features 0–31</span></div><b aria-hidden="true">×</b><div><strong>Transposed weight chunk</strong><span>[32 features × 128 columns]</span><span id="q-chunk-b">Next · Wstack rows 128–255, features 0–31</span></div><b aria-hidden="true">→</b><div class="q-accumulator-card"><strong>Add products to the output tile</strong><span>[128 × 128 FP32 accumulators]</span><span id="q-chunk-sum">Q[5,130] partial sum = 0</span></div></div>
-<p id="q-chunk-state">All accumulators start at zero. Advance one chunk to add products from features 0–31.</p>
-<p class="q-visual-caption">A shared-memory slot is reused as chunks advance. At 128 completed chunks, the full dot product is ready for the BF16 output store.</p>
-<noscript><p>After chunk 0 the example sum is 7.5. After all 128 chunks it is still 7.5, ready for the output store.</p></noscript>
-</div>
+<p id="q-chunk-explorer"><a href="#qkv-animation">Animate the 128 input chunks ↑</a>. Choose “Page's 7.5 example” for the values below, or “Every chunk contributes” to see a changing sum throughout the calculation.</p>
 
 <h3>5 · Evaluate one complete value — <a href="#q-value">04a.5</a></h3>
 <p>Use the detailed section's synthetic inputs: the first four products are 1×0.5, 2×1, 3×(−1), and 4×2; every remaining product is zero.</p>
@@ -1061,4 +1197,4 @@ xq <b class="py-keyword">=</b> xq.<b class="py-call">reshape</b>((<b class="py-k
 <p>The helper's <code>fuse</code> setting does not mean it has been fused into the QKV GEMM. It names the next helper's own implementation choice. Likewise, optional Q/K normalization visible elsewhere in the shared attention class is not enabled in this ordinary Llama 2 example.</p>
 <p>Q is used by the current attention computation. K and V are stored for cache readers across decode steps. Q's channel 130 maps to head 1/channel 2 before RoPE; rotation can mix it with its partner channel according to position, so the projected value is not generally the final attention query value.</p>
 <p>SOURCE · <a href="../sources.html?file=kernels&amp;line=438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged</a> · <a href="../sources.html?file=rope_kernel&amp;line=397" title="max/kernels/src/nn/rope_split_store.mojo:397">fused RoPE/split/store kernel</a> · <a href="../sources.html?file=attention&amp;line=544" title="max/python/max/nn/attention/attention_with_rope.py:544">query consumer</a></p>
-<p>Return to the <a href="q_projection.html">Q call stack</a> or <a href="#q-equation">section 00's object map</a>.</p></div></details></div></details></main><script src="q_projection_algo_py_mojo.js"></script></body></html>
+<p>Return to the <a href="q_projection.html">Q call stack</a> or <a href="#q-equation">section 00's object map</a>.</p></div></details></div></details></main><script src="q_projection_algo_py_mojo.js"></script><script src="qkv_projection_model.js"></script><script src="qkv_projection_animation.js"></script></body></html>

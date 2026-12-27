@@ -138,32 +138,4 @@
     });
     scheduler.querySelector('.q-scheduler-state').hidden = false;
   }
-
-  const chunk = document.getElementById('q-chunk-explorer');
-  if (!chunk) return;
-  const chunkInput = document.getElementById('q-chunk-count');
-  const chunkPlayer = createPlayer(chunk, 'chunk', 129, 180, completed => {
-    chunkInput.value = completed;
-    document.getElementById('q-chunk-progress').textContent =
-      `${completed} / 128 chunks · ${completed * 32} / 4096 input features accumulated`;
-    document.getElementById('q-chunk-progress-bar').value = completed;
-    const shownChunk = Math.max(0, completed - 1);
-    const start = shownChunk * 32;
-    const label = completed === 0 ? 'Next' : 'Just accumulated';
-    document.getElementById('q-chunk-a').textContent =
-      `${label} · A rows 0–127, features ${start}–${start + 31}`;
-    document.getElementById('q-chunk-b').textContent =
-      `${label} · Wstack rows 128–255, features ${start}–${start + 31}`;
-    document.getElementById('q-chunk-sum').textContent =
-      `Q[5,130] ${completed === 128 ? 'complete sum' : 'partial sum'} = ${completed === 0 ? 0 : 7.5}`;
-    let state = 'All accumulators start at zero. Advance one chunk to add products from features 0–31.';
-    if (completed > 0) {
-      state = `Chunk ${shownChunk} used shared slot ${shownChunk % 4}. The accumulated value remains in FP32 while the next chunk contributes its products.`;
-    }
-    if (completed === 128) {
-      state = 'All 4096 features have contributed. Round the complete FP32 result to BF16 and store C[5,130] = 7.5.';
-    }
-    document.getElementById('q-chunk-state').textContent = state;
-  });
-  chunkInput.addEventListener('input', () => chunkPlayer.setFrame(Number(chunkInput.value)));
 })();

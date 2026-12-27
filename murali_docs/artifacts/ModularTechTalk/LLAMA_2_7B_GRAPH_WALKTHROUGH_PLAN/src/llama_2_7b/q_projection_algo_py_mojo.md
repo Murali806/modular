@@ -333,7 +333,9 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 **Illustrative selected configuration:** generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, `transpose_b=True`, no output fusion, no split-K, one warp K partition. Use the `MatmulConfig` constructor's block `[128,128,32]`, warp `[64,64,32]`, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.
 
 <!-- q-topic:q-math-overview|04a.00 · The entire algorithm's math, in the order 04a.1 → 04a.9 -->
-**One connected calculation, without source code.** Follow the nine steps below in the same order as the detailed sections. Steps 1–6 complete the ordinary product; steps 7–8 explain boundaries and an optional alternate schedule; step 9 follows the result into attention.
+**Play the QKV calculation, then follow the nine math steps below.** Select a Q/K/V block, watch input chunks reach shared memory, follow the warp's partial sums, and store the output. “Finish K” includes the remaining chunks and stops before the store.
+
+[[qkv-animation]]
 
 **SOURCE · illustrative arithmetic.** Use the same generic NVIDIA configuration as the detailed walkthrough: 512 tokens, BF16 inputs/output, FP32 accumulation, block tile 128×128, K chunk 32, warp tile 64×64, four pipeline stages, one warp K partition, no split-K and direct output stores.
 
@@ -425,17 +427,7 @@ S₁₂₈ = complete FP32 accumulated tile
 
 Keep the same accumulators across all chunks. In real floating-point execution, the hardware's accumulation order and rounding matter; these equations describe the mathematical reduction.
 
-<div id="q-chunk-explorer" class="q-visual">
-<h4>Advance through the 128 input chunks</h4>
-<p>Follow the same block (0,1) and the synthetic Q[5,130] example below. The first four products sum to 7.5, and all later products are zero.</p>
-<div class="q-animation-controls" hidden><button type="button" data-chunk-action="reset">Restart chunks</button><button type="button" data-chunk-action="play" aria-pressed="false">Play chunks</button><button type="button" data-chunk-action="next">Next chunk</button><label>Completed chunks <input id="q-chunk-count" type="range" min="0" max="128" value="0"></label></div>
-<p id="q-chunk-progress" class="q-selection-readout" aria-live="polite">0 / 128 chunks · 0 / 4096 input features accumulated</p>
-<progress id="q-chunk-progress-bar" max="128" value="0" aria-label="Completed K chunks"></progress>
-<div class="q-chunk-flow"><div><strong>A input chunk</strong><span>[128 rows × 32 features]</span><span id="q-chunk-a">Next · A rows 0–127, features 0–31</span></div><b aria-hidden="true">×</b><div><strong>Transposed weight chunk</strong><span>[32 features × 128 columns]</span><span id="q-chunk-b">Next · Wstack rows 128–255, features 0–31</span></div><b aria-hidden="true">→</b><div class="q-accumulator-card"><strong>Add products to the output tile</strong><span>[128 × 128 FP32 accumulators]</span><span id="q-chunk-sum">Q[5,130] partial sum = 0</span></div></div>
-<p id="q-chunk-state">All accumulators start at zero. Advance one chunk to add products from features 0–31.</p>
-<p class="q-visual-caption">A shared-memory slot is reused as chunks advance. At 128 completed chunks, the full dot product is ready for the BF16 output store.</p>
-<noscript><p>After chunk 0 the example sum is 7.5. After all 128 chunks it is still 7.5, ready for the output store.</p></noscript>
-</div>
+<p id="q-chunk-explorer"><a href="#qkv-animation">Animate the 128 input chunks ↑</a>. Choose “Page's 7.5 example” for the values below, or “Every chunk contributes” to see a changing sum throughout the calculation.</p>
 
 ### 5 · Evaluate one complete value — [04a.5](#q-value)
 

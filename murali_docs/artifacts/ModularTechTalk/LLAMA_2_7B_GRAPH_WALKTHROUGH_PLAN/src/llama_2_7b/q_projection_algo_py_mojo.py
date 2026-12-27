@@ -98,6 +98,11 @@ def source_url(sources, alias, line, source_prefix="../"):
 
 
 def render_text(raw, sources, md, *, source_prefix="../"):
+    if "[[qkv-animation]]" in raw:
+        raw = raw.replace(
+            "[[qkv-animation]]",
+            (HERE / "qkv_projection_animation.html").read_text(),
+        )
     held = {}
 
     def hold(value):
@@ -213,7 +218,7 @@ def build_hardware_page(folder, sources, md):
         (hardware_folder / filename).write_text(page)
 
 
-def build_page(folder, sources, md):
+def build_page(folder, sources, md, *, related_pages=True):
     sources = sources | {alias: {"path": path, "text": (REPO / path).read_text()}
                          for alias, path in EXTRA_SOURCES.items()}
     page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
@@ -222,7 +227,8 @@ def build_page(folder, sources, md):
             '<title>Q projection · Python, Mojo and one kernel step by step</title>'
             '<script src="gather_mojo_theme.js"></script>'
             '<link rel="stylesheet" href="gather_mojo_basics.css">'
-            '<link rel="stylesheet" href="q_projection_algo_py_mojo.css"></head><body>'
+            '<link rel="stylesheet" href="q_projection_algo_py_mojo.css">'
+            '<link rel="stylesheet" href="qkv_projection_animation.css"></head><body>'
             '<label id="theme-picker" class="theme-picker" hidden>Theme '
             '<select id="theme-select" aria-label="Choose page theme">'
             '<option value="dark">VS Code dark</option><option value="light">Light</option>'
@@ -231,11 +237,19 @@ def build_page(folder, sources, md):
             '<nav aria-label="Q projection pages"><a href="q_projection.html">Q call stack</a> · '
             '<a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav>'
             + render(sources, md)
-            + '</main><script src="q_projection_algo_py_mojo.js"></script></body></html>')
+            + '</main><script src="q_projection_algo_py_mojo.js"></script>'
+            '<script src="qkv_projection_model.js"></script>'
+            '<script src="qkv_projection_animation.js"></script></body></html>')
     assert len(page.encode()) <= 100 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
-    for name in ("q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js"):
+    for name in (
+        "q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js",
+        "qkv_projection_animation.css", "qkv_projection_model.js",
+        "qkv_projection_animation.js",
+    ):
         (folder / name).write_text((HERE / name).read_text())
+    if not related_pages:
+        return
     build_hardware_page(folder, sources, md)
     runpy.run_path(
         str(HERE.parent / "driver_hardware/nvidia/puzzle_16_manual_tiling.py"),
@@ -244,6 +258,13 @@ def build_page(folder, sources, md):
 
 
 if __name__ == "__main__":
+    import argparse
     from build import md
-    build_page(OUT / "kernels", load_sources(), md)
-    print(f"Built {PAGE}, {HARDWARE_PAGE}, {CONFIG_PAGE} and their shared assets.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--page-only", action="store_true",
+                        help="Build only the Q projection reader and its assets.")
+    args = parser.parse_args()
+    build_page(OUT / "kernels", load_sources(), md, related_pages=not args.page_only)
+    print(f"Built {PAGE} and its assets."
+          if args.page_only else
+          f"Built {PAGE}, {HARDWARE_PAGE}, {CONFIG_PAGE} and their shared assets.")
