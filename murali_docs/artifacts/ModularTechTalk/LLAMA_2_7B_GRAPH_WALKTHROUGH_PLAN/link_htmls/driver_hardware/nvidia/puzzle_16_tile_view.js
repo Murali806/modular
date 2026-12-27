@@ -7,14 +7,17 @@
   const pretty = n => n.toLocaleString('en-US');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const count = M.tileEvents.length;
-  const tables = {};
+  const tables = {}, tableWidths = {};
   document.querySelectorAll('#tile-wise-animation table.matrix').forEach(table => {
     tables[table.id] = [...table.querySelectorAll('td[data-row]')];
+    tableWidths[table.id] = table.tHead.rows[0].cells.length - 1;
   });
-  const cell = (id, r, c) => tables[id][r * (id === 'tile-output' ? 9 : 3) + c];
-  function labelGlobalAxes(id, row0, col0) {
-    [...$(id).querySelectorAll('thead th')].slice(1).forEach((th, c) => { th.textContent = col0 + c; });
-    $(id).querySelectorAll('tbody th[scope="row"]').forEach((th, r) => { th.textContent = row0 + r; });
+  const cell = (id, r, c) => tables[id][r * tableWidths[id] + c];
+  for (const which of ['a', 'b']) {
+    for (const td of tables[`tile-source-${which}`]) {
+      const r = Number(td.dataset.row), c = Number(td.dataset.col);
+      td.title = `${which.toUpperCase()}[${r},${c}] = ${(which === 'a' ? M.A : M.B)[r][c]}`;
+    }
   }
   const threads = [...document.querySelectorAll('[data-tile-thread]')];
   let block = 0, step = 0, selected = 0, completed = new Set();
@@ -37,13 +40,19 @@
     }
     const node = document.createElement('span');
     node.className = `flying-value role-${role}`;
+    if (from.closest('.tile-global-card')) {
+      node.classList.add('tile-load-value');
+      node.style.width = `${Math.min(a.width - 2, 30)}px`;
+      node.style.height = `${Math.min(a.height - 2, 24)}px`;
+    }
     node.dataset.from = `${from.closest('table')?.id || ''}:${from.dataset.row},${from.dataset.col}`;
+    if (to.closest('table')) node.dataset.to = `${to.closest('table').id}:${to.dataset.row},${to.dataset.col}`;
     if (to.dataset.tileThread !== undefined) node.dataset.toThread = to.dataset.tileThread;
     node.setAttribute('aria-hidden', 'true');
     node.textContent = value;
-    node.style.left = `${a.left + a.width / 2 - 15}px`;
-    node.style.top = `${a.top + a.height / 2 - 15}px`;
     document.body.append(node);
+    node.style.left = `${a.left + a.width / 2 - node.offsetWidth / 2}px`;
+    node.style.top = `${a.top + a.height / 2 - node.offsetHeight / 2}px`;
     const dx = b.left + b.width / 2 - a.left - a.width / 2;
     const dy = b.top + b.height / 2 - a.top - a.height / 2;
     const animation = node.animate([
@@ -69,7 +78,7 @@
       init: ['START', `Block ${block} · nine threads, nine private sums`,
         `${owner}. Each thread owns one output cell and starts with acc = 0. Press Next to load both shared tiles.`, 'acc = 0'],
       load: ['STEP 1', `Input tile ${s.tile} · all 9 threads load together`,
-        'Each thread loads one A value and one B value into its own (row,column) shared slots. That is 9 + 9 = 18 values. The arrows show all nine threads together.',
+        'The outlined 3 × 3 tiles are inside the full A and B matrices. Each thread copies one value from each tile into its own (row,column) shared slots: 9 + 9 = 18 values moving together. A and B keep their original values.',
         'a_shared[r,c] = A[block_row*3+r, tile*3+c];  b_shared[r,c] = B[tile*3+r, block_col*3+c]'],
       ready: ['STEP 2', 'barrier() · all 18 shared values are ready',
         'All nine threads wait here. After the barrier, each thread can read shared values loaded by any other thread in this block.', 'barrier()'],
@@ -111,11 +120,12 @@
     });
     set('tile-a-region', `A rows ${s.row0}–${s.row0 + 2} · columns ${k0}–${k0 + 2}`);
     set('tile-b-region', `B rows ${k0}–${k0 + 2} · columns ${s.col0}–${s.col0 + 2}`);
-    labelGlobalAxes('tile-source-a', s.row0, k0);
-    labelGlobalAxes('tile-source-b', k0, s.col0);
+    for (const which of ['a', 'b']) {
+      for (const td of tables[`tile-source-${which}`]) td.classList.remove('in-tile', 'hot', 'thread-route-cell');
+    }
     const showRoute = !['init', 'load'].includes(s.phase);
     set('tile-focus-note', s.phase === 'load' ?
-      'LOAD: all nine threads copy their own slots together. The global matrices use global indices; shared slots use local indices 0–2.' :
+      'LOAD: follow the outlined 3 × 3 tiles inside A[9,9] and B[9,9]. All nine threads copy their slots together into shared indices 0–2; the full matrices stay in place.' :
       `Following thread ${selected} (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]: A shared row ${s.localRow} × B shared column ${s.localCol}. ` +
       (isMath ? `The bright pair is k=${s.k}; the two moving values go to this thread. All nine thread cards calculate together below.` : 'Select a thread card below to change this row and column.'));
     set('tile-shared-a-caption', showRoute ? `Selected row ${s.localRow} · local indices 0–2` : 'Local row and column indices · 0–2');
@@ -129,10 +139,9 @@
         const gr = which === 'a' ? s.row0 + r : k0 + r;
         const gc = which === 'a' ? k0 + c : s.col0 + c;
         const value = (which === 'a' ? M.A : M.B)[gr][gc];
-        const source = cell(`tile-source-${which}`, r, c);
+        const source = cell(`tile-source-${which}`, gr, gc);
         const shared = cell(`tile-shared-${which}`, r, c);
-        source.textContent = value;
-        source.title = `${which.toUpperCase()}[${gr},${gc}] = ${value}`;
+        source.classList.add('in-tile');
         shared.textContent = s.phase === 'init' ? '·' : value;
         shared.title = s.phase === 'init' ? 'Not loaded' : `${which}_shared[${r},${c}] ← ${source.title}`;
         shared.dataset.loaded = String(s.phase !== 'init');
@@ -243,8 +252,8 @@
     set('tile-written', `${completed.size} / 9 blocks stored · ${s.totalStores} / 81 output values${completed.size === 9 ? ' · full C is complete' : ''}`);
     if (animate) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
       if (s.phase === 'load') {
-        fly(cell('tile-source-a', r, c), cell('tile-shared-a', r, c), s.sharedA[r][c].value, 'a');
-        fly(cell('tile-source-b', r, c), cell('tile-shared-b', r, c), s.sharedB[r][c].value, 'b');
+        fly(cell('tile-source-a', s.row0 + r, k0 + c), cell('tile-shared-a', r, c), s.sharedA[r][c].value, 'a');
+        fly(cell('tile-source-b', k0 + r, s.col0 + c), cell('tile-shared-b', r, c), s.sharedB[r][c].value, 'b');
       } else if (isMath && r * 3 + c === selected) {
         fly(cell('tile-shared-a', r, s.k), threads[r * 3 + c], M.A[s.row0 + r][k0 + s.k], 'a');
         fly(cell('tile-shared-b', s.k, c), threads[r * 3 + c], M.B[k0 + s.k][s.col0 + c], 'b');
@@ -286,7 +295,7 @@
   for (const id of ['tile-back', 'tile-floating-back']) $(id).addEventListener('click', () => { stop(); render(step - 1); });
   $('tile-restart').addEventListener('click', () => chooseBlock(block));
   $('tile-block').addEventListener('change', event => chooseBlock(event.target.value));
-  $('tile-input').addEventListener('change', event => { stop(); render(1 + Number(event.target.value) * 6, false); });
+  $('tile-input').addEventListener('change', event => { stop(); render(1 + Number(event.target.value) * 6); });
   $('tile-range').addEventListener('input', event => { stop(); render(event.target.value, false); });
   $('tile-speed').addEventListener('change', () => { if (timer !== null) { stop(); startTimer(); } });
   $('tile-motion').addEventListener('change', clearFlights);

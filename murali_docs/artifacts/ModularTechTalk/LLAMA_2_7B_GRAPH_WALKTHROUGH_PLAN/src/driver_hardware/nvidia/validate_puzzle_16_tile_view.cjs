@@ -79,6 +79,8 @@ async function seek(page, value) {
           phase: document.getElementById('tile-wise-animation').dataset.phase,
           a: [...document.querySelectorAll('#tile-shared-a td')].map(n => n.textContent),
           b: [...document.querySelectorAll('#tile-shared-b td')].map(n => n.textContent),
+          globalA: [...document.querySelectorAll('#tile-source-a td')].map(n => Number(n.textContent)),
+          globalB: [...document.querySelectorAll('#tile-source-b td')].map(n => Number(n.textContent)),
           acc: [...document.querySelectorAll('#tile-sums td')].map(n => Number(n.textContent)),
           c: [...document.querySelectorAll('#tile-output td')].map(n => n.textContent),
           threads: [...document.querySelectorAll('[data-tile-thread]')].map(n => ({
@@ -88,6 +90,8 @@ async function seek(page, value) {
           }))
         }));
         const tile = step === 0 ? 0 : Math.min(2, Math.floor((step - 1) / 6));
+        assert.deepEqual(displayed.globalA, Array.from({length:81}, (_, i) => i));
+        assert.deepEqual(displayed.globalB, Array.from({length:81}, (_, i) => i*2));
         for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
           const i = r*3+c, gr = row0+r, gc = col0+c;
           assert.equal(displayed.acc[i], reference(gr, gc, counts[step]));
@@ -122,6 +126,7 @@ async function seek(page, value) {
               const table = document.getElementById(id);
               const cells = cls => [...table.querySelectorAll(`td.${cls}`)].map(n => [Number(n.dataset.row), Number(n.dataset.col), Number(n.textContent)]);
               return {hot: cells('hot'), route: cells('thread-route-cell').map(n => n.slice(0,2)),
+                tile: cells('in-tile').map(n => n.slice(0,2)),
                 rows: [...table.querySelectorAll('tbody th')].map(n => Number(n.textContent)),
                 cols: [...table.querySelectorAll('thead th')].slice(1).map(n => Number(n.textContent))};
             };
@@ -133,18 +138,20 @@ async function seek(page, value) {
           }, thread);
           const r = Math.floor(thread/3), c = thread%3, gk = tile*3+k;
           const a = 9*(row0+r)+gk, b = 18*gk+2*(col0+c);
-          for (const board of [shown.a, shown.sharedA]) {
-            assert.deepEqual(board.hot, [[r,k,a]]);
-            assert.deepEqual(board.route, [[r,0],[r,1],[r,2]]);
+          assert.deepEqual(shown.sharedA.hot, [[r,k,a]]);
+          assert.deepEqual(shown.sharedA.route, [[r,0],[r,1],[r,2]]);
+          assert.deepEqual(shown.sharedB.hot, [[k,c,b]]);
+          assert.deepEqual(shown.sharedB.route, [[0,c],[1,c],[2,c]]);
+          assert.deepEqual(shown.a.hot, [[row0+r,gk,a]]);
+          assert.deepEqual(shown.a.route, [0,1,2].map(i => [row0+r,tile*3+i]));
+          assert.deepEqual(shown.b.hot, [[gk,col0+c,b]]);
+          assert.deepEqual(shown.b.route, [0,1,2].map(i => [tile*3+i,col0+c]));
+          assert.deepEqual(shown.a.tile, Array.from({length:9}, (_, i) => [row0+Math.floor(i/3),tile*3+i%3]));
+          assert.deepEqual(shown.b.tile, Array.from({length:9}, (_, i) => [tile*3+Math.floor(i/3),col0+i%3]));
+          for (const board of [shown.a, shown.b]) {
+            assert.deepEqual(board.rows, [0,1,2,3,4,5,6,7,8]);
+            assert.deepEqual(board.cols, [0,1,2,3,4,5,6,7,8]);
           }
-          for (const board of [shown.b, shown.sharedB]) {
-            assert.deepEqual(board.hot, [[k,c,b]]);
-            assert.deepEqual(board.route, [[0,c],[1,c],[2,c]]);
-          }
-          assert.deepEqual(shown.a.rows, [row0,row0+1,row0+2]);
-          assert.deepEqual(shown.a.cols, [tile*3,tile*3+1,tile*3+2]);
-          assert.deepEqual(shown.b.rows, [tile*3,tile*3+1,tile*3+2]);
-          assert.deepEqual(shown.b.cols, [col0,col0+1,col0+2]);
           for (const board of [shown.sharedA, shown.sharedB]) {
             assert.deepEqual(board.rows, [0,1,2]); assert.deepEqual(board.cols, [0,1,2]);
           }
@@ -154,7 +161,7 @@ async function seek(page, value) {
         }
       }
     }
-    console.log('PASS: 729 selected-thread routes; exact A row/B column, one active operand per matrix, global/local axis labels and source-line highlighting.');
+    console.log('PASS: full 9×9 inputs stay unchanged; 729 selected-thread routes, exact 3×3 regions, global/local operands, fixed axes and source-line highlighting.');
     // Restart into a single fresh block to check navigation and the reported sums.
     await page.reload();
     await page.locator('#tile-motion').uncheck();
@@ -230,6 +237,45 @@ async function seek(page, value) {
     assert.equal(await page.locator('.flying-value').count(), 18);
     await page.locator('#tile-motion').uncheck();
     assert.equal(await page.locator('.flying-value').count(), 0);
+    // Every input-tile pair flies from the full global coordinates to local shared slots.
+    for (let block = 0; block < 9; block++) {
+      await page.selectOption('#tile-block', String(block));
+      const row0 = Math.floor(block/3)*3, col0 = block%3*3;
+      await page.locator('#tile-motion').check();
+      await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'center'}));
+      for (let tile = 0; tile < 3; tile++) {
+        const loaded = await page.evaluate(value => {
+          const input = document.getElementById('tile-input');
+          input.value = value; input.dispatchEvent(new Event('change', {bubbles:true}));
+          const copies = [...document.querySelectorAll('.flying-value')];
+          for (const n of copies) for (const a of n.getAnimations()) { a.pause(); a.currentTime = 0; }
+          return {
+            paths: copies.map(n => ({from:n.dataset.from, to:n.dataset.to, value:Number(n.textContent)})),
+            fitsSourceCells: copies.every(n => {
+              const [id, coords] = n.dataset.from.split(':'), [r,c] = coords.split(',');
+              const origin = document.querySelector(`#${id} td[data-row="${r}"][data-col="${c}"]`).getBoundingClientRect();
+              const value = n.getBoundingClientRect();
+              return value.width <= origin.width && value.height <= origin.height &&
+                Math.abs(value.x + value.width/2 - origin.x - origin.width/2) < 1 &&
+                Math.abs(value.y + value.height/2 - origin.y - origin.height/2) < 1;
+            })
+          };
+        }, String(tile));
+        const expected = [];
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          expected.push(
+            {from:`tile-source-a:${row0+r},${tile*3+c}`, to:`tile-shared-a:${r},${c}`, value:9*(row0+r)+tile*3+c},
+            {from:`tile-source-b:${tile*3+r},${col0+c}`, to:`tile-shared-b:${r},${c}`, value:18*(tile*3+r)+2*(col0+c)}
+          );
+        }
+        assert.deepEqual(loaded.paths, expected, `load paths: block ${block}, input tile ${tile}`);
+        assert(loaded.fitsSourceCells, `moving labels overlap or miss their source cells: block ${block}, input tile ${tile}`);
+        assert.equal(await page.locator('#tile-source-a td.in-tile.hot').count(), 9);
+        assert.equal(await page.locator('#tile-source-b td.in-tile.hot').count(), 9);
+      }
+      await page.locator('#tile-motion').uncheck();
+    }
+    console.log('PASS: all 486 load flights (27 tile pairs × 18 copies) start at the correct global cells and finish in the correct local shared slots.');
     // Reproduce the reported route mismatch at a nonzero block and tile.
     await page.selectOption('#tile-block', '4');
     await page.locator('[data-tile-thread="0"]').evaluate(n => n.click());
@@ -251,13 +297,16 @@ async function seek(page, value) {
       await seek(page, 10);
       await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
       if (screenshots) await page.screenshot({path:path.join(screenshots, `tile-focus-${theme}.png`)});
-      for (const width of [1440, 768, 390, 320]) {
+      for (const width of [1440, 1101, 768, 390, 320]) {
         await page.setViewportSize({width, height:1000});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme}: page overflow at ${width}`);
         assert(await page.evaluate(() => [...document.querySelectorAll('#tile-wise-animation .tile-thread')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: thread-card overflow at ${width}`);
+        assert(await page.evaluate(() => [...document.querySelectorAll('.tile-global-card td')].every(n => n.scrollWidth <= n.clientWidth)), `${theme}: global matrix text overflow at ${width}`);
       }
     }
     await page.setViewportSize({width:390, height:900});
+    await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
+    if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-full-inputs-mobile.png')});
     await page.locator('#tile-threads').evaluate(n => n.scrollIntoView({block:'start'}));
     if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-focus-mobile.png')});
     await page.waitForFunction(() => !document.getElementById('tile-floating').hidden);
@@ -276,7 +325,8 @@ async function seek(page, value) {
     assert.equal(await reduced.locator('#tile-motion').isChecked(), false);
     const plain = await browser.newPage({javaScriptEnabled:false}); await plain.goto(url);
     assert(await plain.locator('#tile-view-title').isVisible());
-    assert.equal(await plain.locator('#tile-source-a td').count(), 9);
+    assert.equal(await plain.locator('#tile-source-a td').count(), 81);
+    assert.equal(await plain.locator('#tile-source-b td').count(), 81);
     const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));
     assert.equal(new Set(ids).size, ids.length, 'duplicate HTML IDs');
     assert.deepEqual(errors, []);

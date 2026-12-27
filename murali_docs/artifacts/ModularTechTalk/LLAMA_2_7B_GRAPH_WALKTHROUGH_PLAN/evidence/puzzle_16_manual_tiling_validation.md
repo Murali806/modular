@@ -291,3 +291,60 @@ TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/wor
 Generated HTML: 106,068 bytes. Chromium 156.0.8078.4, Node v22.11.0.
 CPU-only documentation simulation; no model or GPU execution. Only
 documentation files changed; unrelated pending documentation edits preserved.
+
+## Full input matrices and global-to-shared tile loads · 2026-12-27
+
+Baseline: `21fa4269c1`. The tile-wise load panels now display the complete
+9×9 A and B matrices, with permanent global axes 0–8. The selected block and
+input tile identify a 3×3 region inside each matrix. All nine values from each
+region animate to shared slots 0–2, while the full inputs remain unchanged.
+Selecting an input-tile pair also replays its load.
+
+SOURCE · the same pinned kernel and numerical model are retained. A loads
+`A[block_row*3+r, tile*3+c]`; B loads
+`B[tile*3+r, block_col*3+c]`. Both destinations are their respective
+`shared[r,c]` slots. Calculation highlights still follow the selected
+thread's shared A row and B column.
+
+The page now states the ownership counts explicitly: `TPB=3` gives a 3×3
+block with nine threads and nine private accumulators. Nine blocks give 81
+threads and 81 independent answers for C. Each thread adds its three
+input-tile contributions into its own accumulator, then stores one output
+cell; accumulators from different threads are not added together.
+
+CPU-RUN · PASS:
+
+- All 180 grouped states preserve all 81 input values in each full matrix.
+  All shared loads, thread calculations and final outputs remain correct.
+- All 729 block/tile/k/thread combinations select the correct global 3×3
+  regions, global operands and local shared operands. Global axes remain
+  0–8; shared axes remain 0–2. Old highlights clear when selection changes.
+- All 486 animated loads (9 blocks × 3 input-tile pairs × 18 copies) have
+  the correct source coordinates, destination coordinates and values.
+  Moving labels start centred inside their source cells and fit without
+  overlapping neighbouring rows.
+- Dark, light and Codex themes pass at widths 1440, 1101, 768, 390 and 320
+  pixels, without page, thread-card or input-number overflow. The mobile
+  layout places the full matrix above its smaller shared tile.
+- Desktop, mobile, load-start and mid-load screenshots were visually
+  reviewed. Both matrices retain their values during the moving copies.
+- Full playback, both barriers, keyboard navigation, pause/restart,
+  reduced motion, no-JavaScript inputs, exact source text and unique IDs
+  still pass. No browser errors.
+- The original 630-state animation regression suite passes, including all
+  81 answers, links, controls, source hash, themes and mobile layouts.
+
+Commands from the repository root:
+
+```bash
+python3 -B murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_tile_view.js
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Generated HTML: 114,962 bytes. Chromium 156.0.8078.4, Node v22.11.0.
+CPU-only documentation simulation; no model or GPU execution. Original MAX,
+Mojo and compiler sources are unchanged. Unrelated pending documentation
+edits are preserved.

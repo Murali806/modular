@@ -127,8 +127,8 @@ def build(out=OUT):
         replacements[f"PARTIAL_{i}"] = matrix(f"partial-{i}", blank3, small=True)
         replacements[f"TILE_PARTIAL_{i}"] = matrix(f"tile-partial-{i}", blank3, small=True)
     replacements.update({
-        "TILE_SOURCE_A": matrix("tile-source-a", [row[:3] for row in a[:3]], small=True),
-        "TILE_SOURCE_B": matrix("tile-source-b", [row[:3] for row in b[:3]], small=True),
+        "TILE_SOURCE_A": matrix("tile-source-a", a),
+        "TILE_SOURCE_B": matrix("tile-source-b", b),
         "TILE_SHARED_A": matrix("tile-shared-a", blank3, small=True),
         "TILE_SHARED_B": matrix("tile-shared-b", blank3, small=True),
         "TILE_SUMS": matrix("tile-sums", zero3, small=True),
