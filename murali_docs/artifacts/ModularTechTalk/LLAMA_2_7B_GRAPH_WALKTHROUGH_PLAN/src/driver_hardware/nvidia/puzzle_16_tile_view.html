@@ -1,0 +1,79 @@
+  <section id="tile-wise-animation" class="tile-view" aria-labelledby="tile-view-title">
+    <h2 id="tile-view-title">00 · Tile by tile · all nine threads together</h2>
+    <p>Choose an output block. Watch its nine threads <strong>load → wait → calculate → keep their sums</strong>. Repeat for three input-tile pairs, then write nine answers into C.</p>
+    <div id="tile-controls" class="player-controls" hidden>
+      <div class="button-row">
+        <button id="tile-back" type="button">← Previous</button>
+        <button id="tile-play" class="primary" type="button" aria-pressed="false">Play this block</button>
+        <button id="tile-next" type="button">Next →</button>
+        <button id="tile-play-all" type="button" aria-pressed="false">Play all 9 blocks</button>
+        <button id="tile-restart" type="button">Restart this block</button>
+      </div>
+      <div class="selection-row">
+        <label>Output block <select id="tile-block">@@TILE_BLOCK_OPTIONS@@</select></label>
+        <label>Input-tile pair <select id="tile-input"><option value="0">0 · input positions 0–2</option><option value="1">1 · input positions 3–5</option><option value="2">2 · input positions 6–8</option></select></label>
+        <label>Reading pace <select id="tile-speed"><option value="2200" selected>Slow · 2.2 s</option><option value="1200">Normal · 1.2 s</option><option value="350">Fast · 0.35 s</option></select></label>
+        <label><input id="tile-motion" type="checkbox" checked> Move values</label>
+      </div>
+      <div class="scrubber"><label for="tile-range">Position in this block</label><input id="tile-range" type="range" min="0" max="19" value="0"><output id="tile-position" for="tile-range">1 / 20</output></div>
+      <p class="small">Block numbers are 0–8, in row order. Seeking rebuilds earlier sums. Playback groups concurrent work for learning; it does not show GPU timing.</p>
+    </div>
+    <nav id="tile-stages" class="tile-stages" aria-label="Four stages for the current input-tile pair" hidden>
+      <button type="button" data-tile-stage="1"><b>1</b> Load together</button>
+      <button type="button" data-tile-stage="2"><b>2</b> barrier()</button>
+      <button type="button" data-tile-stage="3"><b>3</b> Calculate · k = 0,1,2</button>
+      <button type="button" data-tile-stage="4"><b>4</b> Keep sums · next tile</button>
+    </nav>
+    <div id="tile-banner" class="stage-banner" role="status" aria-live="polite" aria-atomic="true">
+      <span id="tile-badge" class="badge">START</span>
+      <div><h3 id="tile-title">Block 0 · nine threads, nine private sums</h3><p id="tile-description">Each thread starts with acc = 0. Press Next to load the first pair of shared tiles together.</p><code id="tile-code" class="stage-formula">acc = 0</code></div>
+    </div>
+    <p id="tile-ownership" class="small">Block 0 · (row 0, column 0) → C rows 0–2, columns 0–2.</p>
+
+    <div class="tile-load-paths">
+      <div class="tile-load-path role-a">
+        <figure class="matrix-card role-a"><figcaption><strong>A · global input tile</strong><span id="tile-a-region">A rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_A@@</figure>
+        <span class="tile-copy-arrow" aria-hidden="true">→<small>9 loads</small></span>
+        <figure class="matrix-card role-a"><figcaption><strong>a_shared</strong><span>One slot loaded per thread</span></figcaption>@@TILE_SHARED_A@@</figure>
+      </div>
+      <div class="tile-load-path role-b">
+        <figure class="matrix-card role-b"><figcaption><strong>B · global input tile</strong><span id="tile-b-region">B rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_B@@</figure>
+        <span class="tile-copy-arrow" aria-hidden="true">→<small>9 loads</small></span>
+        <figure class="matrix-card role-b"><figcaption><strong>b_shared</strong><span>One slot loaded per thread</span></figcaption>@@TILE_SHARED_B@@</figure>
+      </div>
+    </div>
+    <div id="tile-barrier" class="barrier-line">Two shared buffers belong to this block. Its nine private acc values survive every input-tile change.</div>
+
+    <div class="tile-thread-heading"><h3>Same work in all nine threads</h3><span id="tile-k-status">Click a thread to highlight its shared row and column.</span></div>
+    <div id="tile-threads" class="tile-thread-grid" aria-label="Nine threads of the selected block">@@TILE_THREADS@@</div>
+    <p id="tile-selected-math" class="equation">Thread (0,0) owns C[0,0]. Its private acc starts at 0.</p>
+
+    <section id="tile-sum-view" aria-labelledby="tile-sum-title">
+      <h3 id="tile-sum-title">Add corresponding cells across the three contributions</h3>
+      <p id="tile-sum-rule" class="small">Each board below is a maths view of the thread sums. The kernel keeps one acc per thread; these are not extra shared buffers.</p>
+      <div class="tile-sum-boards">
+        <figure class="matrix-card role-acc"><figcaption><strong>Input tile 0 contributes</strong><span id="tile-part-status-0">0 / 3 terms added</span></figcaption>@@TILE_PARTIAL_0@@</figure>
+        <span class="sum-sign" aria-hidden="true">+</span>
+        <figure class="matrix-card role-acc"><figcaption><strong>Input tile 1 contributes</strong><span id="tile-part-status-1">0 / 3 terms added</span></figcaption>@@TILE_PARTIAL_1@@</figure>
+        <span class="sum-sign" aria-hidden="true">+</span>
+        <figure class="matrix-card role-acc"><figcaption><strong>Input tile 2 contributes</strong><span id="tile-part-status-2">0 / 3 terms added</span></figcaption>@@TILE_PARTIAL_2@@</figure>
+        <span class="sum-sign" aria-hidden="true">=</span>
+        <figure class="matrix-card role-acc"><figcaption><strong>9 private acc values</strong><span id="tile-acc-status">0 / 9 terms per thread</span></figcaption>@@TILE_SUMS@@</figure>
+      </div>
+      <p id="tile-sum-equation" class="equation">C[0,0] running acc: 0 + 0 + 0 = 0. C has not been written.</p>
+    </section>
+
+    <section id="tile-full-output" class="tile-output-layout" aria-labelledby="tile-output-title">
+      <div>
+        <h3 id="tile-output-title">Nine output tiles form the whole C matrix</h3>
+        <p><strong>Add input-tile contributions</strong> to finish one 3 × 3 output tile. <strong>Place the nine output tiles side by side</strong> to fill C[9,9]. Different blocks write different cells.</p>
+        <div id="tile-block-map" class="tile-block-map" aria-label="Choose an output block" hidden>@@TILE_BLOCK_MAP@@</div>
+        <p id="tile-written" class="small">0 / 9 blocks stored · 0 / 81 output values</p>
+        <p class="small">Click a block above to replay it. <strong>Play all 9 blocks</strong> shows how the entire matrix fills. The order of GPU blocks is independent.</p>
+      </div>
+      <figure class="matrix-card role-c"><figcaption><strong>C · global output · 9 × 9</strong><span id="tile-output-note">“·” means unwritten. The outlined 3 × 3 region belongs to the selected block.</span></figcaption>@@TILE_OUTPUT@@</figure>
+    </section>
+    <p class="source-note">SOURCE · <a href="#manual-solution">the same pinned manual-tiling kernel</a>. Both barriers and the single private accumulator follow that source. <a href="#tiling-animation">Open the original fine-grained view ↓</a></p>
+    <noscript><p class="key-note">Enable JavaScript for this animation. The <a href="#complete-result">complete output and worked tile sums</a> remain readable below.</p></noscript>
+  </section>
+  <div id="tile-floating" class="floating-player" hidden aria-label="Tile playback controls"><span id="tile-floating-status">Block 0 · start</span><div><button type="button" id="tile-floating-back">← Previous</button><button type="button" id="tile-floating-play" aria-pressed="false">Play</button><button type="button" id="tile-floating-next">Next →</button></div></div>

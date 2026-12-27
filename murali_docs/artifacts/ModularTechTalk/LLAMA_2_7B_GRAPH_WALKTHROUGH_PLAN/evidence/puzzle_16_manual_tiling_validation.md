@@ -180,3 +180,61 @@ complete browser playback, existing controls, all three themes, mobile
 layouts, source equality, no-JavaScript content and links still pass.
 No browser errors or page overflow. `git diff --check` passed for task files.
 No GPU execution was performed.
+
+## Tile-wise cooperative view · 2026-12-27
+
+Baseline: `b2e29c66da`. Added section `#tile-wise-animation` at the top of the
+same page. Block numbers 0–8 select the 3×3 output region to follow.
+The existing fine-grained animation remains available below it.
+
+SOURCE · the new grouped timeline follows the same pinned `matmul_tiled`
+implementation, with unchanged source snapshots:
+
+1. All nine threads load one A slot and one B slot each. The 18 transfers
+   animate together, rather than visiting the nine threads sequentially.
+2. The first `barrier()` completes before any shared operands are read.
+3. All nine thread cards advance through k=0,1,2. Each card shows its own
+   operands, product, private running accumulator and pending output cell.
+4. Three contribution boards explain the sums retained across input tiles.
+   The second `barrier()` appears before reusing shared slots. After the third
+   tile, all nine accumulators are stored into the selected C region.
+
+The addition boards are a maths explanation of the accumulation already
+performed in step 3; they do not represent extra buffers or a second addition.
+The selected block's C region stays unwritten until STORE. Completed blocks
+remain visible when another block is selected. Output tiles from different
+blocks occupy separate regions; their values are not added together.
+
+CPU-RUN · independent closed-form arithmetic checked every one of the 180
+grouped states (20 per block) and all 81 final answers. Checks include:
+
+- First block, first thread: intermediate 18, completed first-tile 90,
+  carried 990 after the second tile, final 3672 after the third tile.
+- All 18 shared values are ready at each load frame; accumulators survive
+  shared-buffer replacement and change only during calculation frames.
+- A block selected in isolation does not implicitly complete earlier blocks.
+- Browser checks compared all nine thread cards and shared slots throughout
+  all 180 states against independent arithmetic.
+- Block and tile selectors, stage jumps, seek, keyboard thread selection,
+  pause/restart, floating controls and playback of all nine blocks passed.
+- The browser displayed 18 concurrent load animations. Reduced motion
+  disables these movements; leaving the section pauses playback.
+- Dark, light and Codex themes passed at widths 1440, 768, 390 and 320 pixels,
+  with no page or thread-card overflow. Theme and mobile screenshots were
+  visually reviewed. No JavaScript errors or duplicate IDs were reported.
+- The original 630-state animation suite still passes, including source
+  equality, links, input/output values, themes and no-JavaScript content.
+
+Commands from the repository root:
+
+```bash
+python3 -B murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_tile_view.js
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Result: PASS. Generated HTML: 99,784 bytes. Chromium 156.0.8078.4,
+Node v22.11.0, CPU-only JavaScript simulation; no model or GPU device.
+Generated assets match authoring files. No original MAX, Mojo or compiler
+source files changed. No GPU execution or performance measurement.

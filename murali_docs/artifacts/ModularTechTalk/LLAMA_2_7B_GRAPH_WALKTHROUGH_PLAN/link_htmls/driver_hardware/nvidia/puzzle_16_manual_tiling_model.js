@@ -79,7 +79,36 @@
       loads, stored, totalLoads: block * 54 + loads, totalStores: block * 9 + stored,
       terms, answer: C[row][col], selectedAcc: accumulators[localRow][localCol]};
   }
-  const api = {N, T, A, B, C, PER_BLOCK, TOTAL, events, dot, snapshot};
+  // Group the same arithmetic into cooperative tile steps. The detailed
+  // timeline remains available for inspecting individual loads and products.
+  const tileEvents = [{phase: 'init', tile: 0, stage: 0, detailStep: 0}];
+  for (let tile = 0; tile < 3; tile++) {
+    tileEvents.push({phase: 'load', tile, stage: 1, detailStep: tile * 20 + 9});
+    tileEvents.push({phase: 'ready', tile, stage: 2, detailStep: tile * 20 + 10});
+    for (let k = 0; k < 3; k++) {
+      tileEvents.push({phase: 'compute', tile, k, stage: 3, detailStep: tile * 20 + 13 + k * 3});
+    }
+    tileEvents.push({phase: 'combine', tile, stage: 4, detailStep: tile * 20 + 20});
+  }
+  tileEvents.push({phase: 'store', tile: 2, stage: 4, detailStep: 69});
+
+  function tileSnapshot(block, step, completedBlocks = [], localRow = 0, localCol = 0) {
+    block = Math.max(0, Math.min(8, Math.trunc(block)));
+    step = Math.max(0, Math.min(tileEvents.length - 1, Math.trunc(step)));
+    const event = tileEvents[step];
+    const s = snapshot(block * PER_BLOCK + event.detailStep, localRow, localCol);
+    const complete = new Set(completedBlocks);
+    // Selecting a block replays it; other regions are filled only after those
+    // blocks have actually reached STORE in this teaching session.
+    complete.delete(block);
+    if (event.phase === 'store') complete.add(block);
+    const output = matrix(N, N, (r, c) =>
+      complete.has(Math.floor(r / T) * T + Math.floor(c / T)) ? C[r][c] : null);
+    const carried = matrix(T, T, (r, c) => dot(s.row0 + r, s.col0 + c, 0, event.tile * T));
+    return {...s, ...event, step, output, carried,
+      totalStores: complete.size * 9, finishedBlocks: [...complete].sort((a, b) => a - b)};
+  }
+  const api = {N, T, A, B, C, PER_BLOCK, TOTAL, events, dot, snapshot, tileEvents, tileSnapshot};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Puzzle16Math = api;
 })(globalThis);

@@ -18,7 +18,7 @@
     <p class="eyebrow">MOJO GPU PUZZLES · 16 · MANUAL TILING</p>
     <h1>Small tiles. One complete matrix product.</h1>
     <p>Watch your <strong>9 × 9 matrices</strong> multiply through <strong>3 × 3 tiles</strong>. Follow every load, wait, multiply, addition and final store.</p>
-    <nav class="page-links" aria-label="Related lessons"><a href="a100_matmul_config_selection.html">A100 tile selection</a><a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-math-overview">QKV math</a><a href="https://puzzles.modular.com/puzzle_16/tiled.html">Original Puzzle 16 ↗</a><a href="#manual-solution">Manual solution code ↓</a></nav>
+    <nav class="page-links" aria-label="Related lessons"><a href="#tile-wise-animation">Tile-wise animation ↓</a><a href="a100_matmul_config_selection.html">A100 tile selection</a><a href="../../llama_2_7b/kernels/q_projection_algo_py_mojo.html#q-math-overview">QKV math</a><a href="https://puzzles.modular.com/puzzle_16/tiled.html">Original Puzzle 16 ↗</a><a href="#manual-solution">Manual solution code ↓</a></nav>
     <p class="source-note">SOURCE · official <code>matmul_tiled</code> solution · stable revision <a href="@@PINNED_URL@@">@@REVISION_SHORT@@</a>. The animation separates actions for learning; playback order and durations are illustrative.</p>
   </header>
 
@@ -30,6 +30,8 @@
     <div><strong>72 bytes / block</strong><span>shared payload · two 3 × 3 FP32 tiles</span></div>
   </div>
   <p class="key-note"><strong>One thread owns one C value here.</strong> The threads use TileTensor views and scalar multiply-adds. This manual puzzle has no explicit Tensor Core MMA. Its 3 × 3 tile size is chosen for learning.</p>
+
+@@TILE_VIEW@@
 
   <section id="tiling-animation" aria-labelledby="animation-title">
     <h2 id="animation-title">01 · Follow the calculation</h2>
@@ -166,5 +168,6 @@ C[0,0] = 90 + 900 + 2682 = 3672</code></pre>
 <script id="puzzle-reference" type="application/json">@@REFERENCE_JSON@@</script>
 <script src="puzzle_16_manual_tiling_model.js"></script>
 <script src="puzzle_16_manual_tiling.js"></script>
+<script src="puzzle_16_tile_view.js"></script>
 </body>
 </html>

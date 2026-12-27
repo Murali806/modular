@@ -67,4 +67,43 @@ details{margin:20px 0;border:1px solid var(--border);border-radius:7px;backgroun
 @media(max-width:760px){.thread-workbench .arithmetic-board{grid-template-columns:1fr}.thread-workbench .cell-calculation{max-width:420px;width:100%;justify-self:center}.workbench-heading{align-items:flex-start;flex-direction:column}.thread-workbench .workbench{gap:7px}}
 @media(max-width:500px){.thread-workbench .workbench{grid-template-columns:repeat(2,minmax(0,1fr))}.thread-workbench .workbench .matrix-card{max-width:none}.thread-workbench .workbench .matrix-card.role-acc{grid-column:1/-1;width:180px;justify-self:center}.thread-workbench .workbench .small-matrix{font-size:13px}.thread-workbench .workbench .small-matrix td{height:28px}.thread-workbench .loop-rule{padding:9px}#products{border-spacing:3px}#products th:first-child{width:10px}#products td .thread-card{padding:7px 3px;min-height:133px;gap:4px}#products .thread-name{font-size:.65rem}#products .thread-output{font-size:9px}#products .thread-address{font-size:10px;gap:2px}#products .thread-factors{font-size:11px}#products .thread-sum{font-size:10px}.thread-workbench .product-card{padding:7px}.thread-workbench .product-card figcaption strong{font-size:.86rem}}
 @media print{.floating-player{display:none!important}}
+.tile-view{margin:30px 0 45px;scroll-margin-top:45px}
+.tile-load-paths,#tile-threads,#tile-sum-view,#tile-full-output{scroll-margin-top:55px}
+.tile-view>p{max-width:1050px}.tile-view .stage-banner{min-height:130px}
+.tile-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.tile-stages button{font-size:.82rem;text-align:left;padding:10px;display:flex;gap:8px;align-items:center}
+.tile-stages b{display:grid;place-items:center;border:1px solid var(--border);border-radius:50%;width:24px;height:24px;flex-shrink:0}
+.tile-stages [aria-current="step"]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--note));color:var(--strong)}
+.tile-stages [aria-current="step"] b{border-color:var(--acc);color:var(--acc)}
+.tile-load-paths{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:12px 0}
+.tile-load-path{display:grid;grid-template-columns:minmax(0,1fr) 42px minmax(0,1fr);align-items:center;gap:6px;min-width:0}
+.tile-copy-arrow{font-size:1.7rem;text-align:center;color:var(--role)}.tile-copy-arrow small{display:block;font-size:.66rem;color:var(--muted)}
+.tile-view .matrix-card{padding:9px}.tile-view figcaption{gap:3px;margin-bottom:5px}
+.tile-view figcaption strong{font-size:.83rem}.tile-view figcaption span{font-size:.71rem}
+.tile-view .small-matrix{font-size:13px}.tile-view .small-matrix td{height:30px}.tile-view .small-matrix th{height:20px;font-size:9px}.tile-view .small-matrix th:first-child{width:16px}
+.tile-view .matrix td.thread-route-cell:not(.hot){background:color-mix(in srgb,var(--role) 18%,var(--cell-bg));box-shadow:inset 0 0 0 1px var(--role)}
+.tile-view .barrier-line{min-height:0;font-size:.82rem}
+.tile-thread-heading{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin:20px 0 8px}.tile-thread-heading h3{margin:0}.tile-thread-heading>span{font-size:.78rem;color:var(--muted)}
+.tile-thread-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.tile-thread{display:flex;flex-direction:column;align-items:stretch;gap:6px;text-align:left;padding:10px;min-width:0;overflow-wrap:anywhere}
+.tile-thread-name{font-size:.82rem;color:var(--strong)}.tile-thread-owner{font-size:.72rem;color:var(--muted)}
+.tile-thread-action{display:flex;flex-direction:column;gap:4px;font:11px/1.5 Consolas,"Liberation Mono",monospace;min-height:2.5em}
+.tile-thread-terms{display:flex;flex-direction:column;gap:3px;font:12px/1.5 Consolas,"Liberation Mono",monospace}
+.tile-thread-terms .current-term{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--note));border-left:2px solid var(--acc);padding-left:5px}
+.tile-thread-terms .future-term{color:var(--muted)}.tile-thread-acc{font:600 12px/1.5 Consolas,"Liberation Mono",monospace;color:var(--acc);margin-top:auto;padding-top:5px;border-top:1px solid var(--border)}
+.tile-thread[data-phase="ready"],.tile-thread[data-phase="combine"]{border-bottom-color:var(--acc)}.tile-thread[data-phase="store"]{border-bottom-color:var(--c)}
+.tile-view .equation{font-size:13px;line-height:1.65;padding:10px 12px;margin:12px 0}
+#tile-sum-view{margin:25px 0}#tile-sum-view>h3{margin:0}#tile-sum-view>.small{margin:5px 0 12px}
+.tile-sum-boards{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);gap:6px;align-items:center}
+.tile-sum-boards .matrix-card.active-part{border-color:var(--acc)}.tile-sum-boards .small-matrix td{height:35px}
+.tile-output-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,510px);align-items:start;gap:25px;margin:28px 0}
+.tile-output-layout>div{min-width:0}.tile-output-layout p{font-size:.85rem;line-height:1.6}.tile-output-layout .matrix{font-size:12px}.tile-output-layout .matrix td{height:34px}
+.tile-block-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-width:350px;margin:15px 0}
+.tile-block-map button{display:flex;flex-direction:column;gap:2px;padding:8px 5px;min-width:0}.tile-block-map strong{font-size:.81rem}.tile-block-map span{font-size:.7rem;color:var(--muted)}.tile-block-map .complete-block{border-bottom:3px solid var(--c)}
+.tile-view .stage-banner[data-phase="combine"]{border-left-color:var(--acc)}
+@media(max-width:1000px){.tile-output-layout{grid-template-columns:minmax(0,1fr) minmax(280px,400px);gap:15px}.tile-output-layout .matrix{font-size:10px}}
+@media(max-width:760px){.tile-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.tile-load-paths{grid-template-columns:1fr;gap:12px}.tile-load-path{max-width:530px;width:100%;margin:auto}.tile-sum-boards{grid-template-columns:minmax(0,1fr) 14px minmax(0,1fr) 14px minmax(0,1fr) 14px minmax(0,1fr);gap:3px}.tile-sum-boards .matrix-card{padding:6px}.tile-sum-boards figcaption strong{font-size:.73rem}.tile-sum-boards .small-matrix{font-size:10px}.tile-output-layout{grid-template-columns:1fr}.tile-output-layout>figure{max-width:510px;width:100%;margin:auto}.tile-thread-heading{flex-direction:column;gap:4px}.tile-thread-grid{gap:6px}.tile-thread{padding:8px}.tile-thread-name{font-size:.73rem}.tile-thread-terms,.tile-thread-acc{font-size:11px}}
+@media(max-width:530px){.tile-view .stage-banner{min-height:180px}.tile-load-path{grid-template-columns:minmax(0,1fr) 25px minmax(0,1fr);gap:3px}.tile-copy-arrow small{font-size:.6rem}.tile-view .matrix-card{padding:7px}.tile-thread-grid{gap:5px}.tile-thread{padding:6px;gap:5px}.tile-thread-name{font-size:.67rem}.tile-thread-owner{font-size:.64rem}.tile-thread-action{font-size:10px}.tile-thread-terms,.tile-thread-acc{font-size:10px}.tile-view .equation{font-size:11px}.tile-sum-boards{grid-template-columns:1fr;gap:7px}.tile-sum-boards>figure{max-width:245px;width:100%;justify-self:center}.tile-sum-boards .small-matrix{font-size:13px}.tile-sum-boards figcaption strong{font-size:.83rem}.tile-sum-boards .sum-sign{line-height:1}.tile-output-layout .matrix{font-size:9px}.tile-output-layout .matrix td{height:28px}.tile-output-layout .matrix th:first-child{width:14px}}
+@media(max-width:360px){.tile-output-layout .matrix{font-size:8px}.tile-thread-terms,.tile-thread-acc{font-size:9px}.tile-stages button{font-size:.74rem;padding:7px}}
+@media print{.tile-stages,.tile-block-map{display:none!important}.tile-load-paths{grid-template-columns:1fr 1fr}.tile-thread-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.tile-output-layout{grid-template-columns:1fr 1fr}}
 @media print{.player-controls,.theme-picker,.flying-value{display:none!important}.global-matrices,.workbench{grid-template-columns:repeat(3,1fr)}.matrix-card{break-inside:avoid}details:not([open])>div{display:block}summary{break-after:avoid}.solution-source{max-height:none}.source-line{white-space:pre-wrap;min-width:0}.global-matrices .matrix{font-size:10px}.matrix td{height:23px}.matrix th{font-size:8px}.contribution-cards{grid-template-columns:1fr 16px 1fr 16px 1fr}.arithmetic-board{grid-template-columns:1fr 1fr}:root{--a:#005c92;--b:#94235e;--acc:#7c5400;--c:#176335;--muted:#586575;--cell-bg:#fff;--strong:#192535}}

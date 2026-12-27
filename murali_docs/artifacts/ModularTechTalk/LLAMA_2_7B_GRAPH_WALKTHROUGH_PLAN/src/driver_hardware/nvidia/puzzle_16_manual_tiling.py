@@ -94,6 +94,7 @@ def build(out=OUT):
         context.append('<pre><code class="unified-source">'
                        + highlighted_mojo('\n'.join(lines[lo - 1:hi])) + '</code></pre>')
     replacements = {
+        "TILE_VIEW": (HERE / "puzzle_16_tile_view.html").read_text(),
         "PINNED_URL": pinned,
         "REVISION_SHORT": provenance["revision"][:12],
         "OPTIONS_9": ''.join(f'<option value="{i}">{i}</option>' for i in range(9)),
@@ -123,6 +124,32 @@ def build(out=OUT):
     }
     for i in range(3):
         replacements[f"PARTIAL_{i}"] = matrix(f"partial-{i}", blank3, small=True)
+        replacements[f"TILE_PARTIAL_{i}"] = matrix(f"tile-partial-{i}", blank3, small=True)
+    replacements.update({
+        "TILE_SOURCE_A": matrix("tile-source-a", [row[:3] for row in a[:3]], small=True),
+        "TILE_SOURCE_B": matrix("tile-source-b", [row[:3] for row in b[:3]], small=True),
+        "TILE_SHARED_A": matrix("tile-shared-a", blank3, small=True),
+        "TILE_SHARED_B": matrix("tile-shared-b", blank3, small=True),
+        "TILE_SUMS": matrix("tile-sums", zero3, small=True),
+        "TILE_OUTPUT": matrix("tile-output", blank9),
+        "TILE_BLOCK_OPTIONS": ''.join(
+            f'<option value="{i}">Block {i} · row {i // 3}, column {i % 3}</option>'
+            for i in range(9)
+        ),
+        "TILE_BLOCK_MAP": ''.join(
+            f'<button type="button" data-tile-block="{i}" aria-pressed="false">'
+            f'<strong>Block {i}</strong><span>rows {i // 3 * 3}–{i // 3 * 3 + 2}</span>'
+            f'<span>cols {i % 3 * 3}–{i % 3 * 3 + 2}</span></button>' for i in range(9)
+        ),
+        "TILE_THREADS": ''.join(
+            f'<button type="button" class="tile-thread" data-tile-thread="{i}" aria-pressed="false">'
+            f'<strong class="tile-thread-name">Thread {i} · ({i // 3},{i % 3})</strong>'
+            f'<span class="tile-thread-owner">C[{i // 3},{i % 3}] · pending</span>'
+            '<span class="tile-thread-action">Wait for both shared tiles</span>'
+            '<span class="tile-thread-terms"></span>'
+            '<span class="tile-thread-acc">acc = 0</span></button>' for i in range(9)
+        ),
+    })
     page = (HERE / "puzzle_16_manual_tiling.html").read_text()
     for key, value in replacements.items():
         page = page.replace(f"@@{key}@@", value)
@@ -131,7 +158,7 @@ def build(out=OUT):
     out.mkdir(parents=True, exist_ok=True)
     (out / "puzzle_16_manual_tiling.html").write_text(page)
     for asset in ("puzzle_16_manual_tiling.css", "puzzle_16_manual_tiling.js",
-                  "puzzle_16_manual_tiling_model.js"):
+                  "puzzle_16_manual_tiling_model.js", "puzzle_16_tile_view.js"):
         shutil.copyfile(HERE / asset, out / asset)
     snapshot = out / "puzzle_16_sources"
     snapshot.mkdir(exist_ok=True)
