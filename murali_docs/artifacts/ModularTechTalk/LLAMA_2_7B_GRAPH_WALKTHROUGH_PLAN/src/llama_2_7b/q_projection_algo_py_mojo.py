@@ -9,6 +9,7 @@ from catalog import HERE, OUT, REPO, REVISION, load_sources
 from gather_mojo_kernel import highlighted_mojo
 from gather_mojo_lessons import highlighted_gather_python
 from q_projection import REFERENCES as SHARED_REFERENCES
+from qkv_step_players import STEP_SNIPPETS, render_step
 
 
 PAGE = "q_projection_algo_py_mojo.html"
@@ -52,6 +53,7 @@ REFERENCES = SHARED_REFERENCES | {
 
 # Inclusive source anchors; the optional scope disambiguates repeated lines.
 SNIPPETS = {
+    **STEP_SNIPPETS,
     "construct": ("attention", "        q_weight_dim = self.kv_params.head_dim * num_attention_heads", "            clip_weight=clip_qkv,", None, 1),
     "children": ("llama_stacked", "            for name, out_dim in zip(names, out_dims, strict=True):", "                )"),
     "weight": ("linear", "            self.weight = Weight(", "            )"),
@@ -139,6 +141,8 @@ def render_text(raw, sources, md, *, source_prefix="../"):
         return hold(f'<a href="{source_url(sources, alias, line, source_prefix)}" title="{title}">'
                     + html.escape(match[2]) + '</a>')
 
+    raw = re.sub(r"\[\[qkv-step:([1-9])\]\]",
+                 lambda match: hold(render_step(int(match[1]), sources, source_span, source_url)), raw)
     raw = re.sub(r"\[\[snippet:([a-z-]+)\]\]", snippet, raw)
     raw = re.sub(r"\[\[([a-z0-9-]+)\|([^\n]+?)\]\]", source_link, raw)
     body = md(raw)
@@ -228,7 +232,8 @@ def build_page(folder, sources, md, *, related_pages=True):
             '<script src="gather_mojo_theme.js"></script>'
             '<link rel="stylesheet" href="gather_mojo_basics.css">'
             '<link rel="stylesheet" href="q_projection_algo_py_mojo.css">'
-            '<link rel="stylesheet" href="qkv_projection_animation.css"></head><body>'
+            '<link rel="stylesheet" href="qkv_projection_animation.css">'
+            '<link rel="stylesheet" href="qkv_step_players.css"></head><body>'
             '<label id="theme-picker" class="theme-picker" hidden>Theme '
             '<select id="theme-select" aria-label="Choose page theme">'
             '<option value="dark">VS Code dark</option><option value="light">Light</option>'
@@ -239,13 +244,17 @@ def build_page(folder, sources, md, *, related_pages=True):
             + render(sources, md)
             + '</main><script src="q_projection_algo_py_mojo.js"></script>'
             '<script src="qkv_projection_model.js"></script>'
-            '<script src="qkv_projection_animation.js"></script></body></html>')
-    assert len(page.encode()) <= 100 * 1024, f"Page is {len(page.encode())} bytes"
+            '<script src="qkv_projection_animation.js"></script>'
+            '<script src="qkv_step_model.js"></script>'
+            '<script src="qkv_step_players.js"></script></body></html>')
+    # Nine source-linked players retain readable source excerpts without JS.
+    assert len(page.encode()) <= 200 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in (
         "q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js",
         "qkv_projection_animation.css", "qkv_projection_model.js",
         "qkv_projection_animation.js",
+        "qkv_step_players.css", "qkv_step_model.js", "qkv_step_players.js",
     ):
         (folder / name).write_text((HERE / name).read_text())
     if not related_pages:

@@ -333,7 +333,7 @@ choose output tile → stage A/B chunks → warp matrix multiply-accumulate
 **Illustrative selected configuration:** generic NVIDIA multistage kernel, BF16 A/B/C, FP32 accumulators, `transpose_b=True`, no output fusion, no split-K, one warp K partition. Use the `MatmulConfig` constructor's block `[128,128,32]`, warp `[64,64,32]`, and four pipeline stages. These numbers explain this source route; they are not a claim that H100 or B200 dispatch picks it.
 
 <!-- q-topic:q-math-overview|04a.00 · The entire algorithm's math, in the order 04a.1 → 04a.9 -->
-**Play the QKV calculation, then follow the nine math steps below.** Select a Q/K/V block, watch input chunks reach shared memory, follow the warp's partial sums, and store the output. “Finish K” includes the remaining chunks and stops before the store.
+**Play the QKV calculation, then animate each of the nine steps below with its source code.** Select a Q/K/V block, watch input chunks reach shared memory, follow the warp's partial sums, and store the output. “Finish K” includes the remaining chunks and stops before the store.
 
 [[qkv-animation]]
 
@@ -359,7 +359,21 @@ M=512 tokens     N=12288 output features     K=4096 input features
 K in the sum is the reduction width; the middle output slice is the key tensor.
 ```
 
+<nav class="q-nav" aria-label="Animations for the nine math steps">
+<a href="#q-step-1">1 · Grid</a>
+<a href="#q-step-2">2 · Ownership</a>
+<a href="#q-step-3">3 · Loading</a>
+<a href="#q-step-4">4 · MMA</a>
+<a href="#q-step-5">5 · One value</a>
+<a href="#q-step-6">6 · Store</a>
+<a href="#q-step-7">7 · Bounds</a>
+<a href="#q-step-8">8 · Split-K</a>
+<a href="#q-step-9">9 · Handoff</a>
+</nav>
+
 ### 1 · Divide the output into block tiles — [04a.1](#q-tile-launch)
+
+[[qkv-step:1]]
 
 <pre id="q-grid-explorer" style="white-space:pre-wrap" tabindex="0">Begin with the output rectangle. Its 512 rows represent 512 tokens. Each row contains 4096 Q features, 4096 K features and 4096 V features, giving 3×4096 = 12,288 columns.
 
@@ -381,6 +395,8 @@ we have output dimensions of 512 * 12288. Let&#x27;s say we need 1 thread to cal
 
 ### 2 · Locate Q[5,130] within a block and warp — [04a.2](#q-warp-map)
 
+[[qkv-step:2]]
+
 Locate Q[5,130] in the Q tile whose columns are 128–255. This is the example followed below.
 
 ```text
@@ -394,6 +410,8 @@ output coordinate (row 5, column 130)
 These are logical tile coordinates after any block remapping. A lane holds fragments of the collective calculation.
 
 ### 3 · Bring matching input chunks to the block — [04a.3](#q-input-staging)
+
+[[qkv-step:3]]
 
 Our block keeps its output rectangle fixed while advancing through 128 chunks of the input width: 4096/32 = 128.
 
@@ -411,6 +429,8 @@ global input buffers → shared-memory slots → warp operand fragments
 Each shared slot holds (128×32 + 128×32)×2 bytes = 16 KiB of BF16 inputs. Four reusable slots require 64 KiB; three chunks are initially prefetched. Later copies overlap computation on ready chunks. Threads wait for required data before using it and reuse a slot after its current data are consumed.
 
 ### 4 · Accumulate the contributions across all K — [04a.4](#q-mma)
+
+[[qkv-step:4]]
 
 A matrix multiply-accumulate (MMA) adds a small matrix product to existing partial sums. For this BF16 route, one collective update has logical shape [16,16]×[16,8] → [16,8], with FP32 accumulators.
 
@@ -431,6 +451,8 @@ Keep the same accumulators across all chunks. In real floating-point execution, 
 
 ### 5 · Evaluate one complete value — [04a.5](#q-value)
 
+[[qkv-step:5]]
+
 Use the detailed section's synthetic inputs: the first four products are 1×0.5, 2×1, 3×(−1), and 4×2; every remaining product is zero.
 
 ```text
@@ -444,6 +466,8 @@ Q[5,130] ↔ Q viewed as [512,32,128] at [5,1,2]
 In the illustrated NVIDIA fragment layout, warp 0 lane 21 holds this accumulator: row = floor(21/4) = 5 and column = 128 + (21 mod 4)×2 = 130. All lanes still participate in the matrix instructions that produce it.
 
 ### 6 · Round, rearrange and write the result — [04a.6](#q-store)
+
+[[qkv-step:6]]
 
 ```text
 FP32 accumulated values → BF16 values in shared output staging
@@ -464,11 +488,15 @@ BF16 rounds the FP32 result; 7.5 is exactly representable and stays 7.5. The lan
 
 ### 7 · Handle boundaries and decode — [04a.7](#q-bounds)
 
+[[qkv-step:7]]
+
 All tiles are full for M=512. For M=513, ceil(513/128)=5 row tiles: the last starts at row 512 and has only one valid row. Mask/zero-fill out-of-range input positions as required and suppress invalid output stores.
 
 For one-token decode, A is [1,4096] and C is [1,12288]. Wstack stays [12288,4096]; **each output still sums 4096 products**. Dispatch may choose a different small-M or GEMV implementation. The 384-block prefill example does not describe that decode launch.
 
 ### 8 · Distinguish the optional ways to divide K — [04a.8](#q-split-k)
+
+[[qkv-step:8]]
 
 ```text
 ordinary loop:   one block, all 128 chunks → one accumulated output tile
@@ -486,6 +514,8 @@ C[m,n] = P₀[m,n] + P₁[m,n] + P₂[m,n] + P₃[m,n]
 Grid split-K uses logical workspace [4,M,N] and a later reduction launch. Its partial-result dtype depends on the selected configuration, and its summation order can change rounding. It is an alternative schedule; the ordinary example in steps 1–6 does not perform this extra split/reduction.
 
 ### 9 · Hand the completed projection to the next operation — [04a.9](#q-timeline)
+
+[[qkv-step:9]]
 
 ```text
 setup/trace/compile → bound weights and a planned execution

@@ -235,6 +235,7 @@
   }
   $('play').addEventListener('click',()=>{
     if (timer!==null) {stop();return;}
+    document.dispatchEvent(new CustomEvent('qkv-main-play'));
     if (options.step===M.events.length-1) {options.step=0;wholeGrid=false;render();}
     $('play').textContent='Pause';$('play').setAttribute('aria-pressed','true');
     timer=setTimeout(tick,Number($('speed').value));
@@ -277,6 +278,7 @@
     }
   }
   document.addEventListener('visibilitychange',()=>{if (document.hidden) {stop();cancelAnimations();}});
+  document.addEventListener('qkv-step-play',()=>{stop();cancelAnimations();});
   window.addEventListener('beforeprint',stop);
   reduced.addEventListener('change',()=>{stop();cancelAnimations();render(false);});
   new IntersectionObserver(entries=>{if (!entries[0].isIntersecting) {stop();cancelAnimations();}}).observe(root);
