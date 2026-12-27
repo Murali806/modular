@@ -30,16 +30,17 @@
     </div>
     <p id="tile-ownership" class="small">Block 0 · (row 0, column 0) → C rows 0–2, columns 0–2.</p>
 
+    <p id="tile-focus-note" class="tile-focus-note">All nine threads load together. During calculation, the highlights follow the selected thread’s A row and B column.</p>
     <div class="tile-load-paths">
       <div class="tile-load-path role-a">
         <figure class="matrix-card role-a"><figcaption><strong>A · global input tile</strong><span id="tile-a-region">A rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_A@@</figure>
         <span class="tile-copy-arrow" aria-hidden="true">→<small>9 loads</small></span>
-        <figure class="matrix-card role-a"><figcaption><strong>a_shared</strong><span>One slot loaded per thread</span></figcaption>@@TILE_SHARED_A@@</figure>
+        <figure class="matrix-card role-a"><figcaption><strong>a_shared</strong><span id="tile-shared-a-caption">Local row and column indices · 0–2</span></figcaption>@@TILE_SHARED_A@@<p id="tile-a-read" class="address">No shared operands read yet.</p></figure>
       </div>
       <div class="tile-load-path role-b">
         <figure class="matrix-card role-b"><figcaption><strong>B · global input tile</strong><span id="tile-b-region">B rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_B@@</figure>
         <span class="tile-copy-arrow" aria-hidden="true">→<small>9 loads</small></span>
-        <figure class="matrix-card role-b"><figcaption><strong>b_shared</strong><span>One slot loaded per thread</span></figcaption>@@TILE_SHARED_B@@</figure>
+        <figure class="matrix-card role-b"><figcaption><strong>b_shared</strong><span id="tile-shared-b-caption">Local row and column indices · 0–2</span></figcaption>@@TILE_SHARED_B@@<p id="tile-b-read" class="address">No shared operands read yet.</p></figure>
       </div>
     </div>
     <div id="tile-barrier" class="barrier-line">Two shared buffers belong to this block. Its nine private acc values survive every input-tile change.</div>
@@ -61,6 +62,16 @@
         <figure class="matrix-card role-acc"><figcaption><strong>9 private acc values</strong><span id="tile-acc-status">0 / 9 terms per thread</span></figcaption>@@TILE_SUMS@@</figure>
       </div>
       <p id="tile-sum-equation" class="equation">C[0,0] running acc: 0 + 0 + 0 = 0. C has not been written.</p>
+      <details id="tile-accumulation-source" open>
+        <summary>Code · where the three tile contributions accumulate</summary>
+        <div class="detail-body">
+          <p><strong>Each thread creates <code>acc</code> once, before the outer tile loop.</strong> Every inner-loop <code>acc += ...</code> adds to that same variable. When the next input tile is loaded, the previous sum stays in <code>acc</code>.</p>
+          <p class="source-note">SOURCE · <a href="@@PINNED_URL@@#L134-L161">solutions/p16/p16.mojo:134–161</a> · exact excerpt from <code>matmul_tiled</code>. Highlighted lines follow this tile-wise animation.</p>
+          <p id="tile-acc-code-state" class="equation">Thread 0: initialise acc = 0 once. The outer loop will reuse it for tiles 0, 1 and 2.</p>
+          <pre class="solution-source tile-acc-source" tabindex="0"><code id="tile-acc-code" class="unified-source">@@TILE_ACC_SOURCE@@</code></pre>
+          <p class="small"><strong>Line 134:</strong> start at zero once. <strong>Line 137:</strong> visit input tiles 0, 1, 2. <strong>Line 155:</strong> accumulate every product. <strong>Line 161:</strong> store the final answer after all tiles.</p>
+        </div>
+      </details>
     </section>
 
     <section id="tile-full-output" class="tile-output-layout" aria-labelledby="tile-output-title">

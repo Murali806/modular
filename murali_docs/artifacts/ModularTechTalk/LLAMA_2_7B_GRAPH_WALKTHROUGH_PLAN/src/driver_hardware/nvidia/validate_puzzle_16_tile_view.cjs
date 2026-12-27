@@ -7,6 +7,7 @@ const M = require('./puzzle_16_manual_tiling_model.js');
 const plan = path.resolve(__dirname, '../../..');
 const output = path.join(plan, 'link_htmls/driver_hardware/nvidia');
 const url = pathToFileURL(path.join(output, 'puzzle_16_manual_tiling.html')).href;
+const source = fs.readFileSync(path.join(__dirname, 'puzzle_16_sources/p16.mojo.txt'), 'utf8');
 const pretty = n => n.toLocaleString('en-US');
 // Closed form, independent of the model's loops and grouped-frame mapping.
 const reference = (r, c, n = 9) => 18*r*c*n + (162*r+2*c)*n*(n-1)/2 + 18*n*(n-1)*(2*n-1)/6;
@@ -66,6 +67,8 @@ async function seek(page, value) {
     assert(await page.locator('#tile-controls').isVisible());
     assert.equal(await page.locator('#tile-play').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#tile-block option').count(), 9);
+    assert.equal(await page.locator('#tile-acc-code').textContent(), source.split('\n').slice(133,161).join('\n')+'\n');
+    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '134');
     await page.locator('#tile-motion').uncheck();
     for (let block = 0; block < 9; block++) {
       await page.selectOption('#tile-block', String(block));
@@ -105,6 +108,53 @@ async function seek(page, value) {
       }
     }
     console.log('PASS: every browser thread and shared slot across all 180 tile states; all C cells stay pending until STORE.');
+    // The selected row/column must agree in both global and shared tiles.
+    // Exercise every block, input tile, k and selected thread (729 cases).
+    for (let block = 0; block < 9; block++) {
+      await page.selectOption('#tile-block', String(block));
+      const row0 = Math.floor(block / 3)*3, col0 = block%3*3;
+      for (let tile = 0; tile < 3; tile++) for (let k = 0; k < 3; k++) {
+        await seek(page, tile*6+3+k);
+        for (let thread = 0; thread < 9; thread++) {
+          const shown = await page.evaluate(worker => {
+            document.querySelector(`[data-tile-thread="${worker}"]`).click();
+            const inspect = id => {
+              const table = document.getElementById(id);
+              const cells = cls => [...table.querySelectorAll(`td.${cls}`)].map(n => [Number(n.dataset.row), Number(n.dataset.col), Number(n.textContent)]);
+              return {hot: cells('hot'), route: cells('thread-route-cell').map(n => n.slice(0,2)),
+                rows: [...table.querySelectorAll('tbody th')].map(n => Number(n.textContent)),
+                cols: [...table.querySelectorAll('thead th')].slice(1).map(n => Number(n.textContent))};
+            };
+            return {a: inspect('tile-source-a'), b: inspect('tile-source-b'),
+              sharedA: inspect('tile-shared-a'), sharedB: inspect('tile-shared-b'),
+              aRead: document.getElementById('tile-a-read').textContent,
+              bRead: document.getElementById('tile-b-read').textContent,
+              lines: [...document.querySelectorAll('#tile-acc-code .active-code')].map(n => Number(n.dataset.line))};
+          }, thread);
+          const r = Math.floor(thread/3), c = thread%3, gk = tile*3+k;
+          const a = 9*(row0+r)+gk, b = 18*gk+2*(col0+c);
+          for (const board of [shown.a, shown.sharedA]) {
+            assert.deepEqual(board.hot, [[r,k,a]]);
+            assert.deepEqual(board.route, [[r,0],[r,1],[r,2]]);
+          }
+          for (const board of [shown.b, shown.sharedB]) {
+            assert.deepEqual(board.hot, [[k,c,b]]);
+            assert.deepEqual(board.route, [[0,c],[1,c],[2,c]]);
+          }
+          assert.deepEqual(shown.a.rows, [row0,row0+1,row0+2]);
+          assert.deepEqual(shown.a.cols, [tile*3,tile*3+1,tile*3+2]);
+          assert.deepEqual(shown.b.rows, [tile*3,tile*3+1,tile*3+2]);
+          assert.deepEqual(shown.b.cols, [col0,col0+1,col0+2]);
+          for (const board of [shown.sharedA, shown.sharedB]) {
+            assert.deepEqual(board.rows, [0,1,2]); assert.deepEqual(board.cols, [0,1,2]);
+          }
+          assert.equal(shown.aRead, `a_shared[${r},${k}] = A[${row0+r},${gk}] = ${a}`);
+          assert.equal(shown.bRead, `b_shared[${k},${c}] = B[${gk},${col0+c}] = ${b}`);
+          assert.deepEqual(shown.lines, [154,155]);
+        }
+      }
+    }
+    console.log('PASS: 729 selected-thread routes; exact A row/B column, one active operand per matrix, global/local axis labels and source-line highlighting.');
     // Restart into a single fresh block to check navigation and the reported sums.
     await page.reload();
     await page.locator('#tile-motion').uncheck();
@@ -114,6 +164,8 @@ async function seek(page, value) {
     assert.equal(await page.locator('#tile-shared-b td[data-loaded="true"]').count(), 9);
     await page.locator('#tile-next').click();
     assert.equal(await page.locator('[data-tile-stage="2"]').getAttribute('aria-current'), 'step');
+    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '150');
+    assert.equal(await page.locator('.tile-load-paths td.hot').count(), 0);
     await page.locator('[data-tile-stage="3"]').click();
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '3');
     await page.locator('#tile-next').click();
@@ -123,14 +175,18 @@ async function seek(page, value) {
     assert.match(await page.locator('#tile-sum-equation').innerText(), /running acc: 90 \+ 0 \+ 0 = 90/);
     await page.locator('[data-tile-stage="4"]').click();
     assert.match(await page.locator('#tile-barrier').innerText(), /SECOND barrier/);
+    assert.equal(await page.locator('#tile-acc-code .active-code').getAttribute('data-line'), '157');
+    assert.match(await page.locator('#tile-acc-code-state').innerText(), /acc stays 90 when the loop starts tile 1/);
     await page.locator('#tile-next').click();
     assert.match(await page.locator('#tile-selected-math').innerText(), /90 carried \+ 0 from this tile = acc 90/);
+    assert.match(await page.locator('#tile-acc-code-state').innerText(), /Tile 1 starts with acc = 90 from earlier tiles/);
     await seek(page, 11);
     assert.match(await page.locator('#tile-sum-equation').innerText(), /90 \+ 900 \+ 0 = 990/);
     await seek(page, 17);
     assert.match(await page.locator('#tile-sum-equation').innerText(), /90 \+ 900 \+ 2,682 = 3,672.*not been written/);
     await seek(page, 19);
     assert.match(await page.locator('#tile-sum-equation').innerText(), /stored value: 90 \+ 900 \+ 2,682 = 3,672/);
+    assert.match(await page.locator('#tile-acc-code-state').innerText(), /Line 161 writes acc = 3,672/);
     await page.locator('[data-tile-block="8"]').click();
     assert.equal(await page.locator('#tile-block').inputValue(), '8');
     assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '0');
@@ -174,14 +230,27 @@ async function seek(page, value) {
     assert.equal(await page.locator('.flying-value').count(), 18);
     await page.locator('#tile-motion').uncheck();
     assert.equal(await page.locator('.flying-value').count(), 0);
+    // Reproduce the reported route mismatch at a nonzero block and tile.
+    await page.selectOption('#tile-block', '4');
+    await page.locator('[data-tile-thread="0"]').evaluate(n => n.click());
+    await seek(page, 9);
+    await page.locator('#tile-motion').check();
+    await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
+    await page.locator('#tile-next').evaluate(n => n.click());
+    const moving = await page.locator('.flying-value').evaluateAll(nodes => nodes.map(n => ({from:n.dataset.from, to:n.dataset.toThread, value:n.textContent})));
+    assert.deepEqual(moving, [
+      {from:'tile-shared-a:0,1', to:'0', value:'31'},
+      {from:'tile-shared-b:1,0', to:'0', value:'78'}
+    ]);
+    await page.locator('#tile-motion').uncheck();
     const screenshots = process.env.PUZZLE16_SCREENSHOTS;
     if (screenshots) fs.mkdirSync(screenshots, {recursive:true});
     for (const theme of ['dark', 'light', 'codex']) {
       await page.selectOption('#theme-select', theme);
       await page.setViewportSize({width:1440, height:1200});
-      await seek(page, 5);
+      await seek(page, 10);
       await page.locator('.tile-load-paths').evaluate(n => n.scrollIntoView({block:'start'}));
-      if (screenshots) await page.screenshot({path:path.join(screenshots, `tile-wise-${theme}.png`)});
+      if (screenshots) await page.screenshot({path:path.join(screenshots, `tile-focus-${theme}.png`)});
       for (const width of [1440, 768, 390, 320]) {
         await page.setViewportSize({width, height:1000});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme}: page overflow at ${width}`);
@@ -190,13 +259,18 @@ async function seek(page, value) {
     }
     await page.setViewportSize({width:390, height:900});
     await page.locator('#tile-threads').evaluate(n => n.scrollIntoView({block:'start'}));
-    if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-wise-mobile.png')});
+    if (screenshots) await page.screenshot({path:path.join(screenshots, 'tile-focus-mobile.png')});
     await page.waitForFunction(() => !document.getElementById('tile-floating').hidden);
     await page.locator('#tile-floating-next').click();
-    assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '6');
+    assert.equal(await page.locator('#tile-wise-animation').getAttribute('data-step'), '11');
     await page.locator('#tile-floating-play').click();
     await page.locator('#why-tiling').evaluate(n => n.scrollIntoView({block:'start'}));
     await page.waitForFunction(() => document.getElementById('tile-play').getAttribute('aria-pressed') === 'false');
+    await page.setViewportSize({width:1440,height:1200});
+    await page.selectOption('#tile-block','0');
+    await seek(page,12);
+    await page.locator('#tile-accumulation-source').evaluate(n => n.scrollIntoView({block:'start'}));
+    if (screenshots) await page.screenshot({path:path.join(screenshots,'tile-accumulation-code.png')});
     const reduced = await browser.newPage({reducedMotion:'reduce'});
     await reduced.goto(url);
     assert.equal(await reduced.locator('#tile-motion').isChecked(), false);
@@ -206,6 +280,6 @@ async function seek(page, value) {
     const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));
     assert.equal(new Set(ids).size, ids.length, 'duplicate HTML IDs');
     assert.deepEqual(errors, []);
-    console.log(`PASS: Chromium ${browser.version()}; 18 cooperative load animations, 3 themes, desktop/mobile layouts, reduced motion, no-JS, floating controls and offscreen pause. No browser errors.`);
+    console.log(`PASS: Chromium ${browser.version()}; 18 cooperative loads, two selected-thread operand flights, exact source excerpt, 3 themes, desktop/mobile, reduced motion, no-JS, floating controls and offscreen pause. No browser errors.`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

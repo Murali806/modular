@@ -12,6 +12,10 @@
     tables[table.id] = [...table.querySelectorAll('td[data-row]')];
   });
   const cell = (id, r, c) => tables[id][r * (id === 'tile-output' ? 9 : 3) + c];
+  function labelGlobalAxes(id, row0, col0) {
+    [...$(id).querySelectorAll('thead th')].slice(1).forEach((th, c) => { th.textContent = col0 + c; });
+    $(id).querySelectorAll('tbody th[scope="row"]').forEach((th, r) => { th.textContent = row0 + r; });
+  }
   const threads = [...document.querySelectorAll('[data-tile-thread]')];
   let block = 0, step = 0, selected = 0, completed = new Set();
   let timer = null, playMode = 'block';
@@ -33,6 +37,8 @@
     }
     const node = document.createElement('span');
     node.className = `flying-value role-${role}`;
+    node.dataset.from = `${from.closest('table')?.id || ''}:${from.dataset.row},${from.dataset.col}`;
+    if (to.dataset.tileThread !== undefined) node.dataset.toThread = to.dataset.tileThread;
     node.setAttribute('aria-hidden', 'true');
     node.textContent = value;
     node.style.left = `${a.left + a.width / 2 - 15}px`;
@@ -105,6 +111,19 @@
     });
     set('tile-a-region', `A rows ${s.row0}–${s.row0 + 2} · columns ${k0}–${k0 + 2}`);
     set('tile-b-region', `B rows ${k0}–${k0 + 2} · columns ${s.col0}–${s.col0 + 2}`);
+    labelGlobalAxes('tile-source-a', s.row0, k0);
+    labelGlobalAxes('tile-source-b', k0, s.col0);
+    const showRoute = !['init', 'load'].includes(s.phase);
+    set('tile-focus-note', s.phase === 'load' ?
+      'LOAD: all nine threads copy their own slots together. The global matrices use global indices; shared slots use local indices 0–2.' :
+      `Following thread ${selected} (${s.localRow},${s.localCol}) → C[${s.row},${s.col}]: A shared row ${s.localRow} × B shared column ${s.localCol}. ` +
+      (isMath ? `The bright pair is k=${s.k}; the two moving values go to this thread. All nine thread cards calculate together below.` : 'Select a thread card below to change this row and column.'));
+    set('tile-shared-a-caption', showRoute ? `Selected row ${s.localRow} · local indices 0–2` : 'Local row and column indices · 0–2');
+    set('tile-shared-b-caption', showRoute ? `Selected column ${s.localCol} · local indices 0–2` : 'Local row and column indices · 0–2');
+    set('tile-a-read', isMath ? `a_shared[${s.localRow},${s.k}] = A[${s.row},${k0 + s.k}] = ${M.A[s.row][k0 + s.k]}` :
+      showRoute ? `Row ${s.localRow} holds A[${s.row}, ${k0}–${k0 + 2}]` : 'No shared operands read yet.');
+    set('tile-b-read', isMath ? `b_shared[${s.k},${s.localCol}] = B[${k0 + s.k},${s.col}] = ${M.B[k0 + s.k][s.col]}` :
+      showRoute ? `Column ${s.localCol} holds B[${k0}–${k0 + 2}, ${s.col}]` : 'No shared operands read yet.');
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
       for (const which of ['a', 'b']) {
         const gr = which === 'a' ? s.row0 + r : k0 + r;
@@ -117,9 +136,12 @@
         shared.textContent = s.phase === 'init' ? '·' : value;
         shared.title = s.phase === 'init' ? 'Not loaded' : `${which}_shared[${r},${c}] ← ${source.title}`;
         shared.dataset.loaded = String(s.phase !== 'init');
-        source.classList.toggle('hot', s.phase === 'load');
-        shared.classList.toggle('hot', s.phase === 'load' || (isMath && (which === 'a' ? c === s.k : r === s.k)));
-        shared.classList.toggle('thread-route-cell', !['init', 'load'].includes(s.phase) && (which === 'a' ? r === s.localRow : c === s.localCol));
+        const inRoute = showRoute && (which === 'a' ? r === s.localRow : c === s.localCol);
+        const activeOperand = isMath && (which === 'a' ? r === s.localRow && c === s.k : r === s.k && c === s.localCol);
+        for (const node of [source, shared]) {
+          node.classList.toggle('hot', s.phase === 'load' || activeOperand);
+          node.classList.toggle('thread-route-cell', inRoute);
+        }
       }
       const i = r * 3 + c, thread = threads[i], acc = s.accumulators[r][c];
       const gr = s.row0 + r, gc = s.col0 + c;
@@ -191,6 +213,18 @@
     set('tile-sum-equation', `C[${s.row},${s.col}] ${s.phase === 'store' ? 'stored value' : 'running acc'}: ` +
       s.partials.map(p => pretty(p[s.localRow][s.localCol])).join(' + ') + ` = ${pretty(s.selectedAcc)}. ` +
       (s.phase === 'store' ? 'All three input tiles contributed.' : 'C has not been written.'));
+    const sourceLines = {init:[134], load:[137,139,140,141,142,145,146,147,148], ready:[150], compute:[154,155], combine:[157], store:[160,161]};
+    $('tile-acc-code').querySelectorAll('.source-line').forEach(line => {
+      line.classList.toggle('active-code', sourceLines[s.phase].includes(Number(line.dataset.line)));
+    });
+    const held = pretty(s.selectedAcc);
+    const carried = pretty(s.carried[s.localRow][s.localCol]);
+    set('tile-acc-code-state', `Thread ${selected} → C[${s.row},${s.col}]. ` +
+      (s.phase === 'init' ? 'Line 134 initialises acc = 0 once, before entering the tile loop.' :
+       isMath ? `Tile ${s.tile}, k=${s.k}: line 155 adds ${M.A[s.row][k0 + s.k]} × ${M.B[k0 + s.k][s.col]} to ${pretty(s.previous[s.localRow][s.localCol])}, giving acc = ${held}. The same += combines contributions from all tiles.` :
+       s.phase === 'combine' ? `Tile ${s.tile} completed: ${carried} carried + ${pretty(part)} from this tile = ${held}. Line 157 waits; acc stays ${held}${s.tile < 2 ? ` when the loop starts tile ${s.tile + 1}` : ' until the final store'}.` :
+       s.phase === 'store' ? `Line 161 writes acc = ${held} into C[${s.row},${s.col}] after the outer loop finishes all three tiles.` :
+       `Tile ${s.tile} starts with acc = ${carried} from earlier tiles. ${s.phase === 'load' ? 'Loading a_shared and b_shared' : 'The first barrier'} keeps acc = ${held}. Line 134 is outside this loop, so it does not reset the sum.`));
     for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
       const td = cell('tile-output', r, c), value = s.output[r][c];
       const owned = Math.floor(r / 3) === s.blockRow && Math.floor(c / 3) === s.blockCol;
@@ -211,7 +245,7 @@
       if (s.phase === 'load') {
         fly(cell('tile-source-a', r, c), cell('tile-shared-a', r, c), s.sharedA[r][c].value, 'a');
         fly(cell('tile-source-b', r, c), cell('tile-shared-b', r, c), s.sharedB[r][c].value, 'b');
-      } else if (isMath) {
+      } else if (isMath && r * 3 + c === selected) {
         fly(cell('tile-shared-a', r, s.k), threads[r * 3 + c], M.A[s.row0 + r][k0 + s.k], 'a');
         fly(cell('tile-shared-b', s.k, c), threads[r * 3 + c], M.B[k0 + s.k][s.col0 + c], 'b');
       } else if (s.phase === 'combine') {

@@ -238,3 +238,56 @@ Result: PASS. Generated HTML: 99,784 bytes. Chromium 156.0.8078.4,
 Node v22.11.0, CPU-only JavaScript simulation; no model or GPU device.
 Generated assets match authoring files. No original MAX, Mojo or compiler
 source files changed. No GPU execution or performance measurement.
+
+## Selected-thread operands and accumulation source · 2026-12-27
+
+Baseline: `7b9b115933`. Reproduced the reported highlight mismatch at block 4,
+input tile 1, k=1, thread 0. The thread card correctly used 31×78, but the
+shared panels highlighted an entire A column (31,40,49) and B row (78,80,82)
+alongside the selected thread's row/column route. Global input-tile headers
+also incorrectly retained local indices 0–2 for the cropped rows/columns 3–5.
+
+The global and shared panels now consistently follow the selected thread's
+A row and B column. Only its current operand is brightly highlighted in each
+matrix, with explicit local-to-global addresses. Global tile axes show their
+actual indices; shared axes remain 0–2. Calculation flights follow those two
+highlighted operands to the selected thread; all nine thread cards continue
+to calculate together. Cooperative LOAD still animates all 18 copies.
+
+SOURCE · `tile-sum-view` now includes the exact pinned `matmul_tiled` excerpt
+from lines 134–161, with separate HTML IDs and phase-dependent highlighting.
+The explanation identifies initialization before the outer loop (134), the
+outer input-tile loop (137), the actual accumulating `+=` (155), both barriers
+and the final store after the loop (161). A live note shows the selected
+thread's carried sum and current update. Original source snapshots and the
+numerical animation model are unchanged.
+
+CPU-RUN · PASS:
+
+- 729 combinations (9 blocks × 3 input tiles × 3 k positions × 9 selected
+  threads) verify the exact highlighted A/B operands, all three row/column
+  cells, global and local axis labels, displayed addresses and active code.
+- The reproduced case now shows `a_shared[0,1] = A[3,4] = 31` and
+  `b_shared[1,0] = B[4,3] = 78`. Actual moving values are 31 and 78, and both
+  are sent to thread 0. The same browser test still observes 18 load flights.
+- The new rendered source excerpt equals pinned lines 134–161 byte for byte.
+  Highlights and carried-value explanations follow initialization, loads,
+  barriers, accumulation and stores. IDs remain unique.
+- All 180 grouped numerical states, all 81 final answers, full playback and
+  the original 630-state animation suite continue to pass.
+- All three themes passed at 1440, 768, 390 and 320 pixels without page or
+  thread-card overflow. Shared-panel, source and mobile screenshots were
+  reviewed. No browser errors. Source equality, links and no-JS still pass.
+
+Commands from the repository root:
+
+```bash
+python3 -B murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_manual_tiling.py
+node --check murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/puzzle_16_tile_view.js
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright PUZZLE16_SCREENSHOTS=/local/mnt/workspace/.codex-tmp-puzzle16/screenshots node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_tile_view.cjs
+TMPDIR=/local/mnt/workspace/.codex-tmp-puzzle16 PLAYWRIGHT_MODULE=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules/playwright node murali_docs/artifacts/ModularTechTalk/LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/src/driver_hardware/nvidia/validate_puzzle_16_manual_tiling.cjs
+```
+
+Generated HTML: 106,068 bytes. Chromium 156.0.8078.4, Node v22.11.0.
+CPU-only documentation simulation; no model or GPU execution. Only
+documentation files changed; unrelated pending documentation edits preserved.

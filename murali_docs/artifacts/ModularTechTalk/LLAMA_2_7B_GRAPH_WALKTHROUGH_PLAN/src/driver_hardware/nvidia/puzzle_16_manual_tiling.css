@@ -76,6 +76,9 @@ details{margin:20px 0;border:1px solid var(--border);border-radius:7px;backgroun
 .tile-stages [aria-current="step"]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--note));color:var(--strong)}
 .tile-stages [aria-current="step"] b{border-color:var(--acc);color:var(--acc)}
 .tile-load-paths{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:12px 0}
+.tile-focus-note{font-size:.82rem;line-height:1.6;padding:9px 12px;border-left:3px solid var(--a);background:color-mix(in srgb,var(--a) 6%,var(--note))}
+.tile-load-path .matrix-card{align-self:stretch}.tile-load-path .address{font-size:.72rem;line-height:1.5;min-height:0;margin:8px 0 0}
+.tile-acc-source{margin:12px 0}.tile-view #tile-acc-code-state{font-size:12px}#tile-accumulation-source .source-note{overflow-wrap:anywhere}
 .tile-load-path{display:grid;grid-template-columns:minmax(0,1fr) 42px minmax(0,1fr);align-items:center;gap:6px;min-width:0}
 .tile-copy-arrow{font-size:1.7rem;text-align:center;color:var(--role)}.tile-copy-arrow small{display:block;font-size:.66rem;color:var(--muted)}
 .tile-view .matrix-card{padding:9px}.tile-view figcaption{gap:3px;margin-bottom:5px}

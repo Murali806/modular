@@ -50,10 +50,10 @@ def matrix(name, values, *, small=False, output=False, final=False, threads=Fals
     return ''.join(result)
 
 
-def source_lines(lines, first, last):
+def source_lines(lines, first, last, *, prefix="manual"):
     return ''.join(
         f'<span class="source-line{" blank-line" if not line else ""}" '
-        f'id="manual-line-{number}" data-line="{number}">'
+        f'id="{prefix}-line-{number}" data-line="{number}">'
         + highlighted_mojo(line) + '\n</span>'
         for number, line in enumerate(lines[first - 1:last], first)
     )
@@ -119,6 +119,7 @@ def build(out=OUT):
             for i, part in enumerate(partials)
         ),
         "MANUAL_SOURCE": source_lines(lines, first, last),
+        "TILE_ACC_SOURCE": source_lines(lines, 134, 161, prefix="tile-acc"),
         "SOURCE_CONTEXT": ''.join(context),
         "REFERENCE_JSON": json.dumps({"A": a, "B": b, "C": c}, separators=(',', ':')),
     }
