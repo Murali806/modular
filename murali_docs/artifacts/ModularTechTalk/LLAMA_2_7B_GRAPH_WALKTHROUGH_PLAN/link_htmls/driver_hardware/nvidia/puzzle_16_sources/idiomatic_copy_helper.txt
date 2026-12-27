@@ -1,0 +1,85 @@
+SOURCE · max/kernels/src/layout/tile_io.mojo · L155–181
+ 155: @inline(.nodebug)
+ 156: def _get_worker_idx[thread_scope: ThreadScope]() -> Int:
+ 157:     """Returns the worker index for the current thread scope.
+ 158:
+ 159:     Returns the index of the current worker (thread) based on the specified
+ 160:     thread scope. For `BLOCK` scope, returns the thread's flat index within
+ 161:     the (up to 3D) thread block. For `WARP` scope, returns the lane ID
+ 162:     within the warp.
+ 163:
+ 164:     The BLOCK path unconditionally uses the 3D formula, since for 1D/2D
+ 165:     launches `thread_idx.z == 0` and `block_dim.y/z == 1` and the
+ 166:     extra terms fold away at compile time.
+ 167:
+ 168:     Parameters:
+ 169:         thread_scope: The scope at which the worker index is determined.
+ 170:
+ 171:     Returns:
+ 172:         The worker index within the specified scope.
+ 173:     """
+ 174:     comptime if thread_scope == ThreadScope.BLOCK:
+ 175:         return (
+ 176:             thread_idx.z * block_dim.y * block_dim.x
+ 177:             + thread_idx.y * block_dim.x
+ 178:             + thread_idx.x
+ 179:         )
+ 180:     else:
+ 181:         return lane_id()
+
+SOURCE · max/kernels/src/layout/tile_io.mojo · L873–881
+ 873:         comptime num_busy_threads = Self.thread_layout.size()
+ 874:         var worker_idx = _get_worker_idx[Self.thread_scope]()
+ 875:
+ 876:         comptime if Self.num_threads > num_busy_threads:
+ 877:             if worker_idx >= num_busy_threads:
+ 878:                 return
+ 879:
+ 880:         var src_fragments = src.distribute[Self.thread_layout](worker_idx)
+ 881:         var dst_fragments = dst.distribute[Self.thread_layout](worker_idx)
+
+SOURCE · max/kernels/src/layout/tile_io.mojo · L1273–1284
+1273:     Parameters:
+1274:         thread_layout: Layout describing how threads are organized over the
+1275:             copy.
+1276:         swizzle: Optional swizzle applied to the shared-memory destination for
+1277:             bank-conflict mitigation. `None` produces a straight copy.
+1278:             Subsequent readers of the tile must use the same swizzle.
+1279:         masked: When `True`, performs per-vector bounds-checking; vectors past
+1280:             the bound issue zero-filling `cp.async` operations.
+1281:         eviction_policy: Cache eviction policy for the source data.
+1282:         num_threads: Total number of threads in the thread block. Threads
+1283:             beyond `thread_layout.size()` do not participate.
+1284:         thread_scope: Scope at which thread operations are performed.
+
+SOURCE · max/kernels/src/layout/tile_tensor.mojo · L4032–4048
+4032: def _distribute[
+4033:     thread_layout: Layout,
+4034:     swizzle: Optional[Swizzle] = None,
+4035: ](
+4036:     data_layout_tensor: TileTensor,
+4037:     thread_id: Int,
+4038: ) -> data_layout_tensor.OffsetViewType[
+4039:     TypeList.of[Scalar[data_layout_tensor.linear_idx_type]](),
+4040:     Layout[
+4041:         shape_types=_Divide[
+4042:             data_layout_tensor.LayoutType._shape_types,
+4043:             thread_layout.shape_types,
+4044:         ],
+4045:         stride_types=_Multiply[
+4046:             data_layout_tensor.LayoutType._stride_types,
+4047:             thread_layout.shape_types,
+4048:         ],
+
+SOURCE · max/kernels/src/layout/tile_tensor.mojo · L4069–4079
+4069:     var offset = Scalar[data_layout_tensor.linear_idx_type](0)
+4070:
+4071:     comptime for i in range(thread_layout.stride_types.length):
+4072:         comptime stride_i = thread_layout.stride_types[i].static_value
+4073:         comptime shape_i = thread_layout.shape_types[i].static_value
+4074:         var thread_coord_i = (thread_id // stride_i) % shape_i
+4075:         offset += Scalar[data_layout_tensor.linear_idx_type](
+4076:             thread_coord_i
+4077:         ) * Scalar[data_layout_tensor.linear_idx_type](
+4078:             data_layout_tensor.layout.stride[i]().value()
+4079:         )

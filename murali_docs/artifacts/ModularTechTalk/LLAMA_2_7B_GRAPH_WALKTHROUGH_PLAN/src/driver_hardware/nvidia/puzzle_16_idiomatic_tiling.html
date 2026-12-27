@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Puzzle 16 · idiomatic tile loading</title>
+  <script src="../../llama_2_7b/kernels/gather_mojo_theme.js"></script>
+  <link rel="stylesheet" href="../../llama_2_7b/kernels/gather_mojo_basics.css">
+  <link rel="stylesheet" href="puzzle_16_manual_tiling.css">
+  <link rel="stylesheet" href="puzzle_16_idiomatic_tiling.css">
+</head>
+<body>
+<main>
+  <section id="tile-wise-animation" class="tile-view" aria-label="Idiomatic tile copying: three loader threads and nine computing threads">
+    <div id="tile-controls" class="player-controls" aria-label="Tile animation controls" hidden>
+      <div class="controls-main">
+        <h1>Idiomatic · 3 loaders / 9 threads</h1>
+        <div class="button-row">
+          <button id="tile-back" type="button" aria-label="Previous step" title="Previous step">←</button>
+          <button id="tile-play" class="primary" type="button" aria-pressed="false">Play block</button>
+          <button id="tile-next" type="button" aria-label="Next step" title="Next step">→</button>
+          <button id="tile-play-all" type="button" aria-pressed="false">Play all 9</button>
+          <button id="tile-restart" type="button" title="Restart this block">↺ Reset</button>
+        </div>
+        <div class="selection-row">
+          <label>Block <select id="tile-block">@@TILE_BLOCK_OPTIONS@@</select></label>
+          <label>Input tile <select id="tile-input"><option value="0">0 · k 0–2</option><option value="1">1 · k 3–5</option><option value="2">2 · k 6–8</option></select></label>
+          <label>Pace <select id="tile-speed"><option value="2200" selected>Slow</option><option value="1200">Normal</option><option value="350">Fast</option></select></label>
+          <label class="motion-picker"><input id="tile-motion" type="checkbox" checked> Motion</label>
+        </div>
+        <label id="theme-picker" class="theme-picker">Theme
+          <select id="theme-select" aria-label="Choose page theme"><option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option></select>
+        </label>
+      </div>
+      <div class="controls-progress">
+        <nav id="tile-stages" class="tile-stages" aria-label="Stages for the current input tile">
+          <button type="button" data-tile-stage="1">Copy A</button>
+          <button type="button" data-tile-stage="2">Copy B</button>
+          <button type="button" data-tile-stage="3">Wait</button>
+          <button type="button" data-tile-stage="4">Barrier</button>
+          <button type="button" data-tile-stage="5">Calculate</button>
+          <button type="button" data-tile-stage="6">Keep acc</button>
+        </nav>
+        <div class="scrubber"><label for="tile-range">Step</label><input id="tile-range" type="range" min="0" max="37" value="0"><output id="tile-position" for="tile-range">1 / 38</output></div>
+        <span class="simulation-note" title="CPU browser simulation. Copy rows are a teaching order, not measured GPU timing or memory transaction counts.">CPU-RUN · simulation</span>
+      </div>
+    </div>
+    <div id="tile-banner" class="stage-banner" role="status" aria-live="polite" aria-atomic="true">
+      <span id="tile-badge" class="badge">START</span>
+      <div><h2 id="tile-title">row_major[1,3] · a plan for three loader threads</h2><p id="tile-description">T0, T1 and T2 each copy one column across all three rows. All nine threads later calculate their own C cell.</p><code id="tile-code" class="stage-formula">block = (3,3) · shared = (3,3) · copy thread_layout = (1,3)</code><noscript><p>Enable JavaScript to play the animation. Inputs and source code are shown below.</p></noscript></div>
+    </div>
+    <div id="copy-plan" class="copy-plan" aria-label="Copy work distribution">
+      <div><p><strong>Three different shapes</strong></p><p>Block <code>(3,3)</code> → 9 threads<br>Shared tile <code>(3,3)</code> → 9 values<br>Copy layout <code>(1,3)</code> → 3 loaders</p></div>
+      <div class="loader-strip" aria-label="Three loader threads">
+        <div class="loader-chip" data-loader="0"><strong>T0 → column 0</strong><span>rows 0, 1, 2</span></div>
+        <div class="loader-chip" data-loader="1"><strong>T1 → column 1</strong><span>rows 0, 1, 2</span></div>
+        <div class="loader-chip" data-loader="2"><strong>T2 → column 2</strong><span>rows 0, 1, 2</span></div>
+      </div>
+      <div class="copy-address-panel"><p id="copy-address-title">Nearby addresses across the three loaders</p><p id="copy-addresses">Press →: copy A row 0, then rows 1 and 2.</p></div>
+      <p class="loader-note" id="copy-plan-note">T3–T8 skip copying; all 9 compute. Dashed shared cells = copies issued, completion not yet confirmed. Both matrices keep [row,column] orientation.</p>
+    </div>
+    <div id="tile-load-paths" class="tile-load-paths" aria-label="Global inputs, shared tiles and output stores">
+      <div class="tile-load-path role-a">
+        <figure class="matrix-card tile-global-card role-a"><figcaption><strong>A · full matrix · 9 × 9</strong><span id="tile-a-region">A rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_A@@</figure>
+        <span class="tile-copy-arrow" aria-hidden="true"><span class="tile-arrow-glyph">→</span><small>load</small></span>
+        <figure class="matrix-card tile-shared-card role-a"><figcaption><strong>a_shared · 3 × 3</strong><span id="tile-shared-a-caption">Local indices · 0–2</span></figcaption>@@TILE_SHARED_A@@<p id="tile-a-read" class="address">No shared operands read yet.</p></figure>
+      </div>
+      <div class="tile-load-path role-b">
+        <figure class="matrix-card tile-global-card role-b"><figcaption><strong>B · full matrix · 9 × 9</strong><span id="tile-b-region">B rows 0–2 · columns 0–2</span></figcaption>@@TILE_SOURCE_B@@</figure>
+        <span class="tile-copy-arrow" aria-hidden="true"><span class="tile-arrow-glyph">→</span><small>load</small></span>
+        <figure class="matrix-card tile-shared-card role-b"><figcaption><strong>b_shared · 3 × 3</strong><span id="tile-shared-b-caption">Local indices · 0–2</span></figcaption>@@TILE_SHARED_B@@<p id="tile-b-read" class="address">No shared operands read yet.</p></figure>
+      </div>
+      <div class="tile-store-path">
+        <figure class="matrix-card tile-private-card role-acc"><figcaption><strong>9 private acc</strong><span id="tile-path-acc-caption">Block 0 · one per thread</span></figcaption>@@TILE_PATH_ACC@@</figure>
+        <span id="tile-store-arrow" class="tile-store-arrow" aria-hidden="true"><span class="tile-store-glyph">→</span><small id="tile-store-label">after 3 tiles</small></span>
+        <figure class="matrix-card tile-compact-output role-c"><figcaption><strong>C · full output · 9 × 9</strong><span id="tile-path-output-region">Block 0: rows 0–2, cols 0–2</span></figcaption>@@TILE_PATH_OUTPUT@@<p id="tile-path-status" class="tile-store-status" role="status" aria-live="polite">“·” = unwritten. Each acc fills one C cell.</p><div class="tile-store-controls"><button id="tile-replay-store" type="button" hidden>↻ Replay stores</button></div></figure>
+      </div>
+    </div>
+    <div id="tile-thread-workspace" class="tile-thread-workspace">
+      <div class="tile-thread-cards">
+        <div class="tile-thread-heading"><h2>9 threads · select one</h2><span id="tile-k-status">One private acc per thread.</span></div>
+        <div id="tile-threads" class="tile-thread-grid" aria-label="Nine threads of the selected block">@@TILE_THREADS@@</div>
+      </div>
+      <aside id="tile-thread-code-panel" class="tile-thread-code-panel" aria-labelledby="tile-thread-code-title">
+        <h2 id="tile-thread-code-title">Mojo · follow a loader or a compute thread</h2>
+        <p id="tile-thread-code-owner">Thread 0 · local_row=0, local_col=0 → C[0,0]</p>
+        <div class="tile-watch-bar" aria-label="Watch variables for the selected thread">
+          <strong>Watch</strong>
+          <dl id="tile-thread-watches" class="tile-watch-values"><div><dt>copy_row</dt><dd data-watch="copy_row">—</dd></div><div><dt>worker_idx</dt><dd data-watch="worker_idx">0</dd></div><div><dt>loaders</dt><dd data-watch="num_busy_threads">3 / 9</dd></div>
+            <div><dt>idx</dt><dd data-watch="idx">—</dd></div>
+            <div><dt title="— means the inner multiply loop is not running at this line.">k</dt><dd data-watch="k">—</dd></div>
+            <div><dt>local_row</dt><dd data-watch="local_row">0</dd></div>
+            <div><dt>local_col</dt><dd data-watch="local_col">0</dd></div>
+            <div><dt>tiled_row</dt><dd data-watch="tiled_row">0</dd></div>
+            <div><dt>tiled_col</dt><dd data-watch="tiled_col">0</dd></div>
+            <div><dt>acc</dt><dd data-watch="acc">0</dd></div>
+          </dl>
+        </div>
+        <div class="tile-code-body">
+          <pre class="solution-source tile-thread-source" tabindex="0" aria-label="Idiomatic tiling source; scroll to read all lines"><code id="tile-thread-code" class="unified-source"><span id="tile-code-comment" class="tile-code-comment" role="note" hidden></span>@@TILE_THREAD_SOURCE@@</code></pre>
+          <div class="tile-code-explanation"><div id="tile-thread-tiles" class="tile-thread-tiles" aria-label="Three input-tile pairs for this thread">
+              <p id="tile-thread-tile-rule">In each pair: this thread’s A row × B column.</p>
+              <div class="tile-comment-steps">
+                <span id="tile-comment-marker" class="tile-comment-marker" aria-hidden="true">➜</span>
+                <div class="tile-comment-step" data-comment-tile="0"><span class="tile-comment-pair"></span><span class="tile-comment-sum"></span></div>
+                <div class="tile-comment-step" data-comment-tile="1"><span class="tile-comment-pair"></span><span class="tile-comment-sum"></span></div>
+                <div class="tile-comment-step" data-comment-tile="2"><span class="tile-comment-pair"></span><span class="tile-comment-sum"></span></div>
+              </div>
+            </div><p id="tile-thread-code-explain">The helper uses thread_layout.size() = 3 loader threads from this nine-thread block.</p><p id="tile-thread-code-example" class="equation">Thread 0: acc = 0</p></div>
+        </div>
+        <p class="source-note">SOURCE · <a href="@@PINNED_URL@@#L202-L236">p16.mojo · L202–236 ↗</a> + animated comments · <a href="puzzle_16_sources/p16.mojo.txt" download="p16.mojo">full source</a> · <a href="puzzle_16_sources/idiomatic_copy_helper.txt">copy helper</a> · <a href="puzzle_16_manual_tiling.html">manual animation ↗</a> · <a href="puzzle_16_sources/LICENSE.txt">license</a></p>
+      </aside>
+    </div>
+  </section>
+
+</main>
+<script src="puzzle_16_manual_tiling_model.js"></script>
+<script src="puzzle_16_idiomatic_tiling_model.js"></script>
+<script src="puzzle_16_idiomatic_tiling.js"></script>
+</body>
+</html>
