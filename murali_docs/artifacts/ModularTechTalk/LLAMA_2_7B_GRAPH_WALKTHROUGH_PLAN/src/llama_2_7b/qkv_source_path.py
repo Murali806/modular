@@ -250,6 +250,45 @@ A100_LAUNCH = algorithm("dispatch-runtime",
     ])
 
 
+A100_LOOKUP_COMMENT = """<p>It means: <strong>first look for a saved A100-specific kernel configuration. If none is available, use mathematical estimates to select a configuration.</strong></p>
+<p>A configuration describes settings such as:</p>
+<pre class="qfs-diagram">Block tile       → how much output one block computes
+Warp tile        → how much output one warp computes
+Pipeline stages  → how many input chunks are staged
+K partitions     → whether the K dimension is split</pre>
+<p>These settings are held in <code>MatmulConfig</code>. The <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_config-L416" target="_blank" rel="noopener">generic selector</a> also returns this same configuration type.</p>
+<p>The two selection methods work differently:</p>
+<table aria-label="A100 tuning-table lookup and generic scoring"><thead><tr><th scope="col">Method</th><th scope="col">How it chooses</th></tr></thead><tbody>
+<tr><td><strong>A100 tuning-table lookup</strong></td><td>Look up a previously selected configuration using a matrix-shape key.</td></tr>
+<tr><td><strong>Generic scoring</strong></td><td>Compare candidate configurations using shared-memory requirements, block counts, estimated waves and work per SM.</td></tr>
+</tbody></table>
+<p>The ordering is visible in <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_matmul_gpu-L1708" target="_blank" rel="noopener">the dispatcher</a>:</p>
+<pre class="qfs-diagram">A100 matmul reaches this point
+│
+├─ Try the A100 configuration table
+│  ├─ Configuration found
+│  │  └─ Launch Mojo GEMM with that configuration → return
+│  │
+│  └─ Configuration missing
+│     └─ Continue below
+│
+└─ select_config(m, n, k, ctx)
+   ├─ Score the available candidate configurations
+   └─ Launch Mojo GEMM with the selected configuration</pre>
+<p><strong>In your checked-out source, the A100 table is currently empty.</strong> The <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_ampere_dispatch-L63" target="_blank" rel="noopener">source comment</a> says the old entries were disabled after performance regressions and need retuning.</p>
+<p>Consequently, our QKV example follows this actual path:</p>
+<pre class="qfs-diagram">m=512, n=12288, k=4096
+└─ First attempted lookup key: "16_12288_4096"
+   │  The lookup list starts at M=16, and 16 ≤ 512.
+   └─ Empty table → key missing
+      └─ Return configuration with num_pipeline_stages=0
+         │  Zero marks a lookup failure.
+         └─ Dispatcher catches the failure
+            └─ select_config(512, 12288, 4096, ctx)</pre>
+<p>The missing-key marker is created in <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_ampere_dispatch-L33" target="_blank" rel="noopener">create_matmul_configs_ampere</a>. The <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_matmul_gpu-L1726" target="_blank" rel="noopener">dispatcher’s exception handling</a> exits the lookup loop after that first miss.</p>
+<p>“Try” therefore means <strong>attempt a dictionary lookup</strong>. It does not mean launch several kernels and benchmark them during this matmul.</p>"""
+
+
 A100_DISPATCH = algorithm("gpu-dispatch",
     step("dispatch-earlier", "Earlier vendor / hardware branches → continue for this example", "gpu-dispatch", 'comptime if get_defined_bool["MODULE_USE_VENDOR_BLAS", False]():',
          edge="guards", lines=[
@@ -276,7 +315,10 @@ A100_DISPATCH = algorithm("gpu-dispatch",
                   "The except surrounds the entire Ms loop. This first miss exits the lookup.",
                   "No later M entry is tried on this empty-table route; proceed to select_config.",
               ]),
-         edge="lookup", lines=[
+         edge="lookup", comment=dict(
+             title="A100 tuning-table lookup before generic scoring",
+             html=A100_LOOKUP_COMMENT,
+         ), lines=[
              "Guard: A/B are equal half-float types, target record is A100, transpose_b=True.",
              "Ms starts [16,32,64,128,256,512,...]. First M ≤ m=512 is M=16.",
              'Build key="16_12288_4096" from M, static_N and static_K; call below.',

@@ -275,6 +275,12 @@
         let html='<section class="qct-node" data-tree-node="'+node.id+'">'+
           '<div class="qct-line qct-call'+(file?'':' qct-phase')+'" id="'+nodeId(node)+'">'+prefix(ancestor+(last?'└─ ':'├─ '))+label+
           (file?' <small class="qct-edge">['+esc(node.edge)+']</small>':'')+'</div>';
+        if(node.comment) {
+          html+='<details class="qct-comments"><summary>'+prefix(stem+(hasChildren||notes.length?'├─ ':'└─ '))+
+            '<span class="qct-disclosure-label">Comments · '+esc(node.comment.title)+'</span></summary>'+
+            '<div class="qct-note-inline">'+rails(infoStem)+'<div class="qfs-watch qct-watch qct-comment-body">'+
+            '<p class="qfs-evidence">SOURCE · repository call flow; no GPU measurement.</p>'+node.comment.html+'</div></div></details>';
+        }
         if(file) {
           if(!node.compact)html+=row(infoStem,'<span class="qct-path">FILE: '+esc(file.path)+' · L'+node.line+'</span>');
           for(const line of node.lines||[])html+=row(infoStem,esc(line),'qct-explanation');
