@@ -124,6 +124,11 @@ const select=async(page,id,value)=>page.selectOption('#qkv-'+id,String(value));
   assert(await page.locator('#q-4a').evaluate(n=>n.open));
   assert(await page.locator('#q-math-overview').evaluate(n=>n.open));
   assert.equal(await page.locator('#qkv-animation').getAttribute('data-phase'),'plan');
+  assert.match(await page.locator('#qkv-map-w').getAttribute('aria-label'),/4096 input-feature rows, 12288 output-feature columns/);
+  assert.match(await page.locator('#qkv-w-storage').textContent(),/Wstack\[128:256,0:32\]ᵀ/);
+  const weightBands=await page.locator('#qkv-map-w > .qkv-q-band, #qkv-map-w > .qkv-k-band, #qkv-map-w > .qkv-v-band').evaluateAll(nodes=>
+    nodes.map(n=>['x','y','width','height'].map(attr=>Number(n.getAttribute(attr)))));
+  assert.deepEqual(weightBands,[[0,0,128,96],[128,0,128,96],[256,0,128,96]],'WQᵀ, WKᵀ and WVᵀ must run across columns');
   const content=await page.evaluate(old=>{
     const before=new DOMParser().parseFromString(old,'text/html');
     const changed=[];
@@ -148,6 +153,7 @@ const select=async(page,id,value)=>page.selectOption('#qkv-'+id,String(value));
     const q=id=>document.getElementById('qkv-'+id);
     const set=(id,value,type)=>{q(id).value=String(value);q(id).dispatchEvent(new Event(type,{bubbles:true}));};
     const val=id=>Number(q(id).textContent.replaceAll(',',''));
+    const rect=id=>Object.fromEntries(['x','y','width','height'].map(attr=>[attr,Number(q(id).getAttribute(attr))]));
     const independent=(m,n,count,fixture)=>{
       let result=0;
       for(let k=0;k<count;k++) {
@@ -169,6 +175,16 @@ const select=async(page,id,value)=>page.selectOption('#qkv-'+id,String(value));
         if(products.length!==16||q('lanes').children.length!==32) errors.push({step,reason:'cell count'});
         const globalStored=q('c-stored').getAttribute('visibility')==='visible';
         if (globalStored!==(step>=902)) errors.push({step,reason:'premature store'});
+        const a=rect('a-select'),w=rect('w-select'),c=rect('c-select'),column=rect('w-column');
+        // The displayed B operand is [K,N]: its columns match C; its rows match X's K columns.
+        if(w.x!==c.x||w.width!==c.width||w.y/96!==a.x/384||w.height/96!==a.width/384)
+          errors.push({step,fixture,reason:'transposed weight tile does not match X and C'});
+        if(w.width/384*12288!==128||w.height/96*4096!==32||column.x!==c.x||column.y!==0||column.height!==96)
+          errors.push({step,fixture,reason:'weight operand must highlight 32 K rows × 128 output columns'});
+        const k0=w.y/96*4096,n0=w.x/384*12288;
+        if(q('w-region').textContent!==`k rows ${k0}–${k0+31} · output columns ${n0}–${n0+127}`||
+           q('w-storage').textContent!==`Selected 32 × 128 view = stored Wstack[${n0}:${n0+128},${k0}:${k0+32}]ᵀ`)
+          errors.push({step,fixture,reason:'displayed selection and stored slice disagree'});
         checks++;
       }
     }
@@ -180,7 +196,8 @@ const select=async(page,id,value)=>page.selectOption('#qkv-'+id,String(value));
       const m=val('watch-m'),n=val('watch-n');
       if(m!==row*128+Math.floor(warp/2)*64+5||n!==(projection*32+col)*128+warp%2*64+2) errors.push({row,projection,col,warp,reason:'coordinates'});
       if(val('acc')!==independent(m,n,4096,'dense')) errors.push({row,projection,col,warp,reason:'final arithmetic'});
-      if(Number(q('w-select').getAttribute('y'))!==projection*32+col) errors.push({row,projection,col,reason:'W selection'});
+      if(Number(q('w-select').getAttribute('x'))!==(projection*32+col)*4||Number(q('w-select').getAttribute('y'))!==127*.75)
+        errors.push({row,projection,col,reason:'Wstack.T selection'});
       if(Number(q('a-select').getAttribute('x'))!==127*3) errors.push({row,projection,col,reason:'A chunk selection'});
       checks++;
     }
@@ -282,7 +299,7 @@ const select=async(page,id,value)=>page.selectOption('#qkv-'+id,String(value));
   }
   assert.deepEqual(errors,[]);
   if(shotDir)fs.writeFileSync(path.join(shotDir,'results.json'),JSON.stringify({prefixChecks,domChecks:domChecks.checks,metrics,errors},null,2));
-  console.log('Browser PASS: '+domChecks.checks+' numeric/coordinate states; transfers, BF16 store, cancellation, playback, themes, responsive layouts, keyboard, links, no-JS and existing topics.');
+  console.log('Browser PASS: '+domChecks.checks+' numeric/coordinate states; transposed W maps, transfers, BF16 store, cancellation, playback, themes, responsive layouts, keyboard, links, no-JS and existing topics.');
   console.log(JSON.stringify(metrics));
   await browser.close();
 })().catch(error=>{console.error(error);process.exit(1);});

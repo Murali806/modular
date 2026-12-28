@@ -27,6 +27,7 @@ REFERENCES = SHARED_REFERENCES | {
     "stack-children": ("llama_stacked", "            for name, out_dim in zip(names, out_dims, strict=True):"),
     "stack-names": ("llama_stacked", "    def _omit_module_attr_name(self)"),
     "linear-weight": ("linear", "            self.weight = Weight("),
+    "linear-math": ("linear", "        return ops.matmul(x, weight.T, out_dtype=out_dtype)"),
     "config": ("q_config", "struct MatmulConfig["),
     "config-threads": ("q_config", "    def num_threads(self)"),
     "config-grid": ("q_config", "    def grid_dim(self"),

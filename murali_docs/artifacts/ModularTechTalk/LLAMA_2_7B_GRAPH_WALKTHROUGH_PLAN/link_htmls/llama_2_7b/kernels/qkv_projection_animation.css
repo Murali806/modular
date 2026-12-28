@@ -48,6 +48,7 @@
 .qkv-map svg {display:block;width:100%;height:88px;border:1px solid var(--border);overflow:visible}
 .qkv-map svg text {fill:var(--fg);font:bold 15px system-ui,sans-serif;paint-order:stroke;stroke:var(--code);stroke-width:2px}
 .qkv-map small {display:block;font-size:9px;color:var(--comment);margin-top:4px}
+.qkv-weight-layout {font-size:10px;line-height:1.5;color:var(--comment);padding:4px 7px;border-left:2px solid var(--qw)}
 .qkv-role-a {--role:var(--qa)}
 .qkv-role-w {--role:var(--qw)}
 .qkv-role-c {--role:var(--qc)}

@@ -126,11 +126,13 @@
     $('whole-grid').disabled=!s.stored;
     const sharedK=s.sharedChunk*32;
     setRect('a-row',0,s.rowTile*24);setRect('a-select',s.sharedChunk*3,s.rowTile*24);
-    setRect('w-row',0,s.columnTile);setRect('w-select',s.sharedChunk*3,s.columnTile);
+    // Math view Wstack.T[k,n]: k moves down; output features align with C's columns.
+    setRect('w-column',s.columnTile*4,0);setRect('w-select',s.columnTile*4,s.sharedChunk*0.75);
     setRect('c-select',s.columnTile*4,s.rowTile*24);
     setRect('c-stored',s.columnTile*4,s.rowTile*24);
     text('a-region','X rows '+s.row0+'–'+(s.row0+127)+' · k '+sharedK+'–'+(sharedK+31));
-    text('w-region','Wstack rows '+s.column0+'–'+(s.column0+127)+' · k '+sharedK+'–'+(sharedK+31));
+    text('w-region','k rows '+sharedK+'–'+(sharedK+31)+' · output columns '+s.column0+'–'+(s.column0+127));
+    text('w-storage','Selected 32 × 128 view = stored Wstack['+extent(s.column0,128)+','+extent(sharedK,32)+']ᵀ');
     text('c-region','C['+extent(s.row0,128)+','+extent(s.column0,128)+'] · '+(s.stored?'stored':'unwritten'));
     $('all-stored').setAttribute('visibility',wholeGrid&&s.stored?'visible':'hidden');
     $('c-stored').setAttribute('visibility',s.stored?'visible':'hidden');

@@ -37,7 +37,7 @@
     <span>Output / block <b>128 × 128 values</b></span>
     <span>Shared / block <b>4 × 16 KiB = 64 KiB</b></span>
   </div>
-  <div class="qkv-maps" aria-label="Full matrices shown as maps of tiles">
+  <div class="qkv-maps" aria-label="Matrices in multiplication order: X times Wstack transpose equals C">
     <figure class="qkv-map qkv-role-a">
       <figcaption><strong>X · activations [512,4096] · BF16</strong><span id="qkv-a-region">X rows 0–127 · k 0–31</span></figcaption>
       <svg id="qkv-map-a" viewBox="0 0 384 96" role="img" aria-label="X: four token tiles by 128 input chunks">
@@ -49,16 +49,17 @@
       <small>→ 128 chunks of 32 features · ↓ 4 tiles of 128 tokens</small>
     </figure>
     <figure class="qkv-map qkv-role-w">
-      <figcaption><strong>Wstack · stored weights [12288,4096] · BF16</strong><span id="qkv-w-region">Wstack rows 128–255 · k 0–31</span></figcaption>
-      <svg id="qkv-map-w" viewBox="0 0 384 96" role="img" aria-label="Stored weights: Q, K, V stacked vertically, input features across columns">
-        <defs><pattern id="qkv-w-grid" width="3" height="1" patternUnits="userSpaceOnUse"><path d="M3 0H0V1" class="qkv-grid-line qkv-fine-grid"/></pattern></defs>
-        <rect width="384" height="32" class="qkv-q-band"/><rect y="32" width="384" height="32" class="qkv-k-band"/><rect y="64" width="384" height="32" class="qkv-v-band"/>
+      <figcaption><strong>Wstack.T · matmul operand [4096,12288] · BF16</strong><span id="qkv-w-region">k rows 0–31 · output columns 128–255</span></figcaption>
+      <svg id="qkv-map-w" viewBox="0 0 384 96" role="img" aria-label="Wstack transpose: 4096 input-feature rows, 12288 output-feature columns; WQ transpose, WK transpose, WV transpose from left to right" aria-describedby="qkv-w-axes qkv-w-storage">
+        <defs><pattern id="qkv-w-grid" width="4" height="0.75" patternUnits="userSpaceOnUse"><path d="M4 0H0V0.75" class="qkv-grid-line qkv-fine-grid"/></pattern></defs>
+        <rect width="128" height="96" class="qkv-q-band"/><rect x="128" width="128" height="96" class="qkv-k-band"/><rect x="256" width="128" height="96" class="qkv-v-band"/>
         <rect width="384" height="96" fill="url(#qkv-w-grid)"/>
-        <text x="348" y="20">Q</text><text x="348" y="52">K</text><text x="348" y="84">V</text>
-        <rect id="qkv-w-row" x="0" y="1" width="384" height="1" class="qkv-band"/>
-        <rect id="qkv-w-select" x="0" y="1" width="3" height="1" class="qkv-selection"/>
+        <text x="64" y="56" text-anchor="middle">WQᵀ</text><text x="192" y="56" text-anchor="middle">WKᵀ</text><text x="320" y="56" text-anchor="middle">WVᵀ</text>
+        <rect id="qkv-w-column" x="4" y="0" width="4" height="96" class="qkv-band"/>
+        <rect id="qkv-w-select" x="4" y="0" width="4" height="0.75" class="qkv-selection"/>
       </svg>
-      <small>Each cell: 128 weight rows × 32 features · MMA uses Wchunkᵀ</small>
+      <small id="qkv-w-axes">↓ height: 4096 input features (k)<br>→ width: 12288 = 4096 Q + 4096 K + 4096 V</small>
+      <small id="qkv-w-storage">Selected 32 × 128 view = stored Wstack[128:256,0:32]ᵀ</small>
     </figure>
     <figure class="qkv-map qkv-role-c">
       <figcaption><strong>C = [Q | K | V] · [512,12288] · BF16</strong><span id="qkv-c-region">Output tile C[0:128,128:256] · unwritten</span></figcaption>
@@ -74,6 +75,7 @@
       <small id="qkv-store-status">Tile columns: 0–31 Q · 32–63 K · 64–95 V</small>
     </figure>
   </div>
+  <p class="qkv-weight-layout"><strong>[[linear-math|SOURCE · C = X @ Wstack.T]]</strong> · Wstack.T[k,n] = Wstack[n,k]. Stored Wstack is [12288,4096], with WQ/WK/WV down its rows. The map shows its transposed math view; this view alone does not allocate a transposed copy.</p>
   <div class="qkv-memory">
     <div class="qkv-shared-sample" id="qkv-shared-sample">
       <strong id="qkv-shared-title">Selected shared slot · 16 KiB</strong>
