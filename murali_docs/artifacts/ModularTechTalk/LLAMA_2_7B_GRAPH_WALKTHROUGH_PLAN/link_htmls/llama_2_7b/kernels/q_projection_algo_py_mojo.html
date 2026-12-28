@@ -1920,7 +1920,10 @@ B = Wstack.T         [4096,12288]    logical multiplication view
 
 C = X × B            [512,12288]
 </code></pre>
-<p><strong>First, see which functions prepare the launch and which run inside it.</strong></p>
+<p id="q8-kernel-flow"><strong>First, see which functions prepare the launch and which run inside it.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-device-kernel">06-C · enter the submitted GPU kernel →</a></p>
+
 <pre><code class="language-text">HOST: prepare and submit work
 │
 └─ _multistage_gemm_runtime(...)
@@ -1957,7 +1960,10 @@ GPU: execute the submitted work
 <p>The host forwarding functions are in the <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_matmul_gpu-L1088" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1088" target="_blank" rel="noopener">dispatcher ↗</a>. The GPU entry calls the shared implementation in <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L709" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:709" target="_blank" rel="noopener">multistage_gemm_kernel ↗</a>.</p>
 <p><strong>The functions beneath the GPU entry are helpers within the launched kernel. They do not enqueue another kernel for each warp or chunk.</strong></p>
 <p>Now let us walk through what this launch actually does.</p>
-<p><strong>The enqueue call describes the whole job.</strong></p>
+<p id="q8-launch-job"><strong>The enqueue call describes the whole job.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-enqueue">06-B · host submission</a> · <a href="#q-source-6-node-device-kernel">06-C · grid of GPU thread executions →</a></p>
+
 <p>Its arguments have these meanings:</p>
 <div class="table-scroll"><table>
 <thead>
@@ -2005,7 +2011,10 @@ GPU: execute the submitted work
        └─ 384 × 128 = 49,152 logical thread executions
 </code></pre>
 <p>Each thread executes the kernel body using its own thread and block identifiers. The GPU schedules the blocks onto available SM resources; launching 384 blocks does not require all 384 to run simultaneously. See the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-execution-primer" target="_blank" rel="noopener">A100 execution hierarchy ↗</a>.</p>
-<p><strong>Inside <code>_multistage_gemm_kernel_impl</code>, each block identifies its output responsibility.</strong></p>
+<p id="q8-output-tile"><strong>Inside <code>_multistage_gemm_kernel_impl</code>, each block identifies its output responsibility.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-swizzle">06-C · block assignment</a> · <a href="#q-source-6-node-gpu-warp-map">warp and lane assignment →</a></p>
+
 <p>Follow the block assigned:</p>
 <pre><code class="language-text">C rows    0–127
 C columns 0–127
@@ -2029,7 +2038,10 @@ Therefore:
     Its accumulator fragment belongs to the upper-right output region.
 </code></pre>
 <p>The implementation also remaps block coordinates for its memory-access ordering, so the diagram follows the block's <strong>assigned output tile</strong>. These calculations and shared-buffer setup are in the <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1046" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1046" target="_blank" rel="noopener">kernel implementation ↗</a>.</p>
-<p><strong>The same function creates the working storage.</strong></p>
+<p id="q8-working-storage"><strong>The same function creates the working storage.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-shared">06-C · shared input slots</a> · <a href="#q-source-6-node-accumulators">private accumulator fragments →</a></p>
+
 <p>For this configuration, each block has shared input buffers, while each thread has its own accumulator fragment:</p>
 <pre><code class="language-text">ONE BLOCK
 │
@@ -2046,7 +2058,10 @@ Therefore:
                         = this block's output tile
 </code></pre>
 <p>The accumulator values start at zero. Their allocation and the call that updates them are <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154" target="_blank" rel="noopener">here ↗</a>.</p>
-<p><strong><code>multistage_mma</code> performs the repeated chunk calculations.</strong></p>
+<p id="q8-chunk-pipeline"><strong><code>multistage_mma</code> performs the repeated chunk calculations.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-multistage-mma">06-C · complete pipeline</a> · <a href="#q-source-6-node-prefetch">initial fill</a> · <a href="#q-source-6-node-k-loop">all 128 chunks →</a></p>
+
 <p>For our block, the logical work is:</p>
 <pre><code class="language-text">Chunk 0: features 0–31
 │
@@ -2074,7 +2089,10 @@ Chunk 127: features 4064–4095
        Add to its [64,64] running results
 </code></pre>
 <p>The source pipelines this work: it stages upcoming input chunks while processing earlier chunks. The shared-memory buffers are reused as computation progresses. This all happens inside <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L359" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:359" target="_blank" rel="noopener">multistage_mma ↗</a>.</p>
-<p><strong><code>TensorCore.mma</code> updates the running answers using the loaded fragments.</strong></p>
+<p id="q8-mma-updates"><strong><code>TensorCore.mma</code> updates the running answers using the loaded fragments.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-mma-wrapper">06-C · select register fragments</a> · <a href="#q-source-6-node-tensor-mma">update the warp's answers →</a></p>
+
 <p>For Warp 0's output position <code>C[5,10]</code>, its effect over time is:</p>
 <pre><code class="language-text">Initially:
     accumulator for C[5,10] = 0
@@ -2092,7 +2110,10 @@ After chunk 127:
                 = completed C[5,10]
 </code></pre>
 <p>The warp's threads execute the matrix instructions cooperatively, updating their distributed fragments. The helper repeatedly passes the existing accumulator as an input and writes back the updated value; see <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_tensor_core-L1098" title="max/kernels/src/layout/tensor_core.mojo:1098" target="_blank" rel="noopener">TensorCore.mma ↗</a>.</p>
-<p><strong>Finally, the kernel stores the answers.</strong></p>
+<p id="q8-output-stores"><strong>Finally, the kernel stores the answers.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-output-stage">06-C · convert and stage</a> · <a href="#q-source-6-node-output-barrier">barrier</a> · <a href="#q-source-6-node-output-copy">store C →</a></p>
+
 <p>For this BF16 output path, the implementation converts and stages the completed accumulator fragments through shared memory, then writes them to C. The relevant <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1289" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1289" target="_blank" rel="noopener">output-store code is here ↗</a>.</p>
 <pre><code class="language-text">Each thread's completed accumulator fragment
                          │

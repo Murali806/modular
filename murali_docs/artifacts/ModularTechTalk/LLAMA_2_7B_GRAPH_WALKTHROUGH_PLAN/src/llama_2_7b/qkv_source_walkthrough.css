@@ -73,6 +73,8 @@
 .qct-phase strong{color:var(--qs-green)}
 .qct-edge{font:inherit;font-size:11px;color:var(--comment)}
 .qct-path{color:var(--comment)}
+.qct-lesson-links{color:var(--comment)}
+.qct-lesson-links a{color:var(--qs-green);text-decoration:underline;text-underline-offset:3px}
 .qct-notes>summary,.qct-comments>summary{display:block;list-style:none;min-height:1.75em;margin:0;padding:0;background:transparent;cursor:pointer;font:inherit;white-space:pre;overflow-wrap:normal}
 .qct-notes>summary::-webkit-details-marker,.qct-comments>summary::-webkit-details-marker{display:none}
 .qct-disclosure-label{color:var(--qs-pink)}

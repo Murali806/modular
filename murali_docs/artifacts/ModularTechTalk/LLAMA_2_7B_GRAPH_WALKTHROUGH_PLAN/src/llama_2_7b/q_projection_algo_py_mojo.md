@@ -1266,7 +1266,9 @@ B = Wstack.T         [4096,12288]    logical multiplication view
 C = X × B            [512,12288]
 ```
 
-**First, see which functions prepare the launch and which run inside it.**
+<p id="q8-kernel-flow"><strong>First, see which functions prepare the launch and which run inside it.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-device-kernel">06-C · enter the submitted GPU kernel →</a></p>
 
 ```text
 HOST: prepare and submit work
@@ -1309,7 +1311,9 @@ The host forwarding functions are in the [[source-tab:runtime-forward|dispatcher
 
 Now let us walk through what this launch actually does.
 
-**The enqueue call describes the whole job.**
+<p id="q8-launch-job"><strong>The enqueue call describes the whole job.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-enqueue">06-B · host submission</a> · <a href="#q-source-6-node-device-kernel">06-C · grid of GPU thread executions →</a></p>
 
 Its arguments have these meanings:
 
@@ -1338,7 +1342,9 @@ One enqueue
 
 Each thread executes the kernel body using its own thread and block identifiers. The GPU schedules the blocks onto available SM resources; launching 384 blocks does not require all 384 to run simultaneously. See the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-execution-primer" target="_blank" rel="noopener">A100 execution hierarchy ↗</a>.
 
-**Inside `_multistage_gemm_kernel_impl`, each block identifies its output responsibility.**
+<p id="q8-output-tile"><strong>Inside <code>_multistage_gemm_kernel_impl</code>, each block identifies its output responsibility.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-swizzle">06-C · block assignment</a> · <a href="#q-source-6-node-gpu-warp-map">warp and lane assignment →</a></p>
 
 Follow the block assigned:
 
@@ -1373,7 +1379,9 @@ Therefore:
 
 The implementation also remaps block coordinates for its memory-access ordering, so the diagram follows the block's **assigned output tile**. These calculations and shared-buffer setup are in the [[source-tab:block-map|kernel implementation ↗]].
 
-**The same function creates the working storage.**
+<p id="q8-working-storage"><strong>The same function creates the working storage.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-shared">06-C · shared input slots</a> · <a href="#q-source-6-node-accumulators">private accumulator fragments →</a></p>
 
 For this configuration, each block has shared input buffers, while each thread has its own accumulator fragment:
 
@@ -1395,7 +1403,9 @@ ONE BLOCK
 
 The accumulator values start at zero. Their allocation and the call that updates them are [[source-tab:accumulator|here ↗]].
 
-**`multistage_mma` performs the repeated chunk calculations.**
+<p id="q8-chunk-pipeline"><strong><code>multistage_mma</code> performs the repeated chunk calculations.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-multistage-mma">06-C · complete pipeline</a> · <a href="#q-source-6-node-prefetch">initial fill</a> · <a href="#q-source-6-node-k-loop">all 128 chunks →</a></p>
 
 For our block, the logical work is:
 
@@ -1431,7 +1441,9 @@ Its A region          Its logical B region
 
 The source pipelines this work: it stages upcoming input chunks while processing earlier chunks. The shared-memory buffers are reused as computation progresses. This all happens inside [[source-tab:prefetch|multistage_mma ↗]].
 
-**`TensorCore.mma` updates the running answers using the loaded fragments.**
+<p id="q8-mma-updates"><strong><code>TensorCore.mma</code> updates the running answers using the loaded fragments.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-mma-wrapper">06-C · select register fragments</a> · <a href="#q-source-6-node-tensor-mma">update the warp's answers →</a></p>
 
 For Warp 0's output position `C[5,10]`, its effect over time is:
 
@@ -1454,7 +1466,9 @@ After chunk 127:
 
 The warp's threads execute the matrix instructions cooperatively, updating their distributed fragments. The helper repeatedly passes the existing accumulator as an input and writes back the updated value; see [[source-tab:tensor-core-mma|TensorCore.mma ↗]].
 
-**Finally, the kernel stores the answers.**
+<p id="q8-output-stores"><strong>Finally, the kernel stores the answers.</strong></p>
+
+<p class="q-next">Call tree: <a href="#q-source-6-node-output-stage">06-C · convert and stage</a> · <a href="#q-source-6-node-output-barrier">barrier</a> · <a href="#q-source-6-node-output-copy">store C →</a></p>
 
 For this BF16 output path, the implementation converts and stages the completed accumulator fragments through shared memory, then writes them to C. The relevant [[source-tab:store-stage|output-store code is here ↗]].
 

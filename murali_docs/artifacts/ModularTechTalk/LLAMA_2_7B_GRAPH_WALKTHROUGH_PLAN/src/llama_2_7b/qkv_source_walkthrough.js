@@ -34,13 +34,13 @@
     });
     pending.set(file.id,promise);return promise;
   }
-  function workedValues(j,half,fixture) {
+  function workedValues(j,half,fixture,[row,column]=[5,130]) {
     const k0=j*32,halfK=k0+half*16;
-    const previous=math.prefix(5,130,halfK,fixture);
-    const acc=math.prefix(5,130,halfK+16,fixture);
-    const carried=math.prefix(5,130,k0,fixture);
-    const chunkAcc=math.prefix(5,130,k0+32,fixture);
-    const final=math.prefix(5,130,4096,fixture);
+    const previous=math.prefix(row,column,halfK,fixture);
+    const acc=math.prefix(row,column,halfK+16,fixture);
+    const carried=math.prefix(row,column,k0,fixture);
+    const chunkAcc=math.prefix(row,column,k0+32,fixture);
+    const final=math.prefix(row,column,4096,fixture);
     return {j,half,k0,kLast:k0+31,kEnd:k0+32,halfK,halfLast:halfK+15,slot:j%4,
       previous,delta:acc-previous,acc,carried,chunkSum:chunkAcc-carried,chunkAcc,final,rounded:math.bf16(final)};
   }
@@ -55,7 +55,7 @@
     const q=selector=>root.querySelector(selector),view=name=>q('[data-view="'+name+'"]'),action=name=>q('[data-action="'+name+'"]');
     const j=integer(action('chunk').value,0,127),half=integer(action('half').value,0,1),fixture=action('fixture').value;
     action('chunk').value=j;
-    const values=workedValues(j,half,fixture);
+    const values=workedValues(j,half,fixture,note.example);
     const noteText=note.diagram+'\n'+note.watches.map(([,value])=>value).join('\n');
     const uses=names=>names.some(name=>noteText.includes('{{'+name+'}}'));
     action('fixture').closest('label').hidden=!uses(['previous','delta','acc','carried','chunkSum','chunkAcc','final','rounded']);
@@ -69,6 +69,8 @@
     view('explanation').textContent=note.explanation;
     root.dataset.exampleAcc=String(values.acc);root.dataset.exampleFinal=String(values.final);root.dataset.exampleRounded=String(values.rounded);
     root.dataset.fixture=fixture;root.dataset.chunk=String(j);root.dataset.half=String(half);
+    const [row,column]=note.example||[5,130];
+    root.dataset.exampleRow=String(row);root.dataset.exampleColumn=String(column);
   }
   async function writeClipboard(text) {
     if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
@@ -284,6 +286,8 @@
         if(file) {
           if(!node.compact)html+=row(infoStem,'<span class="qct-path">FILE: '+esc(file.path)+' · L'+node.line+'</span>');
           for(const line of node.lines||[])html+=row(infoStem,esc(line),'qct-explanation');
+          if(node.lessons?.length)html+=row(infoStem,'READ · '+node.lessons.map(([anchor,label])=>
+            '<a href="#'+esc(anchor)+'">'+esc(label)+'</a>').join(' · '),'qct-lesson-links');
           notes.forEach((key,i)=>{
             const more=hasChildren||i<notes.length-1,noteStem=stem+(more?'│  ':'   '),noteId=i===0?node.id:node.id+'-'+key;
             html+='<details class="qct-notes" data-note="'+noteId+'" data-note-key="'+key+'"><summary>'+prefix(stem+(more?'├─ ':'└─ '))+
@@ -303,6 +307,7 @@
         row('│  ','X[512,4096] × Wstack.T[4096,12288] → C[512,12288] = [Q | K | V]')+
         row('│  ','SOURCE · A100 / BF16 · static N/K · vendor override off · direct output')+
         row('│  ','B expands the checked selector: BM=BN=128, BK=32 → grid=(96,4,1), block=(128,1,1).')+
+        row('│  ','C follows Sections 07/08: logical tile (0,0), C[0:128,0:128], tracked answer C[5,10].')+
         row('│  ','Checks and math are labelled; function links open source in a new tab. No GPU run measured.')+
         row('│','')+branches()+'</div>';
       view('phases').innerHTML=(children.get('')||[]).map(node=>'<a href="#'+nodeId(node)+'">'+esc(node.label.split(' · ').slice(0,2).join(' · '))+'</a>').join('');

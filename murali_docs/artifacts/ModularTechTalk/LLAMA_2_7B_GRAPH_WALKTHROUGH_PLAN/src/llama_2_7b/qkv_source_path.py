@@ -1,5 +1,7 @@
 """Source reading order, call relationships and worked QKV watch notes."""
 
+from qkv_gpu_call_tree import build_gpu_tree, gpu_watch_notes
+
 EXTRA_FILES = {
     "q_tile_iter": "max/kernels/src/layout/tile_iterator.mojo",
     "q_tile_async": "max/kernels/src/layout/tile_async_copy.mojo",
@@ -368,25 +370,7 @@ ALGORITHM_PATH = [
                         "The GPU call explicitly passes use_tensor_core=True and transpose_b=True here.",
                     ])))),
     group("algorithm-gpu", "C · MOJO GPU · compute and store each output tile",
-        algorithm("device-kernel",
-            algorithm("kernel-impl",
-                algorithm("swizzle"),
-                algorithm("iterator", edge="A / B tile iterators"),
-                algorithm("multistage-mma",
-                    algorithm("copy-helper", algorithm("tile-copy")),
-                    algorithm("copy-commit"),
-                    algorithm("copy-wait"),
-                    algorithm("input-barrier"),
-                    algorithm("load-a"),
-                    algorithm("load-b"),
-                    algorithm("mma-wrapper",
-                        algorithm("tensor-mma",
-                            algorithm("intrinsic", algorithm("nvidia-mma")))),
-                    notes=["pipeline-mma", "prefetch", "keep"]),
-                algorithm("output-stage"),
-                algorithm("output-barrier"),
-                algorithm("output-copy"),
-                notes=["kernel", "shared", "accumulators"]))),
+        build_gpu_tree(algorithm, step)),
 ]
 
 
@@ -675,3 +659,5 @@ NOTES = {
     ], "C = [ Q | K | V ]\n      │   │   └────────→ KV cache\n      │   └→ RoPE ─────→ KV cache\n      └────→ RoPE ─────→ attention\n\nread after the producer dependency",
     "AttentionWithRope records this consumer while tracing; compiled execution later reads C after the required dependency. RoPE can change the tracked Q value, so the number shown is the pre-RoPE value."),
 }
+
+NOTES.update(gpu_watch_notes(note))
