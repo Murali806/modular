@@ -51,6 +51,9 @@ REFERENCES = SHARED_REFERENCES | {
     "store-coords": ("llama_gemm_multistage", "        var thread_row = warp_row + (Int(ln_id) // threads_n) * rows_per_vec"),
     "split-k": ("llama_matmul_gpu", "    if runtime_config.num_k_partitions > 1:"),
     "lambda-store": ("gather_tensor_access", "    def _lambda_store["),
+    "warp-coordinates": ("llama_gemm_multistage", "    var warp_y, warp_x = divmod(warp_id, UInt32(num_warps_n))"),
+    "runtime-forward": ("llama_matmul_gpu", "            def _multistage_gemm_runtime["),
+    "tensor-core-mma": ("q_tensor_core", "    def mma("),
 }
 
 # Inclusive source anchors; the optional scope disambiguates repeated lines.
@@ -129,7 +132,7 @@ def render_text(raw, sources, md, *, source_prefix="../"):
             f'<code class="language-{language}">{highlight(code)}</code></pre></figure>'
         )
 
-    def source_link(match):
+    def source_link(match, *, new_tab=False):
         alias, needle, *scopes = REFERENCES[match[1]]
         lines = sources[alias]["text"].splitlines()
         hits = [i for i, line in enumerate(lines) if needle in line]
@@ -140,7 +143,10 @@ def render_text(raw, sources, md, *, source_prefix="../"):
         else:
             line = hits[selector - 1] + 1
         title = html.escape(f'{sources[alias]["path"]}:{line}', quote=True)
-        return hold(f'<a href="{source_url(sources, alias, line, source_prefix)}" title="{title}">'
+        url = (f"{PAGE}#q-source-5-file-{alias}-L{line}" if new_tab
+               else source_url(sources, alias, line, source_prefix))
+        attrs = ' target="_blank" rel="noopener"' if new_tab else ''
+        return hold(f'<a href="{url}" title="{title}"{attrs}>'
                     + html.escape(match[2]) + '</a>')
 
     raw = re.sub(r"\[\[qkv-step:([1-9])\]\]",
@@ -148,19 +154,21 @@ def render_text(raw, sources, md, *, source_prefix="../"):
     raw = re.sub(r"\[\[qkv-source:([56])\]\]",
                  lambda match: hold(render_shell(int(match[1]))), raw)
     raw = re.sub(r"\[\[snippet:([a-z-]+)\]\]", snippet, raw)
+    raw = re.sub(r"\[\[source-tab:([a-z0-9-]+)\|([^\n]+?)\]\]",
+                 lambda match: source_link(match, new_tab=True), raw)
     raw = re.sub(r"\[\[([a-z0-9-]+)\|([^\n]+?)\]\]", source_link, raw)
     body = md(raw)
     for token, value in held.items():
         body = body.replace(f"<p>{token}</p>", value).replace(token, value)
     body = re.sub(r"(<table>.*?</table>)", r'<div class="table-scroll">\1</div>', body, flags=re.S)
-    assert not re.search(r"\[\[(?:snippet:|[a-z-]+\|)|QIMPLREF", body)
+    assert not re.search(r"\[\[(?:snippet:|source-tab:|[a-z-]+\|)|QIMPLREF", body)
     return body
 
 
 def render(sources, md):
     raw = (HERE / "q_projection_algo_py_mojo.md").read_text()
     sections = re.findall(r"<!-- q-section:([a-z0-9-]+)\|([^\n]+) -->\n(.*?)(?=<!-- q-section:|\Z)", raw, re.S)
-    assert len(sections) == 8
+    assert len(sections) == 10
     result = render_text(raw.split("<!-- q-section:", 1)[0], sources, md)
     for slug, title, body in sections:
         result += f'<details class="q-section" id="{slug}"><summary>{html.escape(title)}</summary><div class="q-content">'
@@ -255,8 +263,8 @@ def build_page(folder, sources, md, *, related_pages=True):
             '<script src="qkv_step_players.js"></script>'
             '<script src="qkv_source_catalog.js"></script>'
             '<script src="qkv_source_walkthrough.js"></script></body></html>')
-    # Complete files load on demand; the nine players keep static source excerpts.
-    assert len(page.encode()) <= 200 * 1024, f"Page is {len(page.encode())} bytes"
+    # Complete files load on demand; sections 07/08 retain the requested Q&As offline.
+    assert len(page.encode()) <= 256 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in (
         "q_projection_algo_py_mojo.css", "q_projection_algo_py_mojo.js",

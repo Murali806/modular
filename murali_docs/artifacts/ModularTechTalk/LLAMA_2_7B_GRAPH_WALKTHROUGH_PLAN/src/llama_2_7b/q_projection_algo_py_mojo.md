@@ -1,6 +1,6 @@
 <p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
 
-<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a><a href="#q-full-source">05 · Complete source</a><a href="#q-source-call-tree">06 · Source call tree</a></nav>
+<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a><a href="#q-full-source">05 · Complete source</a><a href="#q-source-call-tree">06 · Source call tree</a><a href="#q-chunks-warps">07 · Chunks and warps Q&amp;A</a><a href="#q-enqueued-kernel">08 · Enqueued kernel Q&amp;A</a></nav>
 <div class="q-controls" hidden><button type="button" data-open="true">Expand all</button><button type="button" data-open="false">Collapse all</button></div>
 
 <!-- q-section:q-equation|00 · One connected object map: Python → graph → Mojo → query values -->
@@ -896,3 +896,598 @@ Return to the [Q call stack](q_projection.html) or [section 00's object map](#q-
 
 <!-- q-section:q-source-call-tree|06 · QKV projection algorithm · Python + Mojo source call tree -->
 [[qkv-source:6]]
+
+<!-- q-section:q-chunks-warps|07 · Q&A: K chunks, warp tiles and the final QKV output -->
+> I understand the 128×128 output block. How do K chunks and warp tiles produce its final output? Use the same QKV example throughout.
+
+**Chunks divide the input features processed over time. Warp tiles divide the output positions among teams of threads. Each warp processes all 128 K chunks for its own output positions.**
+
+<p class="q-scope"><strong>SOURCE</strong> · A100 teaching configuration: BF16 inputs/output, FP32 accumulation, block tile 128×128×32, warp tile 64×64×32, four pipeline stages, one K partition. These are source-derived dimensions, not a measured GPU launch.</p>
+
+<nav class="q-nav" aria-label="Chunks and warps questions"><a href="#q-chunks-same-example">07.1 · Same output block</a><a href="#q-chunks-one-answer">07.2 · One answer across chunks</a><a href="#q-warps-four-teams">07.3 · Four warp teams</a><a href="#q-warps-every-chunk">07.4 · Every warp, every chunk</a><a href="#q-warps-thread-sums">07.5 · 32 threads, 4096 answers</a><a href="#q-warps-final-output">07.6 · Store the final output</a></nav>
+
+<!-- q-topic:q-chunks-same-example|07.1 · What does one output block need to calculate? -->
+We keep exactly the same QKV matrices:
+
+```text
+A = X                    [512,4096]
+Wstack                   [12288,4096]    stored Q/K/V weights
+B = Wstack.T             [4096,12288]    logical multiplication view
+C = A × B                [512,12288]
+
+Row tiles    = 512 / 128   = 4
+Column tiles = 12288 / 128 = 96
+grid_dim     = (96,4,1)
+Blocks       = 96 × 4 = 384
+```
+
+Here, `B` means the logical transposed weight matrix throughout. Follow the block assigned **output rows 0–127 and columns 0–127**. To finish that output tile, the block needs:
+
+```text
+A: these 128 rows, all 4096 features
+                     ×
+B: all 4096 features, these 128 columns
+                     ↓
+              C tile [128,128]
+```
+
+For any one output position, the row comes from A and the column comes from B:
+
+```text
+C[row,col] = sum over k=0…4095 of A[row,k] × B[k,col]
+```
+
+`BK=32` means the block processes the 4096 features in groups of 32:
+
+```text
+                       K: all 4096 input features
+                 ┌────────┬────────┬─────┬───────────┐
+A rows 0–127     │ 0…31   │ 32…63  │ ... │ 4064…4095 │
+                 └────────┴────────┴─────┴───────────┘
+                   chunk 0  chunk 1       chunk 127
+                   128×32   128×32        128×32
+
+                                  B columns 0–127
+                                  ┌───────────────┐
+B features    0…31   · chunk 0     │    32×128     │
+                                  ├───────────────┤
+B features   32…63   · chunk 1     │    32×128     │
+                                  ├───────────────┤
+                                  │      ...      │
+                                  ├───────────────┤
+B features 4064…4095 · chunk 127   │    32×128     │
+                                  └───────────────┘
+```
+
+The matching A and B chunks contribute to the **same** output tile:
+
+```text
+Chunk   0: A[128,32] × B[32,128] → contribution [128,128]
+Chunk   1: A[128,32] × B[32,128] → contribution [128,128]
+   ...
+Chunk 127: A[128,32] × B[32,128] → contribution [128,128]
+
+Add all 128 contributions position by position
+                         ↓
+             Finished C tile [128,128]
+
+Number of chunks = 4096 / 32 = 128
+Terms per answer = 32 terms/chunk × 128 chunks = 4096
+```
+
+Each contribution has the same 128×128 shape because the output rows and columns stay fixed. Only the input-feature range changes. The implementation updates running sums; it does not need to save 128 separate contribution matrices.
+
+SOURCE · [[source-tab:config-grid|Grid dimensions ↗]] · [[source-tab:input-tiles|Input tile iterators ↗]] · [[source-tab:q-k-loop|K-chunk loop ↗]]
+
+<!-- q-topic:q-chunks-one-answer|07.2 · How do the chunks produce one final answer, C[5,10]? -->
+Follow **C[5,10]**, inside our selected output block. Its complete dot product is:
+
+```text
+C[5,10] =
+    A[5,0]    × B[0,10]
+  + A[5,1]    × B[1,10]
+  + ...
+  + A[5,4095] × B[4095,10]
+```
+
+The kernel reaches the answer gradually:
+
+```text
+Start:
+    running sum = 0
+
+Chunk 0 · k = 0…31:
+    running sum += A[5,0]  × B[0,10]
+                 + A[5,1]  × B[1,10]
+                 + ...
+                 + A[5,31] × B[31,10]
+    The running sum now includes 32 terms.
+
+Chunk 1 · k = 32…63:
+    running sum += A[5,32] × B[32,10]
+                 + A[5,33] × B[33,10]
+                 + ...
+                 + A[5,63] × B[63,10]
+    The previous sum stays; it now includes 64 terms.
+
+...
+
+Chunk 127 · k = 4064…4095:
+    running sum += A[5,4064] × B[4064,10]
+                 + ...
+                 + A[5,4095] × B[4095,10]
+    It now includes all 4096 terms: completed C[5,10].
+```
+
+```text
+Same output position: C[5,10]
+
+       add k=0…31      add k=32…63           add k=4064…4095
+  0 ──────────────► S₀ ──────────────► S₁ ... ──────────────► final answer
+
+  One continuing running sum across 128 chunks
+```
+
+The same rule applies independently to every output position in the block. `C[5,10]`, `C[5,11]` and `C[6,10]` each have their own running sum. Their sums are never added together to obtain another output element.
+
+SOURCE · [[source-tab:accumulator|Initialise accumulator fragments ↗]] · [[source-tab:q-k-loop|Process all K chunks ↗]] · [[source-tab:tensor-core-mma|Update the existing accumulators ↗]]
+
+<!-- q-topic:q-warps-four-teams|07.3 · What is a warp, and which answers does each warp calculate? -->
+**A warp is a team of 32 threads. In our chosen configuration, each team calculates one 64×64 part of the output block. Those 32 threads keep updating their results until all 4096 input features have been processed.**
+
+Our selected configuration uses a 128×128 block tile and a 64×64 warp tile:
+
+```text
+Warp teams needed across rows    = 128 / 64 = 2
+Warp teams needed across columns = 128 / 64 = 2
+
+Total warp teams = 2 × 2 = 4
+Total threads    = 4 × 32 = 128
+```
+
+The block's 128 threads form these four teams:
+
+| Team | Thread numbers within this block | Output rows | Output columns |
+|---|---|---|---|
+| Warp 0 | 0–31 | 0–63 | 0–63 |
+| Warp 1 | 32–63 | 0–63 | 64–127 |
+| Warp 2 | 64–95 | 64–127 | 0–63 |
+| Warp 3 | 96–127 | 64–127 | 64–127 |
+
+```text
+               First block's output: 128 × 128
+
+                  Columns 0–63        Columns 64–127
+               ┌───────────────────┬───────────────────┐
+Rows 0–63      │      WARP 0       │      WARP 1       │
+               │   Threads 0–31    │   Threads 32–63   │
+               │                   │                   │
+               │  4096 output      │  4096 output      │
+               │  positions        │  positions        │
+               ├───────────────────┼───────────────────┤
+Rows 64–127    │      WARP 2       │      WARP 3       │
+               │   Threads 64–95   │  Threads 96–127   │
+               │                   │                   │
+               │  4096 output      │  4096 output      │
+               │  positions        │  positions        │
+               └───────────────────┴───────────────────┘
+
+Entire rectangle: BLOCK TILE
+Each quadrant:    WARP TILE
+```
+
+**“Warp 0 calculates the upper-left part” means it calculates all these individual answers:**
+
+```text
+C[0,0]     C[0,1]     ... C[0,63]
+C[1,0]     C[1,1]     ... C[1,63]
+  ...        ...          ...
+C[63,0]    C[63,1]    ... C[63,63]
+```
+
+Warp 0's responsibility includes **all 4096 terms for C[5,10]**, along with the complete dot products for its other 4095 output positions. The 64×64 warp tile describes the output region assigned to a team of 32 threads.
+
+SOURCE · [[source-tab:config-threads|Derive the thread count ↗]] · [[source-tab:warp-coordinates|Map each warp to its output quadrant ↗]]
+
+<!-- q-topic:q-warps-every-chunk|07.4 · What do the four warps do during each K chunk? -->
+**During chunk 0, all four warps work on their own output positions using features 0–31.** Their input regions follow directly from their assigned rows and columns:
+
+| Warp | A region it needs | B region it needs | Running answers it updates |
+|---|---|---|---|
+| 0 | Rows 0–63, features 0–31 | Features 0–31, columns 0–63 | Upper-left 64×64 |
+| 1 | Rows 0–63, features 0–31 | Features 0–31, columns 64–127 | Upper-right 64×64 |
+| 2 | Rows 64–127, features 0–31 | Features 0–31, columns 0–63 | Lower-left 64×64 |
+| 3 | Rows 64–127, features 0–31 | Features 0–31, columns 64–127 | Lower-right 64×64 |
+
+For Warp 0:
+
+```text
+     A rows 0–63                  B features 0–31
+     features 0–31                columns 0–63
+
+        [64 × 32]       ×             [32 × 64]
+                        │
+                        ▼
+              Contribution to its
+               64 × 64 running sums
+```
+
+During chunk 1, Warp 0 still owns those same output positions:
+
+```text
+     A rows 0–63                  B features 32–63
+     features 32–63               columns 0–63
+
+        [64 × 32]       ×             [32 × 64]
+                        │
+                        ▼
+              ADD contribution to
+              those SAME running sums
+```
+
+You can follow one answer from each warp:
+
+```text
+                     Warp 0       Warp 1       Warp 2       Warp 3
+Output position      C[5,10]      C[5,74]      C[69,10]     C[69,74]
+                     ───────      ───────      ────────     ────────
+Initially               0            0            0            0
+
+Chunk 0              Add terms    Add terms    Add terms    Add terms
+features 0–31        for [5,10]   for [5,74]   for [69,10]  for [69,74]
+
+Chunk 1              Add next     Add next     Add next     Add next
+features 32–63       32 terms     32 terms     32 terms     32 terms
+
+   ...                  ...          ...          ...          ...
+
+Chunk 127            Add final    Add final    Add final    Add final
+features 4064–4095   32 terms     32 terms     32 terms     32 terms
+
+                     Complete     Complete     Complete     Complete
+                     C[5,10]      C[5,74]      C[69,10]     C[69,74]
+```
+
+Each column above follows a **different answer**. Each column accumulates vertically through time. The diagram shows each warp's progress through the same K range; it does not imply that all four warps issue instructions in the same clock cycle.
+
+The block stages input tiles in shared memory. For example, Warps 0 and 1 need the same A rows but different B columns; Warps 0 and 2 need the same B columns but different A rows. Shared input data can serve multiple warp teams.
+
+SOURCE · [[source-tab:shared-buffers|Block-shared input buffers ↗]] · [[source-tab:q-k-loop|Select each warp's input regions within the K loop ↗]]
+
+<!-- q-topic:q-warps-thread-sums|07.5 · How can only 32 threads calculate 4096 answers? -->
+Each thread holds **multiple running sums**. For this configuration:
+
+```text
+One warp owns                 64 × 64 = 4096 output values
+Threads in that warp                            32
+
+Accumulator values per thread = 4096 / 32 = 128
+```
+
+Conceptually, the running sums are distributed like this:
+
+```text
+Warp 0: 32 threads
+
+Thread 0     holds 128 running sums ─┐
+Thread 1     holds 128 running sums  │
+Thread 2     holds 128 running sums  │
+   ...                              ├─ Together: 4096 running sums
+Thread 31    holds 128 running sums ─┘
+```
+
+The MAX kernel creates these per-thread accumulator fragments, initialises them to zero, and passes them into the multiplication loop. These sums are distributed according to the matrix instruction's layout. A thread's values can correspond to scattered positions within the 64×64 output region.
+
+For the A100 BF16 path, **the 32 threads cooperate in Tensor Core instructions**. Each thread supplies its assigned pieces of the inputs and accumulators; the instructions update the distributed results. Repeated instructions cover the warp's entire output tile.
+
+```text
+Input chunk in shared memory
+              │
+              ▼
+     Warp's 32 threads load
+     their assigned input pieces
+              │
+              ▼
+     Cooperatively execute
+     matrix multiply-accumulate instructions
+              │
+              ▼
+     Update their existing accumulator values
+              │
+              ▼
+     Repeat for the next input chunk
+```
+
+Thus, **32 threads can produce 4096 answers because each thread retains many answers and the warp performs repeated computations over time**. The `64×64` describes the output region assigned to the team.
+
+SOURCE · [[source-tab:accumulator|Per-thread accumulator allocation ↗]] · [[source-tab:mma-shape|BF16/FP32 matrix instruction shape ↗]] · [[source-tab:tensor-core-mma|Cooperative matrix multiply-accumulate ↗]]
+
+<!-- q-topic:q-warps-final-output|07.6 · How do the four warps produce the final output? -->
+After the last chunk, each warp has finished its own 4096 answers:
+
+```text
+Warp 0's finished answers ──► C[rows  0–63,  columns  0–63]
+Warp 1's finished answers ──► C[rows  0–63,  columns 64–127]
+Warp 2's finished answers ──► C[rows 64–127, columns  0–63]
+Warp 3's finished answers ──► C[rows 64–127, columns 64–127]
+```
+
+For this BF16 output path, MAX stages the accumulated results through shared memory, converts them to the output precision, and writes them efficiently to the corresponding C positions.
+
+```text
+          Finished first output block
+
+         ┌────────────────┬────────────────┐
+         │ Warp 0 answers │ Warp 1 answers │
+         ├────────────────┼────────────────┤
+         │ Warp 2 answers │ Warp 3 answers │
+         └────────────────┴────────────────┘
+
+          4 × 4096 = 16,384 output values
+                   = 128 × 128
+```
+
+**There is no addition of Warp 0's answers to Warp 1's answers in this configuration.** They fill different output positions. The additions happened inside each answer while processing its 128 K chunks.
+
+The same arrangement repeats across all 384 blocks:
+
+```text
+One warp:       64 × 64                 =     4,096 answers
+One block:      4 warps × 4,096         =    16,384 answers
+Entire output:  384 blocks × 16,384     = 6,291,456 answers
+                                           │
+                                           └─ 512 × 12,288
+
+C columns     0–4095   → Q
+C columns  4096–8191   → K
+C columns 8192–12287   → V
+```
+
+SOURCE · [[source-tab:store-stage|Convert and stage completed fragments ↗]] · [[source-tab:gpu-kernel-impl|Store each warp's output region ↗]]
+
+Continue to [08 · What does the enqueued kernel function do?](#q-enqueued-kernel).
+
+<!-- q-section:q-enqueued-kernel|08 · Q&A: what does each enqueued kernel function do? -->
+> now explain what each enqueued kernel function does => using above concepts
+
+**For our chosen A100 configuration, the host enqueues one matmul kernel. That single launch computes the entire QKV output using 384 blocks. Each block contains four warps, and every warp processes all 128 K chunks for its assigned output positions.**
+
+This is the walkthrough's direct-output configuration with `num_k_partitions=1`; its [[source-tab:q-runtime-enqueue|enqueue operation is here ↗]].
+
+<p class="q-scope"><strong>SOURCE</strong> · The same source-derived A100 configuration as Section 07. This explains one QKV matmul launch; no GPU dispatch, timing or occupancy was measured.</p>
+
+We continue with:
+
+```text
+X                    [512,4096]
+Wstack               [12288,4096]    stored weights
+B = Wstack.T         [4096,12288]    logical multiplication view
+
+C = X × B            [512,12288]
+```
+
+**First, see which functions prepare the launch and which run inside it.**
+
+```text
+HOST: prepare and submit work
+│
+└─ _multistage_gemm_runtime(...)
+   └─ multistage_gemm(...)
+      └─ _multistage_gemm_runtime_impl(...)
+         │
+         ├─ Select the compiled multistage_gemm_kernel
+         ├─ Calculate grid/block dimensions and shared-memory size
+         └─ ctx.enqueue_function[multistage_gemm_kernel](...)
+            │
+            │  ONE kernel launch
+            │  grid_dim  = (96,4,1)
+            │  block_dim = (128,1,1)
+            │
+            ▼
+GPU: execute the submitted work
+│
+└─ multistage_gemm_kernel(...)
+   └─ _multistage_gemm_kernel_impl(...)
+      │
+      ├─ Find this block's output tile
+      ├─ Find this thread's warp and lane
+      ├─ Set up the block's shared-memory buffers
+      ├─ Initialise this thread's accumulator values
+      │
+      ├─ multistage_mma(...)
+      │  ├─ Stage input chunks in shared memory
+      │  ├─ Load each warp's input fragments
+      │  └─ TensorCore.mma(...)
+      │     └─ Update accumulator values across all K chunks
+      │
+      └─ Convert and store the completed output values
+```
+
+The host forwarding functions are in the [[source-tab:runtime-forward|dispatcher ↗]]. The GPU entry calls the shared implementation in [[source-tab:gpu-kernel|multistage_gemm_kernel ↗]].
+
+**The functions beneath the GPU entry are helpers within the launched kernel. They do not enqueue another kernel for each warp or chunk.**
+
+Now let us walk through what this launch actually does.
+
+**The enqueue call describes the whole job.**
+
+Its arguments have these meanings:
+
+| Launch argument | Meaning in our example |
+|---|---|
+| `a` | View of the existing X input buffer |
+| `b` | View of the existing Wstack weight buffer; the specialization handles its transposed interpretation |
+| `c` | View of the destination C buffer |
+| `grid_dim=(96,4,1)` | Launch 384 blocks covering the output |
+| `block_dim=(128,1,1)` | Give each block 128 threads: four warps |
+| `shared_mem_bytes=65536` | Reserve 64 KiB of shared memory per resident block |
+
+These values come from the [[source-tab:config-threads|configuration methods ↗]] and the enqueue operation linked above.
+
+```text
+One enqueue
+    │
+    └─ One grid
+       │
+       ├─ 384 blocks
+       │     │
+       │     └─ 128 threads per block
+       │
+       └─ 384 × 128 = 49,152 logical thread executions
+```
+
+Each thread executes the kernel body using its own thread and block identifiers. The GPU schedules the blocks onto available SM resources; launching 384 blocks does not require all 384 to run simultaneously. See the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-execution-primer" target="_blank" rel="noopener">A100 execution hierarchy ↗</a>.
+
+**Inside `_multistage_gemm_kernel_impl`, each block identifies its output responsibility.**
+
+Follow the block assigned:
+
+```text
+C rows    0–127
+C columns 0–127
+```
+
+The function calculates warp coordinates and assigns the four output regions:
+
+```text
+                     Columns 0–63      Columns 64–127
+                   ┌─────────────────┬─────────────────┐
+Rows 0–63          │     Warp 0      │     Warp 1      │
+                   │  Threads 0–31   │  Threads 32–63  │
+                   ├─────────────────┼─────────────────┤
+Rows 64–127        │     Warp 2      │     Warp 3      │
+                   │  Threads 64–95  │ Threads 96–127  │
+                   └─────────────────┴─────────────────┘
+```
+
+For example, a thread with `thread_idx.x=37` gets:
+
+```text
+warp_id = 37 // 32 = 1
+lane_id = 37 % 32  = 5
+
+Therefore:
+    This is lane 5 of Warp 1.
+    Its accumulator fragment belongs to the upper-right output region.
+```
+
+The implementation also remaps block coordinates for its memory-access ordering, so the diagram follows the block's **assigned output tile**. These calculations and shared-buffer setup are in the [[source-tab:block-map|kernel implementation ↗]].
+
+**The same function creates the working storage.**
+
+For this configuration, each block has shared input buffers, while each thread has its own accumulator fragment:
+
+```text
+ONE BLOCK
+│
+├─ Shared input buffers
+│  └─ Accessible by the block's 128 threads
+│
+└─ Private accumulator fragments
+   ├─ Thread 0:   128 running sums
+   ├─ Thread 1:   128 running sums
+   ├─ ...
+   └─ Thread 127: 128 running sums
+
+   Together: 128 × 128 = 16,384 running sums
+                        = this block's output tile
+```
+
+The accumulator values start at zero. Their allocation and the call that updates them are [[source-tab:accumulator|here ↗]].
+
+**`multistage_mma` performs the repeated chunk calculations.**
+
+For our block, the logical work is:
+
+```text
+Chunk 0: features 0–31
+│
+├─ Stage X rows 0–127, features 0–31
+├─ Stage B features 0–31, columns 0–127
+└─ Four warps update their own accumulator fragments
+
+Chunk 1: features 32–63
+│
+├─ Stage the next input regions
+└─ Four warps ADD to their existing accumulator fragments
+
+...
+
+Chunk 127: features 4064–4095
+│
+├─ Stage the final input regions
+└─ Four warps complete their accumulator fragments
+```
+
+For every chunk, each warp performs:
+
+```text
+Its A region          Its logical B region
+  [64,32]         ×          [32,64]
+                  │
+                  ▼
+       Add to its [64,64] running results
+```
+
+The source pipelines this work: it stages upcoming input chunks while processing earlier chunks. The shared-memory buffers are reused as computation progresses. This all happens inside [[source-tab:prefetch|multistage_mma ↗]].
+
+**`TensorCore.mma` updates the running answers using the loaded fragments.**
+
+For Warp 0's output position `C[5,10]`, its effect over time is:
+
+```text
+Initially:
+    accumulator for C[5,10] = 0
+
+After chunk 0:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…31
+
+After chunk 1:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…63
+
+...
+
+After chunk 127:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…4095
+                = completed C[5,10]
+```
+
+The warp's threads execute the matrix instructions cooperatively, updating their distributed fragments. The helper repeatedly passes the existing accumulator as an input and writes back the updated value; see [[source-tab:tensor-core-mma|TensorCore.mma ↗]].
+
+**Finally, the kernel stores the answers.**
+
+For this BF16 output path, the implementation converts and stages the completed accumulator fragments through shared memory, then writes them to C. The relevant [[source-tab:store-stage|output-store code is here ↗]].
+
+```text
+Each thread's completed accumulator fragment
+                         │
+                         ▼
+            Convert/stage output values
+                         │
+                         ▼
+             Store at assigned C positions
+
+Warp 0 → upper-left   64×64
+Warp 1 → upper-right  64×64
+Warp 2 → lower-left   64×64
+Warp 3 → lower-right  64×64
+                         │
+                         ▼
+              Completed 128×128 block
+```
+
+All 384 blocks perform this process for their assigned regions:
+
+```text
+384 completed blocks × 128 × 128 values
+    = 6,291,456 values
+    = complete C[512,12288]
+
+C columns     0–4095   → Q
+C columns  4096–8191   → K
+C columns 8192–12287   → V
+```
+
+The host's enqueue call may return while this GPU work is still running. A later consumer must wait for the appropriate execution dependency before using the completed output. See the [source call tree's enqueue explanation](#q-source-6-node-enqueue).
+
+Return to [07 · Chunks and warps](#q-chunks-warps) or [06 · Source call tree](#q-source-call-tree).

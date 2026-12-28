@@ -109,7 +109,7 @@ for(const name of ['qkv_source_walkthrough.js','qkv_source_walkthrough.css']) {
   assert.equal(fs.readFileSync(path.join(folder,name),'utf8'),fs.readFileSync(path.join(__dirname,name),'utf8'));
 }
 new vm.Script(fs.readFileSync(path.join(folder,'qkv_source_walkthrough.js'),'utf8'));
-assert(Buffer.byteLength(fs.readFileSync(entry))<=200*1024,'Keep the HTML lightweight');
+assert(Buffer.byteLength(fs.readFileSync(entry))<=256*1024,'Keep the HTML lightweight, including the section 07/08 Q&As');
 console.log(`Source PASS: ${files.size} complete files, ${totalLines} lines, ${stops.length} complete source stops, exact hashes and payloads.`);
 if(process.argv.includes('--static-only'))process.exit(0);
 

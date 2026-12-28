@@ -1,6 +1,6 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Q projection · Python, Mojo and one kernel step by step</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"><link rel="stylesheet" href="qkv_projection_animation.css"><link rel="stylesheet" href="qkv_step_players.css"><link rel="stylesheet" href="qkv_source_walkthrough.css"></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Q projection · Python ↔ Mojo</h1><nav aria-label="Q projection pages"><a href="q_projection.html">Q call stack</a> · <a href="rmsnorm_algo_py_mojo.html">RMSNorm reference</a></nav><p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
 
-<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a><a href="#q-full-source">05 · Complete source</a><a href="#q-source-call-tree">06 · Source call tree</a></nav>
+<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a><a href="#q-full-source">05 · Complete source</a><a href="#q-source-call-tree">06 · Source call tree</a><a href="#q-chunks-warps">07 · Chunks and warps Q&amp;A</a><a href="#q-enqueued-kernel">08 · Enqueued kernel Q&amp;A</a></nav>
 <div class="q-controls" hidden><button type="button" data-open="true">Expand all</button><button type="button" data-open="false">Collapse all</button></div><details class="q-section" id="q-equation"><summary>00 · One connected object map: Python → graph → Mojo → query values</summary><div class="q-content"><p><strong>The Q projection is the first third of a joined Q/K/V matrix product in this source path.</strong> <code>q_proj</code> names learned weights; it does not mean that Python launches a separate Q kernel on every call.</p>
 <pre><code class="language-text">block = layers[7] : TransformerBlock
 ├─ input_layernorm : RMSNorm
@@ -1589,4 +1589,535 @@ xq <b class="py-keyword">=</b> xq.<b class="py-call">reshape</b>((<b class="py-k
 <p>The helper's <code>fuse</code> setting does not mean it has been fused into the QKV GEMM. It names the next helper's own implementation choice. Likewise, optional Q/K normalization visible elsewhere in the shared attention class is not enabled in this ordinary Llama 2 example.</p>
 <p>Q is used by the current attention computation. K and V are stored for cache readers across decode steps. Q's channel 130 maps to head 1/channel 2 before RoPE; rotation can mix it with its partner channel according to position, so the projected value is not generally the final attention query value.</p>
 <p>SOURCE · <a href="../sources.html?file=kernels&amp;line=438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged</a> · <a href="../sources.html?file=rope_kernel&amp;line=397" title="max/kernels/src/nn/rope_split_store.mojo:397">fused RoPE/split/store kernel</a> · <a href="../sources.html?file=attention&amp;line=544" title="max/python/max/nn/attention/attention_with_rope.py:544">query consumer</a></p>
-<p>Return to the <a href="q_projection.html">Q call stack</a> or <a href="#q-equation">section 00's object map</a>.</p></div></details></div></details><details class="q-section" id="q-full-source"><summary>05 · Complete source code · files, watch variables and examples</summary><div class="q-content"><section class="q-source-reader" id="q-source-5" data-mode="files" aria-label="Full file source reader"><p class="qfs-intro">SOURCE · BF16 QKV on the illustrated A100 route. Every selected file is shown in full: imports, comments, definitions and all branches. Use <b>Watch + diagram</b> for the worked example.</p><div class="qfs-controls" hidden><button type="button" data-action="previous">← Previous stop</button><button type="button" data-action="next">Next stop →</button><label>Stop <select data-action="stop" aria-label="Choose a source walkthrough stop"></select></label><button type="button" data-action="watch" aria-expanded="false" aria-controls="q-source-5-watch">Watch + diagram</button><output data-view="position"></output></div><div class="qfs-shell"><nav class="qfs-navigator" aria-label="Complete source files"><div data-view="navigation"></div></nav><div class="qfs-main"><div class="qfs-source-title"><strong data-view="name">Full source files</strong><span data-view="path"></span><div class="qfs-source-links"><a data-view="source-link" hidden>Source ↗</a><a data-view="raw-link" hidden>Complete file ↗</a><span data-view="extent"></span></div></div><div class="qfs-code-controls" hidden><label>View <select data-action="scope"><option value="file" selected>Complete file</option><option value="definition">Complete function / class</option></select></label><label>Line <input data-action="line" type="number" min="1" value="1"></label><button type="button" data-action="go">Go</button><label>Find <input data-action="find" type="search" placeholder="Text in the code"></label><button type="button" data-action="find-next">Find next</button><button type="button" data-action="copy">Copy code</button><span data-view="find-status" role="status"></span></div><div class="qfs-workspace"><div class="qfs-code-pane" tabindex="0" aria-label="Complete source code with line numbers" data-view="code"><p>Open this section to load its source reader.</p></div><aside id="q-source-5-watch" class="qfs-watch" hidden aria-label="Example watch variables and diagram"><h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p><div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label><label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label><label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div><div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre><p data-view="explanation"></p></aside></div><p class="qfs-status" data-view="status" role="status">Complete source is also available in the file index below.</p></div></div><p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a> · <a href="#q-source-call-tree">06 · Algorithm call tree</a></p><noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section></div></details><details class="q-section" id="q-source-call-tree"><summary>06 · QKV projection algorithm · Python + Mojo source call tree</summary><div class="q-content"><section class="q-source-reader" id="q-source-6" data-mode="inline-tree" aria-label="QKV projection algorithm, Python and Mojo source call stack"><p class="qfs-intro">SOURCE · QKV projection: Python weight stacking and matmul → Mojo launch → tile loads → multiply and accumulate → output stores. Click a call or check to open its source in a new tab. Open <b>Watch + diagram</b> below a call for its variables and worked example.</p><nav class="qct-phases" aria-label="Call stack phases" data-tree-view="phases"></nav><div class="qct-tree" tabindex="0" aria-label="Connected call tree with source links" data-tree-view="tree"><p>Open this section to read the QKV matmul algorithm call tree.</p></div><p class="qfs-status" data-tree-view="status" role="status"></p><p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a> · <a href="#q-full-source">05 · File view</a></p><template id="qct-watch-template"><h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p><div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label><label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label><label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div><div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre><p data-view="explanation"></p></template><noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section></div></details></main><script src="q_projection_algo_py_mojo.js"></script><script src="qkv_projection_model.js"></script><script src="qkv_projection_animation.js"></script><script src="qkv_step_model.js"></script><script src="qkv_step_players.js"></script><script src="qkv_source_catalog.js"></script><script src="qkv_source_walkthrough.js"></script></body></html>
+<p>Return to the <a href="q_projection.html">Q call stack</a> or <a href="#q-equation">section 00's object map</a>.</p></div></details></div></details><details class="q-section" id="q-full-source"><summary>05 · Complete source code · files, watch variables and examples</summary><div class="q-content"><section class="q-source-reader" id="q-source-5" data-mode="files" aria-label="Full file source reader"><p class="qfs-intro">SOURCE · BF16 QKV on the illustrated A100 route. Every selected file is shown in full: imports, comments, definitions and all branches. Use <b>Watch + diagram</b> for the worked example.</p><div class="qfs-controls" hidden><button type="button" data-action="previous">← Previous stop</button><button type="button" data-action="next">Next stop →</button><label>Stop <select data-action="stop" aria-label="Choose a source walkthrough stop"></select></label><button type="button" data-action="watch" aria-expanded="false" aria-controls="q-source-5-watch">Watch + diagram</button><output data-view="position"></output></div><div class="qfs-shell"><nav class="qfs-navigator" aria-label="Complete source files"><div data-view="navigation"></div></nav><div class="qfs-main"><div class="qfs-source-title"><strong data-view="name">Full source files</strong><span data-view="path"></span><div class="qfs-source-links"><a data-view="source-link" hidden>Source ↗</a><a data-view="raw-link" hidden>Complete file ↗</a><span data-view="extent"></span></div></div><div class="qfs-code-controls" hidden><label>View <select data-action="scope"><option value="file" selected>Complete file</option><option value="definition">Complete function / class</option></select></label><label>Line <input data-action="line" type="number" min="1" value="1"></label><button type="button" data-action="go">Go</button><label>Find <input data-action="find" type="search" placeholder="Text in the code"></label><button type="button" data-action="find-next">Find next</button><button type="button" data-action="copy">Copy code</button><span data-view="find-status" role="status"></span></div><div class="qfs-workspace"><div class="qfs-code-pane" tabindex="0" aria-label="Complete source code with line numbers" data-view="code"><p>Open this section to load its source reader.</p></div><aside id="q-source-5-watch" class="qfs-watch" hidden aria-label="Example watch variables and diagram"><h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p><div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label><label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label><label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div><div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre><p data-view="explanation"></p></aside></div><p class="qfs-status" data-view="status" role="status">Complete source is also available in the file index below.</p></div></div><p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a> · <a href="#q-source-call-tree">06 · Algorithm call tree</a></p><noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section></div></details><details class="q-section" id="q-source-call-tree"><summary>06 · QKV projection algorithm · Python + Mojo source call tree</summary><div class="q-content"><section class="q-source-reader" id="q-source-6" data-mode="inline-tree" aria-label="QKV projection algorithm, Python and Mojo source call stack"><p class="qfs-intro">SOURCE · QKV projection: Python weight stacking and matmul → Mojo launch → tile loads → multiply and accumulate → output stores. Click a call or check to open its source in a new tab. Open <b>Watch + diagram</b> below a call for its variables and worked example.</p><nav class="qct-phases" aria-label="Call stack phases" data-tree-view="phases"></nav><div class="qct-tree" tabindex="0" aria-label="Connected call tree with source links" data-tree-view="tree"><p>Open this section to read the QKV matmul algorithm call tree.</p></div><p class="qfs-status" data-tree-view="status" role="status"></p><p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a> · <a href="#q-full-source">05 · File view</a></p><template id="qct-watch-template"><h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p><div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label><label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label><label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div><div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre><p data-view="explanation"></p></template><noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section></div></details><details class="q-section" id="q-chunks-warps"><summary>07 · Q&amp;A: K chunks, warp tiles and the final QKV output</summary><div class="q-content"><blockquote>
+<p>I understand the 128×128 output block. How do K chunks and warp tiles produce its final output? Use the same QKV example throughout.</p>
+</blockquote>
+<p><strong>Chunks divide the input features processed over time. Warp tiles divide the output positions among teams of threads. Each warp processes all 128 K chunks for its own output positions.</strong></p>
+<p class="q-scope"><strong>SOURCE</strong> · A100 teaching configuration: BF16 inputs/output, FP32 accumulation, block tile 128×128×32, warp tile 64×64×32, four pipeline stages, one K partition. These are source-derived dimensions, not a measured GPU launch.</p>
+
+<nav class="q-nav" aria-label="Chunks and warps questions"><a href="#q-chunks-same-example">07.1 · Same output block</a><a href="#q-chunks-one-answer">07.2 · One answer across chunks</a><a href="#q-warps-four-teams">07.3 · Four warp teams</a><a href="#q-warps-every-chunk">07.4 · Every warp, every chunk</a><a href="#q-warps-thread-sums">07.5 · 32 threads, 4096 answers</a><a href="#q-warps-final-output">07.6 · Store the final output</a></nav><details class="q-topic" id="q-chunks-same-example"><summary>07.1 · What does one output block need to calculate?</summary><div class="q-content"><p>We keep exactly the same QKV matrices:</p>
+<pre><code class="language-text">A = X                    [512,4096]
+Wstack                   [12288,4096]    stored Q/K/V weights
+B = Wstack.T             [4096,12288]    logical multiplication view
+C = A × B                [512,12288]
+
+Row tiles    = 512 / 128   = 4
+Column tiles = 12288 / 128 = 96
+grid_dim     = (96,4,1)
+Blocks       = 96 × 4 = 384
+</code></pre>
+<p>Here, <code>B</code> means the logical transposed weight matrix throughout. Follow the block assigned <strong>output rows 0–127 and columns 0–127</strong>. To finish that output tile, the block needs:</p>
+<pre><code class="language-text">A: these 128 rows, all 4096 features
+                     ×
+B: all 4096 features, these 128 columns
+                     ↓
+              C tile [128,128]
+</code></pre>
+<p>For any one output position, the row comes from A and the column comes from B:</p>
+<pre><code class="language-text">C[row,col] = sum over k=0…4095 of A[row,k] × B[k,col]
+</code></pre>
+<p><code>BK=32</code> means the block processes the 4096 features in groups of 32:</p>
+<pre><code class="language-text">                       K: all 4096 input features
+                 ┌────────┬────────┬─────┬───────────┐
+A rows 0–127     │ 0…31   │ 32…63  │ ... │ 4064…4095 │
+                 └────────┴────────┴─────┴───────────┘
+                   chunk 0  chunk 1       chunk 127
+                   128×32   128×32        128×32
+
+                                  B columns 0–127
+                                  ┌───────────────┐
+B features    0…31   · chunk 0     │    32×128     │
+                                  ├───────────────┤
+B features   32…63   · chunk 1     │    32×128     │
+                                  ├───────────────┤
+                                  │      ...      │
+                                  ├───────────────┤
+B features 4064…4095 · chunk 127   │    32×128     │
+                                  └───────────────┘
+</code></pre>
+<p>The matching A and B chunks contribute to the <strong>same</strong> output tile:</p>
+<pre><code class="language-text">Chunk   0: A[128,32] × B[32,128] → contribution [128,128]
+Chunk   1: A[128,32] × B[32,128] → contribution [128,128]
+   ...
+Chunk 127: A[128,32] × B[32,128] → contribution [128,128]
+
+Add all 128 contributions position by position
+                         ↓
+             Finished C tile [128,128]
+
+Number of chunks = 4096 / 32 = 128
+Terms per answer = 32 terms/chunk × 128 chunks = 4096
+</code></pre>
+<p>Each contribution has the same 128×128 shape because the output rows and columns stay fixed. Only the input-feature range changes. The implementation updates running sums; it does not need to save 128 separate contribution matrices.</p>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_config-L241" title="max/kernels/src/linalg/utils_gpu.mojo:241" target="_blank" rel="noopener">Grid dimensions ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1105" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1105" target="_blank" rel="noopener">Input tile iterators ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L571" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:571" target="_blank" rel="noopener">K-chunk loop ↗</a></p><p class="q-next"><a href="#q-chunks-one-answer">Next · 07.2 · How do the chunks produce one final answer, C[5,10]? →</a></p></div></details><details class="q-topic" id="q-chunks-one-answer"><summary>07.2 · How do the chunks produce one final answer, C[5,10]?</summary><div class="q-content"><p>Follow <strong>C[5,10]</strong>, inside our selected output block. Its complete dot product is:</p>
+<pre><code class="language-text">C[5,10] =
+    A[5,0]    × B[0,10]
+  + A[5,1]    × B[1,10]
+  + ...
+  + A[5,4095] × B[4095,10]
+</code></pre>
+<p>The kernel reaches the answer gradually:</p>
+<pre><code class="language-text">Start:
+    running sum = 0
+
+Chunk 0 · k = 0…31:
+    running sum += A[5,0]  × B[0,10]
+                 + A[5,1]  × B[1,10]
+                 + ...
+                 + A[5,31] × B[31,10]
+    The running sum now includes 32 terms.
+
+Chunk 1 · k = 32…63:
+    running sum += A[5,32] × B[32,10]
+                 + A[5,33] × B[33,10]
+                 + ...
+                 + A[5,63] × B[63,10]
+    The previous sum stays; it now includes 64 terms.
+
+...
+
+Chunk 127 · k = 4064…4095:
+    running sum += A[5,4064] × B[4064,10]
+                 + ...
+                 + A[5,4095] × B[4095,10]
+    It now includes all 4096 terms: completed C[5,10].
+</code></pre>
+<pre><code class="language-text">Same output position: C[5,10]
+
+       add k=0…31      add k=32…63           add k=4064…4095
+  0 ──────────────► S₀ ──────────────► S₁ ... ──────────────► final answer
+
+  One continuing running sum across 128 chunks
+</code></pre>
+<p>The same rule applies independently to every output position in the block. <code>C[5,10]</code>, <code>C[5,11]</code> and <code>C[6,10]</code> each have their own running sum. Their sums are never added together to obtain another output element.</p>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154" target="_blank" rel="noopener">Initialise accumulator fragments ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L571" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:571" target="_blank" rel="noopener">Process all K chunks ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_tensor_core-L1098" title="max/kernels/src/layout/tensor_core.mojo:1098" target="_blank" rel="noopener">Update the existing accumulators ↗</a></p><p class="q-next"><a href="#q-warps-four-teams">Next · 07.3 · What is a warp, and which answers does each warp calculate? →</a></p></div></details><details class="q-topic" id="q-warps-four-teams"><summary>07.3 · What is a warp, and which answers does each warp calculate?</summary><div class="q-content"><p><strong>A warp is a team of 32 threads. In our chosen configuration, each team calculates one 64×64 part of the output block. Those 32 threads keep updating their results until all 4096 input features have been processed.</strong></p>
+<p>Our selected configuration uses a 128×128 block tile and a 64×64 warp tile:</p>
+<pre><code class="language-text">Warp teams needed across rows    = 128 / 64 = 2
+Warp teams needed across columns = 128 / 64 = 2
+
+Total warp teams = 2 × 2 = 4
+Total threads    = 4 × 32 = 128
+</code></pre>
+<p>The block's 128 threads form these four teams:</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Team</th>
+<th>Thread numbers within this block</th>
+<th>Output rows</th>
+<th>Output columns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Warp 0</td>
+<td>0–31</td>
+<td>0–63</td>
+<td>0–63</td>
+</tr>
+<tr>
+<td>Warp 1</td>
+<td>32–63</td>
+<td>0–63</td>
+<td>64–127</td>
+</tr>
+<tr>
+<td>Warp 2</td>
+<td>64–95</td>
+<td>64–127</td>
+<td>0–63</td>
+</tr>
+<tr>
+<td>Warp 3</td>
+<td>96–127</td>
+<td>64–127</td>
+<td>64–127</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-text">               First block's output: 128 × 128
+
+                  Columns 0–63        Columns 64–127
+               ┌───────────────────┬───────────────────┐
+Rows 0–63      │      WARP 0       │      WARP 1       │
+               │   Threads 0–31    │   Threads 32–63   │
+               │                   │                   │
+               │  4096 output      │  4096 output      │
+               │  positions        │  positions        │
+               ├───────────────────┼───────────────────┤
+Rows 64–127    │      WARP 2       │      WARP 3       │
+               │   Threads 64–95   │  Threads 96–127   │
+               │                   │                   │
+               │  4096 output      │  4096 output      │
+               │  positions        │  positions        │
+               └───────────────────┴───────────────────┘
+
+Entire rectangle: BLOCK TILE
+Each quadrant:    WARP TILE
+</code></pre>
+<p><strong>“Warp 0 calculates the upper-left part” means it calculates all these individual answers:</strong></p>
+<pre><code class="language-text">C[0,0]     C[0,1]     ... C[0,63]
+C[1,0]     C[1,1]     ... C[1,63]
+  ...        ...          ...
+C[63,0]    C[63,1]    ... C[63,63]
+</code></pre>
+<p>Warp 0's responsibility includes <strong>all 4096 terms for C[5,10]</strong>, along with the complete dot products for its other 4095 output positions. The 64×64 warp tile describes the output region assigned to a team of 32 threads.</p>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_config-L226" title="max/kernels/src/linalg/utils_gpu.mojo:226" target="_blank" rel="noopener">Derive the thread count ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L296" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:296" target="_blank" rel="noopener">Map each warp to its output quadrant ↗</a></p><p class="q-next"><a href="#q-warps-every-chunk">Next · 07.4 · What do the four warps do during each K chunk? →</a></p></div></details><details class="q-topic" id="q-warps-every-chunk"><summary>07.4 · What do the four warps do during each K chunk?</summary><div class="q-content"><p><strong>During chunk 0, all four warps work on their own output positions using features 0–31.</strong> Their input regions follow directly from their assigned rows and columns:</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Warp</th>
+<th>A region it needs</th>
+<th>B region it needs</th>
+<th>Running answers it updates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Rows 0–63, features 0–31</td>
+<td>Features 0–31, columns 0–63</td>
+<td>Upper-left 64×64</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Rows 0–63, features 0–31</td>
+<td>Features 0–31, columns 64–127</td>
+<td>Upper-right 64×64</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Rows 64–127, features 0–31</td>
+<td>Features 0–31, columns 0–63</td>
+<td>Lower-left 64×64</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Rows 64–127, features 0–31</td>
+<td>Features 0–31, columns 64–127</td>
+<td>Lower-right 64×64</td>
+</tr>
+</tbody>
+</table></div>
+<p>For Warp 0:</p>
+<pre><code class="language-text">     A rows 0–63                  B features 0–31
+     features 0–31                columns 0–63
+
+        [64 × 32]       ×             [32 × 64]
+                        │
+                        ▼
+              Contribution to its
+               64 × 64 running sums
+</code></pre>
+<p>During chunk 1, Warp 0 still owns those same output positions:</p>
+<pre><code class="language-text">     A rows 0–63                  B features 32–63
+     features 32–63               columns 0–63
+
+        [64 × 32]       ×             [32 × 64]
+                        │
+                        ▼
+              ADD contribution to
+              those SAME running sums
+</code></pre>
+<p>You can follow one answer from each warp:</p>
+<pre><code class="language-text">                     Warp 0       Warp 1       Warp 2       Warp 3
+Output position      C[5,10]      C[5,74]      C[69,10]     C[69,74]
+                     ───────      ───────      ────────     ────────
+Initially               0            0            0            0
+
+Chunk 0              Add terms    Add terms    Add terms    Add terms
+features 0–31        for [5,10]   for [5,74]   for [69,10]  for [69,74]
+
+Chunk 1              Add next     Add next     Add next     Add next
+features 32–63       32 terms     32 terms     32 terms     32 terms
+
+   ...                  ...          ...          ...          ...
+
+Chunk 127            Add final    Add final    Add final    Add final
+features 4064–4095   32 terms     32 terms     32 terms     32 terms
+
+                     Complete     Complete     Complete     Complete
+                     C[5,10]      C[5,74]      C[69,10]     C[69,74]
+</code></pre>
+<p>Each column above follows a <strong>different answer</strong>. Each column accumulates vertically through time. The diagram shows each warp's progress through the same K range; it does not imply that all four warps issue instructions in the same clock cycle.</p>
+<p>The block stages input tiles in shared memory. For example, Warps 0 and 1 need the same A rows but different B columns; Warps 0 and 2 need the same B columns but different A rows. Shared input data can serve multiple warp teams.</p>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1056" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1056" target="_blank" rel="noopener">Block-shared input buffers ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L571" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:571" target="_blank" rel="noopener">Select each warp&#x27;s input regions within the K loop ↗</a></p><p class="q-next"><a href="#q-warps-thread-sums">Next · 07.5 · How can only 32 threads calculate 4096 answers? →</a></p></div></details><details class="q-topic" id="q-warps-thread-sums"><summary>07.5 · How can only 32 threads calculate 4096 answers?</summary><div class="q-content"><p>Each thread holds <strong>multiple running sums</strong>. For this configuration:</p>
+<pre><code class="language-text">One warp owns                 64 × 64 = 4096 output values
+Threads in that warp                            32
+
+Accumulator values per thread = 4096 / 32 = 128
+</code></pre>
+<p>Conceptually, the running sums are distributed like this:</p>
+<pre><code class="language-text">Warp 0: 32 threads
+
+Thread 0     holds 128 running sums ─┐
+Thread 1     holds 128 running sums  │
+Thread 2     holds 128 running sums  │
+   ...                              ├─ Together: 4096 running sums
+Thread 31    holds 128 running sums ─┘
+</code></pre>
+<p>The MAX kernel creates these per-thread accumulator fragments, initialises them to zero, and passes them into the multiplication loop. These sums are distributed according to the matrix instruction's layout. A thread's values can correspond to scattered positions within the 64×64 output region.</p>
+<p>For the A100 BF16 path, <strong>the 32 threads cooperate in Tensor Core instructions</strong>. Each thread supplies its assigned pieces of the inputs and accumulators; the instructions update the distributed results. Repeated instructions cover the warp's entire output tile.</p>
+<pre><code class="language-text">Input chunk in shared memory
+              │
+              ▼
+     Warp's 32 threads load
+     their assigned input pieces
+              │
+              ▼
+     Cooperatively execute
+     matrix multiply-accumulate instructions
+              │
+              ▼
+     Update their existing accumulator values
+              │
+              ▼
+     Repeat for the next input chunk
+</code></pre>
+<p>Thus, <strong>32 threads can produce 4096 answers because each thread retains many answers and the warp performs repeated computations over time</strong>. The <code>64×64</code> describes the output region assigned to the team.</p>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154" target="_blank" rel="noopener">Per-thread accumulator allocation ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_tensor_core-L1285" title="max/kernels/src/layout/tensor_core.mojo:1285" target="_blank" rel="noopener">BF16/FP32 matrix instruction shape ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_tensor_core-L1098" title="max/kernels/src/layout/tensor_core.mojo:1098" target="_blank" rel="noopener">Cooperative matrix multiply-accumulate ↗</a></p><p class="q-next"><a href="#q-warps-final-output">Next · 07.6 · How do the four warps produce the final output? →</a></p></div></details><details class="q-topic" id="q-warps-final-output"><summary>07.6 · How do the four warps produce the final output?</summary><div class="q-content"><p>After the last chunk, each warp has finished its own 4096 answers:</p>
+<pre><code class="language-text">Warp 0's finished answers ──► C[rows  0–63,  columns  0–63]
+Warp 1's finished answers ──► C[rows  0–63,  columns 64–127]
+Warp 2's finished answers ──► C[rows 64–127, columns  0–63]
+Warp 3's finished answers ──► C[rows 64–127, columns 64–127]
+</code></pre>
+<p>For this BF16 output path, MAX stages the accumulated results through shared memory, converts them to the output precision, and writes them efficiently to the corresponding C positions.</p>
+<pre><code class="language-text">          Finished first output block
+
+         ┌────────────────┬────────────────┐
+         │ Warp 0 answers │ Warp 1 answers │
+         ├────────────────┼────────────────┤
+         │ Warp 2 answers │ Warp 3 answers │
+         └────────────────┴────────────────┘
+
+          4 × 4096 = 16,384 output values
+                   = 128 × 128
+</code></pre>
+<p><strong>There is no addition of Warp 0's answers to Warp 1's answers in this configuration.</strong> They fill different output positions. The additions happened inside each answer while processing its 128 K chunks.</p>
+<p>The same arrangement repeats across all 384 blocks:</p>
+<pre><code class="language-text">One warp:       64 × 64                 =     4,096 answers
+One block:      4 warps × 4,096         =    16,384 answers
+Entire output:  384 blocks × 16,384     = 6,291,456 answers
+                                           │
+                                           └─ 512 × 12,288
+
+C columns     0–4095   → Q
+C columns  4096–8191   → K
+C columns 8192–12287   → V
+</code></pre>
+<p>SOURCE · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1289" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1289" target="_blank" rel="noopener">Convert and stage completed fragments ↗</a> · <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L950" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:950" target="_blank" rel="noopener">Store each warp&#x27;s output region ↗</a></p>
+<p>Continue to <a href="#q-enqueued-kernel">08 · What does the enqueued kernel function do?</a>.</p></div></details></div></details><details class="q-section" id="q-enqueued-kernel"><summary>08 · Q&amp;A: what does each enqueued kernel function do?</summary><div class="q-content"><blockquote>
+<p>now explain what each enqueued kernel function does =&gt; using above concepts</p>
+</blockquote>
+<p><strong>For our chosen A100 configuration, the host enqueues one matmul kernel. That single launch computes the entire QKV output using 384 blocks. Each block contains four warps, and every warp processes all 128 K chunks for its assigned output positions.</strong></p>
+<p>This is the walkthrough's direct-output configuration with <code>num_k_partitions=1</code>; its <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_matmul_gpu-L2857" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:2857" target="_blank" rel="noopener">enqueue operation is here ↗</a>.</p>
+<p class="q-scope"><strong>SOURCE</strong> · The same source-derived A100 configuration as Section 07. This explains one QKV matmul launch; no GPU dispatch, timing or occupancy was measured.</p>
+
+<p>We continue with:</p>
+<pre><code class="language-text">X                    [512,4096]
+Wstack               [12288,4096]    stored weights
+B = Wstack.T         [4096,12288]    logical multiplication view
+
+C = X × B            [512,12288]
+</code></pre>
+<p><strong>First, see which functions prepare the launch and which run inside it.</strong></p>
+<pre><code class="language-text">HOST: prepare and submit work
+│
+└─ _multistage_gemm_runtime(...)
+   └─ multistage_gemm(...)
+      └─ _multistage_gemm_runtime_impl(...)
+         │
+         ├─ Select the compiled multistage_gemm_kernel
+         ├─ Calculate grid/block dimensions and shared-memory size
+         └─ ctx.enqueue_function[multistage_gemm_kernel](...)
+            │
+            │  ONE kernel launch
+            │  grid_dim  = (96,4,1)
+            │  block_dim = (128,1,1)
+            │
+            ▼
+GPU: execute the submitted work
+│
+└─ multistage_gemm_kernel(...)
+   └─ _multistage_gemm_kernel_impl(...)
+      │
+      ├─ Find this block's output tile
+      ├─ Find this thread's warp and lane
+      ├─ Set up the block's shared-memory buffers
+      ├─ Initialise this thread's accumulator values
+      │
+      ├─ multistage_mma(...)
+      │  ├─ Stage input chunks in shared memory
+      │  ├─ Load each warp's input fragments
+      │  └─ TensorCore.mma(...)
+      │     └─ Update accumulator values across all K chunks
+      │
+      └─ Convert and store the completed output values
+</code></pre>
+<p>The host forwarding functions are in the <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_matmul_gpu-L1088" title="max/kernels/src/linalg/matmul/gpu/__init__.mojo:1088" target="_blank" rel="noopener">dispatcher ↗</a>. The GPU entry calls the shared implementation in <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L709" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:709" target="_blank" rel="noopener">multistage_gemm_kernel ↗</a>.</p>
+<p><strong>The functions beneath the GPU entry are helpers within the launched kernel. They do not enqueue another kernel for each warp or chunk.</strong></p>
+<p>Now let us walk through what this launch actually does.</p>
+<p><strong>The enqueue call describes the whole job.</strong></p>
+<p>Its arguments have these meanings:</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Launch argument</th>
+<th>Meaning in our example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a</code></td>
+<td>View of the existing X input buffer</td>
+</tr>
+<tr>
+<td><code>b</code></td>
+<td>View of the existing Wstack weight buffer; the specialization handles its transposed interpretation</td>
+</tr>
+<tr>
+<td><code>c</code></td>
+<td>View of the destination C buffer</td>
+</tr>
+<tr>
+<td><code>grid_dim=(96,4,1)</code></td>
+<td>Launch 384 blocks covering the output</td>
+</tr>
+<tr>
+<td><code>block_dim=(128,1,1)</code></td>
+<td>Give each block 128 threads: four warps</td>
+</tr>
+<tr>
+<td><code>shared_mem_bytes=65536</code></td>
+<td>Reserve 64 KiB of shared memory per resident block</td>
+</tr>
+</tbody>
+</table></div>
+<p>These values come from the <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_config-L226" title="max/kernels/src/linalg/utils_gpu.mojo:226" target="_blank" rel="noopener">configuration methods ↗</a> and the enqueue operation linked above.</p>
+<pre><code class="language-text">One enqueue
+    │
+    └─ One grid
+       │
+       ├─ 384 blocks
+       │     │
+       │     └─ 128 threads per block
+       │
+       └─ 384 × 128 = 49,152 logical thread executions
+</code></pre>
+<p>Each thread executes the kernel body using its own thread and block identifiers. The GPU schedules the blocks onto available SM resources; launching 384 blocks does not require all 384 to run simultaneously. See the <a href="../../driver_hardware/nvidia/a100_execution_hardware.html#q-execution-primer" target="_blank" rel="noopener">A100 execution hierarchy ↗</a>.</p>
+<p><strong>Inside <code>_multistage_gemm_kernel_impl</code>, each block identifies its output responsibility.</strong></p>
+<p>Follow the block assigned:</p>
+<pre><code class="language-text">C rows    0–127
+C columns 0–127
+</code></pre>
+<p>The function calculates warp coordinates and assigns the four output regions:</p>
+<pre><code class="language-text">                     Columns 0–63      Columns 64–127
+                   ┌─────────────────┬─────────────────┐
+Rows 0–63          │     Warp 0      │     Warp 1      │
+                   │  Threads 0–31   │  Threads 32–63  │
+                   ├─────────────────┼─────────────────┤
+Rows 64–127        │     Warp 2      │     Warp 3      │
+                   │  Threads 64–95  │ Threads 96–127  │
+                   └─────────────────┴─────────────────┘
+</code></pre>
+<p>For example, a thread with <code>thread_idx.x=37</code> gets:</p>
+<pre><code class="language-text">warp_id = 37 // 32 = 1
+lane_id = 37 % 32  = 5
+
+Therefore:
+    This is lane 5 of Warp 1.
+    Its accumulator fragment belongs to the upper-right output region.
+</code></pre>
+<p>The implementation also remaps block coordinates for its memory-access ordering, so the diagram follows the block's <strong>assigned output tile</strong>. These calculations and shared-buffer setup are in the <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1046" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1046" target="_blank" rel="noopener">kernel implementation ↗</a>.</p>
+<p><strong>The same function creates the working storage.</strong></p>
+<p>For this configuration, each block has shared input buffers, while each thread has its own accumulator fragment:</p>
+<pre><code class="language-text">ONE BLOCK
+│
+├─ Shared input buffers
+│  └─ Accessible by the block's 128 threads
+│
+└─ Private accumulator fragments
+   ├─ Thread 0:   128 running sums
+   ├─ Thread 1:   128 running sums
+   ├─ ...
+   └─ Thread 127: 128 running sums
+
+   Together: 128 × 128 = 16,384 running sums
+                        = this block's output tile
+</code></pre>
+<p>The accumulator values start at zero. Their allocation and the call that updates them are <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1154" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1154" target="_blank" rel="noopener">here ↗</a>.</p>
+<p><strong><code>multistage_mma</code> performs the repeated chunk calculations.</strong></p>
+<p>For our block, the logical work is:</p>
+<pre><code class="language-text">Chunk 0: features 0–31
+│
+├─ Stage X rows 0–127, features 0–31
+├─ Stage B features 0–31, columns 0–127
+└─ Four warps update their own accumulator fragments
+
+Chunk 1: features 32–63
+│
+├─ Stage the next input regions
+└─ Four warps ADD to their existing accumulator fragments
+
+...
+
+Chunk 127: features 4064–4095
+│
+├─ Stage the final input regions
+└─ Four warps complete their accumulator fragments
+</code></pre>
+<p>For every chunk, each warp performs:</p>
+<pre><code class="language-text">Its A region          Its logical B region
+  [64,32]         ×          [32,64]
+                  │
+                  ▼
+       Add to its [64,64] running results
+</code></pre>
+<p>The source pipelines this work: it stages upcoming input chunks while processing earlier chunks. The shared-memory buffers are reused as computation progresses. This all happens inside <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L359" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:359" target="_blank" rel="noopener">multistage_mma ↗</a>.</p>
+<p><strong><code>TensorCore.mma</code> updates the running answers using the loaded fragments.</strong></p>
+<p>For Warp 0's output position <code>C[5,10]</code>, its effect over time is:</p>
+<pre><code class="language-text">Initially:
+    accumulator for C[5,10] = 0
+
+After chunk 0:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…31
+
+After chunk 1:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…63
+
+...
+
+After chunk 127:
+    accumulator = sum of X[5,k] × B[k,10], k = 0…4095
+                = completed C[5,10]
+</code></pre>
+<p>The warp's threads execute the matrix instructions cooperatively, updating their distributed fragments. The helper repeatedly passes the existing accumulator as an input and writes back the updated value; see <a href="q_projection_algo_py_mojo.html#q-source-5-file-q_tensor_core-L1098" title="max/kernels/src/layout/tensor_core.mojo:1098" target="_blank" rel="noopener">TensorCore.mma ↗</a>.</p>
+<p><strong>Finally, the kernel stores the answers.</strong></p>
+<p>For this BF16 output path, the implementation converts and stages the completed accumulator fragments through shared memory, then writes them to C. The relevant <a href="q_projection_algo_py_mojo.html#q-source-5-file-llama_gemm_multistage-L1289" title="max/kernels/src/linalg/matmul/gpu/_multistage_gemm_gpu.mojo:1289" target="_blank" rel="noopener">output-store code is here ↗</a>.</p>
+<pre><code class="language-text">Each thread's completed accumulator fragment
+                         │
+                         ▼
+            Convert/stage output values
+                         │
+                         ▼
+             Store at assigned C positions
+
+Warp 0 → upper-left   64×64
+Warp 1 → upper-right  64×64
+Warp 2 → lower-left   64×64
+Warp 3 → lower-right  64×64
+                         │
+                         ▼
+              Completed 128×128 block
+</code></pre>
+<p>All 384 blocks perform this process for their assigned regions:</p>
+<pre><code class="language-text">384 completed blocks × 128 × 128 values
+    = 6,291,456 values
+    = complete C[512,12288]
+
+C columns     0–4095   → Q
+C columns  4096–8191   → K
+C columns 8192–12287   → V
+</code></pre>
+<p>The host's enqueue call may return while this GPU work is still running. A later consumer must wait for the appropriate execution dependency before using the completed output. See the <a href="#q-source-6-node-enqueue">source call tree's enqueue explanation</a>.</p>
+<p>Return to <a href="#q-chunks-warps">07 · Chunks and warps</a> or <a href="#q-source-call-tree">06 · Source call tree</a>.</p></div></details></main><script src="q_projection_algo_py_mojo.js"></script><script src="qkv_projection_model.js"></script><script src="qkv_projection_animation.js"></script><script src="qkv_step_model.js"></script><script src="qkv_step_players.js"></script><script src="qkv_source_catalog.js"></script><script src="qkv_source_walkthrough.js"></script></body></html>
