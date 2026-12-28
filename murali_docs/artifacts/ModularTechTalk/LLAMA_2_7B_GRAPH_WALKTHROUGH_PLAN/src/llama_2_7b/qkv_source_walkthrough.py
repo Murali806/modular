@@ -7,7 +7,7 @@ import json
 import re
 
 from catalog import HERE, PATHS, REPO, REVISION
-from qkv_source_path import EXTRA_FILES, NOTES, PATH
+from qkv_source_path import ALGORITHM_PATH, EXTRA_FILES, NOTES, PATH
 
 
 def masked(text, language):
@@ -130,8 +130,24 @@ def prepare(sources):
     ids = [n["id"] for n in nodes]
     assert len(ids) == len(set(ids))
     assert all(n.get("note") in NOTES for n in nodes if "file" in n)
+    by_id = {node["id"]: node for node in nodes}
+    algorithm_nodes = []
+
+    def visit_algorithm(node, parent=None):
+        item = by_id.get(node["id"], {}) | {k: v for k, v in node.items() if k != "children"}
+        item["parent"] = parent
+        if "file" in item:
+            assert records[item["file"]]["path"].endswith((".py", ".mojo"))
+            assert all(key in NOTES for key in item.get("notes", [item["note"]]))
+        algorithm_nodes.append(item)
+        for child in node.get("children", []):
+            visit_algorithm(child, item["id"])
+
+    for group in ALGORITHM_PATH:
+        visit_algorithm(group)
+    assert len(algorithm_nodes) == len({node["id"] for node in algorithm_nodes})
     catalog = dict(files=[{k: v for k, v in f.items() if k != "text"} for f in files],
-                   nodes=nodes, notes=NOTES, snapshotRevision=REVISION,
+                   nodes=nodes, algorithmNodes=algorithm_nodes, notes=NOTES, snapshotRevision=REVISION,
                    totalLines=sum(f["lines"] for f in files))
     return catalog, files
 
@@ -159,42 +175,68 @@ def write_assets(folder, catalog, files):
         (folder / name).write_text((HERE / name).read_text())
 
 
-def render_shell(number):
-    tree = number == 6
-    ident = f"q-source-{number}"
+def watch_contents():
     return (
-        f'<section class="q-source-reader" id="{ident}" data-mode="{"tree" if tree else "files"}" aria-label="{"Call stack" if tree else "Full file"} source reader">'
+        '<h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p>'
+        '<div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label>'
+        '<label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label>'
+        '<label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div>'
+        '<div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre>'
+        '<p data-view="explanation"></p>'
+    )
+
+
+def render_inline_tree():
+    return (
+        '<section class="q-source-reader" id="q-source-6" data-mode="inline-tree" aria-label="QKV projection algorithm, Python and Mojo source call stack">'
+        '<p class="qfs-intro">SOURCE · QKV projection: Python weight stacking and matmul → Mojo launch → tile loads → multiply and accumulate → output stores. '
+        'Each call contains its complete source. '
+        'Open <b>Watch + diagram</b> below a call for its variables and worked example.</p>'
+        '<nav class="qct-phases" aria-label="Call stack phases" data-tree-view="phases"></nav>'
+        '<div class="qct-controls" hidden><button type="button" data-tree-action="expand-code">Show all code</button>'
+        '<button type="button" data-tree-action="collapse-code">Collapse code</button>'
+        '<button type="button" data-tree-action="hide-notes">Hide watch notes</button>'
+        '<output data-tree-view="count"></output></div>'
+        '<div class="qct-tree" tabindex="0" aria-label="Connected call tree with source code inline" data-tree-view="tree">'
+        '<p>Open this section to read the QKV matmul algorithm call tree.</p></div>'
+        '<p class="qfs-status" data-tree-view="status" role="status"></p>'
+        '<p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a>'
+        ' · <a href="#q-full-source">05 · File view</a></p>'
+        '<template id="qct-watch-template">' + watch_contents() + '</template>'
+        '<noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section>'
+    )
+
+
+def render_shell(number):
+    if number == 6:
+        return render_inline_tree()
+    ident = "q-source-5"
+    return (
+        f'<section class="q-source-reader" id="{ident}" data-mode="files" aria-label="Full file source reader">'
         '<p class="qfs-intro">SOURCE · BF16 QKV on the illustrated A100 route. '
-        + ('Select a call to read its complete definition. Edges label calls, graph rewrites and the GPU launch.' if tree else
-           'Every selected file is shown in full: imports, comments, definitions and all branches.')
-        + ' Use <b>Watch + diagram</b> for the worked example.</p>'
+        'Every selected file is shown in full: imports, comments, definitions and all branches.'
+        ' Use <b>Watch + diagram</b> for the worked example.</p>'
         '<div class="qfs-controls" hidden><button type="button" data-action="previous">← Previous stop</button>'
         '<button type="button" data-action="next">Next stop →</button>'
         '<label>Stop <select data-action="stop" aria-label="Choose a source walkthrough stop"></select></label>'
         '<button type="button" data-action="watch" aria-expanded="false" aria-controls="'+ident+'-watch">Watch + diagram</button>'
         '<output data-view="position"></output></div>'
-        '<div class="qfs-shell"><nav class="qfs-navigator" aria-label="'+('QKV call stack' if tree else 'Complete source files')+'">'
-        '<div class="qfs-nav-tools" hidden>'+('<button type="button" data-action="expand-tree">Expand tree</button><button type="button" data-action="collapse-tree">Collapse tree</button>' if tree else '')+'</div>'
+        '<div class="qfs-shell"><nav class="qfs-navigator" aria-label="Complete source files">'
         '<div data-view="navigation"></div></nav>'
         '<div class="qfs-main"><div class="qfs-source-title"><strong data-view="name">Full source files</strong>'
         '<span data-view="path"></span><div class="qfs-source-links"><a data-view="source-link" hidden>Source ↗</a>'
         '<a data-view="raw-link" hidden>Complete file ↗</a><span data-view="extent"></span></div></div>'
-        '<div class="qfs-code-controls" hidden><label>View <select data-action="scope"><option value="file"'+('' if tree else ' selected')+'>Complete file</option>'
-        '<option value="definition"'+(' selected' if tree else '')+'>Complete function / class</option></select></label>'
+        '<div class="qfs-code-controls" hidden><label>View <select data-action="scope"><option value="file" selected>Complete file</option>'
+        '<option value="definition">Complete function / class</option></select></label>'
         '<label>Line <input data-action="line" type="number" min="1" value="1"></label><button type="button" data-action="go">Go</button>'
         '<label>Find <input data-action="find" type="search" placeholder="Text in the code"></label><button type="button" data-action="find-next">Find next</button>'
         '<button type="button" data-action="copy">Copy code</button><span data-view="find-status" role="status"></span></div>'
         '<div class="qfs-workspace"><div class="qfs-code-pane" tabindex="0" aria-label="Complete source code with line numbers" data-view="code">'
         '<p>Open this section to load its source reader.</p></div>'
         f'<aside id="{ident}-watch" class="qfs-watch" hidden aria-label="Example watch variables and diagram">'
-        '<h4 data-view="watch-title"></h4><p class="qfs-evidence">SOURCE · calculated teaching values; no live GPU debugger.</p>'
-        '<div class="qfs-example-controls"><label>Values <select data-action="fixture"><option value="dense">All 128 chunks contribute</option><option value="sparse">7.5 example</option></select></label>'
-        '<label>Chunk j <input data-action="chunk" type="number" min="0" max="127" value="0"></label>'
-        '<label>Half <select data-action="half"><option value="0">0 · first 16 features</option><option value="1">1 · next 16 features</option></select></label></div>'
-        '<div data-view="watches"></div><pre class="qfs-diagram" data-view="diagram" aria-label="Example diagram"></pre>'
-        '<p data-view="explanation"></p></aside></div>'
+        + watch_contents() + '</aside></div>'
         '<p class="qfs-status" data-view="status" role="status">Complete source is also available in the file index below.</p>'
         '</div></div><p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a>'
-        + (' · <a href="#q-full-source">05 · File view</a>' if tree else ' · <a href="#q-source-call-tree">06 · Call tree</a>')
+        ' · <a href="#q-source-call-tree">06 · Algorithm call tree</a>'
         + '</p><noscript><p>Open the complete-file index to read every source line without JavaScript.</p></noscript></section>'
     )

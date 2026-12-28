@@ -1,4 +1,4 @@
-/* Verify complete source fidelity, numerical examples and the actual readers. */
+/* Verify source fidelity, the inline algorithm tree and the full-file reader. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -17,6 +17,9 @@ const catalog=JSON.parse(JSON.stringify(sandbox.window.QKVSourceCatalog));
 const files=new Map(catalog.files.map(f=>[f.id,f]));
 const nodes=new Map(catalog.nodes.map(n=>[n.id,n]));
 const stops=catalog.nodes.filter(n=>n.file),texts=new Map();
+const algorithmNodes=new Map(catalog.algorithmNodes.map(n=>[n.id,n]));
+const algorithmStops=catalog.algorithmNodes.filter(n=>n.file);
+const algorithmFiles=new Set(algorithmStops.map(n=>n.file));
 const lines=text=>text.replace(/\n$/,'').split('\n');
 assert.equal(nodes.size,catalog.nodes.length,'Unique stop IDs');
 assert.equal(files.size,catalog.files.length,'Unique files');
@@ -55,6 +58,16 @@ for(const node of catalog.nodes) {
   const note=catalog.notes[node.note];
   assert(note.title&&note.diagram&&note.explanation&&note.watches.length);
 }
+assert.equal(algorithmNodes.size,catalog.algorithmNodes.length);
+for(const node of catalog.algorithmNodes) {
+  if(node.parent)assert(algorithmNodes.has(node.parent));
+  if(!node.file)continue;
+  assert(files.get(node.file).path.endsWith('.py')||files.get(node.file).path.endsWith('.mojo'));
+  for(const key of ['file','first','last','line'])assert.equal(node[key],nodes.get(node.id)[key]);
+  for(const note of node.notes||[node.note])assert(catalog.notes[note]);
+}
+for(const id of ['stack-call','concat','matmul-op','adapter','device-kernel','tensor-mma','output-copy'])assert(algorithmNodes.has(id));
+for(const id of ['llama-init','block-call','compiler-run','weight-init','consumer','rope-call'])assert(!algorithmNodes.has(id),'Keep section 6 focused on the QKV algorithm');
 for(const name of ['qkv_source_walkthrough.js','qkv_source_walkthrough.css']) {
   assert.equal(fs.readFileSync(path.join(folder,name),'utf8'),fs.readFileSync(path.join(__dirname,name),'utf8'));
 }
@@ -92,6 +105,42 @@ async function checkRendered(page,number,file,first,last) {
   assert.deepEqual(actual.links,[file.sourcePrefix+first,...(first===last?[]:[file.sourcePrefix+last])]);
 }
 
+async function openNote(page,id) {
+  const cell=page.locator('#q-source-6 [data-note="'+id+'"]');
+  if(!await cell.evaluate(el=>el.open))await cell.locator('summary').click();
+  await page.waitForSelector('#q-source-6 [data-watch="'+id+'"][data-ready="true"]');
+  return page.locator('#q-source-6 [data-watch="'+id+'"]');
+}
+
+async function checkInlineTree(page) {
+  const actual=await page.locator('#q-source-6').evaluate(root=>({
+    splitPanes:root.querySelectorAll('.qfs-navigator,.qfs-main,.qfs-shell,.qfs-code-pane').length,
+    nodes:[...root.querySelectorAll('.qct-node')].map(node=>({
+      id:node.dataset.treeNode,parent:node.parentElement.closest('.qct-node')?.dataset.treeNode||null,
+      prefix:node.querySelector(':scope > .qct-call > .qct-prefix').textContent,
+    })),
+    definitions:[...root.querySelectorAll('.qct-source')].map(cell=>({
+      id:cell.dataset.source,file:cell.dataset.file,first:Number(cell.dataset.first),last:Number(cell.dataset.last),
+      rows:[...cell.querySelectorAll('.qct-code-line')].map(row=>({n:Number(row.dataset.line),code:row.querySelector('code').textContent})),
+      links:[...cell.querySelectorAll('.qct-line-number')].filter((_,i,all)=>i===0||i===all.length-1).map(a=>a.getAttribute('href')),
+    })),
+  }));
+  assert.equal(actual.splitPanes,0,'Section 6 is one inline tree');
+  assert.deepEqual(actual.nodes.map(n=>n.id),catalog.algorithmNodes.map(n=>n.id));
+  for(const node of actual.nodes) {
+    assert.equal(node.parent,algorithmNodes.get(node.id).parent,'Preserve the call hierarchy');
+    assert(/[├└]─ $/.test(node.prefix),'Connected monospace branch at '+node.id);
+  }
+  assert.equal(actual.definitions.length,algorithmStops.length);
+  for(const def of actual.definitions) {
+    const node=algorithmNodes.get(def.id),file=files.get(node.file);
+    assert.equal(def.file,node.file);assert.equal(def.first,node.first);assert.equal(def.last,node.last);
+    assert.deepEqual(def.rows.map(row=>row.n),Array.from({length:node.last-node.first+1},(_,i)=>node.first+i));
+    assert.deepEqual(def.rows.map(row=>row.code),lines(texts.get(node.file)).slice(node.first-1,node.last),'Complete inline source: '+node.id);
+    assert.deepEqual(def.links,[file.sourcePrefix+node.first,...(node.first===node.last?[]:[file.sourcePrefix+node.last])]);
+  }
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true});let server;
   try {
@@ -102,6 +151,27 @@ async function checkRendered(page,number,file,first,last) {
     await page.goto(url);
     assert.equal(await page.locator('.q-source-reader[data-ready=true]').count(),0,'Readers load only when opened');
     assert.equal(assets.length,0,'No full files loaded while collapsed');
+    await page.locator('.q-nav a[href="#q-source-call-tree"]').click();await wait(page,6);
+    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),algorithmStops.length);
+    assert.equal(await page.locator('#q-source-6 .qct-notes[open]').count(),0,'Watch notes start collapsed');
+    assert.equal(assets.length,algorithmFiles.size,'Only algorithm files load for section 6');
+    assert.deepEqual(new Set(assets.map(asset=>path.basename(asset,'.js'))),algorithmFiles);
+    await checkInlineTree(page);
+    const noteCells=await page.locator('#q-source-6 .qct-notes').evaluateAll(cells=>cells.map(cell=>({id:cell.dataset.note,key:cell.dataset.noteKey})));
+    assert.equal(noteCells.length,algorithmStops.reduce((n,node)=>n+(node.notes||[node.note]).length,0));
+    for(const cell of noteCells) {
+      const panel=await openNote(page,cell.id),note=await panel.textContent();
+      assert(note.includes(catalog.notes[cell.key].title));assert(!note.includes('{{'));
+      await page.locator('#q-source-6 [data-note="'+cell.id+'"] > summary').click();
+    }
+    console.log('Browser: '+algorithmStops.length+' complete inline definitions and '+noteCells.length+' call-site notes verified.');
+    await page.locator('#q-source-6 [data-tree-action=collapse-code]').click();
+    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),0);
+    assert.equal(await page.locator('#q-source-6 .qct-call:visible').count(),algorithmNodes.size,'Folding source retains the whole call tree');
+    await page.locator('#q-source-6 [data-tree-action=expand-code]').click();
+    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),algorithmStops.length);
+
+    // Keep the complete-file reader and confirm both sections share the payload cache.
     await page.locator('.q-nav a[href="#q-full-source"]').click();await wait(page,5);
     assert.equal(await page.locator('#q-source-5 [data-action=scope]').inputValue(),'file');
     assert.equal(await page.locator('#q-source-5 .qfs-watch').isVisible(),false);
@@ -109,52 +179,28 @@ async function checkRendered(page,number,file,first,last) {
       await page.locator('#q-source-5 button[data-file="'+file.id+'"]').click();
       await wait(page,5,stops.find(n=>n.file===file.id).id);
       await checkRendered(page,5,file,1,file.lines);
-      if((i+1)%11===0)console.log(`Browser: ${i+1}/${files.size} complete files verified.`);
+      if((i+1)%11===0)console.log('Browser: '+(i+1)+'/'+files.size+' complete files verified.');
     }
     assert.equal(new Set(assets).size,files.size);
-    assert.equal(assets.length,files.size,'Shared loader downloads each file once');
-    await page.locator('.q-nav a[href="#q-source-call-tree"]').click();await wait(page,6);
-    assert.equal(await page.locator('#q-source-6 [data-action=scope]').inputValue(),'definition');
-    assert.equal(await page.locator('#q-source-6 [data-stop]').count(),stops.length);
-    await page.locator('#q-source-6 [data-action=watch]').click();
-    for(const [i,node] of stops.entries()) {
-      await choose(page,6,node.id);
-      await checkRendered(page,6,files.get(node.file),node.first,node.last);
-      const note=await page.locator('#q-source-6 .qfs-watch').textContent();
-      assert(note.includes(catalog.notes[node.note].title));assert(!note.includes('{{'));
-      assert.equal(await page.locator('#q-source-6 .qfs-current').getAttribute('data-line'),String(node.line));
-      assert.equal(await page.locator('#q-source-6 button[data-stop="'+node.id+'"]').getAttribute('aria-current'),'step');
-      if((i+1)%20===0)console.log(`Browser: ${i+1}/${stops.length} complete definitions and watch panels verified.`);
-    }
-    assert.equal(assets.length,files.size,'Both sections share source payloads');
-    assert(await page.locator('#q-source-6 [data-action=next]').isDisabled());
-    await page.locator('#q-source-6 [data-action=previous]').click();await wait(page,6,stops.at(-2).id);
-    await page.locator('#q-source-6 [data-action=next]').click();await wait(page,6,stops.at(-1).id);
-    await choose(page,6,stops[0].id);assert(await page.locator('#q-source-6 [data-action=previous]').isDisabled());
-    await page.locator('#q-source-6 [data-action=collapse-tree]').click();
-    assert.equal(await page.locator('#q-source-6 [data-branch]:not([hidden])').count(),0);
-    await page.locator('#q-source-6 [data-action=expand-tree]').click();
-    assert.equal(await page.locator('#q-source-6 [data-branch][hidden]').count(),0);
-    await page.locator('#q-source-6 [data-toggle=trace]').click();
-    assert(await page.locator('#q-source-6 [data-branch=trace]').getAttribute('hidden')!==null);
-    await choose(page,6,'concat');
-    assert.equal(await page.locator('#q-source-6 [data-branch=trace]').getAttribute('hidden'),null);
-    assert.equal(await page.locator('#q-source-6 .qfs-example-controls').isVisible(),false,'No unrelated K controls on Python notes');
-
-    // The same barrier definition is called for input readiness and output staging.
+    assert.equal(assets.length,files.size,'Each full file loads once across the two sections');
+    await choose(page,5,stops.at(-1).id);
+    assert(await page.locator('#q-source-5 [data-action=next]').isDisabled());
+    await page.locator('#q-source-5 [data-action=previous]').click();await wait(page,5,stops.at(-2).id);
+    await page.locator('#q-source-5 [data-action=next]').click();await wait(page,5,stops.at(-1).id);
+    await choose(page,5,stops[0].id);assert(await page.locator('#q-source-5 [data-action=previous]').isDisabled());
+    await page.locator('#q-source-5 [data-action=watch]').click();
     for(const id of ['output-barrier','input-barrier']) {
-      await choose(page,6,id);
-      await page.locator('#q-source-6 .qfs-current [data-comment]').click();await wait(page,6,id);
-      assert.equal(await page.locator('#q-source-6 [data-view=watch-title]').textContent(),catalog.notes[nodes.get(id).note].title);
+      await choose(page,5,id);
+      await page.locator('#q-source-5 .qfs-current [data-comment]').click();await wait(page,5,id);
+      assert.equal(await page.locator('#q-source-5 [data-view=watch-title]').textContent(),catalog.notes[nodes.get(id).note].title);
     }
 
-    await choose(page,6,'tensor-mma');
-    await page.locator('#q-source-6 [data-action=watch]').click();
-    assert.equal(await page.locator('#q-source-6 .qfs-watch').isVisible(),false);
-    await page.locator('#q-source-6 [data-comment=tensor-mma]').click();await wait(page,6,'tensor-mma');
-    assert.equal(await page.locator('#q-source-6 .qfs-watch').isVisible(),true);
-    assert.equal(await page.locator('#q-source-6 [data-action=scope]').inputValue(),'definition','Watch button preserves scope');
-    const numeric=await page.locator('#q-source-6').evaluate(root=>{
+    // The same barrier source has distinct, independently controlled notes in the tree.
+    const outputWatch=await openNote(page,'output-barrier'),inputWatch=await openNote(page,'input-barrier');
+    assert.notEqual(await outputWatch.locator('[data-view=watch-title]').textContent(),await inputWatch.locator('[data-view=watch-title]').textContent());
+    await outputWatch.locator('[data-action=fixture]').selectOption('sparse');
+    const mmaWatch=await openNote(page,'tensor-mma');
+    const numeric=await mmaWatch.evaluate(root=>{
       const input=name=>root.querySelector('[data-action='+name+']');
       const set=(name,value)=>{input(name).value=String(value);input(name).dispatchEvent(new Event('change',{bubbles:true}));};
       const result=[];
@@ -169,71 +215,94 @@ async function checkRendered(page,number,file,first,last) {
       assert.equal(r.acc,ref[r.j*32+(r.half+1)*16]);assert.equal(r.final,ref[4096]);
       assert.equal(r.rounded,r.fixture==='dense'?15296:7.5);
     }
-    await page.locator('#q-source-6 [data-action=fixture]').selectOption('dense');
-    assert((await page.locator('#q-source-6 [data-view=diagram]').textContent()).includes('k=4080…4095'),'Coordinate indices remain ungrouped');
-    await page.locator('#q-source-6 [data-action=find]').fill('num_m_mmas');
-    await page.locator('#q-source-6 [data-action=find]').press('Enter');
-    assert((await page.locator('#q-source-6 .qfs-current code').textContent()).includes('num_m_mmas'));
-    const found=await page.locator('#q-source-6 .qfs-current').getAttribute('data-line');
-    await page.locator('#q-source-6 [data-action=find-next]').click();
-    assert.notEqual(await page.locator('#q-source-6 .qfs-current').getAttribute('data-line'),found);
-    await page.locator('#q-source-6 [data-action=find]').fill('no_such_identifier_12345');
-    await page.locator('#q-source-6 [data-action=find-next]').click();
-    assert.equal(await page.locator('#q-source-6 [data-view=find-status]').textContent(),'No match in this view.');
+    await mmaWatch.locator('[data-action=fixture]').selectOption('dense');
+    assert((await mmaWatch.locator('[data-view=diagram]').textContent()).includes('k=4080…4095'));
+    assert.equal(await outputWatch.getAttribute('data-example-rounded'),'7.5','Each call retains its own watch state');
+    await page.locator('#q-source-6 [data-tree-action=hide-notes]').click();
+    assert.equal(await page.locator('#q-source-6 .qct-notes[open]').count(),0);
+    const firstNote=page.locator('#q-source-6 [data-note=stack-call] > summary');
+    await firstNote.focus();await firstNote.press('Enter');
+    assert(await page.locator('#q-source-6 [data-note=stack-call]').evaluate(el=>el.open),'Native notes work from the keyboard');
+    assert.equal(await page.locator('#q-source-6 [data-watch=stack-call] .qfs-example-controls').isVisible(),false);
 
-    // Check the exact text handed to the browser's clipboard API.
+    // Copy the unmodified definition directly from its inline position.
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedSource=text;}}}));
-    await page.locator('#q-source-6 [data-action=copy]').click();
+    await page.locator('#q-source-6 [data-tree-copy=tensor-mma]').click();
     const mma=nodes.get('tensor-mma'),tensor=files.get(mma.file);
     assert.equal(await page.evaluate(()=>window.copiedSource),lines(texts.get(mma.file)).slice(mma.first-1,mma.last).join('\n')+'\n');
-    await page.locator('#q-source-6 [data-action=scope]').selectOption('file');await wait(page,6,'tensor-mma');
-    await checkRendered(page,6,tensor,1,tensor.lines);
-    await page.locator('#q-source-6 [data-action=copy]').click();
+    await page.locator('#q-source-6 [data-source=tensor-mma] a[href="#q-source-5-node-tensor-mma"]').click();
+    await wait(page,5,'tensor-mma');
+    assert.equal(await page.locator('#q-source-5 [data-action=scope]').inputValue(),'file');
+    await page.locator('#q-source-5 [data-action=copy]').click();
     assert.equal(await page.evaluate(()=>window.copiedSource),texts.get(mma.file));
-    await page.locator('#q-source-6 [data-action=scope]').selectOption('definition');await wait(page,6,'tensor-mma');
-    await page.locator('#q-source-6 [data-action=line]').fill('1');
-    await page.locator('#q-source-6 [data-action=line]').press('Enter');await wait(page,6,'tensor-mma');
-    assert.equal(await page.locator('#q-source-6 [data-action=scope]').inputValue(),'file');
-    assert.equal(await page.locator('#q-source-6 .qfs-current').getAttribute('data-line'),'1');
-    assert(page.url().endsWith('#q-source-6-file-'+tensor.id+'-L1'));
-    await page.reload();await wait(page,6);
-    assert.equal(await page.locator('#q-source-6 .qfs-current').getAttribute('data-line'),'1','File/line deep links survive reload');
-    await choose(page,6,'tensor-mma');
-    await page.locator('#q-source-6 .qfs-fallback a[href^="#"]').click();await wait(page,5,'tensor-mma');
-    assert(await page.locator('#q-full-source').evaluate(el=>el.open),'Cross-view link opens section 5');
+
+    // File-reader search, scope and line navigation remain available in section 5.
+    await page.locator('#q-source-5 [data-action=scope]').selectOption('definition');await wait(page,5,'tensor-mma');
+    await checkRendered(page,5,tensor,mma.first,mma.last);
+    await page.locator('#q-source-5 [data-action=find]').fill('num_m_mmas');
+    await page.locator('#q-source-5 [data-action=find]').press('Enter');
+    assert((await page.locator('#q-source-5 .qfs-current code').textContent()).includes('num_m_mmas'));
+    const found=await page.locator('#q-source-5 .qfs-current').getAttribute('data-line');
+    await page.locator('#q-source-5 [data-action=find-next]').click();
+    assert.notEqual(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),found);
+    await page.locator('#q-source-5 [data-action=find]').fill('no_such_identifier_12345');
+    await page.locator('#q-source-5 [data-action=find-next]').click();
+    assert.equal(await page.locator('#q-source-5 [data-view=find-status]').textContent(),'No match in this view.');
+    await page.locator('#q-source-5 [data-action=line]').fill('1');
+    await page.locator('#q-source-5 [data-action=line]').press('Enter');await wait(page,5,'tensor-mma');
+    assert.equal(await page.locator('#q-source-5 [data-action=scope]').inputValue(),'file');
+    assert(page.url().endsWith('#q-source-5-file-'+tensor.id+'-L1'));
+    await page.reload();await wait(page,5);
+    assert.equal(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),'1');
+    await choose(page,5,'tensor-mma');
+    await page.locator('#q-source-5 .qfs-fallback a[href^="#"]').click();await wait(page,6,'tensor-mma');
+    assert(await page.locator('#q-source-6 [data-source=tensor-mma]').evaluate(el=>el.open),'A node link reveals its inline definition');
+    await page.reload();await wait(page,6,'tensor-mma');
+    await page.locator('#q-source-6 .qct-phases a[href$="algorithm-gpu"]').click();await wait(page,6,'algorithm-gpu');
+    assert(await page.locator('#q-source-6-phase-algorithm-gpu').evaluate(el=>el.getBoundingClientRect().top>=48),'Phase anchors clear the toolbar');
+    await page.goto(url+'#q-source-6-node-add-weight');await wait(page,5,'add-weight');
+    assert(page.url().endsWith('#q-source-5-node-add-weight'),'Older lifecycle links resolve to the full-file reader');
+    await page.goto(url+'#q-source-6-file-'+tensor.id+'-L1');await wait(page,5);
+    assert.equal(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),'1');
 
     for(const number of [5,6]) {
-      await page.goto(url+'#q-source-'+number+'-node-'+(number===5?'concat':'tensor-mma'));await wait(page,number);
-      await page.locator('#q-source-'+number+' [data-action=watch]').click();
+      await page.goto(url+'#q-source-'+number+'-node-'+(number===5?'concat':'stack-call'));await wait(page,number);
+      if(number===5)await page.locator('#q-source-5 [data-action=watch]').click();
+      else await openNote(page,'stack-call');
       for(const theme of ['dark','light','codex']) {
         await page.selectOption('#theme-select',theme);
         for(const width of [1440,1280,768,390,320]) {
           await page.setViewportSize({width,height:1000});
-          const bounds=await page.locator('#q-source-'+number).evaluate(root=>({
-            root:root.scrollWidth-root.clientWidth,
-            page:document.documentElement.scrollWidth-document.documentElement.clientWidth,
-            table:root.querySelector('.qfs-watch table').getBoundingClientRect().width,
-            watch:root.querySelector('.qfs-watch').clientWidth,
-            control:root.querySelector('.qfs-controls').scrollWidth-root.querySelector('.qfs-controls').clientWidth,
-          }));
+          const bounds=await page.locator('#q-source-'+number).evaluate((root,number)=>{
+            const watch=root.querySelector(number===5?'.qfs-watch':'[data-watch=stack-call]');
+            const controls=root.querySelector(number===5?'.qfs-controls':'.qct-controls');
+            const tree=root.querySelector('.qct-tree');
+            return {
+              root:root.scrollWidth-root.clientWidth,
+              page:document.documentElement.scrollWidth-document.documentElement.clientWidth,
+              table:watch.querySelector('table').getBoundingClientRect().width,watch:watch.clientWidth,
+              control:controls.scrollWidth-controls.clientWidth,
+              tree:tree?tree.scrollHeight-tree.clientHeight:0,
+            };
+          },number);
           assert(bounds.root<=1&&bounds.page<=1&&bounds.control<=1,JSON.stringify({number,theme,width,bounds}));
           assert(bounds.table<=bounds.watch,JSON.stringify({number,theme,width,bounds}));
+          assert(bounds.tree<=1,'Source flows with the page instead of a separate vertical pane');
           if(shots&&[1440,390].includes(width)) {
-            await page.locator('#q-source-'+number).scrollIntoViewIfNeeded();
-            await page.screenshot({path:path.join(shots,`qkv-source-${number}-${theme}-${width}.png`)});
+            await page.locator(number===5?'#q-source-5':'#q-source-6-node-stack-call').scrollIntoViewIfNeeded();
+            await page.screenshot({path:path.join(shots,'qkv-source-'+number+'-'+theme+'-'+width+'.png')});
           }
         }
       }
     }
-    assert.deepEqual(network,[],'Full reader works under file:// without HTTP requests');
+    assert.deepEqual(network,[],'The file reader and algorithm tree work offline under file://');
     assert.deepEqual(errors,[]);
     const ids=await page.locator('[id]').evaluateAll(els=>els.map(el=>el.id));
-    assert.equal(ids.length,new Set(ids).size,'Unique HTML IDs');
-
+    assert.equal(ids.length,new Set(ids).size);
     const nojs=await browser.newContext({javaScriptEnabled:false});
-    const nojsPage=await nojs.newPage();await nojsPage.goto(url+'#q-full-source');
-    await nojsPage.locator('#q-full-source > summary').click();
-    await nojsPage.locator('#q-source-5 .qfs-fallback a').first().click();
+    const nojsPage=await nojs.newPage();await nojsPage.goto(url+'#q-source-call-tree');
+    await nojsPage.locator('#q-source-call-tree > summary').click();
+    await nojsPage.locator('#q-source-6 .qfs-fallback a').first().click();
     assert.equal(await nojsPage.locator('li a').count(),files.size);
     await nojs.close();
 
@@ -256,6 +325,15 @@ async function checkRendered(page,number,file,first,last) {
     await fault.locator('#q-source-5 [data-action=retry]').click();await wait(fault,5,'config');
     await checkRendered(fault,5,files.get('config'),1,files.get('config').lines);
     await fault.close();
+    const treeFault=await context.newPage();
+    await treeFault.route('**/qkv_full_sources/llama_stacked.js',r=>r.abort());
+    await treeFault.goto(httpURL+'#q-source-call-tree');
+    await treeFault.waitForSelector('#q-source-6 [data-source=stack-call][data-loaded=error]');
+    assert(await treeFault.locator('#q-source-6 [data-source=stack-call] a[href$="llama_stacked.txt"]').isVisible());
+    await treeFault.unroute('**/qkv_full_sources/llama_stacked.js');
+    await treeFault.locator('#q-source-6 [data-tree-retry=stack-call]').click();await wait(treeFault,6);
+    await checkInlineTree(treeFault);
+    await treeFault.close();
     const race=await context.newPage();let release,seen;
     const held=new Promise(resolve=>{release=resolve;}),requested=new Promise(resolve=>{seen=resolve;});
     await race.route('**/qkv_full_sources/config.js',async route=>{seen();await held;await route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(folder,files.get('config').script),'utf8')});});
@@ -265,7 +343,7 @@ async function checkRendered(page,number,file,first,last) {
     assert.equal(await race.locator('#q-source-5').getAttribute('data-current'),'attention-call');
     await checkRendered(race,5,files.get('attention'),1,files.get('attention').lines);
     await race.close();
-    console.log(`Browser PASS: ${files.size} full files, ${stops.length} full definitions, 512 watch states, comments, navigation, clipboard, search, deep links, offline/no-JS fallback, retry/race and 30 theme/viewport combinations.`);
+    console.log(`Browser PASS: ${files.size} full files, ${algorithmStops.length} inline algorithm definitions, 512 watch states, folding, call-site notes, clipboard, search, deep links, offline/no-JS fallback, retry/race and 30 theme/viewport combinations.`);
   } finally {
     if(server)await new Promise(resolve=>server.close(resolve));
     await browser.close();

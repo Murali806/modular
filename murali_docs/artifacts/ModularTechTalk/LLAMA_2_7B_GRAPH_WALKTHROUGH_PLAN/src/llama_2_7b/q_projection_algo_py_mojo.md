@@ -894,5 +894,5 @@ Return to the [Q call stack](q_projection.html) or [section 00's object map](#q-
 <!-- q-section:q-full-source|05 · Complete source code · files, watch variables and examples -->
 [[qkv-source:5]]
 
-<!-- q-section:q-source-call-tree|06 · Complete source code · connected call stack with watch views -->
+<!-- q-section:q-source-call-tree|06 · QKV projection algorithm · Python + Mojo source call tree -->
 [[qkv-source:6]]

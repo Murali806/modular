@@ -14,27 +14,12 @@
 .qfs-controls output{font:11px Consolas,monospace;color:var(--comment)}
 .qfs-controls [data-action="watch"]{color:var(--qs-pink);border-color:var(--qs-pink)}
 .qfs-shell{display:grid;grid-template-columns:220px minmax(0,1fr);gap:9px;margin-top:8px;align-items:start}
-.q-source-reader[data-mode="tree"] .qfs-shell{grid-template-columns:300px minmax(0,1fr)}
 .qfs-navigator{border:1px solid var(--border);border-radius:5px;background:var(--note);max-height:76vh;overflow:auto;min-width:0;padding:6px}
-.qfs-nav-tools{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 6px}
 .qfs-files{list-style:none;margin:0;padding:0;display:grid;gap:5px}
 .qfs-files button{display:grid;gap:3px;text-align:left;width:100%;line-height:1.4;overflow-wrap:anywhere;min-width:0}
 .qfs-files b{font-size:11px}
 .qfs-files small{font:9px/1.4 Consolas,monospace;color:var(--comment)}
 .qfs-files span{font-size:10px;color:var(--qs-blue)}
-.qfs-tree{list-style:none;margin:0;padding:0 0 0 12px;border-left:1px solid var(--border)}
-.qfs-tree>.qfs-tree{margin-left:4px}
-.qfs-tree>li{position:relative;padding:0;margin:0 0 3px}
-.qfs-tree>li::before{content:"";position:absolute;left:-12px;top:19px;width:10px;border-top:1px solid var(--border)}
-.qfs-tree>li:last-child::after{content:"";position:absolute;left:-13px;top:20px;bottom:0;width:2px;background:var(--note)}
-.qfs-tree-row{display:flex;align-items:flex-start;gap:3px;min-width:220px}
-.qfs-tree-label{display:grid;gap:0;flex:1;min-width:0}
-.qfs-tree-label>small{font-size:9px;color:var(--comment);line-height:1.2}
-.qfs-tree-label>strong{color:var(--qs-blue);font-size:11px;line-height:1.5;max-width:210px;padding:3px}
-.qfs-tree-label>button{text-align:left;font:11px/1.4 Consolas,monospace;overflow-wrap:anywhere;max-width:280px;padding:4px 5px}
-.q-source-reader .qfs-toggle{padding:1px;min-height:22px;width:17px;flex-shrink:0;border-color:transparent;margin-top:7px}
-.qfs-leaf{width:17px;text-align:center;flex-shrink:0;color:var(--comment);margin-top:8px}
-.qfs-tree-row>a{font-size:12px;margin-top:13px}
 .qfs-main{min-width:0}
 .qfs-source-title{padding:7px 9px;background:var(--note);border:1px solid var(--border);border-radius:5px 5px 0 0;overflow-wrap:anywhere}
 .qfs-source-title>strong{display:block;font:600 12px/1.5 Consolas,monospace;color:var(--qs-blue)}
@@ -74,6 +59,42 @@
 .q-source-reader .qfs-diagram{font:10px/1.6 Consolas,"Liberation Mono",monospace;white-space:pre;overflow:auto;padding:8px;background:var(--code);color:var(--qs-blue);border:1px solid var(--border);margin:8px 0}
 .q-source-reader .qfs-status,.q-source-reader .qfs-fallback{font-size:10px;line-height:1.5;color:var(--comment);margin:6px 0;overflow-wrap:anywhere}
 .qfs-code-pane>p,.qfs-code-pane>button{margin:12px}
-@media(max-width:1100px){.qfs-shell,.q-source-reader[data-mode="tree"] .qfs-shell{grid-template-columns:190px minmax(0,1fr)}.qfs-with-watch .qfs-workspace{grid-template-columns:minmax(0,1fr)}.qfs-watch{max-height:none}.qfs-code-pane{height:55vh}.qfs-navigator{max-height:70vh}}
-@media(max-width:680px){.qfs-shell,.q-source-reader[data-mode="tree"] .qfs-shell{grid-template-columns:minmax(0,1fr)}.qfs-navigator{max-height:210px}.qfs-controls{top:44px}.qfs-controls label{flex-basis:100%}.qfs-code-controls label{max-width:100%}.qfs-code-controls select{max-width:240px}.qfs-source-links>span{margin-left:0}.qfs-code-pane{height:55vh}.qfs-code-line{font-size:10px}.qfs-code-controls input[type="search"]{width:125px}}
-@media print{.qfs-controls,.qfs-code-controls,.qfs-navigator{display:none!important}.qfs-shell,.q-source-reader[data-mode="tree"] .qfs-shell,.qfs-with-watch .qfs-workspace{display:block}.qfs-code-pane,.qfs-watch{height:auto;max-height:none;overflow:visible}.qfs-code-line>code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}.qfs-code-content{width:100%}.qfs-gutter{position:static!important}}
+/* Section 06: source and notes belong to one continuous, full-width call tree. */
+.qct-phases{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0;font:11px/1.5 system-ui,sans-serif}
+.qct-phases a{padding:3px 7px;border:1px solid var(--border);border-radius:4px;background:var(--note)}
+.qct-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:48px;z-index:1;margin:8px 0 0;padding:6px 8px;border:1px solid var(--border);border-radius:5px;background:var(--note);box-shadow:0 2px 6px #0002}
+.qct-controls output{margin-left:auto;font:11px/1.5 Consolas,monospace;color:var(--comment)}
+.qct-tree{max-width:100%;overflow-x:auto;margin:8px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:var(--code);font:13px/1.75 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;tab-size:4;font-variant-ligatures:none}
+.qct-document{width:max-content;min-width:100%}
+.qct-node,.qct-source,.qct-notes{margin:0;padding:0;border:0;background:transparent}
+.qct-line{min-height:1.75em;white-space:pre;overflow-wrap:normal}
+.qct-prefix{display:inline-block;white-space:pre;color:var(--comment);user-select:none}
+.qct-call{scroll-margin-top:100px}
+.qct-call a{color:var(--qs-blue)}
+.qct-phase strong{color:var(--qs-green)}
+.qct-edge{font:inherit;font-size:11px;color:var(--comment)}
+.qct-path{color:var(--comment)}
+.qct-source>summary,.qct-notes>summary{display:block;list-style:none;min-height:1.75em;margin:0;padding:0;background:transparent;cursor:pointer;font:inherit;white-space:pre;overflow-wrap:normal}
+.qct-source>summary::-webkit-details-marker,.qct-notes>summary::-webkit-details-marker{display:none}
+.qct-disclosure-label{color:var(--qs-blue)}
+.qct-notes .qct-disclosure-label{color:var(--qs-pink)}
+.qct-disclosure-label::before{content:"▸ ";display:inline-block;width:2ch}
+.qct-source[open]>summary .qct-disclosure-label::before,.qct-notes[open]>summary .qct-disclosure-label::before{content:"▾ "}
+.qct-source>summary:hover .qct-disclosure-label,.qct-notes>summary:hover .qct-disclosure-label{text-decoration:underline;text-underline-offset:3px}
+.qct-code-tools a,.qct-copy-state{font:11px/1.5 system-ui,sans-serif}
+.q-source-reader .qct-code-tools button{min-height:20px;padding:1px 5px;font:11px/1.5 system-ui,sans-serif;vertical-align:baseline}
+.qct-copy-state{color:var(--qs-green)}
+.qct-line-number{display:inline-block;width:6ch;padding-right:1ch;margin-right:1ch;border-right:1px solid var(--border);text-align:right;color:var(--comment)!important;font:inherit;font-weight:400!important;text-decoration:none;user-select:none}
+.q-source-reader .qct-code-line>code{margin:0;padding:0 12px 0 0;border:0;border-radius:0;background:transparent;color:var(--fg);font:inherit;white-space:pre;overflow-wrap:normal;word-break:normal}
+.qct-code-line.qct-focus>code,.qct-selected{background:var(--qs-active)}
+.qct-focus .qct-line-number{color:var(--qs-blue)!important;font-weight:700!important}
+.qct-note-inline{display:flex;align-items:stretch;white-space:normal}
+.qct-rails{display:block;position:relative;flex:none}
+.qct-rails i{position:absolute;top:0;bottom:0;border-left:1px solid var(--comment)}
+.qct-watch{width:min(740px,calc(100vw - 110px));min-width:230px;max-height:none;overflow:visible;font:12px/1.55 system-ui,sans-serif;padding:10px 12px}
+.q-source-reader .qct-watch h4{font-size:13px}
+.q-source-reader .qct-watch table,.q-source-reader .qct-watch p{font-size:12px}
+.q-source-reader .qct-watch .qfs-diagram{font-size:12px}
+@media(max-width:1100px){.qfs-shell{grid-template-columns:190px minmax(0,1fr)}.qfs-with-watch .qfs-workspace{grid-template-columns:minmax(0,1fr)}.qfs-watch{max-height:none}.qfs-code-pane{height:55vh}.qfs-navigator{max-height:70vh}}
+@media(max-width:680px){.qfs-shell{grid-template-columns:minmax(0,1fr)}.qfs-navigator{max-height:210px}.qfs-controls,.qct-controls{top:44px}.qfs-controls label{flex-basis:100%}.qfs-code-controls label{max-width:100%}.qfs-code-controls select{max-width:240px}.qfs-source-links>span{margin-left:0}.qfs-code-pane{height:55vh}.qfs-code-line{font-size:10px}.qfs-code-controls input[type="search"]{width:125px}.qct-tree{padding:8px;font-size:12px}.qct-controls output{flex-basis:100%;margin-left:0}.qct-call{scroll-margin-top:130px}}
+@media print{.qfs-controls,.qfs-code-controls,.qfs-navigator,.qct-controls,.qct-phases,.qct-code-tools{display:none!important}.qfs-shell,.qfs-with-watch .qfs-workspace{display:block}.qfs-code-pane,.qfs-watch{height:auto;max-height:none;overflow:visible}.qfs-code-line>code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}.qfs-code-content{width:100%}.qfs-gutter{position:static!important}.qct-tree{overflow:visible;border:0;padding:0}.qct-document{width:auto}.qct-line,.qct-source>summary,.qct-notes>summary{white-space:pre-wrap;overflow-wrap:anywhere}.q-source-reader .qct-code-line>code{white-space:pre-wrap;overflow-wrap:anywhere}.qct-watch{max-width:100%}}

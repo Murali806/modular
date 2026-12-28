@@ -1,4 +1,4 @@
-/* Two offline readers share exact files; annotations never replace source lines. */
+/* The full-file reader and inline call tree share exact, offline source files. */
 (() => {
   'use strict';
   const catalog=window.QKVSourceCatalog, math=window.QKVProjection;
@@ -6,8 +6,10 @@
   const files=new Map(catalog.files.map(file=>[file.id,file]));
   const nodes=new Map(catalog.nodes.map(node=>[node.id,node]));
   const stops=catalog.nodes.filter(node=>node.file);
+  const algorithmNodes=new Map(catalog.algorithmNodes.map(node=>[node.id,node]));
+  const algorithmStops=catalog.algorithmNodes.filter(node=>node.file);
   const children=new Map();
-  for(const node of catalog.nodes) {
+  for(const node of catalog.algorithmNodes) {
     const key=node.parent||'';
     if(!children.has(key))children.set(key,[]);
     children.get(key).push(node);
@@ -50,8 +52,37 @@
     });
   }
 
+  function updateWatch(root,note) {
+    const q=selector=>root.querySelector(selector),view=name=>q('[data-view="'+name+'"]'),action=name=>q('[data-action="'+name+'"]');
+    const j=integer(action('chunk').value,0,127),half=integer(action('half').value,0,1),fixture=action('fixture').value;
+    action('chunk').value=j;
+    const values=workedValues(j,half,fixture);
+    const noteText=note.diagram+'\n'+note.watches.map(([,value])=>value).join('\n');
+    const uses=names=>names.some(name=>noteText.includes('{{'+name+'}}'));
+    action('fixture').closest('label').hidden=!uses(['previous','delta','acc','carried','chunkSum','chunkAcc','final','rounded']);
+    action('chunk').closest('label').hidden=!uses(['j','slot','k0','kLast','kEnd','halfK','halfLast','previous','delta','acc','carried','chunkSum','chunkAcc']);
+    action('half').closest('label').hidden=!uses(['half','halfK','halfLast','previous','delta','acc']);
+    q('.qfs-example-controls').hidden=!noteText.includes('{{');
+    view('watch-title').textContent=note.title;
+    view('watches').innerHTML='<table><thead><tr><th>Watch</th><th>Example value</th></tr></thead><tbody>'+note.watches.map(([name,value])=>
+      `<tr><th scope="row">${esc(name)}</th><td>${esc(substitute(value,values))}</td></tr>`).join('')+'</tbody></table>';
+    view('diagram').textContent=substitute(note.diagram,values);
+    view('explanation').textContent=note.explanation;
+    root.dataset.exampleAcc=String(values.acc);root.dataset.exampleFinal=String(values.final);root.dataset.exampleRounded=String(values.rounded);
+    root.dataset.fixture=fixture;root.dataset.chunk=String(j);root.dataset.half=String(half);
+  }
+  async function writeClipboard(text) {
+    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
+    else {
+      const box=document.createElement('textarea');box.value=text;
+      box.style.position='fixed';box.style.left='-10000px';document.body.append(box);box.select();
+      const copied=document.execCommand('copy');box.remove();
+      if(!copied)throw new Error('Clipboard unavailable');
+    }
+  }
+
   function reader(root) {
-    const number=root.id.endsWith('6')?6:5,tree=number===6;
+    const number=5;
     const q=selector=>root.querySelector(selector),view=name=>q('[data-view="'+name+'"]'),action=name=>q('[data-action="'+name+'"]');
     const section=root.closest('.q-section');
     let current=stops[0],payload=null,renderKey='',renderedText='',version=0,selectedLine=1,initialized=false;
@@ -61,39 +92,19 @@
     const setText=(name,text)=>{view(name).textContent=text;};
     const buttons=(selector)=>[...root.querySelectorAll(selector)];
 
-    function treeList(parent='') {
-      return '<ul class="qfs-tree">'+(children.get(parent)||[]).map(node=>{
-        const branch=children.has(node.id);
-        const toggle=branch?`<button type="button" class="qfs-toggle" data-toggle="${node.id}" aria-expanded="true" aria-controls="${root.id}-branch-${node.id}" aria-label="Collapse ${esc(node.label)}">▾</button>`:'<span class="qfs-leaf" aria-hidden="true">·</span>';
-        const label=node.file?`<button type="button" class="qfs-stop-button" data-stop="${node.id}">${esc(node.label)}</button>`:`<strong>${esc(node.label)}</strong>`;
-        return `<li data-tree-node="${node.id}"><div class="qfs-tree-row">${toggle}<span class="qfs-tree-label"><small>${esc(node.edge)}</small>${label}</span>`+
-          (node.file?`<a href="${esc(sourceLink(files.get(node.file),node.line))}" target="_blank" rel="noopener" aria-label="Original source for ${esc(node.label)}">↗</a>`:'')+'</div>'+
-          (branch?`<div id="${root.id}-branch-${node.id}" data-branch="${node.id}">${treeList(node.id)}</div>`:'')+'</li>';
-      }).join('')+'</ul>';
-    }
     function setup() {
       if(initialized)return;
       initialized=true;
       action('stop').innerHTML=stops.map((node,i)=>`<option value="${node.id}">${i+1}. ${esc(node.label)}</option>`).join('');
-      view('navigation').innerHTML=tree?treeList():
+      view('navigation').innerHTML=
         '<ol class="qfs-files">'+catalog.files.map((file,i)=>`<li><button type="button" data-file="${file.id}"><b>${i+1}. ${esc(file.path.split('/').pop())}</b><small>${esc(file.path)}</small><span>${fmt(file.lines)} lines</span></button></li>`).join('')+'</ol>';
-      buttons('.qfs-controls,.qfs-code-controls,.qfs-nav-tools').forEach(el=>{el.hidden=false;});
+      buttons('.qfs-controls,.qfs-code-controls').forEach(el=>{el.hidden=false;});
       root.dataset.ready='true';
     }
     function markNavigation() {
-      buttons('[data-stop]').forEach(button=>{
-        if(button.dataset.stop===current.id)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');
-      });
       buttons('[data-file]').forEach(button=>{
         if(button.dataset.file===current.file)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
       });
-      let parent=current.parent;
-      while(parent) {
-        const branch=q('[data-branch="'+parent+'"]'),toggle=q('[data-toggle="'+parent+'"]');
-        if(branch)branch.hidden=false;
-        if(toggle){toggle.setAttribute('aria-expanded','true');toggle.textContent='▾';toggle.setAttribute('aria-label','Collapse '+nodes.get(parent).label);}
-        parent=nodes.get(parent)?.parent;
-      }
       const active=q('.qfs-navigator [aria-current]'),nav=q('.qfs-navigator');
       if(active) {
         const top=active.getBoundingClientRect().top-nav.getBoundingClientRect().top;
@@ -101,22 +112,7 @@
       }
     }
     function watches() {
-      const j=integer(action('chunk').value,0,127),half=integer(action('half').value,0,1),fixture=action('fixture').value;
-      action('chunk').value=j;
-      const values=workedValues(j,half,fixture),note=catalog.notes[current.note];
-      const noteText=note.diagram+'\n'+note.watches.map(([,value])=>value).join('\n');
-      const uses=names=>names.some(name=>noteText.includes('{{'+name+'}}'));
-      action('fixture').closest('label').hidden=!uses(['previous','delta','acc','carried','chunkSum','chunkAcc','final','rounded']);
-      action('chunk').closest('label').hidden=!uses(['j','slot','k0','kLast','kEnd','halfK','halfLast','previous','delta','acc','carried','chunkSum','chunkAcc']);
-      action('half').closest('label').hidden=!uses(['half','halfK','halfLast','previous','delta','acc']);
-      q('.qfs-example-controls').hidden=!noteText.includes('{{');
-      setText('watch-title',note.title);
-      view('watches').innerHTML='<table><thead><tr><th>Watch</th><th>Example value</th></tr></thead><tbody>'+note.watches.map(([name,value])=>
-        `<tr><th scope="row">${esc(name)}</th><td>${esc(substitute(value,values))}</td></tr>`).join('')+'</tbody></table>';
-      setText('diagram',substitute(note.diagram,values));
-      setText('explanation',note.explanation);
-      root.dataset.exampleAcc=String(values.acc);root.dataset.exampleFinal=String(values.final);root.dataset.exampleRounded=String(values.rounded);
-      root.dataset.fixture=fixture;root.dataset.chunk=String(j);root.dataset.half=String(half);
+      updateWatch(root,catalog.notes[current.note]);
     }
     function showWatch(open) {
       q('.qfs-watch').hidden=!open;root.classList.toggle('qfs-with-watch',open);
@@ -179,7 +175,7 @@
       view('source-link').hidden=false;view('source-link').href=sourceLink(file,line);
       view('raw-link').hidden=false;view('raw-link').href=file.raw;
       const cross=q('.qfs-fallback a[href^="#"]');
-      cross.href='#q-source-'+(tree?5:6)+'-node-'+node.id;
+      cross.href=algorithmNodes.has(node.id)?'#q-source-6-node-'+node.id:'#q-source-call-tree';
       watches();markNavigation();
       if(hash)history.replaceState(null,'',nodeHash(node.id));
       setText('status','Loading complete source…');
@@ -215,30 +211,15 @@
     async function copy() {
       if(!payload)return;
       try {
-        if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(renderedText);
-        else {
-          const box=document.createElement('textarea');box.value=renderedText;
-          box.style.position='fixed';box.style.left='-10000px';document.body.append(box);box.select();
-          const copied=document.execCommand('copy');box.remove();
-          if(!copied)throw new Error('Clipboard unavailable');
-        }
+        await writeClipboard(renderedText);
         setText('find-status','Complete code copied.');
       } catch(_) {setText('find-status','Clipboard unavailable. Use Complete file to select or save the source.');}
     }
     root.addEventListener('click',event=>{
       const comment=event.target.closest('[data-comment]');
       if(comment){showWatch(true);choose(nodes.get(comment.dataset.comment));return;}
-      const stop=event.target.closest('[data-stop]');
-      if(stop){choose(nodes.get(stop.dataset.stop));return;}
       const file=event.target.closest('button[data-file]');
       if(file){choose(stops.find(node=>node.file===file.dataset.file),{whole:true});return;}
-      const toggle=event.target.closest('[data-toggle]');
-      if(toggle) {
-        const open=toggle.getAttribute('aria-expanded')!=='true';
-        toggle.setAttribute('aria-expanded',String(open));toggle.textContent=open?'▾':'▸';
-        toggle.setAttribute('aria-label',(open?'Collapse ':'Expand ')+nodes.get(toggle.dataset.toggle).label);
-        q('[data-branch="'+toggle.dataset.toggle+'"]').hidden=!open;return;
-      }
       const button=event.target.closest('button[data-action]');if(!button)return;
       const name=button.dataset.action,index=stops.indexOf(current);
       if(name==='next'||name==='previous')choose(stops[index+(name==='next'?1:-1)]);
@@ -247,14 +228,6 @@
       if(name==='find-next')findNext();
       if(name==='copy')copy();
       if(name==='retry')choose(current,{line:selectedLine,hash:false});
-      if(name==='expand-tree'||name==='collapse-tree') {
-        const open=name==='expand-tree';
-        buttons('[data-toggle]').forEach(b=>{
-          b.setAttribute('aria-expanded',String(open));b.textContent=open?'▾':'▸';
-          b.setAttribute('aria-label',(open?'Collapse ':'Expand ')+nodes.get(b.dataset.toggle).label);
-        });
-        buttons('[data-branch]').forEach(branch=>{branch.hidden=!open;});
-      }
     });
     root.addEventListener('change',event=>{
       const name=event.target.dataset.action;
@@ -271,12 +244,158 @@
       const node=match[2]?nodes.get(match[2]):stops.find(n=>n.file===match[3]);
       if(!node?.file)return false;
       for(let ancestor=root.parentElement;ancestor;ancestor=ancestor.parentElement)if(ancestor.tagName==='DETAILS')ancestor.open=true;
-      choose(node,{hash:false,whole:Boolean(match[3]),line:match[4]?integer(match[4],1,files.get(node.file).lines):node.line});
+      choose(node,{hash:false,whole:true,line:match[4]?integer(match[4],1,files.get(node.file).lines):node.line});
       section.scrollIntoView({block:'start'});return true;
     }
     window.addEventListener('hashchange',revealHash);
     section.addEventListener('toggle',()=>{if(section.open&&!initialized)choose(current,{hash:false});});
     if(!revealHash()&&section.open)choose(current,{hash:false});
   }
-  document.querySelectorAll('.q-source-reader').forEach(reader);
+  function inlineTree(root) {
+    const q=selector=>root.querySelector(selector),view=name=>q('[data-tree-view="'+name+'"]');
+    const section=root.closest('.q-section'),metadata=new Map(),requests=new Map();
+    let initialized=false,loading=null,navigation=0;
+    const prefix=text=>'<span class="qct-prefix" aria-hidden="true">'+esc(text)+'</span>';
+    const row=(stem,body,extra='')=>'<div class="qct-line '+extra+'">'+prefix(stem)+body+'</div>';
+    const nodeId=node=>'q-source-6-'+(node.file?'node-':'phase-')+node.id;
+    function rails(stem) {
+      return '<span class="qct-rails" aria-hidden="true" style="width:'+stem.length+'ch">'+
+        [...stem].map((char,i)=>char==='│'?'<i style="left:'+(i+.5)+'ch"></i>':'').join('')+'</span>';
+    }
+    function branches(parent='',ancestor='') {
+      const siblings=children.get(parent)||[];
+      return siblings.map((node,index)=>{
+        const last=index===siblings.length-1,stem=ancestor+(last?'   ':'│  '),hasChildren=children.has(node.id);
+        const file=files.get(node.file),sourceStem=stem+'│  ';
+        metadata.set(node.id,{stem,sourceStem});
+        const label=file?'<a href="'+esc(sourceLink(file,node.line))+'" target="_blank" rel="noopener">'+esc(node.label)+'</a>':'<strong>'+esc(node.label)+'</strong>';
+        let html='<section class="qct-node" data-tree-node="'+node.id+'">'+
+          '<div class="qct-line qct-call'+(file?'':' qct-phase')+'" id="'+nodeId(node)+'">'+prefix(ancestor+(last?'└─ ':'├─ '))+label+
+          (file?' <small class="qct-edge">['+esc(node.edge)+']</small>':'')+'</div>';
+        if(file) {
+          html+=row(stem+'│  ','<span class="qct-path">FILE: '+esc(file.path)+'</span>');
+          html+='<details class="qct-source" data-source="'+node.id+'" open><summary>'+prefix(stem+'├─ ')+
+            '<span class="qct-disclosure-label">Source · complete definition · L'+node.first+'–'+node.last+'</span></summary>';
+          html+=row(sourceStem,'<button type="button" data-tree-copy="'+node.id+'" disabled>Copy code</button> '+
+            '<a href="#q-source-5-node-'+node.id+'">File view ↗</a> · <a href="'+esc(file.raw)+'" target="_blank" rel="noopener">Complete file ↗</a> '+
+            '<span class="qct-copy-state" data-copy-state="'+node.id+'" role="status"></span>','qct-code-tools');
+          html+='<div class="qct-source-body" data-code="'+node.id+'">'+row(sourceStem,'Loading complete definition…')+'</div></details>';
+          const notes=node.notes||[node.note];
+          notes.forEach((key,i)=>{
+            const more=hasChildren||i<notes.length-1,noteStem=stem+(more?'│  ':'   '),noteId=i===0?node.id:node.id+'-'+key;
+            html+='<details class="qct-notes" data-note="'+noteId+'" data-note-key="'+key+'"><summary>'+prefix(stem+(more?'├─ ':'└─ '))+
+              '<span class="qct-disclosure-label">Watch + diagram · '+esc(catalog.notes[key].title)+'</span></summary>'+
+              '<div class="qct-note-inline">'+rails(noteStem)+'<div class="qfs-watch qct-watch" data-watch="'+noteId+'" data-note-key="'+key+'"></div></div></details>';
+          });
+        }
+        if(hasChildren)html+=branches(node.id,stem);
+        return html+row(stem,'')+'</section>';
+      }).join('');
+    }
+    function progress() {
+      const done=q('.qct-tree').querySelectorAll('.qct-source[data-loaded="true"]').length;
+      const failed=q('.qct-tree').querySelectorAll('.qct-source[data-loaded="error"]').length;
+      root.dataset.loading=done===algorithmStops.length?'false':failed?'error':'true';
+      view('count').textContent=done+' / '+algorithmStops.length+' complete algorithm definitions';
+      view('status').textContent=done===algorithmStops.length?
+        'Every definition is shown in full, with source line links. Watch notes open directly below their call.':
+        failed?'Some definitions could not load. Use Retry or their Complete file links.':'Loading complete source into the tree…';
+    }
+    function populate(node) {
+      const cell=q('[data-source="'+node.id+'"]'),body=q('[data-code="'+node.id+'"]');
+      if(cell.dataset.loaded==='true')return Promise.resolve(true);
+      if(requests.has(node.id))return requests.get(node.id);
+      cell.dataset.loaded='loading';
+      const file=files.get(node.file),stem=metadata.get(node.id).sourceStem;
+      const request=load(file).then(payload=>{
+        const lines=payload.text.split('\n').slice(node.first-1,node.last);
+        body.innerHTML=lines.map((source,i)=>{
+          const at=node.first+i;
+          return '<div class="qct-line qct-code-line'+(at===node.line?' qct-focus':'')+'" data-line="'+at+'">'+prefix(stem)+
+            '<a class="qct-line-number" href="'+esc(sourceLink(file,at))+'" target="_blank" rel="noopener" aria-label="Source line '+at+'">'+at+'</a>'+
+            '<code>'+esc(source)+'</code></div>';
+        }).join('');
+        cell.dataset.loaded='true';cell.dataset.file=node.file;cell.dataset.first=node.first;cell.dataset.last=node.last;
+        q('[data-tree-copy="'+node.id+'"]').disabled=false;
+        progress();return true;
+      }).catch(error=>{
+        cell.dataset.loaded='error';requests.delete(node.id);
+        body.innerHTML=row(stem,esc(error.message)+' <button type="button" data-tree-retry="'+node.id+'">Retry</button>');
+        progress();return false;
+      });
+      requests.set(node.id,request);return request;
+    }
+    function ensure() {
+      if(initialized)return loading;
+      initialized=true;
+      view('tree').innerHTML='<div class="qct-document">'+
+        row('','<strong>QKV PROJECTION — Python + Mojo algorithm source call tree</strong>')+
+        row('│  ','X[512,4096] × Wstack.T[4096,12288] → C[512,12288] = [Q | K | V]')+
+        row('│  ','Illustrated A100 / BF16 · BM=BN=128, BK=32 · grid=(96,4,1), block=(128,1,1)')+
+        row('│','')+branches()+'</div>';
+      view('phases').innerHTML=(children.get('')||[]).map(node=>'<a href="#'+nodeId(node)+'">'+esc(node.label.split(' · ').slice(0,2).join(' · '))+'</a>').join('');
+      q('.qct-controls').hidden=false;root.dataset.ready='true';progress();
+      loading=Promise.all(algorithmStops.map(populate));return loading;
+    }
+    function showNote(cell) {
+      const panel=cell.querySelector('[data-watch]');
+      if(panel.dataset.ready!=='true') {
+        panel.append(q('#qct-watch-template').content.cloneNode(true));panel.dataset.ready='true';
+      }
+      updateWatch(panel,catalog.notes[cell.dataset.noteKey]);
+    }
+    root.addEventListener('toggle',event=>{
+      const cell=event.target;
+      if(!cell.open)return;
+      if(cell.matches('.qct-notes'))showNote(cell);
+      if(cell.matches('.qct-source'))populate(algorithmNodes.get(cell.dataset.source));
+    },true);
+    root.addEventListener('change',event=>{
+      const panel=event.target.closest('[data-watch]');
+      if(panel&&['fixture','chunk','half'].includes(event.target.dataset.action))updateWatch(panel,catalog.notes[panel.dataset.noteKey]);
+    });
+    root.addEventListener('click',async event=>{
+      const copy=event.target.closest('[data-tree-copy]');
+      if(copy) {
+        const node=algorithmNodes.get(copy.dataset.treeCopy),status=q('[data-copy-state="'+node.id+'"]');
+        try {
+          const payload=await load(files.get(node.file));
+          const text=payload.text.split('\n').slice(node.first-1,node.last).join('\n')+
+            (node.last<files.get(node.file).lines||payload.text.endsWith('\n')?'\n':'');
+          await writeClipboard(text);status.textContent='Complete definition copied.';
+        } catch(_) {status.textContent='Use Complete file to select or save the source.';}
+        return;
+      }
+      const retry=event.target.closest('[data-tree-retry]');
+      if(retry) {
+        const file=algorithmNodes.get(retry.dataset.treeRetry).file;
+        await Promise.all(algorithmStops.filter(n=>n.file===file).map(populate));return;
+      }
+      const control=event.target.closest('[data-tree-action]');if(!control)return;
+      const action=control.dataset.treeAction;
+      if(action==='hide-notes')root.querySelectorAll('.qct-notes').forEach(cell=>{cell.open=false;});
+      if(action==='expand-code'||action==='collapse-code')root.querySelectorAll('.qct-source').forEach(cell=>{cell.open=action==='expand-code';});
+    });
+    async function revealHash() {
+      const legacy=location.hash.match(/^#q-source-6-file-([a-z0-9_]+)-L(\d+)$/);
+      if(legacy) {location.hash='#q-source-5-file-'+legacy[1]+'-L'+legacy[2];return;}
+      const hash=location.hash,match=hash.match(/^#q-source-6-(node|phase)-([a-z0-9-]+)$/);
+      if(!match)return;
+      if(!algorithmNodes.has(match[2])) {
+        if(nodes.get(match[2])?.file)location.hash='#q-source-5-node-'+match[2];
+        return;
+      }
+      const token=++navigation,node=algorithmNodes.get(match[2]);section.open=true;
+      await ensure();if(token!==navigation||location.hash!==hash)return;
+      if(node.file)q('[data-source="'+node.id+'"]').open=true;
+      root.querySelector('.qct-selected')?.classList.remove('qct-selected');
+      const target=q('#'+nodeId(node));target.classList.add('qct-selected');
+      root.dataset.current=node.id;target.scrollIntoView({block:'start'});
+    }
+    window.addEventListener('hashchange',revealHash);
+    section.addEventListener('toggle',()=>{if(section.open)ensure();});
+    if(section.open)ensure();revealHash();
+  }
+  document.querySelectorAll('.q-source-reader[data-mode="files"]').forEach(reader);
+  document.querySelectorAll('.q-source-reader[data-mode="inline-tree"]').forEach(inlineTree);
 })();

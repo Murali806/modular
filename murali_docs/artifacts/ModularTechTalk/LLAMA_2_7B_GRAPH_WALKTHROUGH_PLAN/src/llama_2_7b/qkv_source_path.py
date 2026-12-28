@@ -128,6 +128,56 @@ PATH = [
 ]
 
 
+def algorithm(ident, *children, **options):
+    """Reuse an exact source stop in the algorithm-only call tree."""
+    return dict(id=ident, children=list(children), **options)
+
+
+ALGORITHM_PATH = [
+    group("algorithm-python", "A · PYTHON · express QKV = X @ Wstack.T",
+        algorithm("stack-call",
+            algorithm("stack-property",
+                algorithm("concat-children",
+                    algorithm("child"),
+                    algorithm("concat"))),
+            algorithm("linear",
+                algorithm("transpose-property",
+                    algorithm("transpose-method", algorithm("transpose-op"))),
+                algorithm("matmul-op")))),
+    group("algorithm-launch", "B · MOJO HOST · dispatch and launch the QKV matmul",
+        algorithm("adapter",
+            algorithm("mojo-matmul",
+                algorithm("matmul-impl",
+                    algorithm("gpu-entry",
+                        algorithm("gpu-dispatch",
+                            algorithm("fallback-config"),
+                            algorithm("dispatch-runtime",
+                                algorithm("multistage",
+                                    algorithm("runtime-launch",
+                                        algorithm("config-type", edge="grid / block / shared-memory calculations")))))))))),
+    group("algorithm-gpu", "C · MOJO GPU · compute and store each output tile",
+        algorithm("device-kernel",
+            algorithm("kernel-impl",
+                algorithm("swizzle"),
+                algorithm("iterator", edge="A / B tile iterators"),
+                algorithm("multistage-mma",
+                    algorithm("copy-helper", algorithm("tile-copy")),
+                    algorithm("copy-commit"),
+                    algorithm("copy-wait"),
+                    algorithm("input-barrier"),
+                    algorithm("load-a"),
+                    algorithm("load-b"),
+                    algorithm("mma-wrapper",
+                        algorithm("tensor-mma",
+                            algorithm("intrinsic", algorithm("nvidia-mma")))),
+                    notes=["pipeline-mma", "prefetch", "keep"]),
+                algorithm("output-stage"),
+                algorithm("output-barrier"),
+                algorithm("output-copy"),
+                notes=["kernel", "shared", "accumulators"]))),
+]
+
+
 def note(title, watches, diagram, explanation):
     return dict(title=title, watches=watches, diagram=diagram, explanation=explanation)
 
