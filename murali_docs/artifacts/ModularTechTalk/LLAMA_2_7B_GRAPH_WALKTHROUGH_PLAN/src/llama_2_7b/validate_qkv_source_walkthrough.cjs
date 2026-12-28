@@ -152,6 +152,7 @@ async function openNote(page,id) {
 async function checkCallTree(page) {
   const actual=await page.locator('#q-source-6').evaluate(root=>({
     splitPanes:root.querySelectorAll('.qfs-navigator,.qfs-main,.qfs-shell,.qfs-code-pane').length,
+    toolbars:root.querySelectorAll('.qct-controls,[data-tree-action="hide-notes"],[data-tree-view="count"]').length,
     nodes:[...root.querySelectorAll('.qct-node')].map(node=>({
       id:node.dataset.treeNode,parent:node.parentElement.closest('.qct-node')?.dataset.treeNode||null,
       prefix:node.querySelector(':scope > .qct-call > .qct-prefix').textContent,
@@ -164,6 +165,7 @@ async function checkCallTree(page) {
     text:root.querySelector('.qct-tree').textContent,
   }));
   assert.equal(actual.splitPanes,0,'Section 6 is one connected call tree');
+  assert.equal(actual.toolbars,0,'Section 6 has no floating watch/count toolbar');
   assert.equal(actual.code,0,'Source bodies and code controls do not belong in section 6');
   assert(!actual.text.includes('Source · complete definition'));
   assert.deepEqual(actual.nodes.map(n=>n.id),catalog.algorithmNodes.map(n=>n.id));
@@ -273,7 +275,7 @@ async function checkCallTree(page) {
     await mmaWatch.locator('[data-action=fixture]').selectOption('dense');
     assert((await mmaWatch.locator('[data-view=diagram]').textContent()).includes('k=4080…4095'));
     assert.equal(await outputWatch.getAttribute('data-example-rounded'),'7.5','Each call retains its own watch state');
-    await page.locator('#q-source-6 [data-tree-action=hide-notes]').click();
+    while(await page.locator('#q-source-6 .qct-notes[open]').count())await page.locator('#q-source-6 .qct-notes[open] > summary').first().click();
     assert.equal(await page.locator('#q-source-6 .qct-notes[open]').count(),0);
     const firstNote=page.locator('#q-source-6 [data-note=stack-call] > summary');
     await firstNote.focus();await firstNote.press('Enter');
@@ -313,10 +315,11 @@ async function checkCallTree(page) {
     assert(await page.locator('#q-source-6-node-tensor-mma').evaluate(el=>el.classList.contains('qct-selected')),'A node link selects its call-tree line');
     await page.reload();await wait(page,6,'tensor-mma');
     await page.locator('#q-source-6 .qct-phases a[href$="algorithm-gpu"]').click();await wait(page,6,'algorithm-gpu');
-    assert(await page.locator('#q-source-6-phase-algorithm-gpu').evaluate(el=>el.getBoundingClientRect().top>=48),'Phase anchors clear the toolbar');
+    assert(await page.locator('#q-source-6-phase-algorithm-gpu').evaluate(el=>el.getBoundingClientRect().top>=48),'Phase anchors clear the theme chooser');
     await page.goto(url+'#q-source-6-node-add-weight');await wait(page,5,'add-weight');
     assert(page.url().endsWith('#q-source-5-node-add-weight'),'Older lifecycle links resolve to the full-file reader');
     await page.goto(url+'#q-source-6-file-'+tensor.id+'-L1');await wait(page,5);
+    await page.locator('#q-source-5[data-file="'+tensor.id+'"] .qfs-current[data-line="1"]').waitFor();
     assert.equal(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),'1');
 
     for(const id of ['selection-score','dispatch-runtime','launch-shared-helper']) {
@@ -335,13 +338,13 @@ async function checkCallTree(page) {
           await page.setViewportSize({width,height:1000});
           const bounds=await page.locator('#q-source-'+number).evaluate((root,number)=>{
             const watch=root.querySelector(number===5?'.qfs-watch':'[data-watch=stack-call]');
-            const controls=root.querySelector(number===5?'.qfs-controls':'.qct-controls');
+            const controls=number===5?root.querySelector('.qfs-controls'):null;
             const tree=root.querySelector('.qct-tree');
             return {
               root:root.scrollWidth-root.clientWidth,
               page:document.documentElement.scrollWidth-document.documentElement.clientWidth,
               table:watch.querySelector('table').getBoundingClientRect().width,watch:watch.clientWidth,
-              control:controls.scrollWidth-controls.clientWidth,
+              control:controls?controls.scrollWidth-controls.clientWidth:0,
               tree:tree?tree.scrollHeight-tree.clientHeight:0,
             };
           },number);

@@ -7,7 +7,6 @@
   const nodes=new Map(catalog.nodes.map(node=>[node.id,node]));
   const stops=catalog.nodes.filter(node=>node.file);
   const algorithmNodes=new Map(catalog.algorithmNodes.map(node=>[node.id,node]));
-  const algorithmStops=catalog.algorithmNodes.filter(node=>node.file);
   const children=new Map();
   for(const node of catalog.algorithmNodes) {
     const key=node.parent||'';
@@ -301,8 +300,7 @@
         row('│  ','Checks and math are labelled; function links open source in a new tab. No GPU run measured.')+
         row('│','')+branches()+'</div>';
       view('phases').innerHTML=(children.get('')||[]).map(node=>'<a href="#'+nodeId(node)+'">'+esc(node.label.split(' · ').slice(0,2).join(' · '))+'</a>').join('');
-      q('.qct-controls').hidden=false;root.dataset.ready='true';root.dataset.loading='false';
-      view('count').textContent=algorithmStops.length+' source-linked calls / steps';
+      root.dataset.ready='true';root.dataset.loading='false';
       view('status').textContent='Click any linked call or check for its source. Watch notes open below that call.';
     }
     function showNote(cell) {
@@ -320,11 +318,6 @@
     root.addEventListener('change',event=>{
       const panel=event.target.closest('[data-watch]');
       if(panel&&['fixture','chunk','half'].includes(event.target.dataset.action))updateWatch(panel,catalog.notes[panel.dataset.noteKey]);
-    });
-    root.addEventListener('click',event=>{
-      const control=event.target.closest('[data-tree-action]');if(!control)return;
-      const action=control.dataset.treeAction;
-      if(action==='hide-notes')root.querySelectorAll('.qct-notes').forEach(cell=>{cell.open=false;});
     });
     function revealHash() {
       const legacy=location.hash.match(/^#q-source-6-file-([a-z0-9_]+)-L(\d+)$/);

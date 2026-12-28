@@ -62,14 +62,12 @@
 /* Section 06: one full-width call tree; source opens separately and notes stay inline. */
 .qct-phases{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0;font:11px/1.5 system-ui,sans-serif}
 .qct-phases a{padding:3px 7px;border:1px solid var(--border);border-radius:4px;background:var(--note)}
-.qct-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:48px;z-index:1;margin:8px 0 0;padding:6px 8px;border:1px solid var(--border);border-radius:5px;background:var(--note);box-shadow:0 2px 6px #0002}
-.qct-controls output{margin-left:auto;font:11px/1.5 Consolas,monospace;color:var(--comment)}
 .qct-tree{max-width:100%;overflow-x:auto;margin:8px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:var(--code);font:13px/1.75 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;tab-size:4;font-variant-ligatures:none}
 .qct-document{width:max-content;min-width:100%}
 .qct-node,.qct-notes{margin:0;padding:0;border:0;background:transparent}
 .qct-line{min-height:1.75em;white-space:pre;overflow-wrap:normal}
 .qct-prefix{display:inline-block;white-space:pre;color:var(--comment);user-select:none}
-.qct-call{scroll-margin-top:100px}
+.qct-call{scroll-margin-top:55px}
 .qct-call a{color:var(--qs-blue)}
 .qct-source-arrow{font-size:11px}
 .qct-phase strong{color:var(--qs-green)}
@@ -90,5 +88,5 @@
 .q-source-reader .qct-watch table,.q-source-reader .qct-watch p{font-size:12px}
 .q-source-reader .qct-watch .qfs-diagram{font-size:12px}
 @media(max-width:1100px){.qfs-shell{grid-template-columns:190px minmax(0,1fr)}.qfs-with-watch .qfs-workspace{grid-template-columns:minmax(0,1fr)}.qfs-watch{max-height:none}.qfs-code-pane{height:55vh}.qfs-navigator{max-height:70vh}}
-@media(max-width:680px){.qfs-shell{grid-template-columns:minmax(0,1fr)}.qfs-navigator{max-height:210px}.qfs-controls,.qct-controls{top:44px}.qfs-controls label{flex-basis:100%}.qfs-code-controls label{max-width:100%}.qfs-code-controls select{max-width:240px}.qfs-source-links>span{margin-left:0}.qfs-code-pane{height:55vh}.qfs-code-line{font-size:10px}.qfs-code-controls input[type="search"]{width:125px}.qct-tree{padding:8px;font-size:12px}.qct-controls output{flex-basis:100%;margin-left:0}.qct-call{scroll-margin-top:130px}}
-@media print{.qfs-controls,.qfs-code-controls,.qfs-navigator,.qct-controls,.qct-phases{display:none!important}.qfs-shell,.qfs-with-watch .qfs-workspace{display:block}.qfs-code-pane,.qfs-watch{height:auto;max-height:none;overflow:visible}.qfs-code-line>code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}.qfs-code-content{width:100%}.qfs-gutter{position:static!important}.qct-tree{overflow:visible;border:0;padding:0}.qct-document{width:auto}.qct-line,.qct-notes>summary{white-space:pre-wrap;overflow-wrap:anywhere}.qct-watch{max-width:100%}}
+@media(max-width:680px){.qfs-shell{grid-template-columns:minmax(0,1fr)}.qfs-navigator{max-height:210px}.qfs-controls{top:44px}.qfs-controls label{flex-basis:100%}.qfs-code-controls label{max-width:100%}.qfs-code-controls select{max-width:240px}.qfs-source-links>span{margin-left:0}.qfs-code-pane{height:55vh}.qfs-code-line{font-size:10px}.qfs-code-controls input[type="search"]{width:125px}.qct-tree{padding:8px;font-size:12px}}
+@media print{.qfs-controls,.qfs-code-controls,.qfs-navigator,.qct-phases{display:none!important}.qfs-shell,.qfs-with-watch .qfs-workspace{display:block}.qfs-code-pane,.qfs-watch{height:auto;max-height:none;overflow:visible}.qfs-code-line>code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}.qfs-code-content{width:100%}.qfs-gutter{position:static!important}.qct-tree{overflow:visible;border:0;padding:0}.qct-document{width:auto}.qct-line,.qct-notes>summary{white-space:pre-wrap;overflow-wrap:anywhere}.qct-watch{max-width:100%}}

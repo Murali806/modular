@@ -204,8 +204,6 @@ def render_inline_tree():
         'Click a call or check to open its source in a new tab. '
         'Open <b>Watch + diagram</b> below a call for its variables and worked example.</p>'
         '<nav class="qct-phases" aria-label="Call stack phases" data-tree-view="phases"></nav>'
-        '<div class="qct-controls" hidden><button type="button" data-tree-action="hide-notes">Hide watch notes</button>'
-        '<output data-tree-view="count"></output></div>'
         '<div class="qct-tree" tabindex="0" aria-label="Connected call tree with source links" data-tree-view="tree">'
         '<p>Open this section to read the QKV matmul algorithm call tree.</p></div>'
         '<p class="qfs-status" data-tree-view="status" role="status"></p>'
