@@ -133,6 +133,177 @@ def algorithm(ident, *children, **options):
     return dict(id=ident, children=list(children), **options)
 
 
+def step(ident, label, ref, focus, *children, **options):
+    """Link a check or calculation to its line inside an existing definition."""
+    return dict(id=ident, label=label, ref=ref, focus=focus,
+                children=list(children), compact=True,
+                edge=options.pop("edge", "check"), notes=options.pop("notes", []), **options)
+
+
+A100_SELECTION = algorithm("fallback-config",
+    n("selection-bk", "_bk_base[BF16]() → BK base = 32", "q_config", "def _bk_base[", "config-candidates",
+      notes=[], lines=["BF16 uses 32 on this NVIDIA route; candidate C uses 2 × 32 = 64."]),
+    step("selection-candidates", "Build opt_list in source order: A, then B, then C", "fallback-config", "comptime opt_list =",
+         edge="candidates", lines=[
+             "     BM × BN × BK     stages     output tile per block",
+             "A    128 × 128 × 32      4       128 rows × 128 columns",
+             "B     64 × 256 × 32      4        64 rows × 256 columns",
+             "C    128 × 256 × 64      3       128 rows × 256 columns",
+             "C is enabled when gpu_info == A100. BM/BN cover C; BK steps through K.",
+         ], notes=["config-candidates"]),
+    step("selection-coverage", "For each candidate: count output blocks and base waves", "fallback-config", "var num_blocks =",
+         edge="math", lines=[
+             "blocks = ceil(M/BM) × ceil(N/BN); base_waves = ceil(blocks/108).",
+             "A: 4 × 96 = 384 blocks → 4 waves.  B: 8 × 48 = 384 → 4 waves.",
+             "C: 4 × 48 = 192 blocks → 2 waves.",
+             "This scoring estimate assumes one block per SM at a time.",
+         ]),
+    n("selection-shared", "_shared_memory_usage(tile, stages) → capacity check", "q_config", "def _shared_memory_usage[", "config-shared",
+      edge="call per candidate", lines=[
+          "Shared bytes = max(A/B staging, output staging, within-block reduction).",
+          "With BF16 and slice_k=1: A/B staging = stages × (BM×BK + BN×BK) × 2.",
+          "A: 64 KiB; B: 80 KiB; C: 144 KiB. All fit the A100 record's 164 KiB.",
+          "These are reusable chunks per block; full X, Wstack and C stay in global memory.",
+      ]),
+    step("selection-partitions", "Set allowed split-K counts, then test p = 1, 2, ...", "fallback-config", "var allowed_num_k_partitions =",
+         edge="loop", lines=[
+             "base_waves > 3 → only p=1. Otherwise NVIDIA permits up to p=8.",
+             "A/B therefore try p=1. C can try p=1…8, subject to the following checks:",
+             "Kpart = K // p; stop if Kpart < 1024 or K < p×BK.",
+             "Skip p=1 when stages != 4. Therefore C/p=1 is skipped.",
+             "p splits K across grid.z blocks; slice_k splits K across warps within a block.",
+         ]),
+    step("selection-score", "Score eligible choices; keep the smaller work estimate", "fallback-config", "var work_per_SM =",
+         edge="math", lines=[
+             "waves = ceil(p × blocks / 108); score = BM × BN × Kpart × waves.",
+             "Reject waves > 2×base_waves. On equal scores, prefer fewer waves.",
+             "A/p=1: 128×128×4096×4 = 268,435,456 → first best choice.",
+             "B/p=1:  64×256×4096×4 = 268,435,456 → equal score/waves; keep A.",
+             "C/p=2: 128×256×2048×4 = 268,435,456 → equal score/waves; keep A.",
+             "C/p=3: 6 waves > 4 allowed → reject. C/p=4: 8 waves > 4 → reject.",
+             "C/p=5: 4096//5 = 819 < 1024 → stop this candidate's partition loop.",
+             "No kernels are benchmarked in this selector; it compares arithmetic estimates.",
+         ], notes=["config-score"]),
+    n("selection-result", "MatmulConfig(...) → return best_config", "q_config", "    def __init__(", "config-handoff",
+      scope="struct MatmulConfig[", edge="construct / return", notes=[], lines=[
+          "block_tile_shape=(128,128,32); warp_tile_shape=(64,64,32).",
+          "num_pipeline_stages=4; num_k_partitions=1; num_warp_k_partitions=1.",
+          "This is the selector result for the stated inputs in the checked source.",
+      ]),
+    label="select_config(M=512, N=12288, K=4096, ctx)",
+    notes=[], lines=["IN: A100 target record, BF16 A/B/C, transpose_b=True. OUT: best_config."])
+
+
+A100_LAUNCH = algorithm("dispatch-runtime",
+    algorithm("multistage",
+        algorithm("runtime-launch",
+            step("launch-split-k", "runtime_config.num_k_partitions > 1? → False", "runtime-launch", "if runtime_config.num_k_partitions > 1:",
+                 lines=[
+                     "p=1: continue to standard GEMM; each output block covers all K=4096.",
+                     "The p>1 branch would allocate partial-output workspace, launch split-K,",
+                     "then call _split_k_reduce_impl to combine those partial sums into C.",
+                 ]),
+            step("launch-kernel-type", "Choose multistage_gemm_kernel specialization", "runtime-launch", "comptime gemm_kernel_type = multistage_gemm_kernel[",
+                 edge="specialize", lines=[
+                     "has_epilogue_fn=False; has_compute_fn=False → direct-output kernel.",
+                     "Specialize with c/a/b layouts, index types, engines and compile-time config.",
+                     "The following argument calculations happen on the host before submission.",
+                 ]),
+            algorithm("config-type",
+                n("launch-grid", "runtime_config.grid_dim(M,N)", "q_config", "    def grid_dim(", "launch-math",
+                  notes=[], lines=[
+                      "x = ceil(12288/128) = 96 column tiles; y = ceil(512/128) = 4 row tiles.",
+                      "z = num_k_partitions = 1. OUT: grid_dim=(96,4,1) → 384 blocks.",
+                  ]),
+                n("launch-block", "runtime_config.block_dim()", "q_config", "    def block_dim(", "launch-math",
+                  n("launch-threads", "num_threads() = num_warps_m() × num_warps_n() × warp_K × 32", "q_config", "    def num_threads(", "launch-math",
+                    n("launch-warp-m", "num_warps_m() → BM / WM = 128 / 64 = 2", "q_config", "    def num_warps_m(", "launch-math", notes=[], compact=True),
+                    n("launch-warp-n", "num_warps_n() → BN / WN = 128 / 64 = 2", "q_config", "    def num_warps_n(", "launch-math", notes=[], compact=True),
+                    notes=[], lines=["warp_K=1. OUT: 2 × 2 × 1 × 32 = 128 threads per block."], compact=True),
+                  notes=[], lines=["Return (num_threads(),1,1) → block_dim=(128,1,1)."]),
+                n("launch-shared", "runtime_config.shared_mem_usage()", "q_config", "    def shared_mem_usage(", "config-shared",
+                  n("launch-shared-helper", "_shared_memory_usage((128,128,32), stages=4, slice_k=1)", "q_config", "def _shared_memory_usage[", "config-shared",
+                    notes=[], compact=True, lines=[
+                        "A stages = 4×128×32×2 = 32,768 bytes; B stages = 32,768 bytes.",
+                        "Output staging = 128×128×2 = 32,768 bytes; within-block reduction = 0.",
+                        "max(65,536, 32,768, 0) = 65,536 bytes = 64 KiB per block.",
+                    ]), notes=[]),
+                label="MatmulConfig · evaluate the launch arguments", notes=[], edge="object methods"),
+            algorithm("enqueue", label="ctx.enqueue_function[gemm_kernel_type](c,a,b,...)", lines=[
+                "IN: views of the existing output C, input X and stored Wstack buffers.",
+                "grid_dim=(96,4,1); block_dim=(128,1,1); shared_mem_bytes=65,536.",
+                "FuncAttribute.MAX_DYNAMIC_SHARED_SIZE_BYTES is also set to 65,536.",
+                "SUBMIT one grid. GPU entry: multistage_gemm_kernel → expanded in C below.",
+                "The host call may return before the GPU finishes writing C.",
+            ]),
+            lines=["Read M=c.dim[0]=512 and N=c.dim[1]=12288; inspect runtime_config."]),
+        label="multistage_gemm[config=...](c,a,b,runtime_config,ctx)", notes=[], lines=[
+            "The direct-output overload forwards no_epilogue_fn and no_compute_fn.",
+            "It sets has_epilogue_fn=False and has_compute_fn=False on the next call.",
+        ]),
+    label="_multistage_gemm_runtime[kernels.ampere_128x128_4](best_config)",
+    notes=["config-handoff"], lines=[
+        "config in [...] selects compiled tile code. runtime_config in (...) is best_config.",
+        "Here both use tile=(128,128,32), warp=(64,64,32), stages=4; runtime p=1.",
+        "The helper captures c, a, b and ctx; it forwards the same buffer views.",
+        "With both callback flags False, take the direct-output overload below.",
+    ])
+
+
+A100_DISPATCH = algorithm("gpu-dispatch",
+    step("dispatch-earlier", "Earlier vendor / hardware branches → continue for this example", "gpu-dispatch", 'comptime if get_defined_bool["MODULE_USE_VENDOR_BLAS", False]():',
+         edge="guards", lines=[
+             "Assume MODULE_USE_VENDOR_BLAS=False. A100 does not match Apple, SM100 or H100.",
+             "A forced vendor path would return before reaching the generic selector below.",
+         ]),
+    step("dispatch-gate", "Generic Tensor Core gate → accepted", "gpu-dispatch", "and use_tensor_core",
+         edge="guards", lines=[
+             "Compile-time: supported BF16 operands/output, accelerator available, non-Apple,",
+             "use_tensor_core=True, and static N/K dimensions → select this branch.",
+             "Runtime multi_gemm_cond: 512 > 1, 12288 % 128 = 0, 4096 % 32 = 0, 4096 ≥ 128.",
+             "use_tensor_core permits this generic route; the other guards must also pass.",
+         ], notes=["tensor-core-gate"]),
+    step("dispatch-a100-lookup", "Try A100's tuning-table path before generic scoring", "gpu-dispatch", "and ctx.default_device_info == A100",
+         algorithm("a100-config",
+             algorithm("a100-table", label="get_dispatch_table() → empty dictionary in this snapshot", notes=[], lines=[
+                 "The source disables the old entries pending retuning.",
+             ]),
+             step("lookup-miss", "dict[key] is absent → return a sentinel config", "a100-config", "return dict[key]",
+                  edge="return", lines=["Sentinel: num_pipeline_stages=0. It signals a miss; it is not a launch config."]),
+             label="create_matmul_configs_ampere[key, BF16, BF16, BF16, True]()", notes=[]),
+         step("lookup-fallthrough", "curr_config.num_pipeline_stages == 0 → raise → except → continue", "gpu-dispatch", "if curr_config.num_pipeline_stages == 0:",
+              edge="fallback", lines=[
+                  "The except surrounds the entire Ms loop. This first miss exits the lookup.",
+                  "No later M entry is tried on this empty-table route; proceed to select_config.",
+              ]),
+         edge="lookup", lines=[
+             "Guard: A/B are equal half-float types, target record is A100, transpose_b=True.",
+             "Ms starts [16,32,64,128,256,512,...]. First M ≤ m=512 is M=16.",
+             'Build key="16_12288_4096" from M, static_N and static_K; call below.',
+         ], notes=["config-choice"]),
+    n("dispatch-kernels", "MatmulKernels[BF16,BF16,BF16,True]() → available specializations", "q_config", "struct MatmulKernels[", "config-candidates",
+      notes=[], edge="compile-time configs", lines=[
+          "ampere_128x128_4 → BM=128, BN=128, BK=32, stages=4.",
+          "ampere_256x64_4  → BM=64,  BN=256, BK=32, stages=4.",
+          "ampere_256x128_3 → BM=128, BN=256, BK=64, stages=3.",
+          "Names use BN×BM; block_tile_shape stores (BM,BN,BK).",
+      ]),
+    A100_SELECTION,
+    step("dispatch-specialization", "Match best_config to one compiled kernel specialization", "gpu-dispatch", "if best_config == kernels.ampere_256x64_4:",
+         n("config-equals", "MatmulConfig.__eq__ checks types, transpose, block tile and stage count", "q_config", "    def __eq__(self, rhs: MatmulConfig)", "config-handoff",
+           notes=[], compact=True, lines=[
+               "Compare B → False; compare C → False; take default A: ampere_128x128_4.",
+               "The equality test omits p. best_config still carries p to the runtime helper.",
+           ]),
+         edge="select"),
+    A100_LAUNCH,
+    label="_matmul_gpu_impl(c,a,b,ctx,...) · A100 QKV route", notes=[], lines=[
+        "IN: c=C[512,12288], a=X[512,4096], b=Wstack[12288,4096]; BF16.",
+        "transpose_b=True means logical B=Wstack.T[4096,12288]. M=512, N=12288, K=4096.",
+        "Assume static N/K, use_tensor_core=True, and no output-fusion callbacks.",
+    ])
+
+
 ALGORITHM_PATH = [
     group("algorithm-python", "A · PYTHON · express QKV = X @ Wstack.T",
         algorithm("stack-call",
@@ -149,12 +320,11 @@ ALGORITHM_PATH = [
             algorithm("mojo-matmul",
                 algorithm("matmul-impl",
                     algorithm("gpu-entry",
-                        algorithm("gpu-dispatch",
-                            algorithm("fallback-config"),
-                            algorithm("dispatch-runtime",
-                                algorithm("multistage",
-                                    algorithm("runtime-launch",
-                                        algorithm("config-type", edge="grid / block / shared-memory calculations")))))))))),
+                        A100_DISPATCH, notes=[], lines=["Forward c, a, b, ctx and the compile-time flags to the dispatcher."]),
+                    notes=[], lines=[
+                        "Verify ranks/layouts; return early for an empty output; select the GPU branch.",
+                        "The GPU call explicitly passes use_tensor_core=True and transpose_b=True here.",
+                    ])))),
     group("algorithm-gpu", "C · MOJO GPU · compute and store each output tile",
         algorithm("device-kernel",
             algorithm("kernel-impl",
@@ -315,9 +485,50 @@ NOTES = {
     "config-choice": note("Try the lookup, then score the generic candidates", [
         ["M,N,K", "512,12288,4096"], ["A100 SM record", "108"],
         ["table in this source snapshot", "empty; lookup returns num_pipeline_stages=0"],
-        ["lesson BM,BN,BK", "128,128,32"], ["lesson stages", "4"],
+        ["first lookup key", "16_12288_4096"],
+        ["generic result for these inputs", "BM=128, BN=128, BK=32, stages=4, p=1"],
     ], "A100 table match?\n├─ yes → table configuration\n└─ no  → candidate scoring\n          output tiles → waves → work estimate\n                    ↓\n              chosen configuration",
-    "get_dispatch_table currently returns an empty dictionary, so this lookup falls through to generic selection. The watch values demonstrate the lesson's stated 128×128×32 configuration; the selector can choose another candidate or split-K count."),
+    "get_dispatch_table returns an empty dictionary in the checked snapshot. The first missing key produces a zero-stage sentinel; the dispatcher's exception exits the Ms loop. The expanded tree then evaluates the generic selector with the stated A100/BF16 inputs."),
+    "tensor-core-gate": note("use_tensor_core enables this guarded generic route", [
+        ["caller", "_matmul_impl passes use_tensor_core=True"],
+        ["compile-time guards", "BF16 supported; accelerator; non-Apple; static N/K"],
+        ["runtime guards", "M>1, N%128=0, K%32=0, K≥128"],
+        ["QKV example", "All these checks pass"],
+    ], "_matmul_impl\n  └→ _matmul_gpu[use_tensor_core=True]\n     └→ _matmul_gpu_impl\n        ├─ earlier vendor / target routes\n        └─ generic gate: flag + types + shapes\n           └→ lookup → score → launch → warp MMA",
+    "The flag is a compile-time permission for this generic multistage branch. It is not a GPU thread count. Setting it False skips this gate; earlier specialized dispatch and later vendor fallback have their own checks."),
+    "config-candidates": note("Read BM, BN and BK as three different extents", [
+        ["A: block tile / stages", "128×128×32 / 4"],
+        ["B: block tile / stages", "64×256×32 / 4"],
+        ["C: block tile / stages", "128×256×64 / 3"],
+        ["BF16 BK base", "32; C uses 2×32"],
+        ["candidate names", "BN×BM; the stored tuple is BM,BN,BK"],
+    ], "A chunk: BM×BK       B logical chunk: BK×BN\n┌──────────┐          ┌───────────────────┐\n│          │    ×     │                   │\n└──────────┘          └───────────────────┘\n                    ↓ add contributions\n             output tile: BM×BN\n\nadvance by BK through all K input features",
+    "The source lists three candidate block shapes. Each candidate covers an output rectangle and processes the input-feature dimension in chunks. The selector compares these choices using capacity and workload estimates."),
+    "config-shared": note("Shared memory is reusable input staging for one block", [
+        ["candidate A: A + B stages", "32768 + 32768 = 65536 bytes = 64 KiB"],
+        ["candidate B: input stages", "4×(64×32 + 256×32)×2 = 80 KiB"],
+        ["candidate C: input stages", "3×(128×64 + 256×64)×2 = 144 KiB"],
+        ["A100 record capacity", "164 KiB per SM"],
+        ["slice_k", "1 warp K partition inside each block"],
+    ], "global X and Wstack buffers\n       │ selected chunks\n       ▼\none block's shared memory, candidate A\n  A0 A1 A2 A3 : 32 KiB\n  B0 B1 B2 B3 : 32 KiB\n       │ consume, then reuse slots\n       ▼\nwarp register accumulators → output staging → C",
+    "The helper returns the maximum of input staging, output staging and within-block reduction storage because these uses can reuse storage. Input staging dominates these three candidates. This fit check does not measure how many blocks are actually resident."),
+    "config-score": note("A wins because later equal scores do not replace it", [
+        ["A, p=1", "4 waves; score 268435456 → select"],
+        ["B, p=1", "4 waves; score 268435456 → tie, keep A"],
+        ["C, p=1", "skip: three stages without split-K"],
+        ["C, p=2", "4 waves; score 268435456 → tie, keep A"],
+        ["C, p=3 / p=4", "6 / 8 waves exceed C's limit of 4"],
+        ["C, p=5", "K//5 = 819 < 1024 → break"],
+    ], "candidate → shared capacity → permitted p\n                               │\n                 score = BM×BN×(K//p)×waves\n                               │\n                 waves ≤ 2×base_waves?\n                               │\n             lower score, or same score/fewer waves?\n                               │\n                      update best_config\n\nresult: candidate A, p=1",
+    "This is a source-derived evaluation for M=512, N=12288, K=4096 and the A100 target record. It estimates work while assuming one block per SM; it neither runs candidate kernels nor reports measured occupancy or timing."),
+    "config-handoff": note("Compile-time config selects code; runtime config supplies launch values", [
+        ["config in [...]", "kernels.ampere_128x128_4"],
+        ["runtime_config in (...)", "best_config from select_config"],
+        ["tile / warp / stages", "(128,128,32) / (64,64,32) / 4"],
+        ["num_k_partitions", "1 for this example; passed at runtime"],
+        ["tensor arguments", "the same c, a and b buffer views"],
+    ], "best_config\n  │ compare tile + stages against compiled choices\n  ▼\n_multistage_gemm_runtime[chosen_config](best_config)\n  │ forwards c,a,b, runtime_config, ctx\n  ▼\nmultistage_gemm[config](...)\n  ▼\n_multistage_gemm_runtime_impl\n  │ p=1 → direct output\n  ▼\nenqueue selected kernel with derived launch dimensions",
+    "MatmulConfig.__eq__ compares dtype/transpose types, the block tile and stage count. It does not compare the split-K count. The dispatcher selects a matching compiled tile kernel and forwards the chosen partition count through runtime_config."),
     "launch-math": note("Calculate the grid and block from the chosen tiles", [
         ["row tiles", "ceil(512/128) = 4"], ["column tiles", "ceil(12288/128) = 96"],
         ["grid_dim", "(96,4,1) = 384 blocks"], ["block_dim", "((128/64)×(128/64)×32,1,1) = (128,1,1)"],

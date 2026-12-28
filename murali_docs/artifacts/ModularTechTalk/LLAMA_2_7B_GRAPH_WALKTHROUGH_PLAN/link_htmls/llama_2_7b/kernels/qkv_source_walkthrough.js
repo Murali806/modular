@@ -1,4 +1,4 @@
-/* The full-file reader and inline call tree share exact, offline source files. */
+/* Section 5 reads complete files; section 6 links source from a connected call tree. */
 (() => {
   'use strict';
   const catalog=window.QKVSourceCatalog, math=window.QKVProjection;
@@ -253,11 +253,14 @@
   }
   function inlineTree(root) {
     const q=selector=>root.querySelector(selector),view=name=>q('[data-tree-view="'+name+'"]');
-    const section=root.closest('.q-section'),metadata=new Map(),requests=new Map();
-    let initialized=false,loading=null,navigation=0;
+    const section=root.closest('.q-section');
+    let initialized=false;
     const prefix=text=>'<span class="qct-prefix" aria-hidden="true">'+esc(text)+'</span>';
     const row=(stem,body,extra='')=>'<div class="qct-line '+extra+'">'+prefix(stem)+body+'</div>';
     const nodeId=node=>'q-source-6-'+(node.file?'node-':'phase-')+node.id;
+    // Use the local explorer when available; the full-file reader covers extra files offline.
+    const sourceTabLink=(file,line)=>file.sourcePrefix.startsWith('../')?sourceLink(file,line):
+      'q_projection_algo_py_mojo.html#q-source-5-file-'+file.id+'-L'+line;
     function rails(stem) {
       return '<span class="qct-rails" aria-hidden="true" style="width:'+stem.length+'ch">'+
         [...stem].map((char,i)=>char==='│'?'<i style="left:'+(i+.5)+'ch"></i>':'').join('')+'</span>';
@@ -266,21 +269,16 @@
       const siblings=children.get(parent)||[];
       return siblings.map((node,index)=>{
         const last=index===siblings.length-1,stem=ancestor+(last?'   ':'│  '),hasChildren=children.has(node.id);
-        const file=files.get(node.file),sourceStem=stem+'│  ';
-        metadata.set(node.id,{stem,sourceStem});
-        const label=file?'<a href="'+esc(sourceLink(file,node.line))+'" target="_blank" rel="noopener">'+esc(node.label)+'</a>':'<strong>'+esc(node.label)+'</strong>';
+        const file=files.get(node.file),notes=file?(node.notes||[node.note]):[];
+        const infoStem=stem+(hasChildren||notes.length?'│  ':'   ');
+        const label=file?'<a href="'+esc(sourceTabLink(file,node.line))+'" target="_blank" rel="noopener" title="Open source in a new tab: '+
+          esc(file.path)+':'+node.line+'">'+esc(node.label)+' <span class="qct-source-arrow" aria-hidden="true">↗</span></a>':'<strong>'+esc(node.label)+'</strong>';
         let html='<section class="qct-node" data-tree-node="'+node.id+'">'+
           '<div class="qct-line qct-call'+(file?'':' qct-phase')+'" id="'+nodeId(node)+'">'+prefix(ancestor+(last?'└─ ':'├─ '))+label+
           (file?' <small class="qct-edge">['+esc(node.edge)+']</small>':'')+'</div>';
         if(file) {
-          html+=row(stem+'│  ','<span class="qct-path">FILE: '+esc(file.path)+'</span>');
-          html+='<details class="qct-source" data-source="'+node.id+'" open><summary>'+prefix(stem+'├─ ')+
-            '<span class="qct-disclosure-label">Source · complete definition · L'+node.first+'–'+node.last+'</span></summary>';
-          html+=row(sourceStem,'<button type="button" data-tree-copy="'+node.id+'" disabled>Copy code</button> '+
-            '<a href="#q-source-5-node-'+node.id+'">File view ↗</a> · <a href="'+esc(file.raw)+'" target="_blank" rel="noopener">Complete file ↗</a> '+
-            '<span class="qct-copy-state" data-copy-state="'+node.id+'" role="status"></span>','qct-code-tools');
-          html+='<div class="qct-source-body" data-code="'+node.id+'">'+row(sourceStem,'Loading complete definition…')+'</div></details>';
-          const notes=node.notes||[node.note];
+          if(!node.compact)html+=row(infoStem,'<span class="qct-path">FILE: '+esc(file.path)+' · L'+node.line+'</span>');
+          for(const line of node.lines||[])html+=row(infoStem,esc(line),'qct-explanation');
           notes.forEach((key,i)=>{
             const more=hasChildren||i<notes.length-1,noteStem=stem+(more?'│  ':'   '),noteId=i===0?node.id:node.id+'-'+key;
             html+='<details class="qct-notes" data-note="'+noteId+'" data-note-key="'+key+'"><summary>'+prefix(stem+(more?'├─ ':'└─ '))+
@@ -292,50 +290,20 @@
         return html+row(stem,'')+'</section>';
       }).join('');
     }
-    function progress() {
-      const done=q('.qct-tree').querySelectorAll('.qct-source[data-loaded="true"]').length;
-      const failed=q('.qct-tree').querySelectorAll('.qct-source[data-loaded="error"]').length;
-      root.dataset.loading=done===algorithmStops.length?'false':failed?'error':'true';
-      view('count').textContent=done+' / '+algorithmStops.length+' complete algorithm definitions';
-      view('status').textContent=done===algorithmStops.length?
-        'Every definition is shown in full, with source line links. Watch notes open directly below their call.':
-        failed?'Some definitions could not load. Use Retry or their Complete file links.':'Loading complete source into the tree…';
-    }
-    function populate(node) {
-      const cell=q('[data-source="'+node.id+'"]'),body=q('[data-code="'+node.id+'"]');
-      if(cell.dataset.loaded==='true')return Promise.resolve(true);
-      if(requests.has(node.id))return requests.get(node.id);
-      cell.dataset.loaded='loading';
-      const file=files.get(node.file),stem=metadata.get(node.id).sourceStem;
-      const request=load(file).then(payload=>{
-        const lines=payload.text.split('\n').slice(node.first-1,node.last);
-        body.innerHTML=lines.map((source,i)=>{
-          const at=node.first+i;
-          return '<div class="qct-line qct-code-line'+(at===node.line?' qct-focus':'')+'" data-line="'+at+'">'+prefix(stem)+
-            '<a class="qct-line-number" href="'+esc(sourceLink(file,at))+'" target="_blank" rel="noopener" aria-label="Source line '+at+'">'+at+'</a>'+
-            '<code>'+esc(source)+'</code></div>';
-        }).join('');
-        cell.dataset.loaded='true';cell.dataset.file=node.file;cell.dataset.first=node.first;cell.dataset.last=node.last;
-        q('[data-tree-copy="'+node.id+'"]').disabled=false;
-        progress();return true;
-      }).catch(error=>{
-        cell.dataset.loaded='error';requests.delete(node.id);
-        body.innerHTML=row(stem,esc(error.message)+' <button type="button" data-tree-retry="'+node.id+'">Retry</button>');
-        progress();return false;
-      });
-      requests.set(node.id,request);return request;
-    }
     function ensure() {
-      if(initialized)return loading;
+      if(initialized)return;
       initialized=true;
       view('tree').innerHTML='<div class="qct-document">'+
-        row('','<strong>QKV PROJECTION — Python + Mojo algorithm source call tree</strong>')+
+        row('','<strong>QKV PROJECTION — Python + Mojo call stack</strong>')+
         row('│  ','X[512,4096] × Wstack.T[4096,12288] → C[512,12288] = [Q | K | V]')+
-        row('│  ','Illustrated A100 / BF16 · BM=BN=128, BK=32 · grid=(96,4,1), block=(128,1,1)')+
+        row('│  ','SOURCE · A100 / BF16 · static N/K · vendor override off · direct output')+
+        row('│  ','B expands the checked selector: BM=BN=128, BK=32 → grid=(96,4,1), block=(128,1,1).')+
+        row('│  ','Checks and math are labelled; function links open source in a new tab. No GPU run measured.')+
         row('│','')+branches()+'</div>';
       view('phases').innerHTML=(children.get('')||[]).map(node=>'<a href="#'+nodeId(node)+'">'+esc(node.label.split(' · ').slice(0,2).join(' · '))+'</a>').join('');
-      q('.qct-controls').hidden=false;root.dataset.ready='true';progress();
-      loading=Promise.all(algorithmStops.map(populate));return loading;
+      q('.qct-controls').hidden=false;root.dataset.ready='true';root.dataset.loading='false';
+      view('count').textContent=algorithmStops.length+' source-linked calls / steps';
+      view('status').textContent='Click any linked call or check for its source. Watch notes open below that call.';
     }
     function showNote(cell) {
       const panel=cell.querySelector('[data-watch]');
@@ -348,46 +316,26 @@
       const cell=event.target;
       if(!cell.open)return;
       if(cell.matches('.qct-notes'))showNote(cell);
-      if(cell.matches('.qct-source'))populate(algorithmNodes.get(cell.dataset.source));
     },true);
     root.addEventListener('change',event=>{
       const panel=event.target.closest('[data-watch]');
       if(panel&&['fixture','chunk','half'].includes(event.target.dataset.action))updateWatch(panel,catalog.notes[panel.dataset.noteKey]);
     });
-    root.addEventListener('click',async event=>{
-      const copy=event.target.closest('[data-tree-copy]');
-      if(copy) {
-        const node=algorithmNodes.get(copy.dataset.treeCopy),status=q('[data-copy-state="'+node.id+'"]');
-        try {
-          const payload=await load(files.get(node.file));
-          const text=payload.text.split('\n').slice(node.first-1,node.last).join('\n')+
-            (node.last<files.get(node.file).lines||payload.text.endsWith('\n')?'\n':'');
-          await writeClipboard(text);status.textContent='Complete definition copied.';
-        } catch(_) {status.textContent='Use Complete file to select or save the source.';}
-        return;
-      }
-      const retry=event.target.closest('[data-tree-retry]');
-      if(retry) {
-        const file=algorithmNodes.get(retry.dataset.treeRetry).file;
-        await Promise.all(algorithmStops.filter(n=>n.file===file).map(populate));return;
-      }
+    root.addEventListener('click',event=>{
       const control=event.target.closest('[data-tree-action]');if(!control)return;
       const action=control.dataset.treeAction;
       if(action==='hide-notes')root.querySelectorAll('.qct-notes').forEach(cell=>{cell.open=false;});
-      if(action==='expand-code'||action==='collapse-code')root.querySelectorAll('.qct-source').forEach(cell=>{cell.open=action==='expand-code';});
     });
-    async function revealHash() {
+    function revealHash() {
       const legacy=location.hash.match(/^#q-source-6-file-([a-z0-9_]+)-L(\d+)$/);
       if(legacy) {location.hash='#q-source-5-file-'+legacy[1]+'-L'+legacy[2];return;}
-      const hash=location.hash,match=hash.match(/^#q-source-6-(node|phase)-([a-z0-9-]+)$/);
+      const match=location.hash.match(/^#q-source-6-(node|phase)-([a-z0-9-]+)$/);
       if(!match)return;
       if(!algorithmNodes.has(match[2])) {
         if(nodes.get(match[2])?.file)location.hash='#q-source-5-node-'+match[2];
         return;
       }
-      const token=++navigation,node=algorithmNodes.get(match[2]);section.open=true;
-      await ensure();if(token!==navigation||location.hash!==hash)return;
-      if(node.file)q('[data-source="'+node.id+'"]').open=true;
+      const node=algorithmNodes.get(match[2]);section.open=true;ensure();
       root.querySelector('.qct-selected')?.classList.remove('qct-selected');
       const target=q('#'+nodeId(node));target.classList.add('qct-selected');
       root.dataset.current=node.id;target.scrollIntoView({block:'start'});

@@ -134,11 +134,22 @@ def prepare(sources):
     algorithm_nodes = []
 
     def visit_algorithm(node, parent=None):
-        item = by_id.get(node["id"], {}) | {k: v for k, v in node.items() if k != "children"}
+        item = by_id.get(node.get("ref", node["id"]), {}) | {k: v for k, v in node.items() if k != "children"}
         item["parent"] = parent
         if "file" in item:
-            assert records[item["file"]]["path"].endswith((".py", ".mojo"))
-            assert all(key in NOTES for key in item.get("notes", [item["note"]]))
+            record = records[item["file"]]
+            assert record["path"].endswith((".py", ".mojo"))
+            assert item["file"] in aliases, "Keep complete files available in section 5"
+            if "declaration" in item or "focus" in item:
+                first, last = (complete_span(record, item["declaration"], item.get("scope"), item.get("occurrence", 1))
+                               if "declaration" in item else (item["first"], item["last"]))
+                focus = item.get("focus") or item["declaration"]
+                lines = record["text"].splitlines()
+                focus_line = next((i + 1 for i in range(first - 1, last) if focus in lines[i]), None)
+                if focus_line is None:
+                    raise ValueError(f"Missing algorithm source anchor: {item['id']}: {focus}")
+                item.update(first=first, last=last, line=focus_line)
+            assert all(key in NOTES for key in item.get("notes", [item.get("note")]))
         algorithm_nodes.append(item)
         for child in node.get("children", []):
             visit_algorithm(child, item["id"])
@@ -190,14 +201,12 @@ def render_inline_tree():
     return (
         '<section class="q-source-reader" id="q-source-6" data-mode="inline-tree" aria-label="QKV projection algorithm, Python and Mojo source call stack">'
         '<p class="qfs-intro">SOURCE · QKV projection: Python weight stacking and matmul → Mojo launch → tile loads → multiply and accumulate → output stores. '
-        'Each call contains its complete source. '
+        'Click a call or check to open its source in a new tab. '
         'Open <b>Watch + diagram</b> below a call for its variables and worked example.</p>'
         '<nav class="qct-phases" aria-label="Call stack phases" data-tree-view="phases"></nav>'
-        '<div class="qct-controls" hidden><button type="button" data-tree-action="expand-code">Show all code</button>'
-        '<button type="button" data-tree-action="collapse-code">Collapse code</button>'
-        '<button type="button" data-tree-action="hide-notes">Hide watch notes</button>'
+        '<div class="qct-controls" hidden><button type="button" data-tree-action="hide-notes">Hide watch notes</button>'
         '<output data-tree-view="count"></output></div>'
-        '<div class="qct-tree" tabindex="0" aria-label="Connected call tree with source code inline" data-tree-view="tree">'
+        '<div class="qct-tree" tabindex="0" aria-label="Connected call tree with source links" data-tree-view="tree">'
         '<p>Open this section to read the QKV matmul algorithm call tree.</p></div>'
         '<p class="qfs-status" data-tree-view="status" role="status"></p>'
         '<p class="qfs-fallback"><a href="qkv_full_sources/index.html">All complete source files ↗</a>'

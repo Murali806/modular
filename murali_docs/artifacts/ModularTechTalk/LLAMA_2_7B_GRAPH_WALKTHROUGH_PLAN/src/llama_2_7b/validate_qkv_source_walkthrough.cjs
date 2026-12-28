@@ -1,4 +1,4 @@
-/* Verify source fidelity, the inline algorithm tree and the full-file reader. */
+/* Verify source fidelity, the linked algorithm call tree and the full-file reader. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -19,7 +19,8 @@ const nodes=new Map(catalog.nodes.map(n=>[n.id,n]));
 const stops=catalog.nodes.filter(n=>n.file),texts=new Map();
 const algorithmNodes=new Map(catalog.algorithmNodes.map(n=>[n.id,n]));
 const algorithmStops=catalog.algorithmNodes.filter(n=>n.file);
-const algorithmFiles=new Set(algorithmStops.map(n=>n.file));
+const sourceTabLink=(file,line)=>file.sourcePrefix.startsWith('../')?file.sourcePrefix+line:
+  'q_projection_algo_py_mojo.html#q-source-5-file-'+file.id+'-L'+line;
 const lines=text=>text.replace(/\n$/,'').split('\n');
 assert.equal(nodes.size,catalog.nodes.length,'Unique stop IDs');
 assert.equal(files.size,catalog.files.length,'Unique files');
@@ -63,11 +64,47 @@ for(const node of catalog.algorithmNodes) {
   if(node.parent)assert(algorithmNodes.has(node.parent));
   if(!node.file)continue;
   assert(files.get(node.file).path.endsWith('.py')||files.get(node.file).path.endsWith('.mojo'));
-  for(const key of ['file','first','last','line'])assert.equal(node[key],nodes.get(node.id)[key]);
+  assert(node.first>=1&&node.first<=node.line&&node.line<=node.last&&node.last<=files.get(node.file).lines);
+  const original=nodes.get(node.ref||node.id);
+  if(original)for(const key of ['file','first','last'])assert.equal(node[key],original[key]);
+  if(node.focus||node.declaration)assert(lines(texts.get(node.file))[node.line-1].includes(node.focus||node.declaration),'Exact source anchor: '+node.id);
+  else assert.equal(node.line,original.line);
   for(const note of node.notes||[node.note])assert(catalog.notes[note]);
 }
 for(const id of ['stack-call','concat','matmul-op','adapter','device-kernel','tensor-mma','output-copy'])assert(algorithmNodes.has(id));
 for(const id of ['llama-init','block-call','compiler-run','weight-init','consumer','rope-call'])assert(!algorithmNodes.has(id),'Keep section 6 focused on the QKV algorithm');
+for(const [id,parent] of [
+  ['dispatch-a100-lookup','gpu-dispatch'],['a100-config','dispatch-a100-lookup'],['a100-table','a100-config'],
+  ['fallback-config','gpu-dispatch'],['selection-shared','fallback-config'],['selection-score','fallback-config'],
+  ['dispatch-runtime','gpu-dispatch'],['multistage','dispatch-runtime'],['runtime-launch','multistage'],
+  ['config-type','runtime-launch'],['launch-block','config-type'],['launch-threads','launch-block'],['enqueue','runtime-launch'],
+])assert.equal(algorithmNodes.get(id).parent,parent,'Expanded dispatch/selection/launch hierarchy');
+
+// Independent arithmetic for the documented candidates and launch, without GPU execution.
+const evaluated=[];
+for(const [name,bm,bn,bk,stages] of [['A',128,128,32,4],['B',64,256,32,4],['C',128,256,64,3]]) {
+  const blocks=Math.ceil(512/bm)*Math.ceil(12288/bn),baseWaves=Math.ceil(blocks/108);
+  const shared=stages*(bm*bk+bn*bk)*2;
+  const candidates=[];
+  for(let p=1;p<=(baseWaves>3?1:8);p++) {
+    const kPart=Math.floor(4096/p);
+    if(kPart<1024||4096<p*bk)break;
+    if(p===1&&stages!==4)continue;
+    const waves=Math.ceil(p*blocks/108),score=bm*bn*kPart*waves;
+    candidates.push({name,p,waves,score,eligible:waves<=2*baseWaves});
+  }
+  evaluated.push({name,blocks,baseWaves,shared,candidates});
+}
+assert.deepEqual(evaluated.map(({blocks,baseWaves,shared})=>[blocks,baseWaves,shared]),[[384,4,65536],[384,4,81920],[192,2,147456]]);
+let selected;
+for(const candidate of evaluated.flatMap(c=>c.candidates))if(candidate.eligible&&(!selected||candidate.score<selected.score||
+  (candidate.score===selected.score&&candidate.waves<selected.waves)))selected=candidate;
+assert.deepEqual(selected,{name:'A',p:1,waves:4,score:268435456,eligible:true});
+assert.equal(algorithmNodes.get('selection-score').lines.filter(line=>line.includes('268,435,456')).length,3);
+assert(algorithmNodes.get('selection-score').lines.some(line=>line.includes('819 < 1024')));
+assert(algorithmNodes.get('launch-grid').lines.some(line=>line.includes('grid_dim=(96,4,1)')));
+assert(algorithmNodes.get('launch-block').lines.some(line=>line.includes('block_dim=(128,1,1)')));
+assert(algorithmNodes.get('launch-shared-helper').lines.some(line=>line.includes('65,536 bytes = 64 KiB')));
 for(const name of ['qkv_source_walkthrough.js','qkv_source_walkthrough.css']) {
   assert.equal(fs.readFileSync(path.join(folder,name),'utf8'),fs.readFileSync(path.join(__dirname,name),'utf8'));
 }
@@ -112,32 +149,35 @@ async function openNote(page,id) {
   return page.locator('#q-source-6 [data-watch="'+id+'"]');
 }
 
-async function checkInlineTree(page) {
+async function checkCallTree(page) {
   const actual=await page.locator('#q-source-6').evaluate(root=>({
     splitPanes:root.querySelectorAll('.qfs-navigator,.qfs-main,.qfs-shell,.qfs-code-pane').length,
     nodes:[...root.querySelectorAll('.qct-node')].map(node=>({
       id:node.dataset.treeNode,parent:node.parentElement.closest('.qct-node')?.dataset.treeNode||null,
       prefix:node.querySelector(':scope > .qct-call > .qct-prefix').textContent,
+      lines:[...node.querySelectorAll(':scope > .qct-explanation')].map(row=>[...row.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join('')),
     })),
-    definitions:[...root.querySelectorAll('.qct-source')].map(cell=>({
-      id:cell.dataset.source,file:cell.dataset.file,first:Number(cell.dataset.first),last:Number(cell.dataset.last),
-      rows:[...cell.querySelectorAll('.qct-code-line')].map(row=>({n:Number(row.dataset.line),code:row.querySelector('code').textContent})),
-      links:[...cell.querySelectorAll('.qct-line-number')].filter((_,i,all)=>i===0||i===all.length-1).map(a=>a.getAttribute('href')),
+    code:root.querySelectorAll('.qct-source,.qct-code-line,.qct-source-body,[data-tree-copy],[data-tree-action$="code"]').length,
+    sourceLinks:[...root.querySelectorAll('.qct-call a')].map(link=>({
+      id:link.closest('.qct-node').dataset.treeNode,href:link.getAttribute('href'),target:link.target,rel:link.rel,
     })),
+    text:root.querySelector('.qct-tree').textContent,
   }));
-  assert.equal(actual.splitPanes,0,'Section 6 is one inline tree');
+  assert.equal(actual.splitPanes,0,'Section 6 is one connected call tree');
+  assert.equal(actual.code,0,'Source bodies and code controls do not belong in section 6');
+  assert(!actual.text.includes('Source · complete definition'));
   assert.deepEqual(actual.nodes.map(n=>n.id),catalog.algorithmNodes.map(n=>n.id));
   for(const node of actual.nodes) {
     assert.equal(node.parent,algorithmNodes.get(node.id).parent,'Preserve the call hierarchy');
     assert(/[├└]─ $/.test(node.prefix),'Connected monospace branch at '+node.id);
+    assert.deepEqual(node.lines,algorithmNodes.get(node.id).lines||[],'Inline explanation at '+node.id);
   }
-  assert.equal(actual.definitions.length,algorithmStops.length);
-  for(const def of actual.definitions) {
-    const node=algorithmNodes.get(def.id),file=files.get(node.file);
-    assert.equal(def.file,node.file);assert.equal(def.first,node.first);assert.equal(def.last,node.last);
-    assert.deepEqual(def.rows.map(row=>row.n),Array.from({length:node.last-node.first+1},(_,i)=>node.first+i));
-    assert.deepEqual(def.rows.map(row=>row.code),lines(texts.get(node.file)).slice(node.first-1,node.last),'Complete inline source: '+node.id);
-    assert.deepEqual(def.links,[file.sourcePrefix+node.first,...(node.first===node.last?[]:[file.sourcePrefix+node.last])]);
+  assert.equal(actual.sourceLinks.length,algorithmStops.length);
+  for(const link of actual.sourceLinks) {
+    const node=algorithmNodes.get(link.id),file=files.get(node.file);
+    assert.equal(link.href,sourceTabLink(file,node.line));
+    assert.equal(link.target,'_blank','Open source separately');assert(link.rel.includes('noopener'));
+    assert(fs.existsSync(fileURLToPath(new URL(link.href,url))),'Offline source target exists');
   }
 }
 
@@ -152,11 +192,9 @@ async function checkInlineTree(page) {
     assert.equal(await page.locator('.q-source-reader[data-ready=true]').count(),0,'Readers load only when opened');
     assert.equal(assets.length,0,'No full files loaded while collapsed');
     await page.locator('.q-nav a[href="#q-source-call-tree"]').click();await wait(page,6);
-    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),algorithmStops.length);
     assert.equal(await page.locator('#q-source-6 .qct-notes[open]').count(),0,'Watch notes start collapsed');
-    assert.equal(assets.length,algorithmFiles.size,'Only algorithm files load for section 6');
-    assert.deepEqual(new Set(assets.map(asset=>path.basename(asset,'.js'))),algorithmFiles);
-    await checkInlineTree(page);
+    assert.equal(assets.length,0,'The call tree loads no complete source payloads');
+    await checkCallTree(page);
     const noteCells=await page.locator('#q-source-6 .qct-notes').evaluateAll(cells=>cells.map(cell=>({id:cell.dataset.note,key:cell.dataset.noteKey})));
     assert.equal(noteCells.length,algorithmStops.reduce((n,node)=>n+(node.notes||[node.note]).length,0));
     for(const cell of noteCells) {
@@ -164,14 +202,31 @@ async function checkInlineTree(page) {
       assert(note.includes(catalog.notes[cell.key].title));assert(!note.includes('{{'));
       await page.locator('#q-source-6 [data-note="'+cell.id+'"] > summary').click();
     }
-    console.log('Browser: '+algorithmStops.length+' complete inline definitions and '+noteCells.length+' call-site notes verified.');
-    await page.locator('#q-source-6 [data-tree-action=collapse-code]').click();
-    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),0);
-    assert.equal(await page.locator('#q-source-6 .qct-call:visible').count(),algorithmNodes.size,'Folding source retains the whole call tree');
-    await page.locator('#q-source-6 [data-tree-action=expand-code]').click();
-    assert.equal(await page.locator('#q-source-6 .qct-source[open]').count(),algorithmStops.length);
+    console.log('Browser: '+algorithmStops.length+' linked calls/checks and '+noteCells.length+' call-site notes verified.');
 
-    // Keep the complete-file reader and confirm both sections share the payload cache.
+    // Both kinds of local source link open a new tab at the exact line, leaving the tree in place.
+    for(const id of ['gpu-dispatch','selection-score','enqueue']) {
+      const node=algorithmNodes.get(id),file=files.get(node.file),before=page.url();
+      const popupPromise=page.waitForEvent('popup');
+      await page.locator('#q-source-6-node-'+id+' > a').click();
+      const popup=await popupPromise;popup.on('pageerror',e=>errors.push(e.message));
+      await popup.waitForLoadState('load');
+      assert.equal(popup.url(),new URL(sourceTabLink(file,node.line),url).href);
+      if(file.sourcePrefix.startsWith('../')) {
+        const target=popup.locator('#source-view .source-line.target');
+        await target.waitFor();assert.equal(await target.getAttribute('data-line'),String(node.line));
+        assert((await target.textContent()).endsWith(lines(texts.get(node.file))[node.line-1]));
+      } else {
+        await wait(popup,5);
+        assert.equal(await popup.locator('#q-source-5 .qfs-current').getAttribute('data-line'),String(node.line));
+        await checkRendered(popup,5,file,1,file.lines);
+      }
+      assert.equal(page.url(),before,'Opening source preserves the original call tree');
+      await popup.close();
+    }
+    assert.equal(assets.length,0,'Source payloads stay in the separate source tabs');
+
+    // Keep section 5's complete-file reader and its source cache.
     await page.locator('.q-nav a[href="#q-full-source"]').click();await wait(page,5);
     assert.equal(await page.locator('#q-source-5 [data-action=scope]').inputValue(),'file');
     assert.equal(await page.locator('#q-source-5 .qfs-watch').isVisible(),false);
@@ -182,7 +237,7 @@ async function checkInlineTree(page) {
       if((i+1)%11===0)console.log('Browser: '+(i+1)+'/'+files.size+' complete files verified.');
     }
     assert.equal(new Set(assets).size,files.size);
-    assert.equal(assets.length,files.size,'Each full file loads once across the two sections');
+    assert.equal(assets.length,files.size,'Each full file loads once in section 5');
     await choose(page,5,stops.at(-1).id);
     assert(await page.locator('#q-source-5 [data-action=next]').isDisabled());
     await page.locator('#q-source-5 [data-action=previous]').click();await wait(page,5,stops.at(-2).id);
@@ -225,13 +280,10 @@ async function checkInlineTree(page) {
     assert(await page.locator('#q-source-6 [data-note=stack-call]').evaluate(el=>el.open),'Native notes work from the keyboard');
     assert.equal(await page.locator('#q-source-6 [data-watch=stack-call] .qfs-example-controls').isVisible(),false);
 
-    // Copy the unmodified definition directly from its inline position.
+    // Full-file and definition copying remain in section 5.
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedSource=text;}}}));
-    await page.locator('#q-source-6 [data-tree-copy=tensor-mma]').click();
     const mma=nodes.get('tensor-mma'),tensor=files.get(mma.file);
-    assert.equal(await page.evaluate(()=>window.copiedSource),lines(texts.get(mma.file)).slice(mma.first-1,mma.last).join('\n')+'\n');
-    await page.locator('#q-source-6 [data-source=tensor-mma] a[href="#q-source-5-node-tensor-mma"]').click();
-    await wait(page,5,'tensor-mma');
+    await choose(page,5,'tensor-mma');
     assert.equal(await page.locator('#q-source-5 [data-action=scope]').inputValue(),'file');
     await page.locator('#q-source-5 [data-action=copy]').click();
     assert.equal(await page.evaluate(()=>window.copiedSource),texts.get(mma.file));
@@ -239,6 +291,8 @@ async function checkInlineTree(page) {
     // File-reader search, scope and line navigation remain available in section 5.
     await page.locator('#q-source-5 [data-action=scope]').selectOption('definition');await wait(page,5,'tensor-mma');
     await checkRendered(page,5,tensor,mma.first,mma.last);
+    await page.locator('#q-source-5 [data-action=copy]').click();
+    assert.equal(await page.evaluate(()=>window.copiedSource),lines(texts.get(mma.file)).slice(mma.first-1,mma.last).join('\n')+'\n');
     await page.locator('#q-source-5 [data-action=find]').fill('num_m_mmas');
     await page.locator('#q-source-5 [data-action=find]').press('Enter');
     assert((await page.locator('#q-source-5 .qfs-current code').textContent()).includes('num_m_mmas'));
@@ -256,7 +310,7 @@ async function checkInlineTree(page) {
     assert.equal(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),'1');
     await choose(page,5,'tensor-mma');
     await page.locator('#q-source-5 .qfs-fallback a[href^="#"]').click();await wait(page,6,'tensor-mma');
-    assert(await page.locator('#q-source-6 [data-source=tensor-mma]').evaluate(el=>el.open),'A node link reveals its inline definition');
+    assert(await page.locator('#q-source-6-node-tensor-mma').evaluate(el=>el.classList.contains('qct-selected')),'A node link selects its call-tree line');
     await page.reload();await wait(page,6,'tensor-mma');
     await page.locator('#q-source-6 .qct-phases a[href$="algorithm-gpu"]').click();await wait(page,6,'algorithm-gpu');
     assert(await page.locator('#q-source-6-phase-algorithm-gpu').evaluate(el=>el.getBoundingClientRect().top>=48),'Phase anchors clear the toolbar');
@@ -264,6 +318,12 @@ async function checkInlineTree(page) {
     assert(page.url().endsWith('#q-source-5-node-add-weight'),'Older lifecycle links resolve to the full-file reader');
     await page.goto(url+'#q-source-6-file-'+tensor.id+'-L1');await wait(page,5);
     assert.equal(await page.locator('#q-source-5 .qfs-current').getAttribute('data-line'),'1');
+
+    for(const id of ['selection-score','dispatch-runtime','launch-shared-helper']) {
+      await page.goto(url+'#q-source-6-node-'+id);await wait(page,6,id);
+      await page.reload();await wait(page,6,id);
+      assert(await page.locator('#q-source-6-node-'+id).isVisible(),'Expanded steps retain reloadable deep links');
+    }
 
     for(const number of [5,6]) {
       await page.goto(url+'#q-source-'+number+'-node-'+(number===5?'concat':'stack-call'));await wait(page,number);
@@ -293,6 +353,14 @@ async function checkInlineTree(page) {
             await page.screenshot({path:path.join(shots,'qkv-source-'+number+'-'+theme+'-'+width+'.png')});
           }
         }
+      }
+    }
+    if(shots) {
+      await page.setViewportSize({width:1440,height:1000});
+      for(const [id,theme] of [['gpu-dispatch','dark'],['fallback-config','light'],['dispatch-runtime','codex']]) {
+        await page.goto(url+'#q-source-6-node-'+id);await wait(page,6,id);
+        await page.selectOption('#theme-select',theme);
+        await page.screenshot({path:path.join(shots,'qkv-call-tree-'+id+'-'+theme+'.png')});
       }
     }
     assert.deepEqual(network,[],'The file reader and algorithm tree work offline under file://');
@@ -326,13 +394,12 @@ async function checkInlineTree(page) {
     await checkRendered(fault,5,files.get('config'),1,files.get('config').lines);
     await fault.close();
     const treeFault=await context.newPage();
-    await treeFault.route('**/qkv_full_sources/llama_stacked.js',r=>r.abort());
+    let treeSourceRequests=0;
+    await treeFault.route('**/qkv_full_sources/*',r=>{treeSourceRequests++;return r.abort();});
     await treeFault.goto(httpURL+'#q-source-call-tree');
-    await treeFault.waitForSelector('#q-source-6 [data-source=stack-call][data-loaded=error]');
-    assert(await treeFault.locator('#q-source-6 [data-source=stack-call] a[href$="llama_stacked.txt"]').isVisible());
-    await treeFault.unroute('**/qkv_full_sources/llama_stacked.js');
-    await treeFault.locator('#q-source-6 [data-tree-retry=stack-call]').click();await wait(treeFault,6);
-    await checkInlineTree(treeFault);
+    await wait(treeFault,6);await checkCallTree(treeFault);
+    await openNote(treeFault,'selection-score');
+    assert.equal(treeSourceRequests,0,'The tree and watch notes work even with every full-source payload blocked');
     await treeFault.close();
     const race=await context.newPage();let release,seen;
     const held=new Promise(resolve=>{release=resolve;}),requested=new Promise(resolve=>{seen=resolve;});
@@ -343,7 +410,7 @@ async function checkInlineTree(page) {
     assert.equal(await race.locator('#q-source-5').getAttribute('data-current'),'attention-call');
     await checkRendered(race,5,files.get('attention'),1,files.get('attention').lines);
     await race.close();
-    console.log(`Browser PASS: ${files.size} full files, ${algorithmStops.length} inline algorithm definitions, 512 watch states, folding, call-site notes, clipboard, search, deep links, offline/no-JS fallback, retry/race and 30 theme/viewport combinations.`);
+    console.log(`Browser PASS: ${files.size} full files, ${algorithmStops.length} linked algorithm calls/checks, source popups, A100 selection arithmetic, 512 watch states, call-site notes, clipboard, search, deep links, offline/no-JS fallback, retry/race and 30 theme/viewport combinations.`);
   } finally {
     if(server)await new Promise(resolve=>server.close(resolve));
     await browser.close();
