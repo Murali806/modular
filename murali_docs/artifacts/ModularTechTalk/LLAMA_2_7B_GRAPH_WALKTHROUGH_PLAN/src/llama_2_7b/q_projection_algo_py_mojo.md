@@ -1,6 +1,6 @@
 <p class="q-scope"><strong>SOURCE</strong> · One device, Llama 2 7B dimensions, ordinary unquantized BF16 route. Source excerpts are copied from the checked repository. Section 04a uses an illustrative generic NVIDIA configuration; no GPU dispatch, timing or occupancy was measured.</p>
 
-<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a></nav>
+<nav class="q-nav" aria-label="Implementation sections"><a href="#q-equation">00 · Object map</a><a href="#q-python">01 · Python files</a><a href="#q-graph">02 · Graph</a><a href="#q-mojo">03 · Mojo adapter</a><a href="#q-dispatch">04 · Dispatch</a><a href="#q-4a">04a · Detailed kernel walkthrough</a><a href="#q-math-overview">04a.00 · All the math</a><a href="#q-full-source">05 · Complete source</a><a href="#q-source-call-tree">06 · Source call tree</a></nav>
 <div class="q-controls" hidden><button type="button" data-open="true">Expand all</button><button type="button" data-open="false">Collapse all</button></div>
 
 <!-- q-section:q-equation|00 · One connected object map: Python → graph → Mojo → query values -->
@@ -890,3 +890,9 @@ Q is used by the current attention computation. K and V are stored for cache rea
 SOURCE · [[rope-helper|rope_split_store_ragged]] · [[rope-kernel|fused RoPE/split/store kernel]] · [[flash-call|query consumer]]
 
 Return to the [Q call stack](q_projection.html) or [section 00's object map](#q-equation).
+
+<!-- q-section:q-full-source|05 · Complete source code · files, watch variables and examples -->
+[[qkv-source:5]]
+
+<!-- q-section:q-source-call-tree|06 · Complete source code · connected call stack with watch views -->
+[[qkv-source:6]]

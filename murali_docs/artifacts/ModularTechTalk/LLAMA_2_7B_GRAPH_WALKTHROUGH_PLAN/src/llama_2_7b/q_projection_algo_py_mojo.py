@@ -10,6 +10,7 @@ from gather_mojo_kernel import highlighted_mojo
 from gather_mojo_lessons import highlighted_gather_python
 from q_projection import REFERENCES as SHARED_REFERENCES
 from qkv_step_players import STEP_SNIPPETS, render_step
+from qkv_source_walkthrough import prepare as prepare_full_source, render_shell, write_assets as write_full_source_assets
 
 
 PAGE = "q_projection_algo_py_mojo.html"
@@ -144,6 +145,8 @@ def render_text(raw, sources, md, *, source_prefix="../"):
 
     raw = re.sub(r"\[\[qkv-step:([1-9])\]\]",
                  lambda match: hold(render_step(int(match[1]), sources, source_span, source_url)), raw)
+    raw = re.sub(r"\[\[qkv-source:([56])\]\]",
+                 lambda match: hold(render_shell(int(match[1]))), raw)
     raw = re.sub(r"\[\[snippet:([a-z-]+)\]\]", snippet, raw)
     raw = re.sub(r"\[\[([a-z0-9-]+)\|([^\n]+?)\]\]", source_link, raw)
     body = md(raw)
@@ -157,7 +160,7 @@ def render_text(raw, sources, md, *, source_prefix="../"):
 def render(sources, md):
     raw = (HERE / "q_projection_algo_py_mojo.md").read_text()
     sections = re.findall(r"<!-- q-section:([a-z0-9-]+)\|([^\n]+) -->\n(.*?)(?=<!-- q-section:|\Z)", raw, re.S)
-    assert len(sections) == 6
+    assert len(sections) == 8
     result = render_text(raw.split("<!-- q-section:", 1)[0], sources, md)
     for slug, title, body in sections:
         result += f'<details class="q-section" id="{slug}"><summary>{html.escape(title)}</summary><div class="q-content">'
@@ -226,6 +229,7 @@ def build_hardware_page(folder, sources, md):
 def build_page(folder, sources, md, *, related_pages=True):
     sources = sources | {alias: {"path": path, "text": (REPO / path).read_text()}
                          for alias, path in EXTRA_SOURCES.items()}
+    full_catalog, full_files = prepare_full_source(sources)
     page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="color-scheme" content="light dark">'
@@ -234,7 +238,8 @@ def build_page(folder, sources, md, *, related_pages=True):
             '<link rel="stylesheet" href="gather_mojo_basics.css">'
             '<link rel="stylesheet" href="q_projection_algo_py_mojo.css">'
             '<link rel="stylesheet" href="qkv_projection_animation.css">'
-            '<link rel="stylesheet" href="qkv_step_players.css"></head><body>'
+            '<link rel="stylesheet" href="qkv_step_players.css">'
+            '<link rel="stylesheet" href="qkv_source_walkthrough.css"></head><body>'
             '<label id="theme-picker" class="theme-picker" hidden>Theme '
             '<select id="theme-select" aria-label="Choose page theme">'
             '<option value="dark">VS Code dark</option><option value="light">Light</option>'
@@ -247,8 +252,10 @@ def build_page(folder, sources, md, *, related_pages=True):
             '<script src="qkv_projection_model.js"></script>'
             '<script src="qkv_projection_animation.js"></script>'
             '<script src="qkv_step_model.js"></script>'
-            '<script src="qkv_step_players.js"></script></body></html>')
-    # Nine source-linked players retain readable source excerpts without JS.
+            '<script src="qkv_step_players.js"></script>'
+            '<script src="qkv_source_catalog.js"></script>'
+            '<script src="qkv_source_walkthrough.js"></script></body></html>')
+    # Complete files load on demand; the nine players keep static source excerpts.
     assert len(page.encode()) <= 200 * 1024, f"Page is {len(page.encode())} bytes"
     (folder / PAGE).write_text(page)
     for name in (
@@ -258,6 +265,7 @@ def build_page(folder, sources, md, *, related_pages=True):
         "qkv_step_players.css", "qkv_step_model.js", "qkv_step_players.js",
     ):
         (folder / name).write_text((HERE / name).read_text())
+    write_full_source_assets(folder, full_catalog, full_files)
     if not related_pages:
         return
     build_hardware_page(folder, sources, md)
