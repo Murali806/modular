@@ -40,24 +40,37 @@ def build_gpu_tree(algorithm, step):
                     "Thread 37 → Warp 1, lane 5. C[5,10] belongs to Warp 0.",
                 ]),
             algorithm("shared",
+                step("gpu-external-memory", "external_memory · get the block's shared base pointer",
+                    "kernel-impl", "var a_smem = external_memory[", edge="shared pointer",
+                    notes=["gpu7-external-memory"], lines=[
+                        "The host sets shared_mem_bytes=65536 when it enqueues this kernel.",
+                        "align_of[SIMD[a_type, simd_size]]() computes the vector alignment at compile time.",
+                        "external_memory[Scalar[a_type], address_space=.SHARED, ...]() returns a BF16 pointer.",
+                        "Each of the block's 128 threads gets the same base for its block's allocation.",
+                    ]),
                 algorithm("iterator", label="TileTensorIter · advance global chunks and reuse shared slots",
                     notes=["gpu7-iterator"], edge="A / stored-W views", lines=[
                         "Chunk j uses k=32j…32j+31; j runs from 0 to 127.",
                         "Global X view: X[0:128,32j:32j+32]. Stored weight view: Wstack[0:128,32j:32j+32].",
                         "Both stored tiles are [128,32]. Logical B for multiplication is [32,128].",
-                        "Global iterators advance along K; circular shared iterators wrap through slots 0,1,2,3.",
+                        "a_iter[] calls get(): make a tile view from ptr + offset and its layout.",
+                        "a_iter._incr() advances by 32 BF16 elements along K; global row stride stays 4096.",
+                        "Shared _incr() advances 4096 elements. At bound=16384 it wraps to offset 0.",
+                        "next_unsafe(stage)[] selects a future slot using a copy of the iterator.",
                         "j=0 → features 0–31 / slot 0; j=4 → features 128–159 / reused slot 0.",
                     ], lessons=links("working-storage", "chunks-same-example")),
                 label="Set up the block's shared input buffers and tile views", notes=["gpu7-shared"],
                 lessons=links("working-storage", "warps-every-chunk"), lines=[
-                    "The launch supplies 64 KiB per resident block; external_memory obtains its shared base.",
+                    "One 64 KiB allocation per resident block holds eight tiles.",
                     "A slots: 4×128×32×2 = 32768 bytes. Stored-W slots: another 32768 bytes.",
-                    "One chunk pair uses 8 KiB for X + 8 KiB for Wstack = 16 KiB.",
+                    "b_smem points 16384 BF16 elements (32 KiB) past a_smem, in the same allocation.",
+                    "Stage s pairs A slot s with W slot s. Each holds 8 KiB, for 16 KiB per pair.",
                     "All 128 threads cooperate on this block's buffers; the buffers are shared within the block.",
                     "Each resident block has its own allocation. Wstack's full 96 MiB stays in global memory.",
                 ]),
             algorithm("accumulators", label="Create this thread's FP32 accumulator fragments and fill with zero",
                 notes=["gpu7-accumulators"], lessons=links("working-storage", "warps-thread-sums"), lines=[
+                    "stack_allocation[..., address_space=.LOCAL](...).fill(0) creates thread-private storage.",
                     "One warp owns 64×64=4096 answers, distributed across its 32 lanes.",
                     "Its 16×8 instruction fragments form a 4×8 grid; each lane holds 4 values per fragment.",
                     "Per thread: 4×8×4 = 128 running sums. Per block: 128×128 = 16384 running sums.",
@@ -73,28 +86,36 @@ def build_gpu_tree(algorithm, step):
                             "Arrange shared addresses for later ldmatrix readers. Issuing a copy does not wait for it.",
                         ]), notes=["gpu7-copy"], lines=[
                             "Called for both operands in each initially staged chunk; used again during refill.",
+                            "a_smem_tile is the shared destination. a_iter[] is the global source view.",
+                            "a_iter.num_valid_rows bounds the copy only when a_masked is enabled.",
                             "For j=0: copy X[0:128,0:32] and Wstack[0:128,0:32], 8 KiB each.",
-                            "For j=1: copy features 32–63. For j=2: copy features 64–95.",
-                            "This moves input values into the block's shared slots; it performs no dot products.",
+                            "Each thread issues four 16-byte copies for A and four more for W.",
                         ], lessons=links("chunk-pipeline", "warps-every-chunk")),
-                    algorithm("copy-commit", notes=[], lines=[
-                        "After issuing a chunk's A/W copies, commit each thread's outstanding copies as a group.",
-                        "Three initial chunk groups are issued. Commit marks a group boundary; it does not wait.",
+                    algorithm("copy-commit", notes=["gpu7-commit"], lines=[
+                        "Each thread groups its own issued A and W copies for one chunk.",
+                        "The prologue commits three groups per thread. Transfers can continue after each commit.",
                     ]), notes=["gpu7-prefetch"], edge="initial pipeline fill", lines=[
                         "Before the first calculation, prefetch stages−1 = 4−1 = 3 chunks.",
                         "Chunk 0 → slot 0; chunk 1 → slot 1; chunk 2 → slot 2. Slot 3 is initially unused.",
                         "These are three K ranges for the SAME output tile, not three separate output tiles.",
                     ], lessons=links("chunk-pipeline", "chunks-one-answer")),
                 algorithm("copy-wait", notes=["gpu7-wait"], lines=[
-                    "Initial call: async_copy_wait_group(2). The oldest needed copy group must be complete.",
-                    "Up to two newer groups may remain pending; input chunk 0 is ready for the following barrier.",
+                    "Initial call: async_copy_wait_group(4 - 2). Each thread waits for its own chunk 0 copies.",
+                    "Up to two newer groups may remain pending when that thread reaches the barrier.",
                     "The same wait is used during refill to protect reads from the next shared slot.",
                 ]),
                 algorithm("input-barrier", notes=["gpu7-input-barrier"], lines=[
                     "Synchronise all 128 threads after the required async copies complete.",
-                    "A warp may read input elements loaded by other threads in this block.",
-                    "The wait handles async copy completion; this barrier coordinates the block's readers.",
+                    "An early thread waits here for the slower threads in the same block.",
+                    "After all arrive, each warp can read shared values copied by other threads.",
                 ], lessons=links("chunk-pipeline", "warps-every-chunk")),
+                step("gpu-local-operands", "stack_allocation · create two private operand buffers per thread",
+                    "multistage-mma", "var a_reg_native = stack_allocation[", edge="local storage",
+                    notes=["gpu7-local-operands"], lines=[
+                        "a_reg_native and b_reg_native use address_space=.LOCAL.",
+                        "One buffer position holds the current 16-feature fragments while the other receives the next.",
+                        "The block's four shared slot pairs still hold full 32-feature chunks.",
+                    ]),
                 step("gpu-prime-registers", "Load the first 16-feature operands before entering the K loop",
                     "multistage-mma", "    comptime for i in range(k_group_size):", edge="register prefetch", lines=[
                         "Here k_group_size=1. TensorCore.load_a and _load_b_frags → load_b prime register slot 0.",
@@ -114,12 +135,13 @@ def build_gpu_tree(algorithm, step):
                         "    comptime num_k_mmas = BK // MMA_K",
                         step("gpu-refill", "Stage chunk j+3 and advance the shared slot when needed", "multistage-mma",
                             "                    var prefetch_tile_id = k_tile_id + num_pipeline_stages - 1", edge="overlap future copies",
-                            lines=[
-                                "While current operands are retained in registers, prepare later work.",
+                            notes=["gpu7-refill"], lines=[
+                                "Each warp has loaded the current slot's last operands before reaching this point.",
                                 "At j=0, prefetch chunk 3 / features 96–127 into slot 3; at j=1, chunk 4 into slot 0.",
                                 "Reuse _copy_tile_to_sram → commit → wait_group(2) → barrier; advance shared iterators.",
+                                "After the j=0 barrier, all four warps have finished reading slot 0.",
+                                "The last chunk 0 MMA uses register fragments, so j=1 can refill slot 0 safely.",
                                 "Only issue a future chunk copy if j+3 < 128. At the end, finish already staged chunks.",
-                                "This overlaps loading with computation inside the SAME kernel launch.",
                             ]),
                         algorithm("load-a", notes=["gpu7-fragments"], lines=[
                             "Read this warp's A shared tile into distributed register fragments across its 32 lanes.",
@@ -225,16 +247,47 @@ def gpu_watch_notes(note):
             ["thread 37", "warp_id=1, lane_id=5"],
         ], "            columns 0–63    columns 64–127\n           ┌──────────────┬──────────────┐\nrows 0–63  │ Warp 0       │ Warp 1       │\n           │ C[5,10] ●    │              │\n           ├──────────────┼──────────────┤\nrows 64–127│ Warp 2       │ Warp 3       │\n           └──────────────┴──────────────┘",
         "Each team has 32 threads and owns 64×64=4096 different output positions. All four teams process all 128 K chunks for their assigned positions."),
-        "gpu7-shared": note("One block shares four input staging slots", [
+        "gpu7-external-memory": note("The launch reserves shared memory and the kernel gets its address", [
+            ["host launch", "shared_mem_bytes = 65536 per block"],
+            ["alignment", "align_of[SIMD[BF16,8]]() is computed at compile time"],
+            ["a_smem", "Pointer[Scalar[BF16], …, address_space=.SHARED]"],
+            ["b_smem", "a_smem + 16384 BF16 elements = byte offset 32768"],
+        ], """HOST
+  ctx.enqueue_function(..., shared_mem_bytes=65536)
+             │
+GPU BLOCK    ▼
+  external_memory[..., address_space=.SHARED]()
+             │
+             ▼
+  a_smem ──→ [ A slots · 32 KiB ][ W slots · 32 KiB ]
+                                ↑
+                              b_smem""",
+        "Threads 0 through 127 get the same base pointer within this block. The GPU provides a separate region for each resident block. The pointer refers to uninitialised memory. The async copies populate each slot before use."),
+        "gpu7-shared": note("One block shares four pairs of input staging slots", [
             ["A slots", "4×128×32×2 = 32768 bytes"], ["stored-W slots", "32768 bytes"],
             ["per chunk pair", "8 KiB + 8 KiB = 16 KiB"], ["per block", "64 KiB shared among 128 threads"],
-        ], "one block's shared allocation\nA: [slot 0][slot 1][slot 2][slot 3]  32 KiB\nW: [slot 0][slot 1][slot 2][slot 3]  32 KiB\n             │\n             └─ read by the block's four warp teams",
-        "The physical stored-W tile is [128 output features,32 input features]. For the multiplication, it represents logical B[32,128]. The full weight matrix remains in global memory."),
+        ], """64 KiB shared allocation
+    [ A0 ][ A1 ][ A2 ][ A3 ] [ W0 ][ W1 ][ W2 ][ W3 ]
+    ↑                        ↑
+    a_smem (byte 0)          b_smem (byte 32768)
+
+K chunk j        0      1      2       3        4        5
+K features     0–31  32–63  64–95  96–127  128–159  160–191
+Slot pair        0      1      2       3        0        1""",
+        "A slot is an 8 KiB slice of shared memory that holds one 128×32 BF16 tile. Pair s holds X in A[s] and stored weights in W[s]. Chunk 4 overwrites the bytes once used by chunk 0 after the warps have finished reading them. Wstack stays in global memory and supplies these slices."),
         "gpu7-iterator": note("Chunk j changes input features, while the output tile stays fixed", [
             ["j", "{{j}}"], ["K range", "{{k0}}…{{kLast}}"], ["shared slot", "{{slot}}"],
-            ["output tile", "C[0:128,0:128], unchanged for all chunks"],
-        ], "X[0:128,{{k0}}:{{kEnd}}] ──────→ A slot {{slot}}\nWstack[0:128,{{k0}}:{{kEnd}}] ─→ W slot {{slot}}\n                     │\n                     ▼\n            same C[0:128,0:128] sums",
-        "Global iterators advance to the next K range. Circular shared iterators reuse four slots after the previous readers have safely consumed the data."),
+            ["global view base", "tensor base + {{k0}} BF16 elements for logical block (0,0)"],
+            ["shared view base", "operand's shared base + {{slot}} × 4096 BF16 elements"],
+            ["output tile", "C[0:128,0:128] for every chunk"],
+        ], """X[0:128,{{k0}}:{{kEnd}}] ──────→ A slot {{slot}}
+Wstack[0:128,{{k0}}:{{kEnd}}] ─→ W slot {{slot}}
+
+Global offsets (elements)     0 → 32 → 64 → 96 → 128 → …
+Shared offsets (elements)     0 → 4096 → 8192 → 12288 → 0 → …
+
+iter[] → get() → TileTensor(ptr + offset, tile_layout)""",
+        "The global iterators advance after the kernel issues each copy. Each shared iterator tracks the read position, and next_unsafe(stage) returns an advanced copy for the prefetch destination. During the prologue, the shared read position stays at slot 0 while the kernel fills slots 0–2. During the K loop, it advances after the wait and barrier."),
         "gpu7-accumulators": note("Each thread retains 128 sums across all 128 chunks", [
             ["one warp", "64×64 = 4096 sums"], ["per thread", "4096/32 = 128 FP32 sums"],
             ["per block", "4×4096 = 16384 sums"], ["C[5,10] owner", "Warp 0, lane 21"],
@@ -253,18 +306,67 @@ def gpu_watch_notes(note):
         "gpu7-copy": note("Copy the selected X and stored-W chunks into this block", [
             ["j", "{{j}}"], ["X slice", "X[0:128,{{k0}}:{{kEnd}}]"],
             ["W slice", "Wstack[0:128,{{k0}}:{{kEnd}}]"], ["size", "8 KiB per operand"],
-        ], "global X[128,32] ─→ shared A\nglobal W[128,32] ─→ shared W\n                         │ wait + barrier\n                         ▼\n                    warp fragments",
-        "The copy path swizzles shared addresses for matrix readers, while preserving values. Logical B is the transposed interpretation of stored W; a copy does not calculate an output contribution."),
+            ["a_iter.num_valid_rows", "512 rows remain from row 0. The view covers 128 rows."],
+            ["work per thread", "4 × 16-byte copies for A and 4 × 16-byte copies for W"],
+        ], """_copy_tile_to_sram[async_copy_a_layout, swizzle_a, a_masked](
+    a_smem_tile,       # destination in shared slot {{slot}}
+    a_iter[],          # source view X[0:128,{{k0}}:{{kEnd}}]
+    a_iter.num_valid_rows,
+)
+a_iter._incr()         # prepare the next 32-feature source view""",
+        "With eight BF16 values per vector, the 128×32 tile has 512 vectors. The copy layout assigns four vectors per thread. The swizzle chooses shared destination addresses for the later ldmatrix reads. If masking is enabled, the copier uses num_valid_rows as the source bound and zero-fills vectors past it."),
+        "gpu7-commit": note("Each thread commits its copies for one chunk as a group", [
+            ["before commit", "This thread has issued its four A copies and four W copies"],
+            ["async_copy_commit_group()", "Close this thread's group for the current chunk"],
+            ["after commit", "The thread can continue while its copies complete"],
+        ], """For each of the 128 threads
+  issue A copies → issue W copies → commit group
+
+Prologue groups for this thread
+  chunk 0 → slot 0
+  chunk 1 → slot 1
+  chunk 2 → slot 2
+           ↓
+    wait_group(2)""",
+        "Each thread has its own sequence of copy groups. All 128 threads together fill the A and W slots for the chunk."),
         "gpu7-wait": note("Make the needed async-copy group complete", [
             ["initial groups", "chunk 0, chunk 1, chunk 2"], ["wait argument", "2"],
             ["required completed group", "oldest group: chunk 0"], ["newer pending groups allowed", "up to 2"],
-        ], "commit chunk 0 ──► must be complete\ncommit chunk 1 ──► may still be pending\ncommit chunk 2 ──► may still be pending\n                         │\n                   wait_group(2) returns\n                         ▼\n                      barrier",
-        "The PTX wait-group count limits the newest groups that may remain pending. It does not mean to wait for exactly two groups to complete. Refill uses the same mechanism for later chunks."),
+        ], "For each thread after the prologue\n  chunk 0 group ──→ must be complete\n  chunk 1 group ──→ may still be pending\n  chunk 2 group ──→ may still be pending\n                          │\n                   wait_group(2) returns\n                          ▼\n                      barrier()",
+        "The PTX count is the maximum number of a thread's newest groups that may remain pending. When the thread returns from the initial wait, its own writes for chunk 0 are complete. The block barrier then coordinates the handoff to all readers."),
         "gpu7-input-barrier": note("All block readers wait for the cooperative input loads", [
             ["participants", "128 block threads"], ["reader teams", "4 warps"],
             ["shared values", "needed X/W chunk"], ["C[5,10]", "accumulator retained"],
-        ], "thread copies → commit → async wait\n                              │\n                all 128 threads meet at barrier\n                              ▼\n                 warps read shared input tiles",
-        "A reader may use data loaded by another thread. The preceding copy wait and this block barrier together make that cooperative handoff safe."),
+        ], """Warp 0 threads finish their chunk 0 copies ─┐
+Warp 1 threads finish their chunk 0 copies ─┤
+Warp 2 threads finish their chunk 0 copies ─┼─ barrier()
+Warp 3 threads finish their chunk 0 copies ─┘      │
+                                                  ▼
+                                 All four warps can read slot 0""",
+        "Each thread first waits for its own required copies. Threads can arrive at the barrier at different times. Once all 128 have arrived, any warp can read the completed values that other threads helped put in shared memory."),
+        "gpu7-local-operands": note("Thread-private operand fragments and running sums", [
+            ["a_reg_native", "stack_allocation[..., address_space=.LOCAL](...) for X fragments"],
+            ["b_reg_native", "stack_allocation[..., address_space=.LOCAL](...) for stored-W fragments"],
+            ["positions per operand", "2 × k_group_size = 2"],
+            ["c_reg_tile", "128 thread-private FP32 sums, initialised once"],
+        ], """Block shared memory         Each thread's local storage
+  A/W slot pair [32 K] ──→ operand positions [0] [1]
+                                │
+                                ▼
+                           MMA updates c_reg_tile""",
+        "The helpers load distributed operand fragments from shared memory. Each thread alternates between two positions so it can load the next 16-feature fragments before using the current ones for MMA. These are logical fragment buffers. The compiled kernel determines physical register use."),
+        "gpu7-refill": note("See when slot 0 becomes safe to overwrite", [
+            ["j = 0", "Last read of slot 0 puts k=16–31 operands into registers"],
+            ["prefetch during j = 0", "Copy chunk 3 (k=96–127) into slot 3"],
+            ["wait_group(2) + barrier()", "Make slot 1 ready and ensure every warp finished reading slot 0"],
+            ["j = 1", "Copy chunk 4 (k=128–159) into the now reusable slot 0"],
+        ], """j=0    Read last operands from slot 0 into registers
+       Issue chunk 3 → slot 3, then commit
+       Wait for chunk 1 → barrier() → advance to slot 1
+       Finish chunk 0 MMA using the saved operands
+                                                    ↓
+j=1    Read slot 1, then refill slot 0 with chunk 4""",
+        "At the j=0 barrier, every warp has passed its final shared read of chunk 0. Its last multiply still has the operands in registers. Once the block has crossed that barrier, a faster warp can help refill slot 0 during j=1 because all the old shared reads are finished."),
         "gpu7-fragments": note("Supply this warp's operands for a 16-feature update", [
             ["chunk / half", "{{j}} / {{half}}"], ["K range", "{{halfK}}…{{halfLast}}"],
             ["Warp 0 A", "64 rows × 16 features"], ["Warp 0 logical B", "16 features × 64 columns"],

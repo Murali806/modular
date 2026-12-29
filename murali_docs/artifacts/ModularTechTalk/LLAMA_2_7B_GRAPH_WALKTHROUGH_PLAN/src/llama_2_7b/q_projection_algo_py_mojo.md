@@ -1381,7 +1381,7 @@ The implementation also remaps block coordinates for its memory-access ordering,
 
 <p id="q8-working-storage"><strong>The same function creates the working storage.</strong></p>
 
-<p class="q-next">Call tree: <a href="#q-source-6-node-shared">06-C · shared input slots</a> · <a href="#q-source-6-node-accumulators">private accumulator fragments →</a></p>
+<p class="q-next">Call tree: <a href="#q-source-6-node-gpu-external-memory">06-C · external_memory</a> · <a href="#q-source-6-node-shared">shared slot pairs</a> · <a href="#q-source-6-node-iterator">TileTensorIter</a> · <a href="#q-source-6-node-gpu-local-operands">private operand fragments</a> · <a href="#q-source-6-node-accumulators">private accumulators →</a></p>
 
 For this configuration, each block has shared input buffers, while each thread has its own accumulator fragment:
 
@@ -1406,6 +1406,8 @@ The accumulator values start at zero. Their allocation and the call that updates
 <p id="q8-chunk-pipeline"><strong><code>multistage_mma</code> performs the repeated chunk calculations.</strong></p>
 
 <p class="q-next">Call tree: <a href="#q-source-6-node-multistage-mma">06-C · complete pipeline</a> · <a href="#q-source-6-node-prefetch">initial fill</a> · <a href="#q-source-6-node-k-loop">all 128 chunks →</a></p>
+
+<p class="q-next">Follow the copies: <a href="#q-source-6-node-copy-helper">issue</a> → <a href="#q-source-6-node-copy-commit">commit per thread</a> → <a href="#q-source-6-node-copy-wait">wait per thread</a> → <a href="#q-source-6-node-input-barrier">meet at the block barrier</a> → <a href="#q-source-6-node-gpu-refill">reuse slot 0 for chunk 4</a></p>
 
 For our block, the logical work is:
 
