@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mixture of Experts · learn the maths first · MiniMax M2.7</title><link rel="stylesheet" href="../lesson.css"><script src="../lesson.js" defer></script></head>
+<body><header><div class="topline"><a href="../architecture.html">MiniMax M2.7 · 230B</a><label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option></select></label></div>
+<h1>Mixture of Experts · learn the maths first</h1><p class="subtitle">Follow one token vector through selection, eight expert FFNs and one weighted output.</p><nav aria-label="Lesson pages"><a href="../architecture.html">Architecture</a><a href="../kernels/moe_concept.html">MoE concept</a><a href="../kernels/moe.html">00 · Call stack</a><a href="../kernels/moe_algo_py_mojo.html">Python ↔ Mojo</a><a href="../kernels/moe_algo_py_mojo.html#moe-chunks-warps">07 · Chunks / warps</a><a href="../kernels/moe_algo_py_mojo.html#moe-enqueued-kernels">08 · Each kernel</a></nav></header>
+<main><p><b>An expert is a small learned FFN inside a decoder block.</b> A router chooses eight of the block’s 256 experts for each token vector. Their eight output vectors are multiplied by routing weights and added. One output vector goes to the next decoder block.</p><details class="section" id="moe-meaning" open><summary>01 · What is mixed, and what is an expert?</summary><div class="section-body"><pre class="diagram">Dense FFN site                         MiniMax MoE site
+X[t,3072]                             X[t,3072]
+   │                                    ├─ score all 256 experts
+   └─ one learned FFN                   └─ choose 8
+      └─ Y[t,3072]                          ├─ expert 2   → f₂(X)
+                                           ├─ expert 35  → f₃₅(X)
+                                           ├─ ... six more ...
+                                           └─ weighted sum → Y[t,3072]
+
+One expert is NOT a complete language model.
+It does not contain its own attention, tokenizer or KV cache.
+It has three projection matrices for its SwiGLU FFN.
+Expert IDs are learned choices, not fixed labels such as &quot;math&quot; or &quot;code&quot;.</pre><p>Routing reads the token’s current <b>contextual vector</b>, after attention and normalization. It does not look up a fixed expert from the vocabulary ID. The same word can choose different experts in different contexts or decoder layers.</p><p class="proof">BACKGROUND · <a href="https://huggingface.co/blog/moe" target="_blank" rel="noopener">MoE Explained ↗</a> · <a href="https://huggingface.co/blog/moe-transformers" target="_blank" rel="noopener">MoEs in Transformers ↗</a></p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=block&amp;line=330#L330" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L330">norm_outs = forward_sharded_layers( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=210#L210" title="max/python/max/nn/moe/moe.py · L210">class MoE( ↗</a></p></div></details><details class="section" id="router-math"><summary>02 · The exact MiniMax router maths</summary><div class="section-body"><pre class="diagram">X                       [T,3072]
+Router W                [256,3072]       learned, replicated on each rank
+z = X @ W.T             [T,256]
+s = sigmoid(z)          [T,256]          each score lies between 0 and 1
+b                       [256]           learned correction bias
+selection_key[t,e] = s[t,e] + b[e]
+
+Sₜ = top 8 expert IDs by selection_key[t,:]
+α[t,e] = s[t,e] / Σⱼ∈Sₜ s[t,j]           e ∈ Sₜ
+
+OUT: topk_ids [T,8] + router_weights [T,8]</pre><p><span class="pink">The bias affects who is selected. It is not added into the final mixture weight.</span> MAX normalizes the <b>original sigmoid scores</b> over the eight selected experts. The routed scaling factor is 1 for this construction. This is not softmax over all 256 logits.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router&amp;line=106#L106" title="max/python/max/nn/moe/sigmoid_router.py · L106">def __call__( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=kernels_py&amp;line=6966#L6966" title="max/python/max/nn/kernels.py · L6966">def moe_router_group_limited( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_gpu&amp;line=1330#L1330" title="max/kernels/src/nn/moe.mojo · L1330">def single_group_router_kernel[ ↗</a></p><details class="watch"><summary>Watch + diagram · A selected expert can have a lower unbiased score</summary><div><div class="table-scroll"><table><thead><tr><th scope="col">Expert</th><th scope="col">Original s</th><th scope="col">Bias b</th><th scope="col">Selection key</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td>233</td><td>0.20</td><td>0</td><td>0.20</td><td>Wins the eighth place when bias is off</td></tr><tr><td>3</td><td>0.19</td><td>0.15</td><td>0.34</td><td>Can enter the selected set when bias is on</td></tr></tbody></table></div><p>Expert 3 is weighted using 0.19 after selection, not 0.34. Scores, bias and outputs in this page are synthetic; the model’s learned values are not downloaded.</p></div></details></div></details><details class="section" id="expert-math"><summary>03 · What each selected expert calculates</summary><div class="section-body"><pre class="diagram">For expert e:
+  Gₑ = Xₑ @ Wgateₑ.T         [Mₑ,1536]
+  Uₑ = Xₑ @ Wupₑ.T           [Mₑ,1536]
+  Hₑ = SiLU(Gₑ) ⊙ Uₑ        [Mₑ,1536]
+  Fₑ = Hₑ @ Wdownₑ.T         [Mₑ,3072]
+
+Mₑ = number of routed rows for this expert in this step.
+SiLU(a) = a × sigmoid(a); ⊙ means multiply matching elements.
+
+GPU implementation joins gate/up OUTPUT rows:
+  Wgate_upₑ [3072,3072] = [ Wgateₑ [1536,3072] ]
+                         [ Wupₑ   [1536,3072] ]
+  Xₑ @ Wgate_upₑ.T → [Gₑ | Uₑ] [Mₑ,3072]
+  left half applies SiLU, then multiplies the right half.</pre><p><b>Two different meanings of “gate”:</b> the router gate selects expert IDs. The expert’s gate projection creates the 1536 activation values used in SwiGLU. They have different weights, shapes and jobs.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=641#L641" title="max/python/max/nn/moe/moe.py · L641">def gate_up_proj( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe_fp8&amp;line=449#L449" title="max/python/max/nn/moe/moe_fp8.py · L449">def _local_ep_compute( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=strategy&amp;line=104#L104" title="max/python/max/nn/moe/quant_strategy.py · L104">def fused_silu_quantize( ↗</a></p></div></details><details class="section" id="combine-math"><summary>04 · Eight answers become one vector</summary><div class="section-body"><p>Follow token 5, coordinate 10, using the same eight experts throughout. These are illustrative expert outputs, while the shapes are the model’s real shapes.</p><div class="table-scroll"><table><thead><tr><th scope="col">Expert e</th><th scope="col">Score s</th><th scope="col">α = s / 4.4</th><th scope="col">Fₑ[token 5, coordinate 10]</th><th scope="col">s × Fₑ</th></tr></thead><tbody><tr><td>2</td><td>0.9</td><td>0.204545</td><td>10</td><td>9</td></tr><tr><td>35</td><td>0.8</td><td>0.181818</td><td>20</td><td>16</td></tr><tr><td>68</td><td>0.7</td><td>0.159091</td><td>30</td><td>21</td></tr><tr><td>101</td><td>0.6</td><td>0.136364</td><td>40</td><td>24</td></tr><tr><td>134</td><td>0.5</td><td>0.113636</td><td>50</td><td>25</td></tr><tr><td>167</td><td>0.4</td><td>0.090909</td><td>60</td><td>24</td></tr><tr><td>200</td><td>0.3</td><td>0.068182</td><td>70</td><td>21</td></tr><tr><td>233</td><td>0.2</td><td>0.045455</td><td>80</td><td>16</td></tr></tbody></table></div><pre class="diagram">Y[5,10] = (9 + 16 + 21 + 24 + 25 + 24 + 21 + 16) / 4.4
+        = 35.454545…
+
+Repeat the weighted sum independently for coordinates 0…3071.
+OUT for token 5: one vector [3072], not eight concatenated vectors [24576].
+Next residual: block_output[5,:] = h[5,:] + Y[5,:].</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=6255#L6255" title="max/kernels/src/shmem/ep_comm.mojo · L6255">def combine_kernel[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=block&amp;line=387#L387" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L387">def _post_mlp( ↗</a></p></div></details><details class="section" id="moe-explorer" open><summary>05 · Animate one token: score → route → expert → combine</summary><div class="section-body">
+<p class="mini-label">ILLUSTRATION · 256 experts, top 8, true model dimensions. The 3072 coordinates are represented by shapes; coordinate 10 uses synthetic expert answers.</p>
+<div id="moe-demo"><div class="controls"><label>Local token <select id="demo-token"><option value="5">5</option><option value="0">0</option><option value="21">21</option><option value="63">63</option></select></label><label><input id="demo-bias" type="checkbox"> Apply correction bias</label><button id="demo-prev">← Back</button><button id="demo-next">Next →</button><button id="demo-play">Play</button><button id="demo-reset">Reset</button></div>
+<div class="step-pills" id="demo-pills"></div><div id="demo-banner" class="stage-banner" aria-live="polite"></div>
+<p class="mini-label">Each cell is an expert ID. Blue = selected. Each consecutive group of 32 experts belongs to one rank in this example.</p><div id="expert-grid" class="expert-grid"></div><div id="demo-routes" class="routes"></div>
+<div class="stage-work"><div><h3>Watch variables</h3><pre id="demo-watch" class="live-diagram"></pre></div><div><h3>Data movement / computation</h3><pre id="demo-work" class="live-diagram"></pre></div></div></div>
+</div></details><details class="section" id="grouping"><summary>06 · Why group token rows by expert?</summary><div class="section-body"><p>Launching a separate tiny matrix multiply for every token–expert pair would repeat setup and reuse weights poorly. Grouping collects the rows that use the same expert so one grouped GEMM operation can process many expert problems.</p><pre class="diagram">512 tokens × 8 selections = 4096 logical token–expert assignments per layer
+Σₑ Mₑ = 4096. The individual Mₑ need not be equal.
+
+Logical compact-row example on rank 1:
+  global experts = [35,36,37]      local expert_ids = [3,4,5]
+  row_offsets  = [0,3,5,6]
+  grouped X    = [ t0 → e35  ]    rows 0:3 use expert 35
+                 [ t5 → e35  ]
+                 [ t9 → e35  ]
+                 [ t1 → e36  ]    rows 3:5 use expert 36
+                 [ t6 → e36  ]
+                 [ t7 → e37  ]    row 5:6 uses expert 37
+
+This conceptual grouping shows why offsets are needed.
+Token 5&#x27;s seven other assignments go to their own expert groups/ranks.
+Real buffers may also include unused expert slots and allocated capacity.
+
+src_info remembers (source rank, source token, top-k slot).
+After down projection: send contributions home → weighted sum in original order.</pre><p><span class="sky">Token 5 appearing in eight expert inputs does not create eight independent language-model tokens.</span> It creates eight assignments for this one MoE layer. The combine step returns one vector for token 5.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=1012#L1012" title="max/python/max/nn/comm/ep/ep_manager.py · L1012">def ep_dispatch_all( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=1076#L1076" title="max/python/max/nn/comm/ep/ep_manager.py · L1076">def ep_combine_all( ↗</a></p></div></details><details class="section" id="parallel"><summary>07 · Expert parallelism and load balance</summary><div class="section-body"><pre class="diagram">Source GPU 0 holds X[64,3072]
+  token 5 selects [2,35,68,101,134,167,200,233]
+     │
+     ├─ expert 2   on GPU 0 → local compute
+     ├─ expert 35  on GPU 1 → remote compute
+     ├─ expert 68  on GPU 2 → remote compute
+     ├─ ...
+     └─ expert 233 on GPU 7 → remote compute
+          │
+          └─ contributions return to GPU 0, token 5, their original top-k slots
+              └─ combine with α[5,:] → Y[5,3072]
+
+No expert weight matrix needs to move for token 5.
+The token vector / FP8 payload moves to the device owning the expert weights.</pre><p>Eight selected experts need not be on eight different GPUs. Several may live on the same GPU. Also, “4096 / 256 = 16 rows per expert” is only the arithmetic average for this example. Some experts may receive no rows; popular experts may receive many more.</p><p>Routing bias helps influence the load distribution but does not promise equal counts. Training can use balancing objectives or bias updates; inference here reads trained router/bias weights. Communication, expert imbalance, small matrix sizes and weight capacity all affect serving cost.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router&amp;line=91#L91" title="max/python/max/nn/moe/sigmoid_router.py · L91">self.e_score_correction_bias = Weight( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_forward&amp;line=113#L113" title="max/python/max/nn/moe/expert_parallel.py · L113">def _ep_forward( ↗</a></p><p class="proof">BACKGROUND · <a href="https://huggingface.co/blog/moe" target="_blank" rel="noopener">MoE load-balance and serving tradeoffs ↗</a></p></div></details><p><a class="button-link" href="moe.html#moe-call-stack">Next · connect this maths to MAX’s call stack →</a></p><h3>Research and implementation evidence</h3><div class="table-scroll"><table><thead><tr><th scope="col">Reference</th><th scope="col">Use in this lesson</th></tr></thead><tbody><tr><td><a href="https://huggingface.co/MiniMaxAI/MiniMax-M2.7/blob/0a6536713b0b03f3be97494e5cf8d22f668a3164/config.json" target="_blank" rel="noopener">Pinned MiniMax M2.7 config ↗</a></td><td>Exact dimensions, sigmoid routing, FP8 blocks, partial RoPE, no shared expert.</td></tr><tr><td><a href="https://developer.nvidia.com/blog/minimax-m2-7-advances-scalable-agentic-workflows-on-nvidia-platforms-for-complex-ai-applications/" target="_blank" rel="noopener">NVIDIA · MiniMax M2.7 ↗</a></td><td>Published 230B total / 10B active and 256 experts / top 8. These are rounded model-scale figures.</td></tr><tr><td><a href="https://huggingface.co/blog/moe" target="_blank" rel="noopener">Hugging Face · Mixture of Experts Explained ↗</a></td><td>Concept: sparse FFNs, learned router, capacity versus active work, communication and imbalance.</td></tr><tr><td><a href="https://huggingface.co/blog/moe-transformers" target="_blank" rel="noopener">Hugging Face · MoEs in Transformers ↗</a></td><td>Experts are learned subnetworks; practical execution groups token rows by expert.</td></tr><tr><td><a href="https://arxiv.org/abs/2605.26494" target="_blank" rel="noopener">MiniMax M2-series technical report ↗</a></td><td>Family design context, fine-grained experts and MTP. The pinned MAX path below determines what this lesson implements.</td></tr><tr><td><a href="../sources.html">Local source explorer</a></td><td>Complete original files, resolved line links, revision and SHA256. All local links work offline.</td></tr></tbody></table></div></main><footer>SOURCE · MAX b9c711f7e3 · checkpoint 0a6536713b0b · researched 30 December 2026.<br>GPU-LAB · No model inference or GPU profiling was performed. Numerical examples are marked illustrative.</footer></body></html>

@@ -1,0 +1,732 @@
+[
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 140,
+    "needle": "class MiniMaxM2TransformerBlock"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 241,
+    "needle": "def _get_mlp("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "line": 275,
+    "needle": "def _apply_q_rms_norm("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/rotary_embedding.py",
+    "line": 30,
+    "needle": "class "
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "line": 75,
+    "needle": "partial_rotary_factor"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "line": 23,
+    "needle": "per_head_norm=False"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/arch.py",
+    "line": 30,
+    "needle": "MiniMaxAI/MiniMax-M2.7"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/recipes/minimax_m2_8x_b200.yaml",
+    "line": 14,
+    "needle": "model_path:"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "line": 78,
+    "needle": "class MiniMaxM2Model"
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 523,
+    "needle": "def shard(self, devices: Iterable[DeviceRef]) -> list[Self]:"
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 113,
+    "needle": "def _ep_forward("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 330,
+    "needle": "norm_outs = forward_sharded_layers("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 210,
+    "needle": "class MoE("
+  },
+  {
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "line": 106,
+    "needle": "def __call__("
+  },
+  {
+    "file": "max/python/max/nn/kernels.py",
+    "line": 6966,
+    "needle": "def moe_router_group_limited("
+  },
+  {
+    "file": "max/kernels/src/nn/moe.mojo",
+    "line": 1330,
+    "needle": "def single_group_router_kernel["
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 641,
+    "needle": "def gate_up_proj("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe_fp8.py",
+    "line": 449,
+    "needle": "def _local_ep_compute("
+  },
+  {
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "line": 104,
+    "needle": "def fused_silu_quantize("
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 6255,
+    "needle": "def combine_kernel["
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 387,
+    "needle": "def _post_mlp("
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 1012,
+    "needle": "def ep_dispatch_all("
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 1076,
+    "needle": "def ep_combine_all("
+  },
+  {
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "line": 91,
+    "needle": "self.e_score_correction_bias = Weight("
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 113,
+    "needle": "def _ep_forward("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/arch.py",
+    "line": 30,
+    "needle": "MiniMaxAI/MiniMax-M2.7"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "line": 35,
+    "needle": "class MiniMaxM2Config"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "line": 96,
+    "needle": "def _create_model_config("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "line": 206,
+    "needle": "def graph_specs("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 140,
+    "needle": "class MiniMaxM2TransformerBlock"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 241,
+    "needle": "def _get_mlp("
+  },
+  {
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "line": 28,
+    "needle": "class SigmoidTopKRouter"
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "line": 71,
+    "needle": "def "
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "line": 172,
+    "needle": "def _init_distributed_runtime("
+  },
+  {
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "line": 114,
+    "needle": "def trace("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "line": 273,
+    "needle": "def __call__("
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 496,
+    "needle": "def forward_moe_sharded_layers("
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 113,
+    "needle": "def _ep_forward("
+  },
+  {
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "line": 106,
+    "needle": "def __call__("
+  },
+  {
+    "file": "max/python/max/nn/kernels.py",
+    "line": 6966,
+    "needle": "def moe_router_group_limited("
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 1012,
+    "needle": "def ep_dispatch_all("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe_fp8.py",
+    "line": 449,
+    "needle": "def _local_ep_compute("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 641,
+    "needle": "def gate_up_proj("
+  },
+  {
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "line": 134,
+    "needle": "class Fp8Strategy"
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 1076,
+    "needle": "def ep_combine_all("
+  },
+  {
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "line": 183,
+    "needle": "def compile_and_init_graphs("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/llama3/model.py",
+    "line": 201,
+    "needle": "def execute("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "line": 2288,
+    "needle": "struct Struct_moe_single_group_router"
+  },
+  {
+    "file": "max/kernels/src/nn/moe.mojo",
+    "line": 1684,
+    "needle": "def single_group_router["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2113,
+    "needle": "struct DistributedEPDispatchFP8"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 577,
+    "needle": "def ep_fused_dispatch_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 5999,
+    "needle": "def dispatch_kernel["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo",
+    "line": 1009,
+    "needle": "struct Struct_grouped_matmul_dynamic_scaled_fp8"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2932,
+    "needle": "def grouped_matmul_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2597,
+    "needle": "def grouped_matmul_sm100_blockwise_scaled_fp8_persistent["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1996,
+    "needle": "def blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "line": 116,
+    "needle": "struct TileScheduler"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 999,
+    "needle": "def load_AB["
+  },
+  {
+    "file": "max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo",
+    "line": 115,
+    "needle": "def consumer_main_loop["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1634,
+    "needle": "def promote_accumulators["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1363,
+    "needle": "def multi_stage_reg_epilogue["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "line": 1781,
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded"
+  },
+  {
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "line": 392,
+    "needle": "def quantize_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2257,
+    "needle": "struct DistributedEPCombine"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 1359,
+    "needle": "def ep_fused_combine_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 6255,
+    "needle": "def combine_kernel["
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 641,
+    "needle": "def gate_up_proj("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 694,
+    "needle": "def down_proj("
+  },
+  {
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "line": 212,
+    "needle": "nn_model.load_state_dict("
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 472,
+    "needle": "def fetch_buffers("
+  },
+  {
+    "file": "max/python/max/nn/kernels.py",
+    "line": 9267,
+    "needle": "def grouped_dynamic_scaled_fp8_matmul("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo",
+    "line": 1009,
+    "needle": "struct Struct_grouped_matmul_dynamic_scaled_fp8"
+  },
+  {
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "line": 264,
+    "needle": "session.init_all("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "line": 2288,
+    "needle": "struct Struct_moe_single_group_router"
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "line": 1781,
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded"
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 113,
+    "needle": "def _ep_forward("
+  },
+  {
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "line": 134,
+    "needle": "class Fp8Strategy"
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2113,
+    "needle": "struct DistributedEPDispatchFP8"
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo",
+    "line": 1009,
+    "needle": "struct Struct_grouped_matmul_dynamic_scaled_fp8"
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 363,
+    "needle": "def _common_grouped_matmul_metadata("
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 1012,
+    "needle": "def ep_dispatch_all("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "line": 1781,
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded"
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "line": 2288,
+    "needle": "struct Struct_moe_single_group_router"
+  },
+  {
+    "file": "max/kernels/src/nn/moe.mojo",
+    "line": 1684,
+    "needle": "def single_group_router["
+  },
+  {
+    "file": "max/kernels/src/nn/moe.mojo",
+    "line": 1330,
+    "needle": "def single_group_router_kernel["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2113,
+    "needle": "struct DistributedEPDispatchFP8"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 577,
+    "needle": "def ep_fused_dispatch_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 5999,
+    "needle": "def dispatch_kernel["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2932,
+    "needle": "def grouped_matmul_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2597,
+    "needle": "def grouped_matmul_sm100_blockwise_scaled_fp8_persistent["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1996,
+    "needle": "def blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "line": 212,
+    "needle": "def fetch_next_work("
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 999,
+    "needle": "def load_AB["
+  },
+  {
+    "file": "max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo",
+    "line": 115,
+    "needle": "def consumer_main_loop["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1634,
+    "needle": "def promote_accumulators["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1363,
+    "needle": "def multi_stage_reg_epilogue["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "line": 1781,
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded"
+  },
+  {
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "line": 392,
+    "needle": "def quantize_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2257,
+    "needle": "struct DistributedEPCombine"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 1359,
+    "needle": "def ep_fused_combine_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 6255,
+    "needle": "def combine_kernel["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 3055,
+    "needle": "comptime umma_shape:"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2698,
+    "needle": "comptime BM = MMA_M"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 739,
+    "needle": "comptime assert BK == 128"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1634,
+    "needle": "def promote_accumulators["
+  },
+  {
+    "file": "max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo",
+    "line": 115,
+    "needle": "def consumer_main_loop["
+  },
+  {
+    "file": "max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo",
+    "line": 56,
+    "needle": "struct WarpRole"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2918,
+    "needle": "block_dim=(32 * 7)"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2273,
+    "needle": "var scheduler = TileScheduler["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2889,
+    "needle": "var grid_dim = ("
+  },
+  {
+    "file": "max/mojo/max/_plugin/cuda/targets.mojo",
+    "line": 596,
+    "needle": "comptime B200 ="
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "line": 212,
+    "needle": "def fetch_next_work("
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2120,
+    "needle": "var base_ptr_smem = external_memory["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2833,
+    "needle": "comptime max_pipeline_stages:"
+  },
+  {
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "line": 97,
+    "needle": "struct ProducerConsumerPipeline"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2518,
+    "needle": "var c_upper_main_tile = stack_allocation["
+  },
+  {
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "line": 98,
+    "needle": "def _gate_logits("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "line": 2288,
+    "needle": "struct Struct_moe_single_group_router"
+  },
+  {
+    "file": "max/kernels/src/nn/moe.mojo",
+    "line": 1330,
+    "needle": "def single_group_router_kernel["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2113,
+    "needle": "struct DistributedEPDispatchFP8"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 577,
+    "needle": "def ep_fused_dispatch_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 5999,
+    "needle": "def dispatch_kernel["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 817,
+    "needle": "comptime fused_dispatch = dispatch_kernel["
+  },
+  {
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "line": 472,
+    "needle": "def fetch_buffers("
+  },
+  {
+    "file": "max/python/max/nn/kernels.py",
+    "line": 9267,
+    "needle": "def grouped_dynamic_scaled_fp8_matmul("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo",
+    "line": 1009,
+    "needle": "struct Struct_grouped_matmul_dynamic_scaled_fp8"
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2597,
+    "needle": "def grouped_matmul_sm100_blockwise_scaled_fp8_persistent["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1191,
+    "needle": "def load_AB_partial["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 1363,
+    "needle": "def multi_stage_reg_epilogue["
+  },
+  {
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "line": 104,
+    "needle": "def fused_silu_quantize("
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "line": 1781,
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded"
+  },
+  {
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "line": 392,
+    "needle": "def quantize_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "line": 447,
+    "needle": "comptime groups_per_warp ="
+  },
+  {
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "line": 530,
+    "needle": "grid_dim=(grid_rows, num_groups, 1)"
+  },
+  {
+    "file": "max/python/max/nn/moe/moe_fp8.py",
+    "line": 627,
+    "needle": "down_inputs = (down_in, silu_scales) + expert_inputs[2:]"
+  },
+  {
+    "file": "max/python/max/nn/moe/moe.py",
+    "line": 694,
+    "needle": "def down_proj("
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2932,
+    "needle": "def grouped_matmul_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/ep.mojo",
+    "line": 2257,
+    "needle": "struct DistributedEPCombine"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "line": 1359,
+    "needle": "def ep_fused_combine_kernel_api["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 6255,
+    "needle": "def combine_kernel["
+  },
+  {
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "line": 97,
+    "needle": "struct ProducerConsumerPipeline"
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 5999,
+    "needle": "def dispatch_kernel["
+  },
+  {
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "line": 6255,
+    "needle": "def combine_kernel["
+  },
+  {
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "line": 2932,
+    "needle": "def grouped_matmul_dynamic_scaled_fp8["
+  },
+  {
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "line": 113,
+    "needle": "def _ep_forward("
+  },
+  {
+    "file": "max/python/max/nn/moe/moe_fp8.py",
+    "line": 449,
+    "needle": "def _local_ep_compute("
+  }
+]

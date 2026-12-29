@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoE · 00 call stack · MiniMax M2.7</title><link rel="stylesheet" href="../lesson.css"><script src="../lesson.js" defer></script></head>
+<body><header><div class="topline"><a href="../architecture.html">MiniMax M2.7 · 230B</a><label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option></select></label></div>
+<h1>MoE · 00 call stack</h1><p class="subtitle">Model load → graph trace → compile/init → router → dispatch → experts → combine.</p><nav aria-label="Lesson pages"><a href="../architecture.html">Architecture</a><a href="../kernels/moe_concept.html">MoE concept</a><a href="../kernels/moe.html">00 · Call stack</a><a href="../kernels/moe_algo_py_mojo.html">Python ↔ Mojo</a><a href="../kernels/moe_algo_py_mojo.html#moe-chunks-warps">07 · Chunks / warps</a><a href="../kernels/moe_algo_py_mojo.html#moe-enqueued-kernels">08 · Each kernel</a></nav></header>
+<main><p class="scope"><b>SOURCE · selected implementation:</b> MiniMaxAI/MiniMax-M2.7 · FP8 · one node with 8 B200 devices · DP attention + EP MoE · 32 experts/device. Optional expert replication/load balancing and FP4 fused paths are outside the main trace. <b>ILLUSTRATION:</b> 512 packed tokens, 64 on each attention rank. Routing counts and scalar values below are teaching examples, not captured model outputs.</p><p>Read the tree top to bottom. A–D happen while loading/tracing/compiling. E starts a real decoder execution; F–J are work inside that execution. Click any call to open its original source in a separate tab.</p><details class="section" id="moe-call-stack" open><summary>00 · Full connected Python ↔ Mojo call stack</summary><div class="section-body"><pre class="call-tree">MiniMax M2.7 · one MoE site within one decoder execution
+│
+├─ A · MODEL SELECTION / CONFIG
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=arch&amp;line=30#L30" title="max/python/max/pipelines/architectures/minimax_m2/arch.py · L30">SupportedArchitecture → MiniMaxM2Model ↗</a>
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=config&amp;line=35#L35" title="max/python/max/pipelines/architectures/minimax_m2/model_config.py · L35">MiniMaxM2Config ↗</a>: H=3072, I=1536, E=256, top_k=8
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=model&amp;line=96#L96" title="max/python/max/pipelines/architectures/minimax_m2/model.py · L96">_create_model_config ↗</a>
+│     ├─ read checkpoint router / bias / attention dtypes
+│     └─ EPConfig: 8 ranks, 256 experts, BF16 combine; FP8 dispatch format
+│
+├─ B · DECLARATIONS / TRAINED WEIGHTS
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=model&amp;line=206#L206" title="max/python/max/pipelines/architectures/minimax_m2/model.py · L206">graph_specs → MiniMaxM2(config) ↗</a>
+│  │  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=block&amp;line=140#L140" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L140">MiniMaxM2TransformerBlock ↗</a> × 62
+│  │     ├─ input RMSNorm + attention + post-attention RMSNorm
+│  │     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=block&amp;line=241#L241" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L241">_get_mlp → MoEQuantized ↗</a>
+│  │        ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router&amp;line=28#L28" title="max/python/max/nn/moe/sigmoid_router.py · L28">SigmoidTopKRouter ↗</a> owns router W[256,3072] + bias[256]
+│  │        └─ expert e: Wgate[1536,3072], Wup[1536,3072], Wdown[3072,1536]
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=weights&amp;line=71#L71" title="max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py · L71">weight adapter ↗</a>: checkpoint names → MAX weight names / WeightData
+│  ├─ nn_model.load_state_dict(...) → GraphSpec(weights=nn_model.state_dict())
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=model&amp;line=172#L172" title="max/python/max/pipelines/architectures/minimax_m2/model.py · L172">_init_distributed_runtime → EPCommInitializer.ep_init ↗</a>
+│     OUT: reusable communication buffers / peer pointers for the device group
+│
+├─ C · TRACE: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=graphs&amp;line=114#L114" title="max/python/max/pipelines/lib/graph_specs.py · L114">GraphSpec.trace ↗</a> → symbolic decoder graph
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=block&amp;line=273#L273" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L273">MiniMaxM2TransformerBlock.__call__ ↗</a>
+│     ├─ norm → attention → h = residual + attention output
+│     ├─ norm_outs = post_attention_layernorm(h) → X [T_local,3072]
+│     ├─ ep_manager.fetch_buffers(ep_inputs)
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_forward&amp;line=496#L496" title="max/python/max/nn/moe/expert_parallel.py · L496">forward_moe_sharded_layers ↗</a>
+│        └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_forward&amp;line=113#L113" title="max/python/max/nn/moe/expert_parallel.py · L113">_ep_forward ↗</a> — records routing / communication / expert work
+│           ├─ gate(X) → <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router&amp;line=106#L106" title="max/python/max/nn/moe/sigmoid_router.py · L106">SigmoidTopKRouter.__call__ ↗</a>
+│           │  ├─ gate_score(X) → logits[T_local,256]
+│           │  ├─ sigmoid(logits) → scores[T_local,256]
+│           │  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=kernels_py&amp;line=6966#L6966" title="max/python/max/nn/kernels.py · L6966">moe_router_group_limited ↗</a> (one group)
+│           │     └─ custom mo.moe.single.group.router → IDs[T_local,8], α[T_local,8]
+│           ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=1012#L1012" title="max/python/max/nn/comm/ep/ep_manager.py · L1012">ep_dispatch_all ↗</a>
+│           │  └─ custom mo.distributed.ep.dispatch.fp8
+│           │     OUT/rank: expert_inputs + scales + offsets + IDs; save src_info
+│           ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe_fp8&amp;line=449#L449" title="max/python/max/nn/moe/moe_fp8.py · L449">MoEQuantized._local_ep_compute ↗</a> on each expert rank
+│           │  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=641#L641" title="max/python/max/nn/moe/moe.py · L641">gate_up_proj ↗</a>: stack local experts&#x27; gate/up weights
+│           │  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=strategy&amp;line=134#L134" title="max/python/max/nn/moe/quant_strategy.py · L134">Fp8Strategy.grouped_matmul ↗</a> → gate_up[capacity,3072]
+│           │  ├─ fused_silu_quantize → hidden_fp8[capacity,1536] + scales
+│           │  └─ grouped_matmul(down_proj) → down[capacity,3072]
+│           └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=1076#L1076" title="max/python/max/nn/comm/ep/ep_manager.py · L1076">ep_combine_all ↗</a> → Y[T_local,3072]; residual h + Y
+│              All these values are symbolic tensors prepared for compilation.
+│
+├─ D · COMPILE / INIT: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=graphs&amp;line=183#L183" title="max/python/max/pipelines/lib/graph_specs.py · L183">compile_and_init_graphs ↗</a>
+│  ├─ session.compile_reusing_mefs(traced_graph, ...)
+│  │  ├─ typed graph tensor maths + custom operation names / settings
+│  │  ├─ compiler lowering / eligible fusion → registered Mojo adapters
+│  │  └─ target-specialized host dispatch + GPU entries + buffer dependencies
+│  │     Compiler internals are a native boundary here; no emitted IR was captured.
+│  └─ session.init_all(compiled, weights_registry=weights)
+│     Bind names to trained buffers; initialize compiled model state.
+│     Python MoE / router objects do not become GPU kernel arguments.
+│
+├─ E · EXECUTE: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=llama_model&amp;line=201#L201" title="max/python/max/pipelines/architectures/llama3/model.py · L201">LlamaModelBase.execute ↗</a> → model.execute(*model_inputs.buffers)
+│  IN: tokens, row offsets, KV buffers, DP splits, signals, EP buffers
+│  └─ embedding + attention + norms → current MoE X on each rank
+│
+├─ F · ROUTER GPU WORK — maps to algo §08.1
+│  ├─ router projection matmul → logits; eligible sigmoid reader feeds router
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_adapter&amp;line=2288#L2288" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo · L2288">Struct_moe_single_group_router.execute ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_gpu&amp;line=1684#L1684" title="max/kernels/src/nn/moe.mojo · L1684">single_group_router ↗</a> → enqueue single_group_router_kernel
+│        ├─ 4 tokens/block, 128 threads/block; 1 warp handles each token
+│        ├─ compare 256 corrected scores → select 8 IDs
+│        └─ normalize original selected scores → α; write IDs and weights
+│
+├─ G · DISPATCH — maps to algo §08.2
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2113#L2113" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2113">DistributedEPDispatchFP8.execute ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=577#L577" title="max/kernels/src/shmem/ep.mojo · L577">ep_fused_dispatch_kernel_api ↗</a> on each device
+│        └─ launch <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=5999#L5999" title="max/kernels/src/shmem/ep_comm.mojo · L5999">dispatch_kernel ↗</a>
+│           ├─ quantize/package BF16 token → FP8 values + per-128-feature scales
+│           ├─ send to owner ranks; publish completion / wait for incoming rows
+│           └─ build expert offsets + local expert IDs + packed rows + src_info
+│
+├─ H · LOCAL EXPERTS — maps to algo §08.3–08.5
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm_adapter&amp;line=1009#L1009" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo · L1009">grouped FP8 adapter.execute ↗</a>
+│  │  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2932#L2932" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2932">grouped_matmul_dynamic_scaled_fp8 ↗</a>
+│  │     └─ SM100 → <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2597#L2597" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2597">persistent host launcher ↗</a>
+│  │        ├─ validate scale stride; build TMA descriptors / shared-memory budget
+│  │        └─ enqueue <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1996#L1996" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1996">Blackwell grouped GEMM entry ↗</a>
+│  │           ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=scheduler&amp;line=116#L116" title="max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo · L116">TileScheduler ↗</a> → (expert, token-row tile, output-column tile)
+│  │           ├─ load warp → <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=999#L999" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L999">load_AB ↗</a> / load_AB_partial → shared stages
+│  │           ├─ MMA warp → <a class="source" target="_blank" rel="noopener" href="../sources.html?file=sm100&amp;line=115#L115" title="max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo · L115">consumer_main_loop ↗</a> → tcgen05 MMA → TMEM
+│  │           ├─ epilogue warps → <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1634#L1634" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1634">promote_accumulators ↗</a> → scaled FP32 sums
+│  │           └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1363#L1363" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1363">multi_stage_reg_epilogue ↗</a> → store BF16 gate/up
+│  ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_adapter&amp;line=1781#L1781" title="max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo · L1781">row-bounded FP8 quantizer adapter ↗</a>
+│  │  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_gpu&amp;line=392#L392" title="max/kernels/src/linalg/fp8_quantization.mojo · L392">quantize_dynamic_scaled_fp8 ↗</a> → activation / requantization kernel
+│  │     Read [gate | up] → SiLU(gate) × up → down-input FP8 + scales
+│  └─ same grouped GEMM chain for down projection: 1536 → 3072
+│     Offsets delimit valid expert rows; capacity is not the live row count.
+│
+├─ I · COMBINE — maps to algo §08.6
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2257#L2257" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2257">DistributedEPCombine.execute ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=1359#L1359" title="max/kernels/src/shmem/ep.mojo · L1359">ep_fused_combine_kernel_api ↗</a> on each device
+│        └─ launch <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=6255#L6255" title="max/kernels/src/shmem/ep_comm.mojo · L6255">combine_kernel ↗</a>
+│           ├─ src_info → send expert outputs back to their source rank/token/slot
+│           ├─ wait for the eight contributions for each source token
+│           └─ Σ α[token,slot] × expert_output[slot,:] → Y[T_local,3072]
+│
+└─ J · h + Y → next decoder block; eventually logits → sampler
+   Submitted work may still be running after a host launch returns.
+   Runtime / stream / communication dependencies order every consumer.</pre></div></details><details class="section" id="weight-watch"><summary>01 · What objects and buffers actually exist?</summary><div class="section-body"><pre class="diagram">Python declarations                 Bound trained values / compiled state
+MiniMaxM2TransformerBlock            checkpoint name → WeightData / Buffer
+ └─ MoEQuantized                      experts.e.gate/up/down weights + scales
+    ├─ SigmoidTopKRouter              router weight + correction bias
+    └─ expert modules × 256
+         │ trace
+         ▼
+Graph operands + named weights → compile/init → GPU allocations / views
+
+Per expert-owning rank, per decoder layer (FP8 weight payload only):
+  gate_up  [32,3072,3072] = 288 MiB
+  down     [32,3072,1536] = 144 MiB
+  total                    432 MiB
+Scale buffers / other model weights / activations / KV / EP memory are extra.
+
+Model weights persist across tokens.
+X and expert outputs belong to this decoder step.
+Communication buffers are reusable; their contents/counts change each step.</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=641#L641" title="max/python/max/nn/moe/moe.py · L641">def gate_up_proj( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=694#L694" title="max/python/max/nn/moe/moe.py · L694">def down_proj( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=model&amp;line=212#L212" title="max/python/max/pipelines/architectures/minimax_m2/model.py · L212">nn_model.load_state_dict( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=472#L472" title="max/python/max/nn/comm/ep/ep_manager.py · L472">def fetch_buffers( ↗</a></p></div></details><details class="section" id="compile-watch"><summary>02 · What crosses the Python / compiler / Mojo boundary?</summary><div class="section-body"><div class="table-scroll"><table><thead><tr><th scope="col">Boundary</th><th scope="col">What it holds</th><th scope="col">What happens</th></tr></thead><tbody><tr><td>Python module</td><td>Weight declarations, shapes, devices, scalar configuration</td><td>Builds symbolic operations. Does not evaluate all tokens during tracing.</td></tr><tr><td>Graph custom op</td><td>Operation name, tensors, output types, parameters</td><td>Example: mo.grouped.matmul.dynamic.scaled.fp8 links to its registered execute adapter.</td></tr><tr><td>Compiler / INIT</td><td>Typed implementations, eligible accessor fusion, storage/dependency plan</td><td>The source shows the public compile/init calls and adapters. A precise pass-by-pass MiniMax IR trace would require a compile run.</td></tr><tr><td>Host adapter</td><td>Tensor views, context, callbacks and launch arguments</td><td>Checks target/layout, creates descriptors, submits the GPU entry.</td></tr><tr><td>GPU entry</td><td>Device pointers, layouts, offsets, scales, IDs</td><td>Reads rows, calculates outputs and stores results. No Python MoE instance is passed.</td></tr></tbody></table></div><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=kernels_py&amp;line=9267#L9267" title="max/python/max/nn/kernels.py · L9267">def grouped_dynamic_scaled_fp8_matmul( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm_adapter&amp;line=1009#L1009" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo · L1009">struct Struct_grouped_matmul_dynamic_scaled_fp8 ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=graphs&amp;line=264#L264" title="max/python/max/pipelines/lib/graph_specs.py · L264">session.init_all( ↗</a></p><details class="watch"><summary>Watch + diagram · The input callback can carry fused maths</summary><div><p>The router adapter takes a <code>FusedInputTensor</code> and loads it through <code>_lambda_load</code>. The row-bounded quantizer does the same. This allows eligible score/activation expressions to run inside the reader. It does not establish that every graph intermediate disappears; only a captured compiled graph could prove the complete fusion result.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_adapter&amp;line=2288#L2288" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo · L2288">struct Struct_moe_single_group_router ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_adapter&amp;line=1781#L1781" title="max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo · L1781">struct QuantizeDynamicScaledFloat8RowBounded ↗</a></p></div></details></div></details><p><a class="button-link" href="moe_algo_py_mojo.html#moe-enqueued-kernels">Continue · §08 explains every launch with buffers and maths →</a></p></main><footer>SOURCE · MAX b9c711f7e3 · checkpoint 0a6536713b0b · researched 30 December 2026.<br>GPU-LAB · No model inference or GPU profiling was performed. Numerical examples are marked illustrative.</footer></body></html>

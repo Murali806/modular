@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoE · Python ↔ Mojo algorithm · MiniMax M2.7</title><link rel="stylesheet" href="../lesson.css"><script src="../lesson.js" defer></script></head>
+<body><header><div class="topline"><a href="../architecture.html">MiniMax M2.7 · 230B</a><label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option></select></label></div>
+<h1>MoE · Python ↔ Mojo algorithm</h1><p class="subtitle">Full-size MiniMax examples, buffer watches, chunks/warp roles and every GPU launch.</p><nav aria-label="Lesson pages"><a href="../architecture.html">Architecture</a><a href="../kernels/moe_concept.html">MoE concept</a><a href="../kernels/moe.html">00 · Call stack</a><a href="../kernels/moe_algo_py_mojo.html">Python ↔ Mojo</a><a href="../kernels/moe_algo_py_mojo.html#moe-chunks-warps">07 · Chunks / warps</a><a href="../kernels/moe_algo_py_mojo.html#moe-enqueued-kernels">08 · Each kernel</a></nav></header>
+<main><p class="scope"><b>SOURCE · selected implementation:</b> MiniMaxAI/MiniMax-M2.7 · FP8 · one node with 8 B200 devices · DP attention + EP MoE · 32 experts/device. Optional expert replication/load balancing and FP4 fused paths are outside the main trace. <b>ILLUSTRATION:</b> 512 packed tokens, 64 on each attention rank. Routing counts and scalar values below are teaching examples, not captured model outputs.</p><nav aria-label="Algorithm sections"><a href="#moe-objects">00 · Objects</a><a href="#moe-buffers">01 · Buffers</a><a href="#moe-source-tree">06 · GPU tree</a><a href="#moe-chunks-warps">07 · Chunks / warps</a><a href="#moe-enqueued-kernels">08 · Each launch</a></nav><details class="section" id="moe-objects" open><summary>00 · One Python ↔ Mojo relationship diagram</summary><div class="section-body"><pre class="diagram">PYTHON · trace-time objects                 GRAPH / MOJO · runtime contracts
+MiniMaxM2TransformerBlock
+ └─ MoEQuantized
+    ├─ SigmoidTopKRouter ────────────────→ mo.moe.single.group.router
+    │   gate_score + correction bias       └─ Struct_moe_single_group_router.execute
+    │                                        └─ single_group_router_kernel
+    ├─ ExpertParallelBatchManager ──────→ mo.distributed.ep.dispatch.fp8
+    │                                        └─ dispatch_kernel on every rank
+    ├─ Fp8Strategy.grouped_matmul ───────→ mo.grouped.matmul.dynamic.scaled.fp8
+    │                                        └─ SM100 persistent grouped GEMM
+    ├─ Fp8Strategy.fused_silu_quantize ──→ mo.quantize_dynamic_scaled_float8.row_bounded
+    │                                        └─ activation accessor + FP8 kernel
+    ├─ Fp8Strategy.grouped_matmul ───────→ down projection: same grouped GEMM route
+    └─ ExpertParallelBatchManager ──────→ mo.distributed.ep.combine
+                                             └─ combine_kernel on every rank
+
+Python records symbols, operands, shapes and settings.
+Mojo adapters receive tensor views, callbacks and device context.
+GPU kernels receive pointers, layouts, scales, expert offsets and launch state.</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_forward&amp;line=113#L113" title="max/python/max/nn/moe/expert_parallel.py · L113">def _ep_forward( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=strategy&amp;line=134#L134" title="max/python/max/nn/moe/quant_strategy.py · L134">class Fp8Strategy ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2113#L2113" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2113">struct DistributedEPDispatchFP8 ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm_adapter&amp;line=1009#L1009" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo · L1009">struct Struct_grouped_matmul_dynamic_scaled_fp8 ↗</a></p></div></details><details class="section" id="moe-buffers"><summary>01 · Follow the buffers, including metadata</summary><div class="section-body"><div class="table-scroll"><table><thead><tr><th scope="col">Buffer / setting</th><th scope="col">Shape / meaning</th><th scope="col">Who writes → who reads</th></tr></thead><tbody><tr><td>Xᵣ</td><td>[64,3072] BF16 in this teaching batch</td><td>Post-attention norm → router and dispatch</td></tr><tr><td>topk_ids / α</td><td>[64,8] int32 IDs / normalized weights</td><td>Router → dispatch / combine</td></tr><tr><td>expert_inputs</td><td>[capacityᵣ,3072] FP8 + scales</td><td>Dispatch → gate/up grouped GEMM</td></tr><tr><td>row_offsets</td><td>Group prefix sums, uint32</td><td>Dispatch → scheduler, row-bounded quantizer</td></tr><tr><td>expert_ids</td><td>Group slot → local stored expert index; unused slots may be invalid</td><td>Dispatch → grouped weight addressing</td></tr><tr><td>src_info</td><td>Return address for each packed assignment: source rank, token, top-k slot</td><td>Dispatch saves it → combine uses it</td></tr><tr><td>gate_up</td><td>[capacityᵣ,3072] BF16, [1536 gate | 1536 up]</td><td>GEMM 1 → activation/quantizer</td></tr><tr><td>down_input</td><td>[capacityᵣ,1536] FP8 + new scales</td><td>Activation/quantizer → GEMM 2</td></tr><tr><td>down_output</td><td>[capacityᵣ,3072] BF16</td><td>GEMM 2 → combine</td></tr><tr><td>Yᵣ</td><td>[64,3072] BF16</td><td>Combine → residual add</td></tr><tr><td>usage_stats (EP path)</td><td>CPU constant with configured receive bound and local expert-slot count</td><td>EP manager → host launch code; <b>not a measurement of actual routing</b></td></tr></tbody></table></div><p>Capacity is allocated room. The actual live rows come from the GPU’s offsets. The host uses configured bounds; it need not read the routing counts back to CPU for every expert step.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=363#L363" title="max/python/max/nn/comm/ep/ep_manager.py · L363">def _common_grouped_matmul_metadata( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=1012#L1012" title="max/python/max/nn/comm/ep/ep_manager.py · L1012">def ep_dispatch_all( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_adapter&amp;line=1781#L1781" title="max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo · L1781">struct QuantizeDynamicScaledFloat8RowBounded ↗</a></p></div></details><details class="section" id="moe-source-tree"><summary>06 · Connected GPU call tree · maps directly to §08</summary><div class="section-body"><pre class="call-tree">One decoder MoE execution
+│
+├─ ROUTER — §08.1
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_adapter&amp;line=2288#L2288" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo · L2288">adapter.execute ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_gpu&amp;line=1684#L1684" title="max/kernels/src/nn/moe.mojo · L1684">single_group_router ↗</a> [host launch]
+│        └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_gpu&amp;line=1330#L1330" title="max/kernels/src/nn/moe.mojo · L1330">single_group_router_kernel ↗</a> [GPU]
+│           ├─ one warp/token → load expert scores + selection bias
+│           ├─ eight warp-wide winner rounds; preserve unbiased selected scores
+│           └─ normalize → topk IDs + α
+│
+├─ DISPATCH — §08.2
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2113#L2113" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2113">DistributedEPDispatchFP8.execute ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=577#L577" title="max/kernels/src/shmem/ep.mojo · L577">ep_fused_dispatch_kernel_api ↗</a> [host/device group]
+│        └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=5999#L5999" title="max/kernels/src/shmem/ep_comm.mojo · L5999">dispatch_kernel ↗</a> [one launch per rank]
+│           ├─ copy_and_send_tokens → FP8 packing / scales / destination ranks
+│           ├─ monitor_and_signal_completion → peers know data is ready
+│           ├─ wait_for_arrivals_and_compute_offsets → each expert&#x27;s row range
+│           └─ copy_received_tokens_to_output → packed expert rows + src_info
+│
+├─ GATE + UP GROUPED GEMM — §08.3; maths in §07
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2932#L2932" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2932">grouped_matmul_dynamic_scaled_fp8 ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2597#L2597" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2597">SM100 persistent launcher ↗</a>
+│        ├─ create TMA descriptors; choose stage count from shared-memory budget
+│        └─ enqueue <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1996#L1996" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1996">Blackwell grouped GEMM entry ↗</a>
+│           ├─ shared storage / mbarriers / TMEM + per-thread FP32 fragments
+│           ├─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=scheduler&amp;line=212#L212" title="max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo · L212">TileScheduler.fetch_next_work ↗</a>
+│           │  └─ choose expert + 64-row × 128-column tile; revisit until done
+│           ├─ warp 5: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=999#L999" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L999">load_AB ↗</a> or load_AB_partial
+│           │  └─ bring A[64,128], stored W[128,128] and A scales to a free slot
+│           ├─ warp 6: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=sm100&amp;line=115#L115" title="max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo · L115">consumer_main_loop ↗</a>
+│           │  └─ wait for stage → four K=32 MMA updates → K=128 result in TMEM
+│           ├─ warps 0–3: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1634#L1634" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1634">promote_accumulators ↗</a>
+│           │  └─ wait for MMA → load TMEM + scales → accumulate in FP32 registers
+│           ├─ after 24 K chunks: <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1363#L1363" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1363">multi_stage_reg_epilogue ↗</a>
+│           │  └─ cast/store valid BF16 answers for this expert tile
+│           └─ repeat scheduler work in the same launch; warp 4 is a reserved role slot
+│
+├─ ACTIVATION / FP8 — §08.4
+│  └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_adapter&amp;line=1781#L1781" title="max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo · L1781">row-bounded adapter ↗</a>
+│     └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_gpu&amp;line=392#L392" title="max/kernels/src/linalg/fp8_quantization.mojo · L392">quantize_dynamic_scaled_fp8 ↗</a> [host]
+│        └─ _QuantizeFp8Kernel [GPU]
+│           ├─ input accessor: SiLU(gate) × up
+│           ├─ find max-abs / scale per row&#x27;s 128-value group
+│           └─ write FP8 [capacity,1536] + scales, stopping at row_offsets[-1]
+│
+├─ DOWN GROUPED GEMM — §08.5
+│  └─ same grouped GEMM chain, Wdown[32,3072,1536]
+│     └─ 12 K chunks → BF16 down_output[capacity,3072]
+│
+└─ COMBINE — §08.6
+   └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2257#L2257" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2257">DistributedEPCombine.execute ↗</a>
+      └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=1359#L1359" title="max/kernels/src/shmem/ep.mojo · L1359">ep_fused_combine_kernel_api ↗</a> [host/device group]
+         └─ <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=6255#L6255" title="max/kernels/src/shmem/ep_comm.mojo · L6255">combine_kernel ↗</a> [GPU]
+            ├─ src_info → send contributions home
+            ├─ wait_for_all_arrivals → received buffers can be read
+            └─ weighted reduction by α → original token order → residual</pre><nav aria-label="Matching launch explanations"><a href="#launch-router">08.1 Router</a><a href="#launch-dispatch">08.2 Dispatch</a><a href="#launch-gate-up">08.3 Gate/up</a><a href="#launch-activation">08.4 SwiGLU / FP8</a><a href="#launch-down">08.5 Down</a><a href="#launch-combine">08.6 Combine</a></nav></div></details><details class="section" id="moe-chunks-warps" open><summary>07 · Q&A: chunks, warp roles and final expert answers</summary><div class="section-body"><p><b>Keep the same model example:</b> 512 tokens across 8 ranks, hidden size 3072, expert width 1536. Focus on expert 2’s gate/up GEMM and the token-5 row packed into that expert’s range.</p><h3 id="chunks-output">07.1 · What output does one block work on?</h3><pre class="diagram">Expert 2&#x27;s problem:
+  X₂ [M₂,3072] @ Wgate_up₂.T [3072,3072] → C₂ [M₂,3072]
+
+Selected SM100 configuration:
+  block tile = [64,128,128] → BM=64, BN=128, BK=128
+  output tile = 64 rows × 128 columns
+  MMA shape = [64,128,32]
+
+Output columns 0…1535: GATE     columns 1536…3071: UP
+N tiles = 3072 / 128 = 24
+M tiles per expert = ceil(Mₑ / 64), with expert-row boundary handling
+
+For a tile covering local expert rows 0…63, columns 0…127:
+  A = this expert&#x27;s token rows, all 3072 features
+  B = all 3072 features, these 128 output columns
+  output = [64,128]; only valid routed rows are stored</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=3055#L3055" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L3055">comptime umma_shape: ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2698#L2698" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2698">comptime BM = MMA_M ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=739#L739" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L739">comptime assert BK == 128 ↗</a></p><h3 id="chunks-k">07.2 · Why process K in chunks?</h3><pre class="diagram">K=3072; BK=128 → 3072 / 128 = 24 input chunks
+
+chunk  0: k=   0…127  → A[64,128] × B[128,128] → partial[64,128]
+chunk  1: k= 128…255  → A[64,128] × B[128,128] → partial[64,128]
+...
+chunk 23: k=2944…3071 → A[64,128] × B[128,128] → partial[64,128]
+
+One answer C₂[m,10]:
+  Σⱼ₌₀²³ Σₖ₌₁₂₈ⱼ¹²⁸ⱼ⁺¹²⁷ X₂[m,k] × Wgate_up₂[10,k]
+
+Each chunk contributes to the SAME output rectangle.
+Chunks are added. They are not placed side by side in the output.
+Each 128-feature chunk is four MMA steps of K=32.</pre><p>With block-scaled FP8, each chunk’s dot product must be multiplied by its corresponding activation and weight scales. Those scales can change for the next chunk. The epilogue accumulates the scaled chunks in FP32.</p><pre class="diagram">qA and qW are stored FP8 values; sA and sW are dequantization scales.
+
+Cₑ[m,n] ≈ Σⱼ₌₀²³ sA[m,j] × sW[e,floor(n/128),j]
+                         × Σᵤ₌₀¹²⁷ qA[m,128j+u] × qW[e,n,128j+u]
+
+GATE/UP: 24 chunks × 128 terms = 3072 terms per output value
+DOWN:    12 chunks × 128 terms = 1536 terms per output value</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1634#L1634" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1634">def promote_accumulators[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=sm100&amp;line=115#L115" title="max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo · L115">def consumer_main_loop[ ↗</a></p><h3 id="warp-roles">07.3 · What do the seven warps actually do?</h3><div class="table-scroll"><table><thead><tr><th scope="col">Warp(s)</th><th scope="col">Threads</th><th scope="col">Role in this grouped SM100 kernel</th></tr></thead><tbody><tr><td>0–3</td><td>128 threads</td><td>Epilogue: fetch MMA results, apply scales, keep FP32 sums and store completed output tiles.</td></tr><tr><td>4</td><td>32 threads</td><td>Reserved scheduler role slot in the shared role layout. This particular grouped kernel uses TileScheduler directly; it has no separate is_scheduler() worker branch.</td></tr><tr><td>5</td><td>32 threads</td><td>Load producer: stage A, W and A scales with TMA or the partial-row helper.</td></tr><tr><td>6</td><td>32 threads</td><td>MMA consumer: issue Tensor Core operations after the input stage is ready.</td></tr></tbody></table></div><pre class="diagram">One CTA / block: 7 × 32 = 224 threads
+
+warp 5:  global A,W ──TMA / guarded loads──► shared input slots
+                                                │ ready barrier
+warp 6:                               Tensor Core MMA ──► TMEM
+                                                             │ completion
+warps 0–3:                          scales + TMEM ──► FP32 running sums
+                                                             │ after all K
+                                                  BF16 global output
+
+warp 4: reserved slot; not a fourth team computing a quadrant.</pre><p>Unlike the Llama A100 walkthrough, there are no four independent 64×64 warp tiles here. Warps have different pipeline roles. The MMA warp cooperates with Tensor Core hardware; the four epilogue warps handle distributed result fragments. A thread carries multiple values, so 224 threads can produce thousands of output values over time.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=sm100&amp;line=56#L56" title="max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo · L56">struct WarpRole ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2918#L2918" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2918">block_dim=(32 * 7) ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2273#L2273" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2273">var scheduler = TileScheduler[ ↗</a></p><h3 id="persistent-grid">07.4 · Grid blocks are workers; tiles are work</h3><pre class="diagram">Host grid: (B200.sm_count,1,1) = (148,1,1) at this source revision
+Block:    (224,1,1)
+
+One rank owns 32 experts. Illustrative Mₑ=16 for every local expert:
+  tiles/expert = ceil(16/64) × (3072/128) = 1 × 24 = 24
+  total logical tiles on rank = 32 × 24 = 768
+
+148 launched blocks handle these 768 tiles over time:
+  block b asks TileScheduler for global work b, b+148, b+296, ...
+  scheduler maps each work item to expert + row tile + column tile
+
+768 is not grid_dim.x. The launch stays at 148 blocks.
+The 16-row distribution is illustrative; real Mₑ comes from routing offsets.</pre><p>The source launch uses the B200 target record explicitly. This describes the code path, not a measured launch or proof of achieved occupancy. Descriptor alignment failure selects a reference fallback; different encodings/targets can take different routes.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2889#L2889" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2889">var grid_dim = ( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=target&amp;line=596#L596" title="max/mojo/max/_plugin/cuda/targets.mojo · L596">comptime B200 = ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=scheduler&amp;line=212#L212" title="max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo · L212">def fetch_next_work( ↗</a></p><h3 id="pipeline-slots">07.5 · Shared slots, external_memory and synchronization</h3><pre class="diagram">Host launcher sets shared_mem_bytes=smem_size for each block.
+GPU external_memory(..., address_space=.SHARED) obtains that block&#x27;s base pointer.
+Views divide this one allocation into A slots, W slots, scales and barriers.
+
+One input stage for BM=64, BN=128, BK=128, FP8:
+  A: 64×128×1 byte   =  8192 bytes
+  W: 128×128×1 byte  = 16384 bytes
+  total inputs      = 24576 bytes = 24 KiB
+  + A scales + pipeline barriers
+
+S = floor(remaining shared budget / per-stage bytes)
+remaining budget excludes output staging, other barriers and bookkeeping.
+S is chosen by this launcher. Do not carry over Llama&#x27;s four BF16 stages.
+
+chunk j uses stage j mod S, with a phase counter when the stages wrap:
+  FREE → LOAD IN FLIGHT → READY → MMA / SCALE READERS → FREE
+           producer              consumers
+stage 0: chunk 0 ── fully consumed ── chunk S ── fully consumed ── chunk 2S</pre><p>The producer waits before reusing a stage. MMA waits before reading it. Epilogue warps also need that stage’s A scales, so reuse is released only after the required consumers finish. Separate completion barriers protect MMA results in TMEM. A host enqueue return does not replace any of these waits.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2120#L2120" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2120">var base_ptr_smem = external_memory[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2833#L2833" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2833">comptime max_pipeline_stages: ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=pipeline&amp;line=97#L97" title="max/kernels/src/structured_kernels/pipeline.mojo · L97">struct ProducerConsumerPipeline ↗</a></p><details class="watch"><summary>Watch + diagram · Shared storage versus thread-private sums</summary><div><p>All threads in the block refer to the same shared-stage region. The epilogue’s <code>stack_allocation[..., address_space=.LOCAL]</code> holds each thread’s own fragments of the running sums. It is not another copy of the shared expert matrix. TMEM is separate tensor-memory storage for MMA results on this architecture.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2518#L2518" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2518">var c_upper_main_tile = stack_allocation[ ↗</a></p></div></details></div></details><details class="section" id="moe-enqueued-kernels" open><summary>08 · Q&A: what does each submitted kernel do?</summary><div class="section-body"><p><b>One MoE is several dependent operations.</b> Router projection, top-k routing, communication, expert matmuls, activation/quantization and combine each have different work. This section describes the selected FP8 branch, not an exact measured count of all compiled launches.</p><pre class="diagram">HOST / runtime            GPU r                 PEER GPUs
+  model.execute             │                        │
+  router projection ───────► logits                  │
+  routing launch ──────────► IDs + α                  │
+  dispatch group ──────────► pack / send ◄────────────┤
+                            │ packed expert rows     │
+  grouped GEMM 1 ──────────► gate/up                  │
+  activation/quantizer ────► down-input FP8           │
+  grouped GEMM 2 ──────────► expert output             │
+  combine group ──────────► send back ◄───────────────┤
+                            │ α-weighted sum          │
+  dependent residual ─────► h + Y                     │
+
+All ranks participate in dispatch/combine; one multi-device graph op
+expands to device-side work on the participating ranks.</pre><h3 id="launch-router">08.1 · Router: one warp selects eight experts for one token</h3><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router&amp;line=98#L98" title="max/python/max/nn/moe/sigmoid_router.py · L98">def _gate_logits( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_adapter&amp;line=2288#L2288" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo · L2288">struct Struct_moe_single_group_router ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=router_gpu&amp;line=1330#L1330" title="max/kernels/src/nn/moe.mojo · L1330">def single_group_router_kernel[ ↗</a></p><div class="table-scroll"><table><thead><tr><th scope="col">IN</th><th scope="col">WORK</th><th scope="col">OUT</th></tr></thead><tbody><tr><td>Xᵣ[64,3072], router W[256,3072]</td><td>Router projection computes 64×256 logits. This is a matmul preceding top-k routing.</td><td>logits[64,256]</td></tr><tr><td>Score accessor + bias[256]</td><td>One warp reads 256 scores, ranks corrected keys, selects eight, normalizes original scores.</td><td>IDs[64,8] + α[64,8]</td></tr></tbody></table></div><pre class="diagram">64 tokens/rank → ceil(64/4)=16 routing blocks, 128 threads/block
+block 1 handles tokens 4,5,6,7; warp 1 of that block handles token 5.
+
+For E=256: lane l reads two vectors of four experts:
+  experts 4l…4l+3 and 128+4l…131+4l
+32 lanes × 8 scores/lane = 256 expert scores for that token.
+
+Maintain two pieces of information:
+  selection key = sigmoid score + bias
+  mixture numerator = original sigmoid score
+
+Eight winner rounds → [2,35,68,101,134,167,200,233] in the example.
+Normalize their original scores (sum=4.4) → α.</pre><p>Helpers for loads, warp reductions and writes execute inside this submitted router kernel. They are not separate launches for each expert. The registered score input permits accessor fusion; no full MiniMax compilation was run to measure its final fusion.</p><h3 id="launch-dispatch">08.2 · Dispatch: move token data to expert owners</h3><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2113#L2113" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2113">struct DistributedEPDispatchFP8 ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=577#L577" title="max/kernels/src/shmem/ep.mojo · L577">def ep_fused_dispatch_kernel_api[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=5999#L5999" title="max/kernels/src/shmem/ep_comm.mojo · L5999">def dispatch_kernel[ ↗</a></p><pre class="diagram">Token 5 starts on rank 0; selected expert 35 lives on rank 1.
+  source vector X₀[5,:] [3072] BF16
+      ↓ blockwise FP8 package: 24 feature groups × 128
+  values[3072] FP8 + scales[24] + routing/source metadata
+      ↓ peer send / completion protocol
+  rank 1 groups this assignment under its local expert 3 (= global 35)
+      ↓
+  expert_inputs[packed_row,:], offsets, local expert_ids, src_info
+
+src_info tells combine: destination rank 0, token 5, top-k slot 1.
+The 3072 coordinates remain in order; the TOKEN ROW is regrouped.</pre><p>Some blocks send token payloads; others publish completion or wait for received rows and build offsets. The kernel uses communication counters and readiness protocols across devices. A block-local barrier alone cannot synchronize eight GPUs.</p><details class="watch"><summary>Watch + diagram · What buffers and launch dimensions does dispatch use?</summary><div><p>The selected NVIDIA wrapper uses the device target’s SM count for the grid and its maximum thread-block size for the block. This is a communication kernel, so it does not use the grouped GEMM’s 224-thread layout. Send/receive buffers and counters come from EP initialization; no expert Weight object is sent with the token.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=817#L817" title="max/kernels/src/shmem/ep.mojo · L817">comptime fused_dispatch = dispatch_kernel[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_manager&amp;line=472#L472" title="max/python/max/nn/comm/ep/ep_manager.py · L472">def fetch_buffers( ↗</a></p></div></details><h3 id="launch-gate-up">08.3 · Grouped gate/up GEMM: every local expert, one launch</h3><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=kernels_py&amp;line=9267#L9267" title="max/python/max/nn/kernels.py · L9267">def grouped_dynamic_scaled_fp8_matmul( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm_adapter&amp;line=1009#L1009" title="max/kernels/src/graph_compiler/builtin_kernels/linalg.mojo · L1009">struct Struct_grouped_matmul_dynamic_scaled_fp8 ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2597#L2597" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2597">def grouped_matmul_sm100_blockwise_scaled_fp8_persistent[ ↗</a></p><div class="table-scroll"><table><thead><tr><th scope="col">Host step</th><th scope="col">Purpose</th></tr></thead><tbody><tr><td>Validate layout/dtypes</td><td>FP8 inputs and weights, transpose_b=True, 1×128 activation scales, 128×128 weight scales.</td></tr><tr><td>Read configured bounds</td><td>Host receives expert-slot count and receive bound; actual group row ranges stay on GPU.</td></tr><tr><td>Check A-scale stride</td><td>If capacity × sizeof(scale) is not 16-byte aligned, use the reference grouped FP8 fallback.</td></tr><tr><td>Build descriptors</td><td>TMA describes how global A, W, output and A-scale tiles are addressed. Reshaping [localE,N,K] for descriptors does not mix expert weights.</td></tr><tr><td>Choose stage count</td><td>Budget shared input stages after output staging, scales and barrier storage.</td></tr><tr><td>Enqueue</td><td>grid=(148,1,1), block=(224,1,1) in this B200-specific source path. One persistent entry visits many expert tiles.</td></tr></tbody></table></div><pre class="diagram">GPU block b
+  TileScheduler → expert 2, token-row tile m, output-column tile n
+    │
+    ├─ load producer: for j=0…23
+    │    wait until slot j%S is reusable
+    │    stage A[64,128], W[128,128], A scales
+    │    publish ready
+    │
+    ├─ MMA consumer: wait for j&#x27;s inputs
+    │    four K=32 MMA steps → one K=128 partial in TMEM
+    │    publish MMA completion
+    │
+    └─ epilogue consumers: wait for MMA + read corresponding scales
+         partial × sA × sW → ADD to private FP32 result fragments
+         after 24 chunks → store this expert tile&#x27;s BF16 answers
+         scheduler chooses another tile; same kernel launch continues
+
+OUT: gate_up [capacity,3072] = [gate features | up features]</pre><details class="watch"><summary>Watch + diagram · Follow token 5 to one gate value</summary><div><p>Suppose token 5 is packed at row 1 in expert 2’s group. Gate coordinate 10 is <code>Σₖ X₂[1,k]×Wgate₂[10,k]</code>. It gets 128 terms from each of 24 chunks. Routing weight α has not been applied yet. All valid rows in this expert group use the same Wgate₂.</p></div></details><details class="watch"><summary>Watch + diagram · What happens with short expert groups?</summary><div><p>A 64-row work tile may contain fewer than 64 valid expert rows. The loading path checks whether the full TMA region is usable and otherwise uses <code>load_AB_partial</code>. The output epilogue uses the expert’s end row to guard stores. A tiny Mₑ does not authorize writing past the expert group.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1191#L1191" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1191">def load_AB_partial[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=1363#L1363" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1363">def multi_stage_reg_epilogue[ ↗</a></p></div></details><h3 id="launch-activation">08.4 · SwiGLU + dynamic FP8 quantization</h3><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=strategy&amp;line=104#L104" title="max/python/max/nn/moe/quant_strategy.py · L104">def fused_silu_quantize( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_adapter&amp;line=1781#L1781" title="max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo · L1781">struct QuantizeDynamicScaledFloat8RowBounded ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_gpu&amp;line=392#L392" title="max/kernels/src/linalg/fp8_quantization.mojo · L392">def quantize_dynamic_scaled_fp8[ ↗</a></p><pre class="diagram">gate_up[r,:] [3072]
+    ├─ gate = gate_up[r,0:1536]
+    └─ up   = gate_up[r,1536:3072]
+
+For i=0…1535:
+  h[r,i] = SiLU(gate[r,i]) × up[r,i]
+
+Each group of 128 h-values:
+  max absolute value → scale → FP8 quantized values
+  store down_input_fp8[r,group] + scale[r,group]
+
+12 groups per row = 1536 / 128
+GPU reads row_offsets[-1] to bound the live row range.
+Unused receive-buffer capacity is not treated as extra tokens.</pre><p>The Fp8Strategy source builds activation maths feeding the row-bounded quantizer; its adapter supports a fused input reader. The intended fused kernel computes the activation while reading its input. We have not captured emitted MiniMax IR to count any additional compiler-generated kernels.</p><details class="watch"><summary>Watch + diagram · Launch maths for the ordinary blockwise path</summary><div><p>For group_size=128, SIMD width=16: eight lanes cover one group; a 32-lane warp packs four row groups. Four warps give 128 threads and up to 16 rows per block at a fixed feature-group coordinate. The grid’s y dimension is 12 groups; x is bounded from capacity and capped by the target, then the kernel grid-strides to the device row limit.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_gpu&amp;line=447#L447" title="max/kernels/src/linalg/fp8_quantization.mojo · L447">comptime groups_per_warp = ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=quant_gpu&amp;line=530#L530" title="max/kernels/src/linalg/fp8_quantization.mojo · L530">grid_dim=(grid_rows, num_groups, 1) ↗</a></p></div></details><h3 id="launch-down">08.5 · Down grouped GEMM: expert width back to hidden width</h3><pre class="diagram">Hₑ [Mₑ,1536] FP8 @ Wdownₑ.T [1536,3072] FP8 → Fₑ [Mₑ,3072] BF16
+
+N=3072 → 24 column tiles
+K=1536 → 12 chunks of 128, each with 4 MMA steps of K=32
+Same offsets / expert IDs → same assignment rows as gate/up
+
+This down_output still contains ONE row per token–expert assignment.
+It is not yet the source token&#x27;s weighted MoE result.</pre><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe_fp8&amp;line=627#L627" title="max/python/max/nn/moe/moe_fp8.py · L627">down_inputs = (down_in, silu_scales) + expert_inputs[2:] ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe&amp;line=694#L694" title="max/python/max/nn/moe/moe.py · L694">def down_proj( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2932#L2932" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2932">def grouped_matmul_dynamic_scaled_fp8[ ↗</a></p><h3 id="launch-combine">08.6 · Combine: send home, weight, sum and restore order</h3><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_adapter&amp;line=2257#L2257" title="max/kernels/src/graph_compiler/builtin_kernels/ep.mojo · L2257">struct DistributedEPCombine ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_host&amp;line=1359#L1359" title="max/kernels/src/shmem/ep.mojo · L1359">def ep_fused_combine_kernel_api[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=6255#L6255" title="max/kernels/src/shmem/ep_comm.mojo · L6255">def combine_kernel[ ↗</a></p><pre class="diagram">expert rank                 source rank 0 / token 5
+   e2 output ─────────────► slot 0 [3072] × α[5,0]
+   e35 output ────────────► slot 1 [3072] × α[5,1]
+   ...                                            ADD coordinate-wise
+   e233 output ───────────► slot 7 [3072] × α[5,7]
+                                                       │
+                                                       ▼
+                                                 Y₀[5,:] [3072]
+
+For coordinate 10 in the concept example:
+  (0.9×10 + 0.8×20 + … + 0.2×80) / 4.4 = 35.454545…
+
+One weighted answer per coordinate. No concatenation of eight expert vectors.
+Then h₀[5,:] + Y₀[5,:] → next decoder block.</pre><p>The adapter passes an output callback and a routing-weight callback. The GPU combine kernel waits for arrivals and reduces the returned expert rows. The source token order and top-k slot metadata are essential: a correct expert answer combined with another token’s α would be wrong.</p><h3 id="launch-dependencies">08.7 · Three different kinds of waiting</h3><div class="table-scroll"><table><thead><tr><th scope="col">Scope</th><th scope="col">What it protects</th><th scope="col">Example</th></tr></thead><tbody><tr><td>Within one GEMM block</td><td>Shared slots and TMEM results are not reused too early</td><td>Load ready → MMA complete → epilogue has read scales/results → slot released</td></tr><tr><td>Across GPU ranks</td><td>Incoming payload and completion counters agree</td><td>Dispatch/combine peer protocol; readers wait before consuming received token data</td></tr><tr><td>Across operations</td><td>The next kernel reads completed outputs</td><td>Gate/up → activation → down → combine → residual, ordered by runtime/device dependencies</td></tr></tbody></table></div><p>PDL launch attributes permit eligible overlap, but dependencies still apply. These helper functions are part of their containing kernel; a helper call is not automatically another enqueue.</p><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=pipeline&amp;line=97#L97" title="max/kernels/src/structured_kernels/pipeline.mojo · L97">struct ProducerConsumerPipeline ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=5999#L5999" title="max/kernels/src/shmem/ep_comm.mojo · L5999">def dispatch_kernel[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_gpu&amp;line=6255#L6255" title="max/kernels/src/shmem/ep_comm.mojo · L6255">def combine_kernel[ ↗</a></p></div></details><details class="section" id="alternate-paths"><summary>09 · Which branches can change this story?</summary><div class="section-body"><div class="table-scroll"><table><thead><tr><th scope="col">Condition</th><th scope="col">Different route</th></tr></thead><tbody><tr><td>No EP manager</td><td>Local routing/grouping and local expert compute; no cross-device EP dispatch/combine.</td></tr><tr><td>TP attention + EP</td><td>Attention heads and norm statistics follow a different collective path; expert dispatch remains a distinct stage.</td></tr><tr><td>NVFP4 / MXFP4</td><td>Different packing, scales and guarded fused FFN/communication implementations. They are not this FP8 trace.</td></tr><tr><td>Other GPU target</td><td>Grouped dispatcher has target-specific routes. The described persistent entry is the SM100 branch.</td></tr><tr><td>Misaligned activation scale stride</td><td>The persistent FP8 host wrapper falls back to a reference grouped implementation.</td></tr><tr><td>Optional EPLB</td><td>Logical expert IDs may be remapped to physical replicas; contiguous ownership diagram no longer suffices.</td></tr></tbody></table></div><p class="proof">SOURCE · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=gemm&amp;line=2932#L2932" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2932">def grouped_matmul_dynamic_scaled_fp8[ ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=ep_forward&amp;line=113#L113" title="max/python/max/nn/moe/expert_parallel.py · L113">def _ep_forward( ↗</a> · <a class="source" target="_blank" rel="noopener" href="../sources.html?file=moe_fp8&amp;line=449#L449" title="max/python/max/nn/moe/moe_fp8.py · L449">def _local_ep_compute( ↗</a></p></div></details><p><a href="moe.html#moe-call-stack">Return to §00 full lifecycle tree</a> · <a href="moe_concept.html#moe-explorer">Replay one token’s routing and combination</a></p></main><footer>SOURCE · MAX b9c711f7e3 · checkpoint 0a6536713b0b · researched 30 December 2026.<br>GPU-LAB · No model inference or GPU profiling was performed. Numerical examples are marked illustrative.</footer></body></html>

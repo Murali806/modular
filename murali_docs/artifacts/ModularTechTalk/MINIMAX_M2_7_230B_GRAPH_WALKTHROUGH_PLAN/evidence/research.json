@@ -1,0 +1,25 @@
+{
+  "retrieved": "2026-12-30",
+  "model": "MiniMaxAI/MiniMax-M2.7",
+  "model_revision": "0a6536713b0b03f3be97494e5cf8d22f668a3164",
+  "config_url": "https://huggingface.co/MiniMaxAI/MiniMax-M2.7/raw/0a6536713b0b03f3be97494e5cf8d22f668a3164/config.json",
+  "max_revision": "b9c711f7e345f3c7d6dd62d61feab1c0366cbfe3",
+  "sources": [
+    {
+      "url": "https://huggingface.co/blog/moe",
+      "purpose": "MoE, sparse FFN, memory and routing tradeoffs"
+    },
+    {
+      "url": "https://huggingface.co/blog/moe-transformers",
+      "purpose": "Learned experts and grouped computation"
+    },
+    {
+      "url": "https://arxiv.org/abs/2605.26494",
+      "purpose": "MiniMax M2-series design report"
+    },
+    {
+      "url": "https://developer.nvidia.com/blog/minimax-m2-7-advances-scalable-agentic-workflows-on-nvidia-platforms-for-complex-ai-applications/",
+      "purpose": "Published M2.7 230B/10B and expert count"
+    }
+  ]
+}
