@@ -50,8 +50,62 @@ REFERENCES = SHARED_REFERENCES | {
     'rope-grid-host': ('llama_elementwise_gpu', 'def _elementwise_impl_gpu_grid_stride['),
     'rope-grid-call': ('llama_elementwise_gpu', '    def __call__(self):', 'struct _GridStrideKernel['),
     'rope-grid-enqueue': ('llama_elementwise_gpu', '        ctx.enqueue_function(', 'def _elementwise_impl_gpu_grid_stride['),
+    'rope-unflatten': ('llama_elementwise_gpu', 'def _start_indices_of_nth_element['),
+    'rope-length': ('kv_types', '    def cache_length(self, batch_idx: Int)', 'struct PagedKVCache['),
+    'rope-tile-load': ('llama_tile_tensor', '    def load['),
+    'rope-tile-store': ('llama_tile_tensor', '    def store['),
+    'rope-raw-load': ('llama_tile_tensor', '    def _load_storage['),
+    'rope-raw-store': ('llama_tile_tensor', '    def _store_storage['),
+    'rope-cast': ('heads_cast', 'def cast_saturating['),
+    'rope-complex': ('heads_complex', '    def __mul__(self, rhs: Self)'),
+    'rope-interleave': ('heads_simd', '    def interleave(self, other: Self)'),
+    'rope-deinterleave': ('heads_simd', '    def deinterleave('),
+    'rope-pointer-load': ('heads_pointer', '    def unsafe_load['),
+    'rope-pointer-store': ('heads_pointer', '    def unsafe_store['),
+    'rope-pointer-pop-load': ('heads_pointer', '        var result = __mlir_op.`pop.load`['),
+    'rope-pointer-pop-store': ('heads_pointer', '    def _store['),
+    'rope-pdl': ('heads_pdl', 'struct PDL['),
     'rope-unfused': ('kernels', 'def _rope_split_store_ragged_unfused('),
 }
+
+# Consecutive source ranges: every callback line belongs to exactly one part.
+CALLBACK_PARTS = [
+    ('capture', '    def rope_split_store_fn['),
+    ('entry', '        comptime simd_width = width'),
+    ('alignment', '        # Guard: simd_width >= 2'),
+    ('request', '            # Hoist batch index lookup'),
+    ('q-index', '            if col < q_dim:'),
+    ('q-interleaved', '                comptime if interleaved:'),
+    ('q-halves', '                else:'),
+    ('q-return', '                return'),
+    ('k-index', '            if col < qk_offset:'),
+    ('k-interleaved', '                comptime if interleaved:'),
+    ('k-halves', '                else:'),
+    ('k-return', '                return'),
+    ('v-store', '            # V region: store directly'),
+]
+
+
+def callback_ranges(sources):
+    lines = sources['rope_kernel']['text'].splitlines()
+    cursor = 0
+    starts = []
+    for key, needle in CALLBACK_PARTS:
+        cursor = next(i for i in range(cursor, len(lines)) if lines[i].startswith(needle))
+        starts.append((key, cursor))
+        cursor += 1
+    end = next(i for i in range(cursor, len(lines)) if lines[i].startswith('    var launch_shape'))
+    return {key: (start + 1, starts[i + 1][1] if i + 1 < len(starts) else end)
+            for i, (key, start) in enumerate(starts)}
+
+
+def callback_link(sources, key, label):
+    first, last = callback_ranges(sources)[key]
+    return (f'<a href="../sources.html?file=rope_kernel&amp;line={first}" '
+            f'target="_blank" rel="noopener" data-walk="{key}" '
+            f'data-first="{first}" data-last="{last}" '
+            f'title="{html.escape(sources["rope_kernel"]["path"])}:{first}–{last}">'
+            f'{html.escape(html.unescape(label))} · L{first}–{last}</a>')
 
 # Literal anchors: the renderer takes exact, contiguous code from the source catalog.
 SNIPPETS = {
@@ -89,7 +143,7 @@ def link(sources, key, label):
     alias, line = ref['file'], ref['line']
     return (f'<a href="../sources.html?file={alias}&amp;line={line}" '
             f'target="_blank" rel="noopener" '
-            f'title="{html.escape(sources[alias]["path"])}:{line}">{html.escape(label)}</a>')
+            f'title="{html.escape(sources[alias]["path"])}:{line}">{html.escape(html.unescape(label))}</a>')
 
 
 def source_span(sources, key):
@@ -151,6 +205,8 @@ def render_text(raw, sources, md):
                     f'<pre tabindex="0" data-file="{alias}" data-first="{first}" data-last="{last}"><code>{highlighter(code)}</code></pre></figure>')
 
     raw = re.sub(r'\[\[snippet:([a-z-]+)\]\]', snippet, raw)
+    raw = re.sub(r'\[\[walk:([a-z-]+)\|([^\n]+?)\]\]',
+                 lambda m: hold(callback_link(sources, m[1], m[2])), raw)
     raw = re.sub(r'\[\[([a-z0-9-]+)\|([^\n]+?)\]\]', lambda m: hold(link(sources, m[1], m[2])), raw)
     assert '[[' not in raw
     body = md(raw)
@@ -177,6 +233,7 @@ def build_pages(folder, sources, md):
                 '.heads-tree>.heads-full-stack:first-child{padding-top:15px}'
                 '.heads-tree>.heads-full-stack:last-child{padding-bottom:15px}'
                 '.heads-answer{margin:0 12px;border-left:3px solid var(--link);background:var(--note)}'
+                '.heads-answer,.q-section{scroll-margin-top:54px}'
                 '.heads-answer>summary{padding:9px 12px;cursor:pointer;font-weight:700;color:var(--link)}'
                 '.heads-answer-body{padding:1px 14px 14px;min-width:0}'
                 '.heads-answer-body pre{font-size:13px;line-height:1.6}'

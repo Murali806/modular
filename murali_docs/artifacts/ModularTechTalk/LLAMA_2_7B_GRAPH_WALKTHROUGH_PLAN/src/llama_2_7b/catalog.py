@@ -13,6 +13,11 @@ REVISION = "610f7111836d9a950d45ba52ec9b3e0ed589fe3f"
 PATHS = {
     "heads_custom": "max/python/max/graph/ops/custom.py",
     "heads_cache_inputs": "max/python/max/nn/kv_cache/input_types.py",
+    "heads_cast": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "heads_complex": "Mojo/stdlib/std/complex/complex.mojo",
+    "heads_simd": "Mojo/stdlib/std/simd.mojo",
+    "heads_pointer": "Mojo/stdlib/std/memory/pointer.mojo",
+    "heads_pdl": "max/mojo/max/gpu/primitives/grid_controls.mojo",
     "q_vendor_matmul": "max/kernels/src/linalg/matmul/vendor/matmul.mojo",
     "q_vendor_blas": "max/kernels/src/linalg/matmul/vendor/blas.mojo",
     "kernel_tokenizer": "max/python/max/pipelines/lib/tokenizer.py",

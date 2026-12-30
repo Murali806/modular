@@ -1,6 +1,6 @@
-<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Heads + RoPE · Python ↔ Mojo</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"><style>.heads-tree{border:1px solid var(--border);border-radius:6px;overflow:hidden}.heads-tree>.heads-full-stack{border:0;border-radius:0;margin:0;padding-block:0}.heads-tree>.heads-full-stack:first-child{padding-top:15px}.heads-tree>.heads-full-stack:last-child{padding-bottom:15px}.heads-answer{margin:0 12px;border-left:3px solid var(--link);background:var(--note)}.heads-answer>summary{padding:9px 12px;cursor:pointer;font-weight:700;color:var(--link)}.heads-answer-body{padding:1px 14px 14px;min-width:0}.heads-answer-body pre{font-size:13px;line-height:1.6}.heads-answer-body math{font-size:1.15em}.heads-equation{overflow:auto;padding:12px 6px}.heads-enqueue{background:#ff79b040;color:#ffe0ef;border-radius:3px;padding:2px 4px;font-weight:700}.heads-enqueue a,.heads-enqueue a:visited{color:inherit}:root[data-theme="light"] .heads-enqueue{background:#bd286c24;color:#71123c}.heads-view-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.heads-view-pair>div{border:1px solid var(--link);border-top:4px solid var(--link);border-radius:6px;padding:12px;overflow-wrap:anywhere}.heads-view-pair>div:last-child{border-color:var(--enqueue-pink)}.heads-view-pair p{margin:6px 0}@media(max-width:600px){.heads-answer{margin:0 4px}.heads-answer-body{padding-inline:8px}}@media(max-width:600px){.heads-view-pair{grid-template-columns:1fr}}</style></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Heads + RoPE · Python ↔ Mojo</h1><nav aria-label="Heads and RoPE guides"><a href="../architecture.html">Architecture table</a> · <a href="heads_rope.html">Call stack tree</a> · <a href="heads_rope_algo_py_mojo.html">Kernel implementation</a> · <a href="q_projection.html">Previous: QKV projection</a></nav><div class="q-controls" hidden><button type="button" data-open="true">Expand all sections</button><button type="button" data-open="false">Collapse all sections</button></div><p class="q-scope">SOURCE · Llama 2 7B example: T active tokens, 32 Q/K/V heads, 128 channels/head. Python constructs the graph; the compiled Mojo implementation rotates Q/K and writes Q plus paged K/V. Examples below use ordinary unquantized buffers.</p>
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Heads + RoPE · Python ↔ Mojo</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"><style>.heads-tree{border:1px solid var(--border);border-radius:6px;overflow:hidden}.heads-tree>.heads-full-stack{border:0;border-radius:0;margin:0;padding-block:0}.heads-tree>.heads-full-stack:first-child{padding-top:15px}.heads-tree>.heads-full-stack:last-child{padding-bottom:15px}.heads-answer{margin:0 12px;border-left:3px solid var(--link);background:var(--note)}.heads-answer,.q-section{scroll-margin-top:54px}.heads-answer>summary{padding:9px 12px;cursor:pointer;font-weight:700;color:var(--link)}.heads-answer-body{padding:1px 14px 14px;min-width:0}.heads-answer-body pre{font-size:13px;line-height:1.6}.heads-answer-body math{font-size:1.15em}.heads-equation{overflow:auto;padding:12px 6px}.heads-enqueue{background:#ff79b040;color:#ffe0ef;border-radius:3px;padding:2px 4px;font-weight:700}.heads-enqueue a,.heads-enqueue a:visited{color:inherit}:root[data-theme="light"] .heads-enqueue{background:#bd286c24;color:#71123c}.heads-view-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.heads-view-pair>div{border:1px solid var(--link);border-top:4px solid var(--link);border-radius:6px;padding:12px;overflow-wrap:anywhere}.heads-view-pair>div:last-child{border-color:var(--enqueue-pink)}.heads-view-pair p{margin:6px 0}@media(max-width:600px){.heads-answer{margin:0 4px}.heads-answer-body{padding-inline:8px}}@media(max-width:600px){.heads-view-pair{grid-template-columns:1fr}}</style></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Heads + RoPE · Python ↔ Mojo</h1><nav aria-label="Heads and RoPE guides"><a href="../architecture.html">Architecture table</a> · <a href="heads_rope.html">Call stack tree</a> · <a href="heads_rope_algo_py_mojo.html">Kernel implementation</a> · <a href="q_projection.html">Previous: QKV projection</a></nav><div class="q-controls" hidden><button type="button" data-open="true">Expand all sections</button><button type="button" data-open="false">Collapse all sections</button></div><p class="q-scope">SOURCE · Llama 2 7B example: T active tokens, 32 Q/K/V heads, 128 channels/head. Python constructs the graph; the compiled Mojo implementation rotates Q/K and writes Q plus paged K/V. Examples below use ordinary unquantized buffers.</p>
 
-<nav class="q-nav" aria-label="Implementation sections"><a href="#heads-objects">00 · Objects</a><a href="#heads-python">01 · Python graph</a><a href="#heads-adapter">02 · Mojo adapter</a><a href="#heads-worker">03 · GPU worker</a><a href="#heads-math">04 · Pair math</a><a href="#heads-launch">05 · Traversal</a></nav><details class="q-section" id="heads-objects"><summary>00 · Python ↔ Mojo · one relationship diagram</summary><div class="q-content"><pre tabindex="0">
+<nav class="q-nav" aria-label="Implementation sections"><a href="#heads-objects">00 · Objects</a><a href="#heads-python">01 · Python graph</a><a href="#heads-adapter">02 · Mojo adapter</a><a href="#heads-worker">03 · GPU worker</a><a href="#heads-math">04 · Pair math</a><a href="#heads-launch">05 · Traversal</a><a href="#heads-gpu-lines">06 · GPU callback · line by line</a></nav><details class="q-section" id="heads-objects"><summary>00 · Python ↔ Mojo · one relationship diagram</summary><div class="q-content"><pre tabindex="0">
 PYTHON OBJECTS / GRAPH BUILDING                   COMPILED MOJO / RUNTIME VIEWS
 ┌─ Llama3 : Transformer
 │  ├─ rope : Llama3RotaryEmbedding
@@ -250,7 +250,8 @@ The compiler specializes the registered struct; no Python attention object is se
                   └─ 1 → value view [pages, slots, heads, channels]
 
 Pool stride metadata is retained in the views; do not assume each layer view
-is an independently allocated, tightly packed tensor.</code></pre></div></details><details class="q-section" id="heads-worker"><summary>03 · One GPU callback: request position → Q/K/V branch → destination</summary><div class="q-content"><h3>Map a packed row to its position</h3>
+is an independently allocated, tightly packed tensor.</code></pre></div></details><details class="q-section" id="heads-worker"><summary>03 · One GPU callback: request position → Q/K/V branch → destination</summary><div class="q-content"><p>For the complete source-linked expansion of this callback and its callees, open <a href="#heads-gpu-lines">06 · GPU callback, line by line</a>.</p>
+<h3>Map a packed row to its position</h3>
 <figure class="q-source"><figcaption>SOURCE · <a href="../sources.html?file=rope_kernel&amp;line=164" target="_blank" rel="noopener">max/kernels/src/nn/rope_split_store.mojo:164–174</a></figcaption><pre tabindex="0" data-file="rope_kernel" data-first="164" data-last="174"><code>            <b class="mk">var</b> <b class="mp">bi</b>: <b class="mt">Int</b> <b class="mo">=</b> <b class="mf">get_batch_from_row_offsets</b>(
                 input_row_offsets, global_token_idx
             )
@@ -389,4 +390,423 @@ Example T=512, W=8: 512*12288/8 = 786432 packed callback groups.
 Callback groups are logical work units, not a claim about the number of blocks.</code></pre>
 <p><a href="../sources.html?file=llama_functional&amp;line=238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo:238">The shared dispatcher</a> has CPU, plugin and GPU routes; <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:828">the GPU backend</a> chooses traversal based on its target and shape. This guide does not assume one launch geometry for every GPU.</p>
 <p>The fused operation combines splitting, rotary math and cache writes, avoiding separate K/V output intermediates on this path. The QKV producer and attention consumer remain separate graph operations here. The buffers captured in the traversal must stay alive until device work completes; enqueue returning only reports submission progress.</p>
-<p>At the Python boundary, Q is returned and reshaped to <code>[T,32,128]</code>; at the device boundary, both Q stores and KV side effects must be ready for later attention. Return to <a href="heads_rope.html#heads-stack">00 · full call stack</a> for compilation, runtime and ownership context.</p></div></details></main><script src="q_projection_algo_py_mojo.js"></script></body></html>
+<p>At the Python boundary, Q is returned and reshaped to <code>[T,32,128]</code>; at the device boundary, both Q stores and KV side effects must be ready for later attention. Return to <a href="heads_rope.html#heads-stack">00 · full call stack</a> for compilation, runtime and ownership context.</p></div></details><details class="q-section" id="heads-gpu-lines"><summary>06 · rope_split_store_fn · every source range, its callees, and one GPU thread</summary><div class="q-content"><p>SOURCE · The linked ranges below cover the complete callback, including its captures, compile-time guards, both Q/K layouts and all returns. Click a source range to open the original code in another tab. The tree explains what those lines do; expandable watch notes follow the same example throughout.</p>
+<pre tabindex="0"><code class="language-text">QKV[512,12288], Q[512,4096], BF16, 32 heads × 128 channels
+offsets=[0,300,512], cache_lengths=[7,11], layer=7
+page_size=16, lookup_table[1,0]=200
+
+One token: packed row=301 → request bi=1 → local ti=1 → cache_pos=12
+Illustrative W=8: four rotary pairs per Q/K callback.
+Q coordinate=(301,256); K coordinate=(301,4352); V coordinate=(301,8448).</code></pre>
+<p>These are <strong>source-level execution steps</strong>, not a disassembly or a recorded GPU run. Inlining, instruction scheduling, register allocation and lowering can change the final machine-instruction order. <code>comptime</code> decisions happen during specialization; runtime variables below belong to the executing GPU thread. The chosen width and launch example are illustrative.</p>
+<div class="heads-tree">
+<pre tabindex="0" class="heads-full-stack">
+_rope_split_store_ragged_impl → host launch → GPU entry → rope_split_store_fn
+│
+├─ A · SPECIALIZE / HOST SETUP — before any callback reads QKV
+│  ├─ <a href="../sources.html?file=rope_kernel&amp;line=57" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:57">_rope_split_store_ragged_impl[dtype,freq_dtype,cache_t,q_out_dtype,FuncType,target,interleaved</a>]
+│  │  qkv/frequencies/offsets are read views; Q is writable; K/V are writable cache views.
+│  │  FuncType describes get_freq_pos(Int,Int,Int) → Int; the default callback returns cache_pos.
+│  ├─ comptime kv_params=cache_t.kv_params; kv_type=cache_t.dtype
+│  │  head_size=128; num_kv_heads=32; the worked input/output/cache dtypes are BF16.
+│  ├─ comptime assert qkv.flat_rank == q_output.flat_rank == freqs_cis.flat_rank == 2
+│  │  These are three separate rank checks in the source.
+│  ├─ comptime assert q_out_dtype == dtype OR (kv_type.is_float8() AND q_out_dtype.is_float8())
+│  │  The BF16 example passes through q_out_dtype == dtype.
+│  ├─ q_dim=Int(q_output.dim[1]())=4096; k_dim=head_size*num_kv_heads=4096
+│  │  total_seq_len=Int(qkv.dim[0]())=512; batch_size=offsets.dim[0]()-1=2
+│  ├─ if batch_size == 0: return — no callback launched for an empty request list
+│  ├─ combined_dim=qkv.dim[1]()=12288; qk_offset=q_dim+k_dim=8192
+│  └─ <a href="../sources.html?file=rope_kernel&amp;line=315" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:315">launch_shape=(512,12288); kernel_simd_width=gcd(target_simd_width,128)</a>
+│     ├─ comptime asserts: width ≥ 2 and 128 % width == 0
+│     ├─ device_ctx=context.value() when supplied; otherwise the CPU context
+│     └─ elementwise[simd_width=kernel_simd_width,target=target](rope_split_store_fn,shape,ctx)
+│        <a href="../sources.html?file=llama_functional&amp;line=238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo:238">target dispatch</a> → <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:828">GPU traversal selector</a> → <a href="../sources.html?file=llama_elementwise_gpu&amp;line=482" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:482">grid-stride launch helper</a>
+</pre><details class="heads-answer" id="heads-line-setup"><summary>Watch · What is compiled away, what is captured, and what is launched?</summary><div class="heads-answer-body"><p>The outer function prepares the closure and launches traversal. It does not itself run the Q/K/V calculation once for every token.</p>
+<div class="table-scroll"><div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Source construct</th>
+<th>When it matters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dtypes, <code>head_size</code>, <code>num_kv_heads</code>, <code>interleaved</code>, SIMD widths</td>
+<td>Specialization parameters/constants; choose generated code</td>
+</tr>
+<tr>
+<td><code>comptime assert</code></td>
+<td>Rejects an unsupported specialization before GPU execution</td>
+</tr>
+<tr>
+<td><code>q_dim</code>, <code>total_seq_len</code>, offsets and buffer views</td>
+<td>Runtime setup values retained for the traversal</td>
+</tr>
+<tr>
+<td><code>if batch_size == 0</code></td>
+<td>Early exit from outer setup</td>
+</tr>
+<tr>
+<td><code>def rope_split_store_fn ... { ... }</code></td>
+<td>Defines a callable value carrying the listed captures</td>
+</tr>
+<tr>
+<td><code>elementwise(...)</code></td>
+<td>Dispatches and submits the selected traversal</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The outer function also has <code>@__unsafe_nested_origins_read_only</code>. The source comment explains a compiler exclusivity-check workaround: the K and V views share the collection's mutable origin, although their selected offsets are disjoint. This annotation is not a GPU lock and does not make the stores read-only. The source links expose the comment and declaration. <a href="../sources.html?file=rope_kernel&amp;line=57" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:57">Inspect the complete outer definition.</a></p>
+<p>No trained QKV payload is copied merely to capture a tensor view. The callback carries access to the original storage, plus scalar settings and metadata views.</p></div></details><pre tabindex="0" class="heads-full-stack">
+│
+├─ B · GPU ENTRY — one submitted traversal, many GPU threads
+│  ├─ k=_GridStrideKernel(func=rope_split_store_fn,shape,packed counts,...)
+│  └─ <mark class="heads-enqueue"><a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:561">ctx.enqueue_function</a></mark>(k,grid_dim=num_blocks,block_dim=block_size,...)
+│     └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:425">_GridStrideKernel.__call__ executes on each launched GPU thread</a>
+│        ├─ tid=thread_idx.x+block_size*block_idx.x
+│        ├─ stride=block_size*grid_dim.x
+│        ├─ <a href="../sources.html?file=heads_pdl&amp;line=203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo:203">with PDL(): predecessor/dependent-grid ordering where supported</a>
+│        ├─ for base_idx in range(tid,num_packed_elems,stride*elems_per_thread)
+│        │  └─ comptime for e in range(elems_per_thread)
+│        │     ├─ idx=base_idx+e*stride; if idx &lt; num_packed_elems: process this item
+│        │     ├─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=102" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:102">_start_indices_of_nth_element(idx*W,shape) → (row,col)</a>
+│        │     └─ evenly divided route: self.func[W,W](Coord(row,col))
+│        │        self.func IS the captured rope_split_store_fn value.
+│        └─ the generic entry also has uneven-vector/tail handling
+│           For [512,12288] and W=8: row divisible by W, unpacked_tail_length=0.
+</pre><details class="heads-answer" id="heads-line-thread"><summary>Watch · Follow an actual thread coordinate in an illustrative launch</summary><div class="heads-answer-body"><p>Use <code>W=8</code>, <code>block_size=256</code>, <code>grid_dim.x=3072</code> for this arithmetic example. These values illustrate the grid-stride entry; they are not measurements of a model run.</p>
+<pre tabindex="0"><code class="language-text">num_packed_elems = 512 × 12288 / 8 = 786432
+stride          = 256 × 3072      = 786432
+
+block_idx.x=1806, thread_idx.x=32
+  tid = 32 + 256×1806 = 462368
+  base_idx=462368, e=0 → idx=462368 &lt; 786432
+  scalar offset = idx×8 = 3698944
+  divmod(3698944,12288) = (301,256)
+
+  self.func[8,8](Coord(301,256)) → the Q callback followed below
+
+For an illustrative elems_per_thread=4:
+  e=1,2,3 → indices exceed num_packed_elems → skip
+  next base_idx also exceeds it → this thread&#x27;s packed loop ends</code></pre>
+<p><code>comptime for e</code> expands the per-iteration cases during compilation; the outer grid-stride <code>for</code> is runtime traversal. <code>_start_indices_of_nth_element</code> starts with the flat index, divides by each inner extent from right to left, and leaves the outer quotient as coordinate 0. For rank 2, it is exactly the row/column <code>divmod</code> above. Static extents permit compile-time simplification of the division.</p>
+<p>The K and V examples are different callback invocations, usually on different threads:</p>
+<div class="table-scroll"><div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Work</th>
+<th align="right">Packed group</th>
+<th>Illustrative block/thread</th>
+<th>Coordinate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q</td>
+<td align="right">462368</td>
+<td><code>(1806,32)</code></td>
+<td><code>(301,256)</code></td>
+</tr>
+<tr>
+<td>K</td>
+<td align="right">462880</td>
+<td><code>(1808,32)</code></td>
+<td><code>(301,4352)</code></td>
+</tr>
+<tr>
+<td>V</td>
+<td align="right">463392</td>
+<td><code>(1810,32)</code></td>
+<td><code>(301,8448)</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The kernel is submitted once for this traversal. The per-thread calls below run inside it. The SIMD lanes discussed below are values within a thread's vector; they are not eight separate GPU threads. <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:425">Source: loops and callback calls.</a></p></div></details><pre tabindex="0" class="heads-full-stack">
+│
+└─ C · GPU CALLBACK: rope_split_store_fn[width,alignment](idx_arg)
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=127" target="_blank" rel="noopener" data-walk="capture" data-first="127" data-last="141" title="max/kernels/src/nn/rope_split_store.mojo:127–141">signature and capture list · L127–141</a>
+   │  width:Int; alignment:Int=1; idx_arg:Coord
+   │  captures q_dim, qk_offset, combined_dim, batch_size,
+   │           freqs_cis, qkv, q_output, k_cache, v_cache,
+   │           input_row_offsets, get_freq_pos.
+   │  combined_dim/batch_size are captured but not consulted in this body.
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=142" target="_blank" rel="noopener" data-walk="entry" data-first="142" data-last="146" title="max/kernels/src/nn/rope_split_store.mojo:142–146">decode the supplied coordinate · L142–146</a>
+   │  comptime simd_width=width; comptime assert idx_arg.rank==2
+   │  global_token_idx=Int(idx_arg[0])=301; col=Int(idx_arg[1])=256 for the Q example.
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=147" target="_blank" rel="noopener" data-walk="alignment" data-first="147" data-last="161" title="max/kernels/src/nn/rope_split_store.mojo:147–161">compile-time width guard and load/store alignments · L147–161</a>
+   │  comptime if simd_width >= 2: compile the pair-processing body
+   │  align_qkv=align_of[SIMD[dtype,W]]() on GPU; scalar alignment on CPU
+   │  align_freq=align_of[SIMD[freq_dtype,W]]() on GPU; scalar alignment on CPU
+   │  align_q_out=align_of[SIMD[q_out_dtype,W]]() on GPU; scalar alignment on CPU
+   │  The callback accepts alignment but computes these byte-alignment requirements itself.
+</pre><details class="heads-answer" id="heads-line-alignment"><summary>Watch · SIMD width, alignment and the width-one specialization</summary><div class="heads-answer-body"><p><code>width</code> is the number of logical SIMD lanes for this invocation. For the example it is 8, allowing four two-channel rotations. The rank assertion checks that the callback received two coordinates.</p>
+<p>The callback's <code>alignment</code> parameter satisfies the traversal interface. The body does not directly use that parameter. Its <code>align_qkv</code>, <code>align_freq</code> and <code>align_q_out</code> instead come from <code>align_of</code> for the respective SIMD types. Pointer load/store alignment is expressed in <strong>bytes</strong>; it tells the compiler the address alignment available for the access. It does not allocate memory or move a pointer to an aligned address.</p>
+<p>The source's width guard is a compile-time guard. The generic traversal can instantiate width-one calls; without the guard, the split-half branch would attempt a zero-width half-vector. The requested RoPE width is separately required to be at least two and divide the head size. For this worked shape, the evenly divided route has no width-one tail to execute. <a href="../sources.html?file=heads_pointer&amp;line=1367" target="_blank" rel="noopener" title="Mojo/stdlib/std/memory/pointer.mojo:1367">Pointer alignment contract</a> · <a href="../sources.html?file=rope_kernel&amp;line=315" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:315">requested-width checks</a>.</p></div></details><pre tabindex="0" class="heads-full-stack">
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=162" target="_blank" rel="noopener" data-walk="request" data-first="162" data-last="175" title="max/kernels/src/nn/rope_split_store.mojo:162–175">find this token&#x27;s request and absolute cache position · L162–175</a>
+   │  ├─ <a href="../sources.html?file=llama_ragged_utils&amp;line=27" target="_blank" rel="noopener" title="max/kernels/src/nn/_ragged_utils.mojo:27">get_batch_from_row_offsets(input_row_offsets,global_token_idx) → bi=1</a>
+   │  │  Binary search finds offsets[1] ≤ 301 &lt; offsets[2], i.e. 300 ≤ 301 &lt; 512.
+   │  ├─ ti=Int(UInt32(global_token_idx)-rebind[UInt32](input_row_offsets.load((bi,))))
+   │  │  load offsets[1]=300 → subtract → ti=1
+   │  └─ <a href="../sources.html?file=kv_types&amp;line=2944" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:2944">cache_pos=k_cache.cache_length(bi)+ti → 11+1=12</a>
+   │     cache_length reads the retained lengths view; it does not count cache entries.
+</pre><details class="heads-answer" id="heads-line-request"><summary>Watch · Every line in the request lookup and get_freq_pos</summary><div class="heads-answer-body"><p>The metadata lookup is done once per callback invocation, before choosing Q, K or V. A GPU thread receiving more than one callback repeats it for each assigned position.</p>
+<pre tabindex="0"><code class="language-text">get_batch_from_row_offsets(offsets,301)
+  comptime assert offsets.flat_rank == 1
+  row_offsets_size = offsets.num_elements() = 3
+  assert 0 ≤ 301 &lt; offsets[2]=512
+  low=0; high=2
+  while low+1 != high:
+      mid=floor((low+high)/2)=1
+      301 &gt;= offsets[1]=300 → low=1
+  low+1 == high → loop ends
+  return low=1
+
+input_row_offsets.load((1,)) → SIMD[uint32,1](300)
+rebind[UInt32](...)          → scalar-compatible type, same bits
+UInt32(301) - UInt32(300)    → 1
+Int(...)                    → ti=1
+
+cache_length(1)
+  return Int(cache_lengths.load((1,))) → 11
+
+cache_pos = 11 + 1 = 12</code></pre>
+<p><code>bi</code> is the request index; <code>ti</code> is this request's local index within the current input; <code>cache_pos</code> includes its existing prefix. The default <code>get_freq_pos(dim_idx,global_token_idx,cache_pos)</code> simply returns its third argument. Q/K call it after determining the head-local dimension. It chooses frequency <strong>row 12</strong>; the actual frequency load happens later. The default function ignores its first two arguments. <a href="../sources.html?file=rope_kernel&amp;line=376" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:376">Source: default position callback</a>.</p>
+<p>The callback reads these metadata tensors; it does not increment lengths, allocate cache pages, or modify the lookup table. Compare <a href="heads_rope.html#heads-request-indices-answer">the request/page diagram</a>.</p></div></details><pre tabindex="0" class="heads-full-stack">
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=176" target="_blank" rel="noopener" data-walk="q-index" data-first="176" data-last="180" title="max/kernels/src/nn/rope_split_store.mojo:176–180">Q branch: if col &lt; q_dim · L176–180</a>
+   │  hdi=col%head_size; freq_pos=get_freq_pos(hdi,global_token_idx,cache_pos)
+   │  For col=256: hdi=0, freq_pos=12. Head 2 begins at column 256.
+   │
+   │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=181" target="_blank" rel="noopener" data-walk="q-interleaved" data-first="181" data-last="191" title="max/kernels/src/nn/rope_split_store.mojo:181–191">comptime if interleaved: adjacent-pair representation · L181–191</a>
+   │  │  ├─ val=qkv.load[width=W,alignment=align_qkv]((global_token_idx,col))
+   │  │  │  For W=8: read QKV[301,256:264] into this thread's logical vector.
+   │  │  ├─ freq=freqs_cis.load[width=W,alignment=align_freq]((freq_pos,hdi))
+   │  │  │  Read freqs[12,0:8] = [c0,s0,c1,s1,c2,s2,c3,s3].
+   │  │  └─ q_output.store[alignment=align_q_out]((global_token_idx,col),...)
+   │  │     └─ <a href="../sources.html?file=llama_fused_rope&amp;line=39" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo:39">rope_value(val,freq)</a> → <a href="../sources.html?file=heads_cast&amp;line=147" target="_blank" rel="noopener" title="max/kernels/src/internal_utils/fp8_utils.mojo:147">cast_saturating[q_out_dtype](...)</a> → Q[301,256:264]
+   │  │        Calls/helper arithmetic are expanded in D below.
+   │  │
+   │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=192" target="_blank" rel="noopener" data-walk="q-halves" data-first="192" data-last="228" title="max/kernels/src/nn/rope_split_store.mojo:192–228">else: split-half representation — gather, rotate, scatter · L192–228</a>
+   │  │  ├─ comptime width_2=SIMDLength(simd_width)/2=4
+   │  │  ├─ align_qkv_2 / align_q_out_2 = align_of their four-lane SIMD types on GPU
+   │  │  ├─ head_start=col-hdi=256
+   │  │  ├─ <a href="../sources.html?file=llama_rope_math&amp;line=50" target="_blank" rel="noopener" title="max/kernels/src/nn/rope.mojo:50">re_idx,im_idx=get_safetensors_idx(hdi,head_size) → (0,64)</a>
+   │  │  ├─ val_re=qkv.load[width=4,...]((301,head_start+re_idx)) → columns 256:260
+   │  │  ├─ val_im=qkv.load[width=4,...]((301,head_start+im_idx)) → columns 320:324
+   │  │  ├─ val=rebind[SIMD[dtype,8]](val_re.interleave(val_im))
+   │  │  │  <a href="../sources.html?file=heads_simd&amp;line=3015" target="_blank" rel="noopener" title="Mojo/stdlib/std/simd.mojo:3015">interleave</a> → [a0,b0,a1,b1,a2,b2,a3,b3]; no global store here.
+   │  │  ├─ freq=freqs_cis.load[width=8,...]((12,hdi=0))
+   │  │  ├─ res=<a href="../sources.html?file=llama_fused_rope&amp;line=39" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo:39">rope_value(val,freq)</a> → eight interleaved rotated values
+   │  │  ├─ var res_re:SIMD[dtype,4]; var res_im:SIMD[dtype,4]
+   │  │  │  Local value declarations, not new GPU output buffers.
+   │  │  ├─ res_re,res_im=res.deinterleave() → four real and four imaginary lanes
+   │  │  ├─ q_output.store[alignment=align_q_out_2]((301,256),cast_saturating(res_re))
+   │  │  └─ q_output.store[alignment=align_q_out_2]((301,320),cast_saturating(res_im))
+   │  │
+   │  └─ <a href="../sources.html?file=rope_kernel&amp;line=229" target="_blank" rel="noopener" data-walk="q-return" data-first="229" data-last="230" title="max/kernels/src/nn/rope_split_store.mojo:229–230">return · L229–230</a> — finish THIS callback; do not fall through to K or V
+</pre><details class="heads-answer" id="heads-line-q"><summary>Watch · Why split-half col=256 reads two different channel ranges</summary><div class="heads-answer-body"><p>With <code>interleaved=False</code>, the traversal coordinate is a position in a virtual adjacent-pair ordering. <code>get_safetensors_idx(hdi,128)</code> returns <code>(hdi//2, hdi//2+64)</code>. Those are physical indices within the stored head.</p>
+<pre tabindex="0"><code class="language-text">Stored Q head 2, columns 256…383:
+ [a0 a1 a2 ... a63 | b0 b1 b2 ... b63]
+  └─ real half ───┘ └─ imaginary half ┘
+
+Callback col=256, hdi=0, W=8:
+  val_re = [a0,a1,a2,a3] from columns 256…259
+  val_im = [b0,b1,b2,b3] from columns 320…323
+       │ interleave
+       ▼
+  [a0,b0,a1,b1,a2,b2,a3,b3]
+       │ rotate against [c0,s0,c1,s1,c2,s2,c3,s3]
+       ▼
+  [a0&#x27;,b0&#x27;,a1&#x27;,b1&#x27;,a2&#x27;,b2&#x27;,a3&#x27;,b3&#x27;]
+       │ deinterleave
+       ├─ [a0&#x27;,a1&#x27;,a2&#x27;,a3&#x27;] → Q columns 256…259
+       └─ [b0&#x27;,b1&#x27;,b2&#x27;,b3&#x27;] → Q columns 320…323
+
+Next callback col=264, hdi=8:
+  re_idx=4; im_idx=68
+  reads columns 260…263 and 324…327
+  uses frequency columns 8…15 → pairs j=4…7</code></pre>
+<p>Advancing the traversal coordinate by eight advances <strong>four pairs</strong>. This is why treating every split-half callback as a contiguous eight-value load from <code>col</code> gives the wrong explanation.</p>
+<p><code>interleaved</code> is a specialization parameter. One compiled specialization uses the adjacent-pair block; another uses the split-half block. A GPU thread does not dynamically switch the model's pairing convention. Both produce values in the matching output layout.</p>
+<p><code>rebind</code> resolves the expected SIMD type; it does not rotate, cast numeric values or allocate a buffer. The actual numeric dtype conversion is done by <code>.cast</code> / <code>cast_saturating</code>.</p></div></details><pre tabindex="0" class="heads-full-stack">
+   ├─ <a href="../sources.html?file=rope_kernel&amp;line=231" target="_blank" rel="noopener" data-walk="k-index" data-first="231" data-last="241" title="max/kernels/src/nn/rope_split_store.mojo:231–241">K branch: if col &lt; qk_offset — after the Q branch has returned · L231–241</a>
+   │  kv_col=col-q_dim; hi,di=divmod(UInt(kv_col),UInt(head_size))
+   │  For col=4352: kv_col=256, hi=2, di=0.
+   │  freq_pos=get_freq_pos(Int(di),global_token_idx,cache_pos)=12
+   │
+   │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=242" target="_blank" rel="noopener" data-walk="k-interleaved" data-first="242" data-last="255" title="max/kernels/src/nn/rope_split_store.mojo:242–255">comptime if interleaved: load adjacent pairs, rotate, store K · L242–255</a>
+   │  │  ├─ val=qkv.load[width=W,alignment=align_qkv]((301,4352))
+   │  │  ├─ freq=freqs_cis.load[width=W,alignment=align_freq]((12,0))
+   │  │  └─ k_cache.store(bi,Int(hi),cache_pos,Int(di),cast_saturating[kv_type](rope_value(val,freq)))
+   │  │     Arguments: request=1, head=2, sequence position=12, starting channel=0.
+   │  │
+   │  ├─ <a href="../sources.html?file=rope_kernel&amp;line=256" target="_blank" rel="noopener" data-walk="k-halves" data-first="256" data-last="294" title="max/kernels/src/nn/rope_split_store.mojo:256–294">else: split-half K — two loads, four rotations, two cache stores · L256–294</a>
+   │  │  ├─ comptime width_2=4; align_qkv_2=align_of four-lane input SIMD on GPU
+   │  │  ├─ k_head_base=q_dim+Int(hi)*head_size=4096+256=4352
+   │  │  ├─ re_idx,im_idx=get_safetensors_idx(Int(di),head_size)=(0,64)
+   │  │  ├─ val_re=qkv.load[width=4,...]((301,k_head_base+re_idx)) → 4352:4356
+   │  │  ├─ val_im=qkv.load[width=4,...]((301,k_head_base+im_idx)) → 4416:4420
+   │  │  ├─ val=rebind[SIMD[dtype,8]](val_re.interleave(val_im))
+   │  │  ├─ freq=freqs_cis.load[width=8,...]((12,Int(di)))
+   │  │  ├─ roped=rope_value(val,freq)
+   │  │  ├─ declare roped_re,roped_im as SIMD[dtype,4]
+   │  │  ├─ roped_re,roped_im=roped.deinterleave()
+   │  │  ├─ k_cache.store(1,2,12,re_idx=0,cast_saturating[kv_type](roped_re))
+   │  │  └─ k_cache.store(1,2,12,im_idx=64,cast_saturating[kv_type](roped_im))
+   │  │     Both stores use the layer-7 K view; D expands the page lookup and physical store.
+   │  │
+   │  └─ <a href="../sources.html?file=rope_kernel&amp;line=295" target="_blank" rel="noopener" data-walk="k-return" data-first="295" data-last="296" title="max/kernels/src/nn/rope_split_store.mojo:295–296">return · L295–296</a> — finish THIS callback; V below is not executed
+</pre><details class="heads-answer" id="heads-line-k"><summary>Watch · K&#x27;s projection offset disappears before cache addressing</summary><div class="heads-answer-body"><p>The joined projection places K at columns <code>4096…8191</code>. Subtracting <code>q_dim</code> converts that joined-buffer column into a K-local column. Dividing by 128 then gives the KV head and its within-head coordinate.</p>
+<pre tabindex="0"><code class="language-text">QKV input address uses joined-buffer columns:
+  QKV[301,4352:4356]   + QKV[301,4416:4420]
+            │ rotation of four pairs
+            ▼
+Cache store arguments use request/head/sequence/channel:
+  k_cache.store(1,2,12, 0, rotated_real[4])
+  k_cache.store(1,2,12,64, rotated_imag[4])
+            │ layer 7 and kv_idx=0 already selected in the view
+            ▼
+  kv_blocks[200,0,7,12,2,0:4]
+  kv_blocks[200,0,7,12,2,64:68]</code></pre>
+<p>There is no temporary full K-output matrix here. <code>k_cache.store</code> writes directly through the selected cache view. The cast uses <code>kv_type</code>, because the cache destination has its own dtype parameter; in this example it is BF16. Both K and Q use the same frequency coefficients for this token and pair, while their learned projection values differ.</p></div></details><pre tabindex="0" class="heads-full-stack">
+   └─ <a href="../sources.html?file=rope_kernel&amp;line=297" target="_blank" rel="noopener" data-walk="v-store" data-first="297" data-last="314" title="max/kernels/src/nn/rope_split_store.mojo:297–314">V branch: earlier Q/K returns leave only col ≥ 8192 · L297–314</a>
+      ├─ val=qkv.load[width=W,alignment=align_qkv]((global_token_idx,col))
+      │  Example col=8448 → load QKV[301,8448:8456].
+      ├─ v_col=col-qk_offset=256
+      ├─ hi,di=divmod(UInt(v_col),UInt(head_size)) → (2,0)
+      ├─ cl=v_cache.value().cache_length(bi) → 11
+      │  .value() accesses the present OptionalReg V view; it does not allocate storage.
+      └─ v_cache.value().store(bi,Int(hi),ti+cl,Int(di),cast_saturating[kv_type](val))
+         Arguments: request=1, head=2, sequence position=12, starting channel=0.
+         No frequency load, rope_value, interleave or deinterleave on this V path.
+         Function ends here; control returns to the traversal's current thread loop.
+</pre><details class="heads-answer" id="heads-line-v"><summary>Watch · The V branch reads the prefix length again</summary><div class="heads-answer-body"><p>Before the region branches, the body calculated <code>cache_pos</code> using the K view's length. The V branch nevertheless reads <code>v_cache.value().cache_length(bi)</code> into <code>cl</code> and supplies <code>ti+cl</code> to its store. Both views share the collection's lengths, so this example yields 12 either way. This is the sequence in the actual source; it is not an increment.</p>
+<pre tabindex="0"><code class="language-text">QKV[301,8448:8456] → val[8] → cast to cache dtype
+                                  │
+                                  ▼
+v_cache.store(1,2,12,0,val)
+  → kv_blocks[200,1,7,12,2,0:8]</code></pre>
+<p>V is already in its ordinary head/channel layout. It does not use the virtual rotary-pair indexing used by split-half Q/K. The return from a Q/K branch or the end of V finishes one callback invocation. It does not return every GPU thread from the kernel: the calling grid-stride loop can invoke the callback again for another position.</p></div></details><pre tabindex="0" class="heads-full-stack">
+</pre>
+</div>
+
+<div class="heads-tree">
+<pre tabindex="0" class="heads-full-stack">
+D · CALLEES — descend from the calls above to arithmetic and memory operations
+│
+├─ <a href="../sources.html?file=llama_fused_rope&amp;line=39" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo:39">rope_value(val,freq)</a> — Q/K use this helper; V does not
+│  ├─ x_re,x_im=val.cast[freq_dtype]().deinterleave()
+│  ├─ f_re,f_im=freq.deinterleave()
+│  ├─ r=ComplexSIMD(x_re,x_im)*ComplexSIMD(f_re,f_im)
+│  │  └─ <a href="../sources.html?file=heads_complex&amp;line=180" target="_blank" rel="noopener" title="Mojo/stdlib/std/complex/complex.mojo:180">ComplexSIMD.__mul__(self,rhs)</a>
+│  │     ├─ real=self.re.fma(rhs.re, -self.im*rhs.im)
+│  │     └─ imag=self.re.fma(rhs.im,  self.im*rhs.re)
+│  └─ return rebind[SIMD[dtype,W]](r.re.interleave(r.im).cast[dtype]())
+│     Result has the input vector's dtype and interleaved pair ordering.
+</pre><details class="heads-answer" id="heads-line-rotation"><summary>Watch · Four pairs pass through every line of rope_value</summary><div class="heads-answer-body"><pre tabindex="0"><code class="language-text">val  = [a0,b0,a1,b1,a2,b2,a3,b3]
+freq = [c0,s0,c1,s1,c2,s2,c3,s3]
+
+val.cast[freq_dtype]().deinterleave():
+  x_re=[a0,a1,a2,a3]; x_im=[b0,b1,b2,b3]
+
+freq.deinterleave():
+  f_re=[c0,c1,c2,c3]; f_im=[s0,s1,s2,s3]
+
+ComplexSIMD multiplication, independently for each lane j:
+  r.re[j] = fma(aj,cj, -bj*sj)   mathematically aj*cj − bj*sj
+  r.im[j] = fma(aj,sj,  bj*cj)   mathematically aj*sj + bj*cj
+
+r.re.interleave(r.im):
+  [a0&#x27;,b0&#x27;,a1&#x27;,b1&#x27;,a2&#x27;,b2&#x27;,a3&#x27;,b3&#x27;]
+      → cast back to dtype → returned vector</code></pre>
+<p>The function is typed in <code>freq_dtype</code> for this calculation; it does <strong>not</strong> unconditionally request FP32. On the described path, the caller has cast coefficients to the QKV dtype. Final instruction choice and any internal lowering are compiler/target matters. The helper computes no sine or cosine: it loads and uses coefficients prepared earlier.</p>
+<p>For the earlier illustrative pair <code>(2,3)</code> with chosen coefficients <code>(0.6,0.8)</code>, ideal arithmetic gives <code>(-1.2,3.4)</code>. This illustrates the formula before finite-precision rounding; it is not a claim about the actual coefficient at position 12.</p>
+<p><code>ComplexSIMD</code> packages two SIMD values; it does not create a GPU matrix. The two <code>.fma</code> expressions spell out the complex multiply. The extra product supplied to each FMA is computed as shown, so floating-point results should not be described as exact real-number arithmetic.</p></div></details><pre tabindex="0" class="heads-full-stack">
+├─ <a href="../sources.html?file=heads_simd&amp;line=3015" target="_blank" rel="noopener" title="Mojo/stdlib/std/simd.mojo:3015">SIMD.interleave</a> / <a href="../sources.html?file=heads_simd&amp;line=3052" target="_blank" rel="noopener" title="Mojo/stdlib/std/simd.mojo:3052">SIMD.deinterleave</a> — rearrange this thread's vector lanes
+│  ├─ interleave: length=1 special case; otherwise llvm.vector.interleave2(self,other)
+│  └─ deinterleave: assert length>1; length=2 special case; otherwise llvm.vector.deinterleave2
+│     These are vector rearrangements; they neither read another thread's values nor enqueue work.
+│
+├─ <a href="../sources.html?file=llama_rope_math&amp;line=50" target="_blank" rel="noopener" title="max/kernels/src/nn/rope.mojo:50">get_safetensors_idx(head_dim_idx,head_size)</a>
+│  └─ return (head_dim_idx//2, head_dim_idx//2+head_size//2)
+│     For hdi=8, head_size=128 → (4,68). Caller adds the Q or K head's base column.
+│
+├─ <a href="../sources.html?file=heads_cast&amp;line=147" target="_blank" rel="noopener" title="max/kernels/src/internal_utils/fp8_utils.mojo:147">cast_saturating[out_dtype](values)</a>
+│  ├─ comptime if in_dtype==out_dtype OR destination is not float8: return values.cast[out_dtype]()
+│  │  BF16→BF16 follows this route; no clamp or quantization scale is applied.
+│  ├─ float8 input on the remaining route: widen to float32 and call the helper again
+│  ├─ form SIMD min_val/max_val from the destination's finite representable limits
+│  └─ return clamp(values,min_val,max_val).cast[out_dtype]() — the float8-destination route
+│     The worked BF16 callback does not execute these float8 clamp lines.
+│
+├─ <a href="../sources.html?file=llama_tile_tensor&amp;line=1352" target="_blank" rel="noopener" title="max/kernels/src/layout/tile_tensor.mojo:1352">TileTensor.load[width,alignment](coord)</a> — used by QKV, frequencies and metadata
+│  ├─ comptime assert the coordinate's structure is supported by this tensor/layout
+│  ├─ offset=self.layout[linear_idx_type=Self.linear_idx_type](coord)
+│  └─ <a href="../sources.html?file=llama_tile_tensor&amp;line=954" target="_blank" rel="noopener" title="max/kernels/src/layout/tile_tensor.mojo:954">_load_storage(width,alignment,invariant,non_temporal)(offset)</a>
+│     └─ <a href="../sources.html?file=heads_pointer&amp;line=1367" target="_blank" rel="noopener" title="Mojo/stdlib/std/memory/pointer.mojo:1367">self.ptr.unsafe_load(...)(offset)</a> → unsafe_offset(offset) → no-offset load overload
+│        └─ BF16 path: pointer bitcast to SIMD pointer → <a href="../sources.html?file=heads_pointer&amp;line=1467" target="_blank" rel="noopener" title="Mojo/stdlib/std/memory/pointer.mojo:1467">pop.load</a> → device memory read
+│           Returns a SIMD value to the executing thread, not a new GPU tensor allocation.
+│
+├─ <a href="../sources.html?file=kv_types&amp;line=3833" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:3833">PagedKVCache.store(bs,head_idx,tok_idx,head_dim_idx,val)</a> — K/V destination
+│  ├─ lut_block_idx,tok_in_block_idx=divmod(tok_idx,self.page_size)
+│  │  divmod(12,16) → (logical page 0, slot 12)
+│  ├─ block_idx=Int(self.lookup_table.load((bs,lut_block_idx))) → LUT[1,0]=200
+│  ├─ debug_assert physical page &lt; blocks.dim[0](); debug_assert head &lt; num_heads
+│  ├─ assert head_dim_idx &lt; head_size; assert slot &lt; blocks.dim[1]()
+│  └─ self.blocks.store((block_idx,tok_in_block_idx,head_idx,head_dim_idx),val)
+│     The existing view pointer already includes kv_idx and layer_idx.
+│     This block_idx is a PHYSICAL CACHE PAGE ID, not GPU block_idx.x.
+│
+└─ <a href="../sources.html?file=llama_tile_tensor&amp;line=1393" target="_blank" rel="noopener" title="max/kernels/src/layout/tile_tensor.mojo:1393">TileTensor.store(coord,value)</a> — shared final path for Q and cache writes
+   ├─ requires writable view; comptime assert compatible coordinate structure
+   ├─ offset=self.layout[linear_idx_type=Self.linear_idx_type](coord)
+   └─ <a href="../sources.html?file=llama_tile_tensor&amp;line=970" target="_blank" rel="noopener" title="max/kernels/src/layout/tile_tensor.mojo:970">_store_storage(alignment,non_temporal)(offset,value)</a>
+      └─ ptr.unsafe_mut_cast[True]().<a href="../sources.html?file=heads_pointer&amp;line=1644" target="_blank" rel="noopener" title="Mojo/stdlib/std/memory/pointer.mojo:1644">unsafe_store(...)(offset,value)</a>
+         └─ unsafe_offset(offset) → no-offset unsafe_store → <a href="../sources.html?file=heads_pointer&amp;line=1862" target="_blank" rel="noopener" title="Mojo/stdlib/std/memory/pointer.mojo:1862">_store → pop.store</a>
+            Checks positive width/alignment; BF16 takes the ordinary store branch.
+            Pointer bitcast describes a SIMD access; pop.store becomes a device memory write.
+            All ordinary TileTensor stores above follow this path, using their own view layouts.
+</pre><details class="heads-answer" id="heads-line-memory"><summary>Watch · From a tensor coordinate to the exact backing allocation</summary><div class="heads-answer-body"><p>Use explanatory packed row-major layouts for QKV, frequencies and Q, and the packed cache layout from the earlier view diagram. Offsets here count elements; multiply by two for BF16 bytes.</p>
+<div class="table-scroll"><div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Access</th>
+<th>Offset calculation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QKV real half <code>(301,256)</code>, width 4</td>
+<td><code>301×12288+256 = 3698944</code>; next three elements are contiguous</td>
+</tr>
+<tr>
+<td>Frequency vector <code>(12,0)</code>, width 8</td>
+<td><code>12×128 = 1536</code>; values are four <code>(cos,sin)</code> pairs</td>
+</tr>
+<tr>
+<td>Q output <code>(301,256)</code>, width 4</td>
+<td><code>301×4096+256 = 1233152</code>; Q has its own 4096-column row stride</td>
+</tr>
+<tr>
+<td>K view <code>(200,12,2,0)</code>, width 4</td>
+<td>view offset <code>200×4194304 + 12×4096 + 2×128</code>; add the selected K/layer pointer offset</td>
+</tr>
+</tbody>
+</table></div></div>
+<pre tabindex="0"><code class="language-text">Pool base
+  + K/layer-7 offset 458752
+  + page offset      200 × 4194304
+  + slot offset       12 × 4096
+  + head offset        2 × 128
+  + channel offset     0
+  = address for kv_blocks[200,0,7,12,2,0] (in elements)
+
+The imaginary-half store changes channel offset 0 → 64.
+The V view replaces the selected-pointer offset with 2555904.</code></pre>
+<p><code>TileTensor.load/store</code> consult the actual layout. These arithmetic examples do not assert that every possible runtime layout is tightly packed; supplied page padding is retained through the view's stride. The pointer methods form addresses and lower to memory primitives; the precise GPU instruction sequence is not shown by these Mojo lines.</p>
+<p>Each split-half store writes four adjacent values in one half. Across callbacks, every pair is covered once: head-local virtual positions <code>0,8,…,120</code> select pair starts <code>0,4,…,60</code>, covering all 64 rotary pairs without overlap.</p>
+<p>The callback uses per-thread temporary values and global tensor/cache accesses. It has no shared-memory tile allocation or block-wide barrier. Its stores are independent for valid assigned coordinates; model/kernel dependencies handle visibility to later attention. The scope outside it provides <a href="../sources.html?file=heads_pdl&amp;line=203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo:203">PDL entry/exit ordering where supported</a>.</p></div></details><pre tabindex="0" class="heads-full-stack">
+</pre>
+</div>
+
+<p>The GPU entry's PDL scope calls <code>wait_on_dependent_grids()</code> on entry and <code>launch_dependent_grids()</code> on exit for the default supported path. That scope is outside the individual callback. Returning from the host submission is not proof that Q/K/V writes have completed. Return to <a href="heads_rope.html#heads-enqueue-answer">the launch and buffer diagrams</a> to connect this body to the whole model execution.</p></div></details></main><script src="q_projection_algo_py_mojo.js"></script></body></html>

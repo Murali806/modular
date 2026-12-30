@@ -600,6 +600,39 @@ The host can continue after submission while the GPU is still writing the result
 
 <!-- /answer -->
    └─ GPU callback: [[rope-worker|rope_split_store_fn[width,alignment](idx)]]
+<!-- answer:heads-callback-depth|Full depth · Follow every callback source range and its callees -->
+
+Open **[06 · GPU callback, line by line](heads_rope_algo_py_mojo.html#heads-gpu-lines)** for the complete source-linked tree, including all captured fields, guards, Q/K layouts, V stores and returns. Its watch notes follow packed row 301, request 1, cache position 12 and head 2 throughout.
+
+```text
+_GridStrideKernel.__call__
+└─ rope_split_store_fn[W,alignment](Coord(row,col))
+   ├─ width/rank checks → decode row and column → alignment constants
+   ├─ get_batch_from_row_offsets → bi
+   │  └─ binary search the packed request boundaries
+   ├─ offsets.load → ti; k_cache.cache_length → cache_pos
+   ├─ Q or K branch
+   │  ├─ select head/pair indices; get_freq_pos → coefficient row
+   │  ├─ TileTensor.load → layout offset → pointer.unsafe_load
+   │  ├─ split-half path: interleave the two loaded half-vectors
+   │  ├─ rope_value
+   │  │  ├─ cast to coefficient dtype; deinterleave values/coefficient pairs
+   │  │  ├─ ComplexSIMD.__mul__ → real FMA + imaginary FMA
+   │  │  └─ interleave results; cast back to input dtype
+   │  ├─ split-half path: deinterleave results
+   │  ├─ cast_saturating → destination dtype
+   │  └─ Q.store OR k_cache.store
+   └─ V branch: load unchanged values → cast_saturating → v_cache.store
+
+PagedKVCache.store
+└─ divmod(sequence position,page size) → lookup physical page
+   └─ bounds checks → TileTensor.store
+      └─ layout offset → pointer.unsafe_store → existing GPU allocation
+```
+
+The expanded tree distinguishes specialization, host submission and GPU-thread work. The Q/K/V branches are alternative invocations within the same submitted traversal; a Q callback returns before reaching K or V. Source links open the original functions in another tab.
+
+<!-- /answer -->
       ├─ global_token_idx = idx[0]; col = idx[1]
       ├─ [[rope-ragged|bi = get_batch_from_row_offsets(offsets, global_token_idx)]]
       │  ti = global_token_idx - offsets[bi]; cache_pos = cache_lengths[bi] + ti.
