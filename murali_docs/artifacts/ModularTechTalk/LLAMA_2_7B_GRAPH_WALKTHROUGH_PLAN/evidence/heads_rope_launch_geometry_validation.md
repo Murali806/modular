@@ -46,3 +46,24 @@ SHA-256 comparison confirmed all pre-existing pending files were untouched.
 Original implementation files in `max`, `Mojo` and `GraphCompiler` remain
 unchanged. Only this answer, its generated pages, its source anchor and this
 evidence record belong to the change.
+
+## A100 default clarification
+
+December 30, 2026; base revision `9d8006c4e1`. SOURCE: Both launch notes now
+derive A100's default block size from its target record: `65,536 // 255 = 257`,
+then `257 - (257 % 32) = 256`, giving eight warps. They identify 255 as the
+backend's fixed sizing constant, rather than measured callback register use,
+and explain the `MOJO_ELEMENTWISE_BLOCK_SIZE` override. The detailed thread
+watch links back to this derivation. Added one offline source export,
+`heads_cuda_targets`, for the A100 and Ampere-family records.
+
+CPU-RUN: `heads_rope.py` rebuilt the two guides and the source explorer.
+The extended validator passed 686 link/asset/fragment checks, 92 source checks
+and 16 exact excerpts, plus both rendered answers, highlighted derivation,
+deep links, themes and desktop/mobile layouts. Independent arithmetic checked
+the source constants and the rounding to 256. Guide sizes are 77,524 and
+88,960 bytes. The validator snapshot is
+`/local/mnt/workspace/.codex-tmp-q-compile/validate-heads-a100.cjs`; screenshots
+are in `/local/mnt/workspace/.codex-tmp-q-compile/heads-rope-HrMhAS`.
+SHA-256 comparison again confirmed all pre-existing pending files unchanged.
+No original implementation files changed; no GPU execution was performed.

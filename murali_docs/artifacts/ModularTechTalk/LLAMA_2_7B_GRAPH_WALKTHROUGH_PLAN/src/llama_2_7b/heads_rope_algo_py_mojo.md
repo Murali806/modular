@@ -321,7 +321,53 @@ RoPE implementation
 
 The actual enqueue is in [[rope-grid-enqueue|elementwise.mojo:561]].
 
-Using the HTML’s **illustrative** width `W=8` and block size `256`:
+**Where does the block size 256 come from on A100?**
+
+**For A100, `block_size=256` is derived from the source code’s default calculation. It is not an arbitrary choice.** SOURCE · [[rope-a100-target|A100 selects the Ampere datacenter family]] · [[rope-a100-family|that family supplies the register limit and warp size]].
+
+```mojo
+max_registers_per_block = 64 × 1024 = 65,536
+warp_size               = 32
+```
+
+The [[rope-block-sizing|elementwise backend]] then calculates:
+
+```mojo
+registers_per_thread = 255    # Fixed value used by this sizing rule
+
+block_size_unrounded
+    = 65,536 // 255
+    = 257 threads
+
+Round DOWN to a multiple of the warp size:
+
+default_block_size
+    = 257 − (257 % 32)
+    = 257 − 1
+    = 256 threads
+```
+
+Therefore, for this A100 default:
+
+```mojo
+block_dim       = (256, 1, 1)
+threads/block   = 256
+warps/block     = 256 / 32 = 8
+```
+
+**The `255` here does not mean the compiled RoPE callback actually uses 255 registers per thread.** It is the fixed value the backend uses to calculate its default block size; this calculation does not inspect the callback’s actual register usage.
+
+There is also an [[rope-block-override|explicit override]]:
+
+```mojo
+comptime block_size = get_defined_int[
+    "MOJO_ELEMENTWISE_BLOCK_SIZE", default_block_size
+]()
+```
+
+**256 threads per block is the source-derived default for A100 on this elementwise path, provided `MOJO_ELEMENTWISE_BLOCK_SIZE` is not overridden. It is not a measured launch from a model run.**
+
+Using the HTML’s illustrative width `W=8` and the **source-derived A100 default block size `256`**:
 
 ```mojo
 Tensor values       = 512 × 12288 = 6,291,456
@@ -375,7 +421,7 @@ The HTML does mention this, but it is buried in a collapsed note: [section 06 �
 │           For [512,12288] and W=8: row divisible by W, unpacked_tail_length=0.
 <!-- answer:heads-line-thread|Watch · Follow an actual thread coordinate in an illustrative launch -->
 
-Use `W=8`, `block_size=256`, `grid_dim.x=3072` for this arithmetic example. These values illustrate the grid-stride entry; they are not measurements of a model run.
+Use `W=8`, `block_size=256`, `grid_dim.x=3072` for this arithmetic example. **256 is the source-derived A100 default when `MOJO_ELEMENTWISE_BLOCK_SIZE` is not overridden**; see [the derivation above](#heads-grid-block-answer). The width and grid are used for the numerical walkthrough, not reported as measurements of a model run.
 
 ```text
 num_packed_elems = 512 × 12288 / 8 = 786432

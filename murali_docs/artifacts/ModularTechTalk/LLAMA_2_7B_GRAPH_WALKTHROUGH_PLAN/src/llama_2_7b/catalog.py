@@ -18,6 +18,7 @@ PATHS = {
     "heads_simd": "Mojo/stdlib/std/simd.mojo",
     "heads_pointer": "Mojo/stdlib/std/memory/pointer.mojo",
     "heads_pdl": "max/mojo/max/gpu/primitives/grid_controls.mojo",
+    "heads_cuda_targets": "max/mojo/max/_plugin/cuda/targets.mojo",
     "q_vendor_matmul": "max/kernels/src/linalg/matmul/vendor/matmul.mojo",
     "q_vendor_blas": "max/kernels/src/linalg/matmul/vendor/blas.mojo",
     "kernel_tokenizer": "max/python/max/pipelines/lib/tokenizer.py",

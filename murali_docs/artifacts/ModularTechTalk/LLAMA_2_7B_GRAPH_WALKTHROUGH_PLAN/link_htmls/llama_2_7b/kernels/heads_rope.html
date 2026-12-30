@@ -548,7 +548,34 @@ _GridStrideKernel.__call__
             └─ <b class="mf">rope_split_store_fn</b>[width,alignment](coordinate)
                └─ rotate<b class="mo">/</b>store <b class="mt">Q</b>, <b class="mt">K</b> <b class="mk">or</b> <b class="mt">V</b></code></pre>
 <p>The actual enqueue is in <a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:561">elementwise.mojo:561</a>.</p>
-<p>Using the HTML’s <strong>illustrative</strong> width <code>W=8</code> and block size <code>256</code>:</p>
+<p><strong>Where does the block size 256 come from on A100?</strong></p>
+<p><strong>For A100, <code>block_size=256</code> is derived from the source code’s default calculation. It is not an arbitrary choice.</strong> SOURCE · <a href="../sources.html?file=heads_cuda_targets&amp;line=236" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo:236">A100 selects the Ampere datacenter family</a> · <a href="../sources.html?file=heads_cuda_targets&amp;line=140" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo:140">that family supplies the register limit and warp size</a>.</p>
+<pre tabindex="0"><code class="language-mojo">max_registers_per_block <b class="mo">=</b> <b class="mn">64</b> × <b class="mn">1024</b> <b class="mo">=</b> <b class="mn">65</b>,<b class="mn">536</b>
+warp_size               <b class="mo">=</b> <b class="mn">32</b></code></pre>
+<p>The <a href="../sources.html?file=llama_elementwise_gpu&amp;line=855" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:855">elementwise backend</a> then calculates:</p>
+<pre tabindex="0"><code class="language-mojo">registers_per_thread <b class="mo">=</b> <b class="mn">255</b>    <b class="mc"># Fixed value used by this sizing rule</b>
+
+block_size_unrounded
+    <b class="mo">=</b> <b class="mn">65</b>,<b class="mn">536</b> <b class="mo">//</b> <b class="mn">255</b>
+    <b class="mo">=</b> <b class="mn">257</b> threads
+
+<b class="mt">Round</b> <b class="mt">DOWN</b> to a multiple of the warp <b class="mp">size</b>:
+
+default_block_size
+    <b class="mo">=</b> <b class="mn">257</b> − (<b class="mn">257</b> <b class="mo">%</b> <b class="mn">32</b>)
+    <b class="mo">=</b> <b class="mn">257</b> − <b class="mn">1</b>
+    <b class="mo">=</b> <b class="mn">256</b> threads</code></pre>
+<p>Therefore, for this A100 default:</p>
+<pre tabindex="0"><code class="language-mojo">block_dim       <b class="mo">=</b> (<b class="mn">256</b>, <b class="mn">1</b>, <b class="mn">1</b>)
+threads<b class="mo">/</b>block   <b class="mo">=</b> <b class="mn">256</b>
+warps<b class="mo">/</b>block     <b class="mo">=</b> <b class="mn">256</b> <b class="mo">/</b> <b class="mn">32</b> <b class="mo">=</b> <b class="mn">8</b></code></pre>
+<p><strong>The <code>255</code> here does not mean the compiled RoPE callback actually uses 255 registers per thread.</strong> It is the fixed value the backend uses to calculate its default block size; this calculation does not inspect the callback’s actual register usage.</p>
+<p>There is also an <a href="../sources.html?file=llama_elementwise_gpu&amp;line=874" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:874">explicit override</a>:</p>
+<pre tabindex="0"><code class="language-mojo"><b class="mk">comptime</b> block_size <b class="mo">=</b> <b class="mf">get_defined_int</b>[
+    <b class="ms">"MOJO_ELEMENTWISE_BLOCK_SIZE"</b>, default_block_size
+]()</code></pre>
+<p><strong>256 threads per block is the source-derived default for A100 on this elementwise path, provided <code>MOJO_ELEMENTWISE_BLOCK_SIZE</code> is not overridden. It is not a measured launch from a model run.</strong></p>
+<p>Using the HTML’s illustrative width <code>W=8</code> and the <strong>source-derived A100 default block size <code>256</code></strong>:</p>
 <pre tabindex="0"><code class="language-mojo"><b class="mt">Tensor</b> values       <b class="mo">=</b> <b class="mn">512</b> × <b class="mn">12288</b> <b class="mo">=</b> <b class="mn">6</b>,<b class="mn">291</b>,<b class="mn">456</b>
 <b class="mt">Callback</b> groups     <b class="mo">=</b> <b class="mn">6</b>,<b class="mn">291</b>,<b class="mn">456</b> <b class="mo">/</b> <b class="mn">8</b> <b class="mo">=</b> <b class="mn">786</b>,<b class="mn">432</b>
 
