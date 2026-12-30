@@ -1,0 +1,433 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Heads + RoPE · call stack tree</title><script src="gather_mojo_theme.js"></script><link rel="stylesheet" href="gather_mojo_basics.css"><link rel="stylesheet" href="q_projection_algo_py_mojo.css"><style>.heads-tree{border:1px solid var(--border);border-radius:6px;overflow:hidden}.heads-tree>.heads-full-stack{border:0;border-radius:0;margin:0;padding-block:0}.heads-tree>.heads-full-stack:first-child{padding-top:15px}.heads-tree>.heads-full-stack:last-child{padding-bottom:15px}.heads-answer{margin:0 12px;border-left:3px solid var(--link);background:var(--note)}.heads-answer>summary{padding:9px 12px;cursor:pointer;font-weight:700;color:var(--link)}.heads-answer-body{padding:1px 14px 14px;min-width:0}.heads-answer-body pre{font-size:13px;line-height:1.6}.heads-answer-body math{font-size:1.15em}.heads-equation{overflow:auto;padding:12px 6px}@media(max-width:600px){.heads-answer{margin:0 4px}.heads-answer-body{padding-inline:8px}}</style></head><body><label id="theme-picker" class="theme-picker" hidden>Theme <select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option><option value="light">Light</option><option value="codex">Codex CLI prompt shell</option></select></label><main id="main"><h1>Heads + RoPE · call stack tree</h1><nav aria-label="Heads and RoPE guides"><a href="../architecture.html">Architecture table</a> · <a href="heads_rope.html">Call stack tree</a> · <a href="heads_rope_algo_py_mojo.html">Kernel implementation</a> · <a href="q_projection.html">Previous: QKV projection</a></nav><div class="q-controls" hidden><button type="button" data-open="true">Expand all sections</button><button type="button" data-open="false">Collapse all sections</button></div><p class="q-scope">SOURCE · one-device Llama 2 7B teaching configuration: 32 query heads, 32 KV heads, head_dim=128, unquantized BF16 buffers. This follows the registered fused RoPE/split/store route in the repository, with no GPU timing claim.</p>
+
+<nav class="q-nav" aria-label="Call stack sections"><a href="#heads-stack">00 · Full call stack</a><a href="#heads-buffers">01 · Buffers</a><a href="#heads-positions">02 · Positions and pages</a><a href="#heads-boundaries">03 · Other routes</a></nav><details class="q-section" id="heads-stack"><summary>00 · Full call stack · construction → trace → compile → execution → GPU math</summary><div class="q-content"><div class="heads-tree">
+<pre tabindex="0" class="heads-full-stack">
+Llama 2 7B · Heads + RoPE, including the fused K/V cache writes
+│  Input QKV[T,12288] comes from the joined projection in the preceding stage.
+│  4096 channels = 32 heads × 128 channels/head; V is stored without rotation.
+│
+├─ A · PREPARE: builtin kernel package exposes registered implementations
+│  └─ <a href="../sources.html?file=reg_kernels&amp;line=1532" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1532">Struct_rope_split_store_ragged_paged[interleaved].execute</a>
+│     Registered symbol: "mo.rope_split_store.ragged.paged".
+│     Its contract includes one Q output plus a mutable KV-block input.
+│     Loading an implementation declaration does not rotate request tensors.
+│
+├─ B · CONSTRUCT: LlamaModelBase.load_model → load_graphs → graph_specs
+│  └─ _single_device_spec → Llama3(config)
+│     ├─ <a href="../sources.html?file=llama&amp;line=95" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/llama3/llama3.py:95">rope = create_rope_embedding(hidden_size, num_attention_heads, theta, max_seq_len, ...)</a>
+│     │  └─ <a href="../sources.html?file=config&amp;line=62" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/llama3/model_config.py:62">factory selects a RotaryEmbedding-derived object</a>
+│     │     This implementation uses Llama3RotaryEmbedding on the ordinary factory branch.
+│     │     With no scaling parameters, its inverse frequencies use the base formula.
+│     │     Example settings: hidden_size=4096, n_heads=32, head_dim=128, theta=10000.
+│     │     interleaved comes from config/checkpoint convention; it is not determined by head count.
+│     ├─ Transformer stores self.rope; each AttentionWithRope stores a reference to rope
+│     │  Attention also stores n_heads, kv_params, qkv_proj, and _fuse_rope_and_store=True by default.
+│     └─ TransformerBlock(attention=AttentionWithRope(...), ...) stores self.self_attn
+│        Python objects describe graph construction. The GPU receives tensor views and parameters.
+│
+├─ C · TRACE: GraphSpec.trace → Llama3.trace → Graph(..., forward, input_types)
+│  └─ forward(symbolic inputs) → Transformer.__call__ → embedding → _process_hidden_states
+│     ├─ <a href="../sources.html?file=transformer&amp;line=624" target="_blank" rel="noopener" title="max/python/max/nn/transformer/transformer.py:624">freqs_cis = self.rope.freqs_cis</a>
+│     │  ├─ <a href="../sources.html?file=rope&amp;line=82" target="_blank" rel="noopener" title="max/python/max/nn/rotary_embedding.py:82">_compute_inv_freqs: inverse frequencies j=0..63 → theta^(-2*j/128)</a>
+│     │  ├─ <a href="../sources.html?file=rope&amp;line=99" target="_blank" rel="noopener" title="max/python/max/nn/rotary_embedding.py:99">freqs_cis_base: positions × inverse frequencies → cos/sin → stack</a>
+│     │  │  CPU graph operations produce [2*max_seq_len,64,2]; coefficients are not learned weights.
+│     │  └─ <a href="../sources.html?file=rope&amp;line=127" target="_blank" rel="noopener" title="max/python/max/nn/rotary_embedding.py:127">freqs_cis: reshape coefficient pairs to [2*max_seq_len,128</a>]
+│     │     The same frequency table is supplied to the decoder layers.
+│     └─ iterate layers → TransformerBlock.__call__(layer_idx, h, KV, freqs_cis, offsets)
+│        └─ self.self_attn(layer_idx, self.input_layernorm(h), KV, freqs_cis, offsets)
+│           ├─ qkv = self.qkv_proj(X) → symbolic [T,12288] = [Q | K | V]
+│           ├─ <a href="../sources.html?file=attention&amp;line=525" target="_blank" rel="noopener" title="max/python/max/nn/attention/attention_with_rope.py:525">cast freqs_cis to qkv.dtype, then .to(qkv.device)</a>
+│           │  Records coefficient dtype/device placement; tracing has not copied token results.
+│           └─ <a href="../sources.html?file=kernels&amp;line=438" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged(kv_params, qkv, offsets, freqs, KV, layer_idx, n_heads, ...)</a>
+│              ├─ q_dim = n_heads * head_dim = 4096; interleaved is a specialization parameter
+│              ├─ <a href="../sources.html?file=heads_cache_inputs&amp;line=128" target="_blank" rel="noopener" title="max/python/max/nn/kv_cache/input_types.py:128">flatten_without_attention_dispatch_metadata() exposes cache operands</a>
+│              │  kv_blocks, page_stride, cache_lengths, lookup_table, max_prompt_length, max_cache_length.
+│              │  Flattening produces a list of operand references, not a copy of the cache contents.
+</pre><details class="heads-answer" id="heads-rope-math-answer"><summary>Q&amp;A · RoPE on Q/K, split heads, and KV-cache operand references</summary><div class="heads-answer-body"><p><strong>Yes. RoPE is applied to both Q and K. V is stored without rotation.</strong> This fused operation returns rotated Q and writes rotated K plus unchanged V into the KV cache. That is its explicit contract in <a href="../sources.html?file=kernels&amp;line=438" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged</a>.</p>
+<p>Let’s follow the same Llama 2 7B example:</p>
+<pre tabindex="0"><code class="language-text">T = 512 tokens
+32 heads
+128 values per head
+
+q_dim = 32 × 128 = 4096
+qkv.shape = [512,12288]</code></pre>
+<p><strong>The rotation works on pairs of values within each head.</strong></p>
+<p>For pair number <code>j = 0…63</code>, at token position <code>p</code>:</p>
+<div class="heads-equation"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="omega j equals theta to the power minus 2 j over 128; c equals cos of p omega j; s equals sin of p omega j"><mrow><msub><mi>ω</mi><mi>j</mi></msub><mo>=</mo><msup><mi>θ</mi><mrow><mo>−</mo><mfrac><mrow><mn>2</mn><mi>j</mi></mrow><mn>128</mn></mfrac></mrow></msup><mo>,</mo><mspace width="1em"/><mi>c</mi><mo>=</mo><mi mathvariant="normal">cos</mi><mo>(</mo><mi>p</mi><msub><mi>ω</mi><mi>j</mi></msub><mo>)</mo><mo>,</mo><mspace width="1em"/><mi>s</mi><mo>=</mo><mi mathvariant="normal">sin</mi><mo>(</mo><mi>p</mi><msub><mi>ω</mi><mi>j</mi></msub><mo>)</mo></mrow></math></div>
+
+<p>Rotate a pair <code>(a,b)</code> using:</p>
+<div class="heads-equation"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="a prime equals a c minus b s; b prime equals a s plus b c"><mrow><msup><mi>a</mi><mo>′</mo></msup><mo>=</mo><mi>a</mi><mi>c</mi><mo>−</mo><mi>b</mi><mi>s</mi><mo>,</mo><mspace width="1em"/><msup><mi>b</mi><mo>′</mo></msup><mo>=</mo><mi>a</mi><mi>s</mi><mo>+</mo><mi>b</mi><mi>c</mi></mrow></math></div>
+
+<p>Apply this separately to the Q pair and the K pair:</p>
+<pre tabindex="0"><code class="language-text">Q pair (qa,qb) → (qa*c − qb*s, qa*s + qb*c)
+K pair (ka,kb) → (ka*c − kb*s, ka*s + kb*c)</code></pre>
+<p>For a given token position and pair number, Q and K use the same coefficients, but their input values differ. This is the pairwise rotation described by RoPE. (<a href="https://arxiv.org/html/2104.09864v1" target="_blank" rel="noopener">arxiv.org</a>)</p>
+<p>For example, with illustrative input values:</p>
+<pre tabindex="0"><code class="language-text">Q pair = (2,3) → (2c − 3s, 2s + 3c)
+K pair = (5,7) → (5c − 7s, 5s + 7c)</code></pre>
+<p>The <code>interleaved</code> specialization tells the kernel <strong>which two channels form a pair</strong>. The source supports these two arrangements:</p>
+<div class="table-scroll"><div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Pairs within one 128-value head</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>interleaved=True</code></td>
+<td><code>(0,1), (2,3), …, (126,127)</code></td>
+</tr>
+<tr>
+<td><code>interleaved=False</code></td>
+<td><code>(0,64), (1,65), …, (63,127)</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The split-half branch gathers the two halves, rotates the pairs, and stores them back in their corresponding positions. See <a href="../sources.html?file=llama_rope_math&amp;line=50" target="_blank" rel="noopener" title="max/kernels/src/nn/rope.mojo:50">pair indexing</a> and the <a href="../sources.html?file=rope_kernel&amp;line=127" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:127">fused kernel</a>.</p>
+<p><strong>Now, how are the heads identified inside <code>[512,12288]</code>?</strong></p>
+<p>For every token, the projection output already has these contiguous regions:</p>
+<pre tabindex="0"><code class="language-text">One row: qkv[t,:]
+
+columns     0 … 4095       4096 … 8191       8192 … 12287
+          ┌──────────────┬─────────────────┬─────────────────┐
+          │      Q       │        K        │        V        │
+          │ 4096 values  │   4096 values   │   4096 values   │
+          └──────────────┴─────────────────┴─────────────────┘
+
+Inside EACH region:
+
+          ┌────────┬────────┬────────┬─────┬────────┐
+          │ head 0 │ head 1 │ head 2 │ ... │head 31 │
+          │  128   │  128   │  128   │     │  128   │
+          └────────┴────────┴────────┴─────┴────────┘</code></pre>
+<p>The kernel determines the head and channel by indexing. For head <code>h</code> and channel <code>d</code>:</p>
+<pre tabindex="0"><code class="language-text">Q[t,h,d] is read from qkv[t,        h*128 + d]
+K[t,h,d] is read from qkv[t, 4096 + h*128 + d]
+V[t,h,d] is read from qkv[t, 8192 + h*128 + d]</code></pre>
+<p>For example, <strong>head 2, channel 10</strong>:</p>
+<pre tabindex="0"><code class="language-text">Q → qkv[t,  266]     =    0 + 2*128 + 10
+K → qkv[t, 4362]     = 4096 + 2*128 + 10
+V → qkv[t, 8458]     = 8192 + 2*128 + 10</code></pre>
+<p>These offsets follow the Q/K/V branches in <a href="../sources.html?file=rope_kernel&amp;line=57" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:57">rope_split_store.mojo</a>.</p>
+<p>For the <strong>split-half layout</strong>, head 2’s first rotary pair is therefore:</p>
+<pre tabindex="0"><code class="language-text">Q pair: qkv[t,256]  and qkv[t,320]
+                    head 2       head 2
+                    channel 0    channel 64
+
+K pair: qkv[t,4352] and qkv[t,4416]
+                    head 2       head 2
+                    channel 0    channel 64</code></pre>
+<p>Both pairs use the coefficients for pair <code>j=0</code>.</p>
+<p><strong>The fused operation does not need to create three separate head-shaped tensors first.</strong> Its indexing reads the appropriate region and head directly:</p>
+<pre tabindex="0"><code class="language-text">                       flat qkv [512,12288]
+                                │
+             ┌──────────────────┼───────────────────┐
+             ▼                  ▼                   ▼
+         Q region           K region            V region
+         rotate             rotate              retain values
+             │                  │                   │
+             ▼                  ▼                   ▼
+     Q output [512,4096]    paged K cache       paged V cache
+             │
+             ▼
+     reshape [512,32,128]
+             │
+             ▼
+       attention input</code></pre>
+<p>The explicit Q reshape is performed immediately after the fused call in <a href="../sources.html?file=attention&amp;line=525" target="_blank" rel="noopener" title="max/python/max/nn/attention/attention_with_rope.py:525">AttentionWithRope.__call__</a>. It exposes the head dimension; it does not perform another rotation.</p>
+<p><strong>For the cache operands, “references” means the existing graph-value objects stored in <code>kv_collection</code>.</strong></p>
+<p>For the ordinary unquantized path, flattening effectively does this:</p>
+<pre tabindex="0"><code class="language-python">cache_operands <b class="py-keyword">=</b> [
+    kv_collection.kv_blocks,
+    kv_collection.page_stride,
+    kv_collection.cache_lengths,
+    kv_collection.lookup_table,
+    kv_collection.max_prompt_length,
+    kv_collection.max_cache_length,
+]</code></pre>
+<p>Consequently:</p>
+<pre tabindex="0"><code class="language-python">cache_operands[<b class="py-number">0</b>] <b class="py-keyword">is</b> kv_collection.kv_blocks       <b class="py-comment"># True</b>
+cache_operands[<b class="py-number">2</b>] <b class="py-keyword">is</b> kv_collection.cache_lengths  <b class="py-comment"># True</b>
+cache_operands[<b class="py-number">3</b>] <b class="py-keyword">is</b> kv_collection.lookup_table   <b class="py-comment"># True</b></code></pre>
+<p>A new Python list is created, containing the same operand objects. During tracing, <code>kv_blocks</code> is a <code>BufferValue</code>; the metadata operands are <code>TensorValue</code> objects. See <a href="../sources.html?file=heads_cache_inputs&amp;line=128" target="_blank" rel="noopener" title="max/python/max/nn/kv_cache/input_types.py:128">the exact flatten implementation</a>.</p>
+<p>Here is an illustrative runtime interpretation:</p>
+<div class="table-scroll"><div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Operand reference</th>
+<th>What its runtime value describes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kv_blocks</code></td>
+<td>Existing GPU allocation containing cached K/V values</td>
+</tr>
+<tr>
+<td><code>page_stride</code></td>
+<td>Distance <strong>in elements</strong> between physical cache pages</td>
+</tr>
+<tr>
+<td><code>cache_lengths</code></td>
+<td>Existing token counts, e.g. <code>[7,11]</code> for two requests</td>
+</tr>
+<tr>
+<td><code>lookup_table</code></td>
+<td>Logical-page → physical-page mapping for each request</td>
+</tr>
+<tr>
+<td><code>max_prompt_length</code></td>
+<td>Scalar tensor supplying the batch’s prompt-length bound</td>
+</tr>
+<tr>
+<td><code>max_cache_length</code></td>
+<td>Scalar tensor supplying its cache-length bound</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The cache view preserves the backing allocation and its stride metadata; <code>page_stride</code> is defined in <a href="../sources.html?file=kv_types&amp;line=4288" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:4288">the cache implementation</a>.</p>
+<p>Consider this example:</p>
+<pre tabindex="0"><code class="language-text">input_row_offsets = [0,300,512]
+cache_lengths     = [7,11]
+
+packed token row t = 301
+    → belongs to request 1
+    → local token index = 301 − 300 = 1
+    → position p = existing cache length + local index
+                 = 11 + 1
+                 = 12</code></pre>
+<p>That position calculation is performed by the <a href="../sources.html?file=rope_kernel&amp;line=127" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:127">fused kernel</a>.</p>
+<p>For an illustrative page size of 16:</p>
+<pre tabindex="0"><code class="language-text">position 12 → logical page 0, slot 12
+
+lookup_table[1,0] = 200
+    → use physical page 200
+
+For layer 7, head 2:
+    rotate Q using freqs_cis[12,:] → Q_output[301,:]
+    rotate K using freqs_cis[12,:] → K cache, page 200, slot 12
+    store V                    → V cache, page 200, slot 12</code></pre>
+<p><strong>Flattening merely makes these existing cache operands available to the operation. The later GPU execution uses them to locate and update the required K/V entries.</strong></p></div></details><pre tabindex="0" class="heads-full-stack">
+│              └─ <a href="../sources.html?file=heads_custom&amp;line=132" target="_blank" rel="noopener" title="max/python/max/graph/ops/custom.py:132">ops.inplace_custom(&quot;mo.rope_split_store.ragged.paged&quot;, values=..., out_types=[Q_type])</a>
+│                 ├─ Q_type = TensorType(qkv.dtype, [T,4096], qkv.device)
+│                 ├─ create mo.custom with symbol, operands and current device chain
+│                 ├─ <a href="../sources.html?file=heads_custom&amp;line=190" target="_blank" rel="noopener" title="max/python/max/graph/ops/custom.py:190">replace graph.device_chains[device] with the operation&#x27;s output chain</a>
+│                 │  This models side-effect ordering for the KV writes and later attention.
+</pre><details class="heads-answer" id="heads-device-chain-answer"><summary>Q&amp;A · Why replace graph.device_chains[device] with the output chain here?</summary><div class="heads-answer-body"><p><strong>This updates the graph’s dependency chain so later operations know that they come after the RoPE operation’s KV-cache writes.</strong></p>
+<p><code>graph.device_chains[device]</code> holds the <strong>latest symbolic chain value for that device</strong>. MAX describes these as per-device chains that preserve execution order. See <a href="../sources.html?file=graph&amp;line=812" target="_blank" rel="noopener" title="max/python/max/graph/graph.py:812">Graph.device_chains</a>.</p>
+<p>The important distinction here is that the RoPE operation produces two kinds of results:</p>
+<pre tabindex="0"><code class="language-text">rope_split_store_ragged
+    ├─ returns a new Q tensor
+    └─ modifies the existing KV cache:
+         write rotated K
+         write V</code></pre>
+<p>Q is an ordinary tensor result. The K/V writes are <strong>side effects on an existing buffer</strong>. The chain records ordering for those side effects. <a href="../sources.html?file=kernels&amp;line=438" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:438">Source: operation contract</a>.</p>
+<p>Consider the graph being built for <code>GPU(0)</code>. Call the current chain <code>C0</code>:</p>
+<pre tabindex="0"><code class="language-text">Before adding RoPE:
+
+graph.device_chains[GPU(0)] = C0</code></pre>
+<p><code>ops.inplace_custom</code> reads that chain, passes it into the new operation, and requests an output chain alongside the tensor outputs:</p>
+<pre tabindex="0"><code class="language-python">chain_operand <b class="py-keyword">=</b> graph.device_chains[device]
+
+(<b class="py-keyword">*</b>results, out_chain), custom_op <b class="py-keyword">=</b> graph.<b class="py-call">_add_op_get_op_with_results</b>(
+    mo.custom,
+    results_<b class="py-keyword">=</b>[<b class="py-keyword">*</b>out_mlir_types, <b class="py-call">_ChainType</b>().<b class="py-call">to_mlir</b>()],
+    operands_<b class="py-keyword">=</b>[<b class="py-keyword">*</b>values, chain_operand],
+    symbol<b class="py-keyword">=</b>symbol_attr,
+)
+
+graph.device_chains[device] <b class="py-keyword">=</b> out_chain</code></pre>
+<p>This is the actual sequence in <a href="../sources.html?file=heads_custom&amp;line=132" target="_blank" rel="noopener" title="max/python/max/graph/ops/custom.py:132">inplace_custom</a>.</p>
+<p>For this RoPE call, visualize it as:</p>
+<pre tabindex="0"><code class="language-text">                     QKV, freqs, offsets, KV buffer
+                                  │
+                                  ▼
+C0 ───────────────► RoPE / split / KV store
+                                  │
+                         ┌────────┴────────┐
+                         ▼                 ▼
+                    Q tensor              C1
+                                    output chain
+
+Now update:
+graph.device_chains[GPU(0)] = C1</code></pre>
+<p><strong>Why update it here?</strong> Because the new operation has just been created, so its output chain now exists. Updating the dictionary immediately makes that chain available when the next operation is constructed.</p>
+<p>For example, flash attention also uses <code>ops.inplace_custom</code>. It reads the current device chain, so the graph can become:</p>
+<pre tabindex="0"><code class="language-text">C0 ──► RoPE + KV store ──► C1 ──► Flash attention ──► C2
+             │                         ▲
+             └──── rotated Q ──────────┘
+                                       ▲
+                 existing KV buffer ───┘
+
+After constructing flash attention:
+graph.device_chains[GPU(0)] = C2</code></pre>
+<p>Flash attention’s use of <code>inplace_custom</code> is visible in <a href="../sources.html?file=kernels&amp;line=4875" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:4875">kernels.py</a>.</p>
+<p><strong>What would happen if the dictionary entry stayed at <code>C0</code>?</strong></p>
+<p>A later operation using that entry would receive the earlier chain:</p>
+<pre tabindex="0"><code class="language-text">                       ┌─► RoPE / KV write ──► C1
+C0 ────────────────────┤
+                       └─► Later cache operation</code></pre>
+<p>The later operation would lack the explicit <strong>chain dependency on the RoPE write</strong>. Updating the entry creates the required connection:</p>
+<pre tabindex="0"><code class="language-text">C0 ──► RoPE / KV write ──► C1 ──► Later cache operation</code></pre>
+<p>There is an additional detail in this particular example: <strong>flash attention already consumes the Q tensor returned by RoPE</strong>, so it also has a tensor dependency. The chain separately expresses mutable-buffer ordering and continues to work for operations that communicate through buffer updates without returning a connecting tensor. That is why this bookkeeping belongs in the general <code>inplace_custom</code> helper.</p>
+<p>Finally, “replace” means <strong>change which chain value the dictionary points to</strong>:</p>
+<pre tabindex="0"><code class="language-text">Before: dictionary points to C0
+After:  dictionary points to C1
+
+The graph still contains:
+C0 → RoPE operation → C1</code></pre>
+<p>This happens during graph construction. The assignment records a dependency; it does not wait for the GPU or execute the KV writes at that moment. The compiler/runtime later uses the recorded dependencies to preserve the required ordering.</p></div></details><pre tabindex="0" class="heads-full-stack">
+│                 └─ return [0].tensor → xq; reshape xq to [T,32,128] for flash_attention_ragged
+│                    [0] selects the operation result, not token 0. The reshape preserves element order.
+│                    Symbolic tensors are prepared for compilation; no GPU rotation runs in __call__.
+│
+├─ D · COMPILE / INIT: compile_and_init_graphs → session.compile_reusing_mefs(...)
+│  ├─ <a href="../sources.html?file=compiler&amp;line=228" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp:228">ImportPackages / kernel verification resolve the custom symbol and execute signature</a>
+│  │  The helper explicitly requests the fused operation; it is already one graph node here.
+│  ├─ <a href="../sources.html?file=mo_map&amp;line=707" target="_blank" rel="noopener" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">MO → MAP: lower the custom implementation call under its declared contract</a>
+│  │  QKV/frequencies/offsets are ordinary tensor inputs; KV blocks permit mutation; Q is an output.
+│  │  This wrapper's tensor signature does not supply arbitrary fused QKV reader callbacks.
+│  ├─ <a href="../sources.html?file=q_map_lower_ops&amp;line=645" target="_blank" rel="noopener" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp:645">MAP → MOGG: produce typed implementation calls, tensor views and context arguments</a>
+│  ├─ <a href="../sources.html?file=compiler&amp;line=396" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp:396">MGP: plan storage/lifetimes and order work around buffer dependencies</a>
+│  │  Plan Q[T,4096] storage; pass the request's existing KV pool and metadata to the call.
+│  │  Metadata may expose dynamic T; model compilation does not allocate one Python head object per token.
+│  └─ <a href="../sources.html?file=compiler&amp;line=484" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp:484">emit/specialize Mojo code → compiled model; INIT prepares eligible invariant state</a>
+│     Frequency construction/placement is invariant for this example; exact hoisting depends on compilation.
+│     The compiled program controls allocation/copy timing. The Python frequency property records graph ops.
+│
+├─ E · EXECUTE: model.execute(prepared inputs, cache buffers, metadata, ...)
+│  ├─ earlier RMSNorm and QKV matmul produce the current GPU QKV[T,12288]
+│  └─ runtime reaches <a href="../sources.html?file=reg_kernels&amp;line=1532" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1532">Struct_rope_split_store_ragged_paged.execute(output, qkv, offsets, freqs, KV leaves, layer_idx, ctx)</a>
+│     ├─ <a href="../sources.html?file=kv_kernel&amp;line=3085" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo:3085">generic_get_paged_cache(...) reconstructs a typed cache collection from buffer views</a>
+│     │  Uses the supplied storage and metadata; constructing a view does not allocate another KV pool.
+│     └─ <a href="../sources.html?file=rope_kernel&amp;line=397" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:397">rope_split_store_paged_ragged(qkv.to_tile_tensor(), offsets, freqs, collection, layer_idx, Q, ctx)</a>
+│        ├─ <a href="../sources.html?file=kv_types&amp;line=4228" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:4228">get_key_cache(layer_idx) / get_value_cache(layer_idx) select K and V views</a>
+│        │  Each selects a different KV selector within the same pool, at this layer.
+│        └─ _rope_split_store_ragged → <a href="../sources.html?file=rope_kernel&amp;line=376" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:376">get_freq_pos(dim_idx, global_token_idx, cache_pos) returns cache_pos</a>
+│           └─ <a href="../sources.html?file=rope_kernel&amp;line=57" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:57">_rope_split_store_ragged_impl(..., get_freq_pos, context)</a>
+│              ├─ q_dim=4096, k_dim=4096, qk_offset=8192, combined_dim=12288
+│              ├─ retain qkv, Q, K/V views, offsets, freqs and position callback in rope_split_store_fn
+│              └─ <a href="../sources.html?file=rope_kernel&amp;line=315" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:315">elementwise[simd_width=gcd(target_width,128), target=target](fn, (T,12288), ctx)</a>
+│                 This traverses the whole joined input: Q work + K work + V work.
+│
+└─ F · BODY / LAUNCH: part of the execution started in E
+   ├─ <a href="../sources.html?file=llama_functional&amp;line=238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo:238">elementwise target dispatcher</a> → CPU / eligible plugin / GPU backend
+   │  └─ <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:828">GPU host code chooses a traversal and launch geometry</a>
+   │     └─ e.g. <a href="../sources.html?file=llama_elementwise_gpu&amp;line=392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:392">_GridStrideKernel retains fn and shape; ctx.enqueue_function submits the kernel</a>
+   │        The GPU entry supplies Coord(token_row, col) and SIMD width to the callback.
+   │        Enqueue can return before GPU stores complete; downstream work needs its dependencies.
+   └─ GPU callback: <a href="../sources.html?file=rope_kernel&amp;line=127" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:127">rope_split_store_fn[width,alignment](idx)</a>
+      ├─ global_token_idx = idx[0]; col = idx[1]
+      ├─ <a href="../sources.html?file=llama_ragged_utils&amp;line=27" target="_blank" rel="noopener" title="max/kernels/src/nn/_ragged_utils.mojo:27">bi = get_batch_from_row_offsets(offsets, global_token_idx)</a>
+      │  ti = global_token_idx - offsets[bi]; cache_pos = cache_lengths[bi] + ti.
+      │  Example offsets=[0,3,5], lengths=[7,11], global row=4 → bi=1, ti=1, cache_pos=12.
+      ├─ <a href="../sources.html?file=rope_kernel&amp;line=176" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:176">col &amp;lt; 4096: Q region → load pairs → rope_value → write Q output</a>
+      │  Select head-local frequencies using hdi = col % 128 and frequency row cache_pos.
+      │  Interleaved layout: rotate adjacent channel pairs. Split-half layout: gather matching halves first.
+      │  Q destination is its original token row; Q does not go into the persistent KV cache.
+      ├─ <a href="../sources.html?file=rope_kernel&amp;line=231" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:231">4096 ≤ col &amp;lt; 8192: K region → rotate pairs → k_cache.store(...)</a>
+      │  kv_col=col-4096; (head,dim)=divmod(kv_col,128); write at this request's cache_pos.
+      │  The same pair arithmetic is used for Q/K, with each vector's own input values.
+      └─ <a href="../sources.html?file=rope_kernel&amp;line=297" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:297">8192 ≤ col &amp;lt; 12288: V region → load values → v_cache.store(...)</a>
+         V uses head/channel indexing but no cosine/sine rotation.
+         └─ <a href="../sources.html?file=kv_types&amp;line=3833" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:3833">PagedKVCache.store maps token position through the request&#x27;s page table</a>
+            logical_page, slot = divmod(cache_pos, page_size); physical_page = LUT[bi,logical_page].
+            Write selected layer + K/V half + physical_page + slot + head + channel.
+            Existing prefix rows remain available; this operation writes the current input positions.
+            └─ attention consumes Q[T,32,128] plus rotated K and unrotated V from the cache
+               QKᵀ → softmax → weighted V → output projection. See the attention stage next.
+</pre>
+</div></div></details><details class="q-section" id="heads-buffers"><summary>01 · Who owns each buffer, who reads it, and who writes it?</summary><div class="q-content"><p><a href="../sources.html?file=reg_kernels&amp;line=1532" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1532">SOURCE · adapter inputs/outputs</a> · <a href="../sources.html?file=rope_kernel&amp;line=397" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:397">SOURCE · cache views and invocation</a></p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Buffer / value</th>
+<th>Example shape</th>
+<th>Producer / owner</th>
+<th>This operation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QKV</td>
+<td><code>[512,12288]</code>, BF16, 12 MiB</td>
+<td>Previous projection writes compiled execution storage</td>
+<td>Reads Q/K/V regions</td>
+</tr>
+<tr>
+<td>Frequency table</td>
+<td><code>[2*max_seq_len,128]</code> on the base route</td>
+<td>RoPE graph constructs cos/sin; attention casts/places it</td>
+<td>Reads coefficient pairs by absolute position</td>
+</tr>
+<tr>
+<td>Q output</td>
+<td><code>[512,4096]</code>, BF16, 4 MiB</td>
+<td>Storage supplied by the compiled runtime</td>
+<td>Writes rotated Q; attention later reads <code>[512,32,128]</code></td>
+</tr>
+<tr>
+<td>KV pool</td>
+<td>Pages × K/V × layers × slots × heads × channels, with layout strides</td>
+<td>Cache subsystem provides retained storage and allocated request pages</td>
+<td>Writes new K/V entries in the selected layer</td>
+</tr>
+<tr>
+<td>Offsets</td>
+<td><code>[batch_size+1]</code>, uint32</td>
+<td>Input preparation packs request token rows</td>
+<td>Reads to map global row → request/local row</td>
+</tr>
+<tr>
+<td>Cache lengths</td>
+<td><code>[batch_size]</code>, uint32</td>
+<td>Runtime cache metadata for the existing prefix</td>
+<td>Reads; this callback does not increment them</td>
+</tr>
+<tr>
+<td>Lookup table / page stride</td>
+<td>Request→page mapping / physical layout</td>
+<td>Cache management and input preparation</td>
+<td>Reads to resolve retained storage</td>
+</tr>
+<tr>
+<td>Layer index</td>
+<td>uint32 scalar</td>
+<td>Transformer supplies the decoder layer number</td>
+<td>Selects that layer's K/V slice</td>
+</tr>
+</tbody>
+</table></div>
+<pre tabindex="0"><code class="language-text">Projection                 Fused Heads + RoPE                 Next attention
+QKV device buffer
+├─ Q: columns 0..4095   ── pair rotation ──&gt; Q output ──────────────┐
+├─ K: columns 4096..8191 ── pair rotation ──&gt; K pages ───────────────┤ reads
+└─ V: columns 8192..12287 ─ unchanged ─────&gt; V pages ───────────────┘
+                                    existing KV pool, selected layer
+
+512 current rows: 4 MiB Q + 4 MiB K + 4 MiB V payload
+                 K/V writes occupy 8 MiB of the retained cache.
+These are tensor payload sizes, excluding padding, pool reserve and allocator reuse.</code></pre>
+<p>There are no separately returned K and V tensors on this fused route. “Split heads” means interpreting channels as <code>(head, channel)</code>; it does not create 32 Python objects or 32 independent device allocations. <a href="../sources.html?file=attention&amp;line=525" target="_blank" rel="noopener" title="max/python/max/nn/attention/attention_with_rope.py:525">The returned Q is reshaped only after the custom operation.</a></p></div></details><details class="q-section" id="heads-positions"><summary>02 · Follow one packed token into its cache page</summary><div class="q-content"><p><a href="../sources.html?file=llama_ragged_utils&amp;line=27" target="_blank" rel="noopener" title="max/kernels/src/nn/_ragged_utils.mojo:27">SOURCE · packed row search</a> · <a href="../sources.html?file=kv_types&amp;line=3833" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo:3833">SOURCE · page lookup and store</a></p>
+<pre tabindex="0"><code class="language-text">Two requests, five active tokens:
+offsets       = [0, 3, 5]       request 0 has rows 0,1,2; request 1 has rows 3,4
+cache_lengths = [7, 11]        prefixes already stored before this invocation
+
+packed row 4
+  └─ request bi=1 → local ti=4-3=1 → absolute position=11+1=12
+       ├─ frequency table row 12 supplies this token&#x27;s Q/K rotations
+       └─ cache write position 12
+            page_size=4 (small illustrative pages)
+            divmod(12,4) = (logical page 3, slot 0)
+            LUT[1] = [6,2,9,4] → physical page 4
+            layer 7 / K or V / page 4 / slot 0 / head / channel</code></pre>
+<p>The packed row, local row, absolute position, and physical page ID are four different indices. Request 1's first active row uses position 11, even though it occupies packed row 3. Initial prefill with no prefix uses positions <code>0..T-1</code>; one-token decode after 512 cached tokens uses position 512.</p>
+<p>Open <a href="heads_rope_algo_py_mojo.html#heads-worker">the implementation examples</a> for the exact Q/K pair loads and V store at this row.</p></div></details><details class="q-section" id="heads-boundaries"><summary>03 · Scope, alternatives, and the next operation</summary><div class="q-content"><ul>
+<li><a href="../sources.html?file=kernels&amp;line=665" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:665">fuse=False</a> records separate split, RoPE and cache-store operations for testing compiler fusion. This guide follows <code>fuse=True</code>.</li>
+<li><a href="../sources.html?file=kernels&amp;line=438" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py:438">Explicit position IDs and Q/K normalization</a> have additional helper branches/contracts. The worked Llama example uses cache-derived positions without Q/K normalization.</li>
+<li><code>interleaved=True</code> pairs adjacent channels; <code>False</code> pairs corresponding channels in each half-head. Use the convention associated with the model's weights.</li>
+<li>The traversal also has CPU and plugin routes. A GPU launch shape or callback width is target dependent; the numerical diagrams describe logical work.</li>
+<li><a href="q_projection.html">Q projection</a> produces QKV; <a href="attention_dispatch.html">paged attention</a> consumes this stage's Q and cache writes. Fusing this operation does not establish fusion with either neighboring kernel.</li>
+</ul>
+<p>The <a href="heads_rope_algo_py_mojo.html">Python↔Mojo companion</a> places the object relationship, exact source excerpts, and arithmetic together.</p></div></details></main><script src="q_projection_algo_py_mojo.js"></script></body></html>

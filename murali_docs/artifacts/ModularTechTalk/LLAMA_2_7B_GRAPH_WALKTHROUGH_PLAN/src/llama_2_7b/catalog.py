@@ -11,6 +11,8 @@ OUT = TASK / "link_htmls" / "llama_2_7b"
 REVISION = "610f7111836d9a950d45ba52ec9b3e0ed589fe3f"
 
 PATHS = {
+    "heads_custom": "max/python/max/graph/ops/custom.py",
+    "heads_cache_inputs": "max/python/max/nn/kv_cache/input_types.py",
     "q_vendor_matmul": "max/kernels/src/linalg/matmul/vendor/matmul.mojo",
     "q_vendor_blas": "max/kernels/src/linalg/matmul/vendor/blas.mojo",
     "kernel_tokenizer": "max/python/max/pipelines/lib/tokenizer.py",
