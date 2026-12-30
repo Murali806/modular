@@ -524,6 +524,57 @@ _GridStrideKernel.__call__
             └─ rotate Q pairs for row 301, head 2</code></pre>
 <p>The kernel uses <code>tid = thread_idx.x + block_size×block_idx.x</code> and <code>stride = block_size×grid_dim.x</code> to assign packed groups. Grid-stride iterations let a thread handle additional groups farther along the input. <strong>The callback runs inside this submitted kernel; it does not enqueue a new kernel for each Q/K/V position.</strong></p>
 <p>The host can continue after submission while the GPU is still writing the results. The launch carries the source's dependency attributes, and the entry wraps its traversal in <code>with PDL():</code>; downstream operations must respect the required data dependencies. Other targets or enabled work-stealing paths can choose another traversal entry, so <code>_GridStrideKernel.__call__</code> names the specific route drawn here. SOURCE: <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:425">entry and dependency scope</a> · <a href="../sources.html?file=llama_elementwise_gpu&amp;line=828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:828">GPU route selection</a>.</p></div></details><pre tabindex="0" class="heads-full-stack">
+</pre><details class="heads-answer" id="heads-grid-block-answer"><summary>Q&amp;A · Where are RoPE’s grid, block and thread dimensions?</summary><div class="heads-answer-body"><p><strong>RoPE does use a grid, blocks and threads. Their dimensions are chosen by the shared <code>elementwise</code> backend, rather than inside <code>rope_split_store_fn</code>.</strong></p>
+<p>The callback only describes <strong>what to do at a supplied coordinate</strong>. The backend decides <strong>which GPU thread receives that coordinate</strong>. You can see this separation in <a href="../sources.html?file=rope_kernel&amp;line=315" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:315">rope_split_store.mojo</a>.</p>
+<pre tabindex="0"><code class="language-mojo"><b class="mt">RoPE</b> implementation
+│
+├─ launch_shape <b class="mo">=</b> (<b class="mn">512</b>, <b class="mn">12288</b>)
+│  <b class="mt">This</b> is the tensor region to process—<b class="mk">not</b> the <b class="mt">GPU</b> grid dimensions.
+│
+└─ <b class="mf">elementwise</b>(rope_split_store_fn, launch_shape, ctx)
+   │
+   └─ <b class="mt">GPU</b> backend
+      ├─ choose block_size
+      ├─ calculate num_blocks
+      └─ ctx.<b class="mf">enqueue_function</b>(
+             k,
+             grid_dim<b class="mo">=</b>num_blocks,
+             block_dim<b class="mo">=</b>block_size
+         )
+         │
+         └─ _GridStrideKernel.__call__ runs on <b class="mt">GPU</b> threads
+            ├─ read block_idx.x <b class="mk">and</b> thread_idx.x
+            ├─ calculate assigned tensor coordinate
+            └─ <b class="mf">rope_split_store_fn</b>[width,alignment](coordinate)
+               └─ rotate<b class="mo">/</b>store <b class="mt">Q</b>, <b class="mt">K</b> <b class="mk">or</b> <b class="mt">V</b></code></pre>
+<p>The actual enqueue is in <a href="../sources.html?file=llama_elementwise_gpu&amp;line=561" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:561">elementwise.mojo:561</a>.</p>
+<p>Using the HTML’s <strong>illustrative</strong> width <code>W=8</code> and block size <code>256</code>:</p>
+<pre tabindex="0"><code class="language-mojo"><b class="mt">Tensor</b> values       <b class="mo">=</b> <b class="mn">512</b> × <b class="mn">12288</b> <b class="mo">=</b> <b class="mn">6</b>,<b class="mn">291</b>,<b class="mn">456</b>
+<b class="mt">Callback</b> groups     <b class="mo">=</b> <b class="mn">6</b>,<b class="mn">291</b>,<b class="mn">456</b> <b class="mo">/</b> <b class="mn">8</b> <b class="mo">=</b> <b class="mn">786</b>,<b class="mn">432</b>
+
+<b class="mt">Blocks</b> <b class="mk">for</b> coverage <b class="mo">=</b> <b class="mf">ceil</b>(<b class="mn">786</b>,<b class="mn">432</b> <b class="mo">/</b> <b class="mn">256</b>)
+                    <b class="mo">=</b> <b class="mn">3</b>,<b class="mn">072</b>
+
+<b class="mt">Illustrative</b> <b class="mp">launch</b>:
+  grid_dim  <b class="mo">=</b> (<b class="mn">3072</b>, <b class="mn">1</b>, <b class="mn">1</b>)
+  block_dim <b class="mo">=</b> ( <b class="mn">256</b>, <b class="mn">1</b>, <b class="mn">1</b>)</code></pre>
+<p>The source applies a hardware-dependent cap to the block count. If that cap requires a smaller grid, threads revisit additional groups through a grid-stride loop. See <a href="../sources.html?file=llama_elementwise_gpu&amp;line=537" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:537">the grid calculation</a>.</p>
+<p><strong>How does one thread reach RoPE?</strong></p>
+<p>For this example, <a href="../sources.html?file=llama_elementwise_gpu&amp;line=425" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:425">the GPU entry</a> maps threads as follows:</p>
+<pre tabindex="0"><code class="language-mojo"><b class="mt">First</b> assigned <b class="mp">group</b>:
+
+group <b class="mo">=</b> block_idx.x × <b class="mn">256</b> <b class="mo">+</b> thread_idx.x
+flat  <b class="mo">=</b> group × <b class="mn">8</b>
+row, col <b class="mo">=</b> <b class="mf">divmod</b>(flat, <b class="mn">12288</b>)
+
+<b class="mt">Block</b> <b class="mn">0</b>, thread <b class="mn">0</b> → group <b class="mn">0</b> → <b class="mt">Coord</b>(<b class="mn">0</b>, <b class="mn">0</b>)
+<b class="mt">Block</b> <b class="mn">0</b>, thread <b class="mn">1</b> → group <b class="mn">1</b> → <b class="mt">Coord</b>(<b class="mn">0</b>, <b class="mn">8</b>)
+<b class="mt">Block</b> <b class="mn">0</b>, thread <b class="mn">2</b> → group <b class="mn">2</b> → <b class="mt">Coord</b>(<b class="mn">0</b>,<b class="mn">16</b>)
+                                  │
+                                  ▼
+                 <b class="mf">rope_split_store_fn</b>[<b class="mn">8</b>,<b class="mn">8</b>](idx)</code></pre>
+<p>Here, <strong>8 means values handled by one callback invocation—not eight threads</strong>. The callback uses <code>idx</code> to choose its Q/K/V work; it does not need to read <code>block_idx</code> itself.</p>
+<p>The HTML does mention this, but it is buried in a collapsed note: <a href="heads_rope_algo_py_mojo.html#heads-line-thread">section 06 → “Watch · Follow an actual thread coordinate in an illustrative launch”</a>. The connection between <strong>launch geometry → thread → coordinate → RoPE callback</strong> should be more prominent.</p></div></details><pre tabindex="0" class="heads-full-stack">
    └─ GPU callback: <a href="../sources.html?file=rope_kernel&amp;line=127" target="_blank" rel="noopener" title="max/kernels/src/nn/rope_split_store.mojo:127">rope_split_store_fn[width,alignment](idx)</a>
 </pre><details class="heads-answer" id="heads-callback-depth"><summary>Full depth · Follow every callback source range and its callees</summary><div class="heads-answer-body"><p>Open <strong><a href="heads_rope_algo_py_mojo.html#heads-gpu-lines">06 · GPU callback, line by line</a></strong> for the complete source-linked tree, including all captured fields, guards, Q/K layouts, V stores and returns. Its watch notes follow packed row 301, request 1, cache position 12 and head 2 throughout.</p>
 <pre tabindex="0"><code class="language-text">_GridStrideKernel.__call__

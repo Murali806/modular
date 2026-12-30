@@ -289,6 +289,78 @@ No trained QKV payload is copied merely to capture a tensor view. The callback c
 ├─ B · GPU ENTRY — one submitted traversal, many GPU threads
 │  ├─ k=_GridStrideKernel(func=rope_split_store_fn,shape,packed counts,...)
 │  └─ <mark class="heads-enqueue">[[rope-grid-enqueue|ctx.enqueue_function]]</mark>(k,grid_dim=num_blocks,block_dim=block_size,...)
+<!-- answer:heads-grid-block-answer|Q&A · Where are RoPE’s grid, block and thread dimensions? -->
+
+**RoPE does use a grid, blocks and threads. Their dimensions are chosen by the shared `elementwise` backend, rather than inside `rope_split_store_fn`.**
+
+The callback only describes **what to do at a supplied coordinate**. The backend decides **which GPU thread receives that coordinate**. You can see this separation in [[rope-launch|rope_split_store.mojo]].
+
+```mojo
+RoPE implementation
+│
+├─ launch_shape = (512, 12288)
+│  This is the tensor region to process—not the GPU grid dimensions.
+│
+└─ elementwise(rope_split_store_fn, launch_shape, ctx)
+   │
+   └─ GPU backend
+      ├─ choose block_size
+      ├─ calculate num_blocks
+      └─ ctx.enqueue_function(
+             k,
+             grid_dim=num_blocks,
+             block_dim=block_size
+         )
+         │
+         └─ _GridStrideKernel.__call__ runs on GPU threads
+            ├─ read block_idx.x and thread_idx.x
+            ├─ calculate assigned tensor coordinate
+            └─ rope_split_store_fn[width,alignment](coordinate)
+               └─ rotate/store Q, K or V
+```
+
+The actual enqueue is in [[rope-grid-enqueue|elementwise.mojo:561]].
+
+Using the HTML’s **illustrative** width `W=8` and block size `256`:
+
+```mojo
+Tensor values       = 512 × 12288 = 6,291,456
+Callback groups     = 6,291,456 / 8 = 786,432
+
+Blocks for coverage = ceil(786,432 / 256)
+                    = 3,072
+
+Illustrative launch:
+  grid_dim  = (3072, 1, 1)
+  block_dim = ( 256, 1, 1)
+```
+
+The source applies a hardware-dependent cap to the block count. If that cap requires a smaller grid, threads revisit additional groups through a grid-stride loop. See [[rope-grid-count|the grid calculation]].
+
+**How does one thread reach RoPE?**
+
+For this example, [[rope-grid-call|the GPU entry]] maps threads as follows:
+
+```mojo
+First assigned group:
+
+group = block_idx.x × 256 + thread_idx.x
+flat  = group × 8
+row, col = divmod(flat, 12288)
+
+Block 0, thread 0 → group 0 → Coord(0, 0)
+Block 0, thread 1 → group 1 → Coord(0, 8)
+Block 0, thread 2 → group 2 → Coord(0,16)
+                                  │
+                                  ▼
+                 rope_split_store_fn[8,8](idx)
+```
+
+Here, **8 means values handled by one callback invocation—not eight threads**. The callback uses `idx` to choose its Q/K/V work; it does not need to read `block_idx` itself.
+
+The HTML does mention this, but it is buried in a collapsed note: [section 06 → “Watch · Follow an actual thread coordinate in an illustrative launch”](heads_rope_algo_py_mojo.html#heads-line-thread). The connection between **launch geometry → thread → coordinate → RoPE callback** should be more prominent.
+
+<!-- /answer -->
 │     └─ [[rope-grid-call|_GridStrideKernel.__call__ executes on each launched GPU thread]]
 │        ├─ tid=thread_idx.x+block_size*block_idx.x
 │        ├─ stride=block_size*grid_dim.x

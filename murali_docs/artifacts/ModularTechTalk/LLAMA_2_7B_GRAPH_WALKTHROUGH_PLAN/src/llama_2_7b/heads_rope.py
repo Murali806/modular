@@ -50,6 +50,7 @@ REFERENCES = SHARED_REFERENCES | {
     'rope-grid-host': ('llama_elementwise_gpu', 'def _elementwise_impl_gpu_grid_stride['),
     'rope-grid-call': ('llama_elementwise_gpu', '    def __call__(self):', 'struct _GridStrideKernel['),
     'rope-grid-enqueue': ('llama_elementwise_gpu', '        ctx.enqueue_function(', 'def _elementwise_impl_gpu_grid_stride['),
+    'rope-grid-count': ('llama_elementwise_gpu', '    var num_blocks: Int = clamp(', 'def _elementwise_impl_gpu_grid_stride['),
     'rope-unflatten': ('llama_elementwise_gpu', 'def _start_indices_of_nth_element['),
     'rope-length': ('kv_types', '    def cache_length(self, batch_idx: Int)', 'struct PagedKVCache['),
     'rope-tile-load': ('llama_tile_tensor', '    def load['),
