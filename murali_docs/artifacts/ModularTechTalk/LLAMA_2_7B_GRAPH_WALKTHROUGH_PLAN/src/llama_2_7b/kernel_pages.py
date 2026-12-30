@@ -270,6 +270,8 @@ def build_pages(nav,sources,out,header,footer,md):
                        lambda title, subtitle, body: page_shell(header, footer, nav, title, subtitle, body))
     from heads_rope import build_pages as build_heads_rope
     build_heads_rope(folder, sources, md)
+    from attention_ffn_guides import build_pages as build_attention_ffn_guides
+    build_attention_ffn_guides(folder, sources, md, bases=('qk',))
     from gather_pipeline import build_page as gather_page, embedded_script, STYLES as gather_styles
     from tokenizer_call_stack import build_body as tokenizer_body
     combined_tokenizer = tokenizer_body(sources, md)

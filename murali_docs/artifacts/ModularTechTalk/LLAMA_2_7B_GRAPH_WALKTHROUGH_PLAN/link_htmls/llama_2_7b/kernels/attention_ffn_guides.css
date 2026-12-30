@@ -1,0 +1,10 @@
+/* Shared teaching cells; all colours follow the existing reader theme. */
+.study-watch {border:1px solid var(--border); border-left:4px solid #38a6d8; border-radius:.5rem; padding:.75rem 1rem; margin:1rem 0; background:rgba(56,166,216,.10)}
+.study-buffer {background:rgba(56,166,216,.17); color:inherit; padding:0 .2em; border-radius:.15em}
+.study-symbolic {background:rgba(225,90,150,.15); color:inherit; padding:0 .2em; border-radius:.15em}
+.study-tree {line-height:1.65; tab-size:3; max-width:100%; overflow:auto}
+.study-source {text-underline-offset:3px}
+.q-source figcaption {overflow-wrap:anywhere}
+.study-note {border-left:3px solid #b19250; padding:.5rem .8rem; background:rgba(185,146,60,.07)}
+.study-diagram {line-height:1.5}
+main > nav:last-child {margin:2rem 0; font-size:.9rem}

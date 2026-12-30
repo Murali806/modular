@@ -29,6 +29,7 @@ STAGE_IMPLEMENTATIONS = {
     'norm2': 'rmsnorm_algo_py_mojo',
     'finalnorm': 'rmsnorm_algo_py_mojo',
     'q': 'q_projection_algo_py_mojo',
+    'qk': 'qk_algo_py_mojo',
 }
 
 
