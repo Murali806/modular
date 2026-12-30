@@ -379,27 +379,285 @@ This happens during graph construction. The assignment records a dependency; it 
 │  └─ runtime reaches [[rope-register|Struct_rope_split_store_ragged_paged.execute(output, qkv, offsets, freqs, KV leaves, layer_idx, ctx)]]
 │     ├─ [[rope-cache-adapter|generic_get_paged_cache(...) reconstructs a typed cache collection from buffer views]]
 │     │  Uses the supplied storage and metadata; constructing a view does not allocate another KV pool.
+│     │  View = pointer + shape + strides; the graph runtime keeps the original allocation alive.
+<!-- answer:heads-cache-view-answer|View diagram · What does generic_get_paged_cache construct? -->
+
+**Yes — this is the KV cache.** `kv_blocks` supplies the existing GPU storage containing cached keys and values. `generic_get_paged_cache(...)` builds a `PagedKVCacheCollection` describing how to access that storage. SOURCE: [[rope-register|runtime adapter]] · [[rope-cache-adapter|tensor-to-view conversion]] · [[rope-cache-fields|collection fields]].
+
+Think of a **view** as an address plus instructions for indexing memory:
+
+```text
+View / descriptor                         Existing GPU storage
+┌──────────────────────────┐              ┌─────────────────────────┐
+│ pointer ─────────────────┼─────────────►│ BF16 K/V values          │
+│ shape: dimensions        │              │ already allocated       │
+│ strides: element steps   │              │ and retained by runtime │
+└──────────────────────────┘              └─────────────────────────┘
+          small description                    large payload
+
+address of an element
+  = view pointer + sum(index[d] × stride[d]) × bytes_per_element
+```
+
+The pointer names the backing memory; shape gives valid dimensions; strides say how far to move when an index changes. A new descriptor can point into the same allocation. Creating it does not duplicate the payload.
+
+```text
+Struct_rope_split_store_ragged_paged.execute
+│
+├─ kv_blocks: MutableInputTensor, rank 6
+│    └─ to_tile_tensor() → view of the same GPU allocation
+│
+└─ generic_get_paged_cache(...) → kv_collection
+     ├─ blocks        ───────► existing K/V pool
+     ├─ cache_lengths ───────► existing per-request prefix lengths
+     ├─ lookup_table  ───────► existing request/page mapping
+     ├─ max_seq_length       = max_prompt_length[0]
+     ├─ max_cache_length     = max_cache_length[0]
+     └─ page_stride[0]       → used to form the page stride
+
+Llama example: the blocks view describes
+
+[P physical pages, 2 K/V selectors, 32 layers, S slots, 32 heads, 128 channels]
+                   │
+                   ├─ selector 0: keys
+                   └─ selector 1: values
+```
+
+`P` is the pool's physical page count; `S` is the configured page size. Neither is the count of currently packed tokens `T`. The collection also prepares shapes and strides for the per-layer views used below. SOURCE: [[rope-cache-shape|shape/stride construction]].
+
+**“Typed” means the descriptor carries the element type, layout and cache parameters expected by the Mojo implementation.** Here those parameters include 32 KV heads and 128 channels per head. The `blocks` view permits stores; the length and lookup-table views provide metadata reads. The graph runtime retains the actual buffers while these views are used.
+
+<!-- /answer -->
 │     └─ [[rope-paged|rope_split_store_paged_ragged(qkv.to_tile_tensor(), offsets, freqs, collection, layer_idx, Q, ctx)]]
 │        ├─ [[rope-cache-view|get_key_cache(layer_idx) / get_value_cache(layer_idx) select K and V views]]
 │        │  Each selects a different KV selector within the same pool, at this layer.
+│        │  get_key_cache(7) → _get_cache[0](7); get_value_cache(7) → _get_cache[1](7).
+<!-- answer:heads-kv-selector-answer|K/V view diagram · kv_idx=0 for K, kv_idx=1 for V; layer_idx=7 -->
+
+**The KV selector is the compile-time parameter named `kv_idx` in `_get_cache[kv_idx: Int]`.** The two methods supply its value: `0` for K, `1` for V. `layer_idx` is a separate argument selecting a decoder layer. SOURCE: [[rope-key-view|get_key_cache]] · [[rope-value-view|get_value_cache]] · [[rope-cache-view|_get_cache]].
+
+[[snippet:cache-selectors]]
+
+For `layer_idx=7`, the views correspond to these slices. This is explanatory indexing, not an extra tensor-copy operation:
+
+```text
+All-pool view:
+  kv_blocks[physical_page, kv_idx, layer, slot, head, channel]
+
+K view: kv_blocks[:, 0, 7, :, :, :]
+V view: kv_blocks[:, 1, 7, :, :, :]
+
+ONE physical page in the same GPU allocation
+┌─────────────────────────────────────────────────────────────┐
+│ K region: kv_idx = 0                                        │
+│ [layer 0] ... [layer 7: K values] ... [layer 31]            │
+│                    ▲                                        │
+│                    └── k_cache addresses this layer         │
+├─────────────────────────────────────────────────────────────┤
+│ V region: kv_idx = 1                                        │
+│ [layer 0] ... [layer 7: V values] ... [layer 31]            │
+│                    ▲                                        │
+│                    └── v_cache addresses this layer         │
+└─────────────────────────────────────────────────────────────┘
+
+Each selected layer contains [S slots, 32 heads, 128 channels].
+The same K/V + layer organisation repeats in every physical page.
+```
+
+<div class="heads-view-pair">
+<div><strong>K view · selector 0</strong><p>Starts at <code>kv_blocks[0,0,7,0,0,0]</code>.</p><p>Addresses rotated keys for layer 7 across all physical pages.</p></div>
+<div><strong>V view · selector 1</strong><p>Starts at <code>kv_blocks[0,1,7,0,0,0]</code>.</p><p>Addresses unchanged values for layer 7 across the same pages.</p></div>
+</div>
+
+`_get_cache` forms the six-dimensional coordinate `(0,kv_idx,layer_idx,0,0,0)`, calculates its offset, and creates a four-dimensional view at `blocks.ptr + offset`. The chosen K/V selector and layer are now included in that starting pointer. The remaining indices are **physical page, slot, head and channel**.
+
+Here is a concrete packed, unpadded example with `S=16`. Strides below count **BF16 elements**, not bytes:
+
+```text
+One selector's layer = 16 × 32 × 128 = 65,536 elements
+One physical page   = 2 × 32 × 65,536 = 4,194,304 elements
+
+k_cache pointer = pool_base +  7 × 65,536       = base +   458,752
+v_cache pointer = pool_base + (32+7) × 65,536   = base + 2,555,904
+
+Both view shapes:  [P, 16, 32, 128]
+Both view strides: [4,194,304, 4096, 128, 1]
+                   │          │     │    └─ next channel
+                   │          │     └────── next head
+                   │          └──────────── next token slot
+                   └─────────────────────── next physical page
+
+k_cache.blocks[200,12,2,10] ↔ kv_blocks[200,0,7,12,2,10]
+v_cache.blocks[200,12,2,10] ↔ kv_blocks[200,1,7,12,2,10]
+```
+
+**The page stride still spans the whole page, including both K/V selectors and every layer.** Removing two indices from the view does not pack the selected values into a new contiguous array. If pages have padding, the supplied `page_stride` replaces the packed page distance. SOURCE: [[rope-cache-shape|retained page stride]].
+
+`kv_idx`, `layer_idx`, and the physical page ID select three different axes. `bi` selects a request and is used to look up its physical page; it does not select K versus V.
+
+<!-- /answer -->
 │        └─ _rope_split_store_ragged → [[rope-position|get_freq_pos(dim_idx, global_token_idx, cache_pos) returns cache_pos]]
 │           └─ [[rope-body|_rope_split_store_ragged_impl(..., get_freq_pos, context)]]
 │              ├─ q_dim=4096, k_dim=4096, qk_offset=8192, combined_dim=12288
 │              ├─ retain qkv, Q, K/V views, offsets, freqs and position callback in rope_split_store_fn
 │              └─ [[rope-launch|elementwise[simd_width=gcd(target_width,128), target=target](fn, (T,12288), ctx)]]
 │                 This traverses the whole joined input: Q work + K work + V work.
+│                 fn is the captured rope_split_store_fn; the traversal supplies Coord(row,col).
+<!-- answer:heads-elementwise-answer|Callback diagram · How elementwise visits Q, K and V -->
+
+**`elementwise` supplies positions; `rope_split_store_fn` decides what to read, calculate and write at each position.** The callback retains views of QKV, Q output, K/V caches, offsets, frequencies and the position function. These are the same buffers prepared above. SOURCE: [[rope-worker|callback definition and captures]] · [[rope-elementwise|target dispatch]].
+
+[[snippet:launch]]
+
+The shape `(T,12288)` describes the **input space to visit**, covering Q, K and V. Only the Q part writes the separate `Q[T,4096]` tensor; the other two parts write the cache.
+
+```text
+elementwise(fn, shape=(512,12288), ctx)
+│
+├─ chooses the target traversal and supplies coordinates
+│
+└─ fn[W,alignment](Coord(token_row,col))
+   │  fn = rope_split_store_fn with captured buffer views
+   │
+   ├─ 0 ≤ col < 4096       → rotate Q → Q output
+   ├─ 4096 ≤ col < 8192    → rotate K → selected K-cache view
+   └─ 8192 ≤ col < 12288   → retain V → selected V-cache view
+
+One QKV row
+┌────────────────────┬────────────────────┬────────────────────┐
+│ Q: 0…4095          │ K: 4096…8191       │ V: 8192…12287      │
+└────────────────────┴────────────────────┴────────────────────┘
+           ▼                    ▼                    ▼
+      Q_output[row,:]     k_cache.store(...)    v_cache.store(...)
+```
+
+`W = gcd(target_width,128)` gives a SIMD width dividing the head size. This keeps a packed group within a head; the source also requires `W ≥ 2` for pairs. `W` counts values handled by one callback invocation, not threads in a GPU warp.
+
+For an **illustrative `W=8`**, this shape contains `512×12288/8 = 786432` packed callback positions. The traversal can give one GPU thread several positions. This count is not a count of kernel launches.
+
+Follow three callback positions for packed token row `301`, head `2`. Use offsets `[0,300,512]`, prefix lengths `[7,11]`, and the split-half RoPE layout:
+
+| Callback coordinate | Actual reads and writes for `W=8` |
+|---|---|
+| `Coord(301,256)` | Q: load channels `0…3` and `64…67` of head 2 from columns `256…259` and `320…323`; rotate four pairs; write them back to those Q-output columns |
+| `Coord(301,4352)` | K: load the matching halves from columns `4352…4355` and `4416…4419`; rotate four pairs; store them through `k_cache` at token position 12, head 2 |
+| `Coord(301,8448)` | V: read columns `8448…8455`; store unchanged channels `0…7` through `v_cache` at token position 12, head 2 |
+
+The split-half branch remaps the logical packed coordinate into matching halves before rotation. With `interleaved=True`, Q/K load adjacent pairs directly. The callback returns `None`; its stores produce the results. SOURCE: [[rope-q|Q branch]] · [[rope-k|K branch]] · [[rope-v|V branch]].
+
+<!-- /answer -->
 │
 └─ F · BODY / LAUNCH: part of the execution started in E
    ├─ [[rope-elementwise|elementwise target dispatcher]] → CPU / eligible plugin / GPU backend
    │  └─ [[rope-gpu|GPU host code chooses a traversal and launch geometry]]
-   │     └─ e.g. [[rope-grid|_GridStrideKernel retains fn and shape; ctx.enqueue_function submits the kernel]]
-   │        The GPU entry supplies Coord(token_row, col) and SIMD width to the callback.
-   │        Enqueue can return before GPU stores complete; downstream work needs its dependencies.
+   │     └─ [[rope-grid-host|grid-stride route: construct k = _GridStrideKernel(fn, shape, packed counts, ...)]]
+   │        └─ <mark class="heads-enqueue">[[rope-grid-enqueue|ctx.enqueue_function]]</mark>(k, grid_dim=num_blocks, block_dim=block_size, ...)
+   │           ENQUEUED GPU ENTRY: [[rope-grid-call|_GridStrideKernel.__call__]], carrying fn = rope_split_store_fn.
+   │           That entry supplies Coord(token_row,col) and SIMD width to the callback.
+   │           Enqueue can return before GPU stores complete; downstream work needs its dependencies.
+<!-- answer:heads-enqueue-answer|Launch diagram · Which kernel does ctx.enqueue_function enqueue? -->
+
+On the **grid-stride route shown here**, the enqueued kernel is the callable object `k` of type `_GridStrideKernel[...]`. Its GPU entry is **`_GridStrideKernel.__call__`**. The `func` field of `k` holds the captured `rope_split_store_fn` callback. SOURCE: [[rope-grid-host|host launch helper]] · [[rope-grid-call|GPU entry]].
+
+[[snippet:grid-enqueue]]
+
+```text
+HOST: prepare and submit
+  rope_split_store_fn = callback + captured tensor/cache views
+       │
+       ▼
+  k = _GridStrideKernel(func=rope_split_store_fn, shape=[512,12288], ...)
+       │
+       ▼
+  ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)
+       │
+       │  runtime / launch dependency ordering
+       ▼
+GPU: _GridStrideKernel.__call__ runs on the launched threads
+  thread/block IDs → packed index → Coord(row,col)
+       │
+       ▼
+  self.func[W,alignment](Coord(row,col))
+       │
+       └─ rope_split_store_fn → Q rotation / K rotation / V store
+```
+
+For an illustrative evenly divided `W=8`, take packed group `g=462368`:
+
+```text
+scalar offset = g × W = 462368 × 8 = 3,698,944
+divmod(3,698,944, 12288) = (301,256)
+
+_GridStrideKernel.__call__
+  └─ self.func[8,8](Coord(301,256))
+       └─ rope_split_store_fn[8,8](Coord(301,256))
+            └─ rotate Q pairs for row 301, head 2
+```
+
+The kernel uses `tid = thread_idx.x + block_size×block_idx.x` and `stride = block_size×grid_dim.x` to assign packed groups. Grid-stride iterations let a thread handle additional groups farther along the input. **The callback runs inside this submitted kernel; it does not enqueue a new kernel for each Q/K/V position.**
+
+The host can continue after submission while the GPU is still writing the results. The launch carries the source's dependency attributes, and the entry wraps its traversal in `with PDL():`; downstream operations must respect the required data dependencies. Other targets or enabled work-stealing paths can choose another traversal entry, so `_GridStrideKernel.__call__` names the specific route drawn here. SOURCE: [[rope-grid-call|entry and dependency scope]] · [[rope-gpu|GPU route selection]].
+
+<!-- /answer -->
    └─ GPU callback: [[rope-worker|rope_split_store_fn[width,alignment](idx)]]
       ├─ global_token_idx = idx[0]; col = idx[1]
       ├─ [[rope-ragged|bi = get_batch_from_row_offsets(offsets, global_token_idx)]]
       │  ti = global_token_idx - offsets[bi]; cache_pos = cache_lengths[bi] + ti.
       │  Example offsets=[0,3,5], lengths=[7,11], global row=4 → bi=1, ti=1, cache_pos=12.
+      │  bi = request index in this batch; ti = token index within that request's current input.
+<!-- answer:heads-request-indices-answer|Index diagram · bi, ti, cache_pos and physical page are different indices -->
+
+**`bi` is the batch/request index. `ti` is the local token index within that request's current input.** Both are zero-based. They are calculated from the packed row index, not from the GPU thread ID or the head number. SOURCE: [[rope-ragged|get_batch_from_row_offsets]] · [[rope-worker|callback calculations]].
+
+```text
+offsets = [0,3,5]                   total current tokens = 5
+           │ │ │
+           │ │ └─ exclusive end of request 1
+           │ └─── request 1 starts at packed row 3
+           └───── request 0 starts at packed row 0
+
+packed row:        0     1     2   │   3     4
+request bi:        0     0     0   │   1     1
+local token ti:    0     1     2   │   0     1
+                   request 0     │  request 1
+
+cache_lengths = [7,11]
+cache position:    7     8     9   │  11    12
+                 prefix 7 + ti   │ prefix 11 + ti
+```
+
+For `global_token_idx=4`, the helper finds the interval satisfying `offsets[bi] ≤ 4 < offsets[bi+1]`. That interval is `[3,5)`, so `bi=1`. The source uses binary search over the row offsets.
+
+```text
+global_token_idx = 4      packed row in this invocation
+bi              = 1      second request in this batch
+offsets[bi]     = 3      where this request's input starts
+ti              = 4−3=1  second token in this request's current input
+cache_lengths[1]= 11     tokens already cached before this invocation
+cache_pos       = 11+1=12
+```
+
+`cache_pos=12` selects the frequency row for Q/K and the sequence position for K/V stores on this default route. It includes the existing prefix; `ti` does not. The callback reads the prefix length and does not increment it.
+
+For the full `T=512` example, offsets `[0,300,512]` and packed row `301` give the same `bi=1`, `ti=1`, `cache_pos=12` when prefix lengths are `[7,11]`.
+
+```text
+request bi=1, token position=12
+  │
+  ├─ frequency row = 12 → rotate Q and K
+  │
+  └─ page_size=16 → divmod(12,16) = (logical page 0, slot 12)
+       └─ lookup_table[1,0] = 200 → physical page 200
+            ├─ K view: kv_blocks[200,0,7,12,head,channel]
+            └─ V view: kv_blocks[200,1,7,12,head,channel]
+
+Q output keeps packed row 4 in the five-token example
+(or packed row 301 in the 512-token example).
+```
+
+`bi=1` selects the request's lookup-table row; `kv_idx=0/1` selects K/V storage; `layer_idx=7` selects the decoder layer. These choices combine when the view stores the values. SOURCE: [[rope-cache-store|paged cache store]].
+
+<!-- /answer -->
       ├─ [[rope-q|col &lt; 4096: Q region → load pairs → rope_value → write Q output]]
       │  Select head-local frequencies using hdi = col % 128 and frequency row cache_pos.
       │  Interleaved layout: rotate adjacent channel pairs. Split-half layout: gather matching halves first.

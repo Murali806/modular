@@ -27,6 +27,10 @@ REFERENCES = SHARED_REFERENCES | {
     'rope-cache-leaves': ('heads_cache_inputs', '    def flatten_without_attention_dispatch_metadata('),
     'rope-register': ('reg_kernels', '@extensibility.register("mo.rope_split_store.ragged.paged")'),
     'rope-cache-adapter': ('kv_kernel', 'def generic_get_paged_cache['),
+    'rope-cache-fields': ('kv_kernel', '    # Thread the input tensors\' origins into the collection'),
+    'rope-cache-shape': ('kv_types', 'def _compute_kv_cache_dynamic_shape_strides['),
+    'rope-key-view': ('kv_types', '    def get_key_cache(self, layer_idx: Int)', 'struct PagedKVCacheCollection['),
+    'rope-value-view': ('kv_types', '    def get_value_cache(self, layer_idx: Int)', 'struct PagedKVCacheCollection['),
     'rope-paged': ('rope_kernel', 'def rope_split_store_paged_ragged['),
     'rope-position': ('rope_kernel', '    def get_freq_pos('),
     'rope-body': ('rope_kernel', 'def _rope_split_store_ragged_impl['),
@@ -38,11 +42,14 @@ REFERENCES = SHARED_REFERENCES | {
     'rope-launch': ('rope_kernel', '    var launch_shape = (total_seq_len, combined_dim)'),
     'rope-value': ('llama_fused_rope', 'def rope_value['),
     'rope-pair': ('llama_rope_math', 'def get_safetensors_idx('),
-    'rope-cache-view': ('kv_types', '    def _get_cache[kv_idx: Int]', 1),
+    'rope-cache-view': ('kv_types', '    def _get_cache[kv_idx: Int]', 'struct PagedKVCacheCollection['),
     'rope-cache-store': ('kv_types', '        var lut_block_idx, tok_in_block_idx = divmod(tok_idx, self.page_size)', 3),
     'rope-elementwise': ('llama_functional', 'def _elementwise_impl['),
     'rope-gpu': ('llama_elementwise_gpu', 'def _elementwise_impl_gpu['),
     'rope-grid': ('llama_elementwise_gpu', 'struct _GridStrideKernel['),
+    'rope-grid-host': ('llama_elementwise_gpu', 'def _elementwise_impl_gpu_grid_stride['),
+    'rope-grid-call': ('llama_elementwise_gpu', '    def __call__(self):', 'struct _GridStrideKernel['),
+    'rope-grid-enqueue': ('llama_elementwise_gpu', '        ctx.enqueue_function(', 'def _elementwise_impl_gpu_grid_stride['),
     'rope-unfused': ('kernels', 'def _rope_split_store_ragged_unfused('),
 }
 
@@ -61,6 +68,8 @@ SNIPPETS = {
     'pair': ('llama_rope_math', 'def get_safetensors_idx(', '    return (head_dim_idx // 2, head_dim_idx // 2 + head_size // 2)'),
     'v-store': ('rope_kernel', '            # V region: store directly', '            )', '            # V region: store directly'),
     'launch': ('rope_kernel', '    var launch_shape = (total_seq_len, combined_dim)', '    )', '    var launch_shape = (total_seq_len, combined_dim)'),
+    'cache-selectors': ('kv_types', '    def get_key_cache(self, layer_idx: Int)', '        return self._get_cache[1](layer_idx)', 'struct PagedKVCacheCollection['),
+    'grid-enqueue': ('llama_elementwise_gpu', '        var k = _GridStrideKernel[', '        )', 'def _elementwise_impl_gpu_grid_stride['),
 }
 
 
@@ -101,6 +110,8 @@ def source_span(sources, key):
         end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith('    var launch_shape')) - 1
     elif key == 'launch':
         end = next(i for i in range(start + 1, len(lines)) if lines[i] == '        rope_split_store_fn, launch_shape, device_ctx') + 1
+    elif key == 'grid-enqueue':
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == '            attributes=pdl_launch_attributes(_PDL_LEVEL),') + 1
     while not lines[end].strip():
         end -= 1
     return alias, start + 1, end + 1, '\n'.join(lines[start:end + 1])
@@ -136,7 +147,7 @@ def render_text(raw, sources, md):
         alias, first, last, code = source_span(sources, match[1])
         path = sources[alias]['path']
         highlighter = highlighted_gather_python if path.endswith('.py') else highlighted_mojo
-        return hold(f'<figure class="q-source"><figcaption>SOURCE · <a href="../sources.html?file={alias}&amp;line={first}">{html.escape(path)}:{first}–{last}</a></figcaption>'
+        return hold(f'<figure class="q-source"><figcaption>SOURCE · <a href="../sources.html?file={alias}&amp;line={first}" target="_blank" rel="noopener">{html.escape(path)}:{first}–{last}</a></figcaption>'
                     f'<pre tabindex="0" data-file="{alias}" data-first="{first}" data-last="{last}"><code>{highlighter(code)}</code></pre></figure>')
 
     raw = re.sub(r'\[\[snippet:([a-z-]+)\]\]', snippet, raw)
@@ -171,7 +182,15 @@ def build_pages(folder, sources, md):
                 '.heads-answer-body pre{font-size:13px;line-height:1.6}'
                 '.heads-answer-body math{font-size:1.15em}'
                 '.heads-equation{overflow:auto;padding:12px 6px}'
+                '.heads-enqueue{background:#ff79b040;color:#ffe0ef;border-radius:3px;padding:2px 4px;font-weight:700}'
+                '.heads-enqueue a,.heads-enqueue a:visited{color:inherit}'
+                ':root[data-theme="light"] .heads-enqueue{background:#bd286c24;color:#71123c}'
+                '.heads-view-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}'
+                '.heads-view-pair>div{border:1px solid var(--link);border-top:4px solid var(--link);border-radius:6px;padding:12px;overflow-wrap:anywhere}'
+                '.heads-view-pair>div:last-child{border-color:var(--enqueue-pink)}'
+                '.heads-view-pair p{margin:6px 0}'
                 '@media(max-width:600px){.heads-answer{margin:0 4px}.heads-answer-body{padding-inline:8px}}'
+                '@media(max-width:600px){.heads-view-pair{grid-template-columns:1fr}}'
                 '</style>'
                 '</head><body><label id="theme-picker" class="theme-picker" hidden>Theme '
                 '<select id="theme-select" aria-label="Choose page theme"><option value="dark">VS Code dark</option>'
