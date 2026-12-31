@@ -136,6 +136,9 @@ def main():
     (BASE / 'evidence/source_manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     (BASE / 'evidence/source_links.json').write_text(json.dumps(LINKS, indent=2) + '\n')
     print(f'Built {OUT}: {len(manifest)} source snapshots, {len(LINKS)} resolved links')
+    # The deep readers own a separate source catalog and do not rewrite lessons.
+    from deep_build import main as build_deep_readers
+    build_deep_readers()
 
 
 if __name__ == '__main__':

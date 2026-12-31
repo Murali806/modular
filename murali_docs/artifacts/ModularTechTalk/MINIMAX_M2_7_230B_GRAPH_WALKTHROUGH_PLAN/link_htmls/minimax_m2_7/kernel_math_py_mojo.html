@@ -1,0 +1,1593 @@
+<!doctype html><html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>All blocks · mathematics and GPU implementation · MiniMax M2.7</title><link rel="stylesheet" href="deep_reader.css">
+<script src="deep_reader.js" defer></script></head><body><header>
+<div class="top"><a href="architecture.html">MiniMax M2.7 · 230B</a>
+<label>Theme <select id="theme"><option>dark</option><option>light</option><option>codex</option></select></label></div>
+<h1>All blocks · mathematics and GPU implementation</h1><nav><a href="full_call_stack.html">Full lifecycle tree</a>
+<a href="kernel_math_py_mojo.html">Math + GPU kernels</a><a href="kernels/moe_algo_py_mojo.html">Existing MoE walkthrough</a>
+<a href="../../../LLAMA_2_7B_GRAPH_WALKTHROUGH_PLAN/link_htmls/llama_2_7b/full_call_stack.html">Llama reference</a></nav>
+<div class="controls"><label>Jump <select id="jump"><option value="">Choose a point</option><option value="kernel-contract">00 · What this guide implements</option><option value="embedding-math">01 · Embedding gather, vocabulary sharding and DP split</option><option value="norm-math">02 · Pre-attention, pre-MoE and final RMSNorm</option><option value="quant-math">03 · FP8 values, scales and real dot products</option><option value="qkv-math">04 · Q/K/V projection: one joined algebra, several implementation duties</option><option value="qk-norm">05 · Q/K RMSNorm: full projection widths and cache callbacks</option><option value="partial-rope">06 · Partial RoPE: exact pairs, frequencies and GPU callback</option><option value="kv-math">07 · KV append and page addressing, including views</option><option value="attention-math">08 · GQA = scores, causal softmax and weighted V together</option><option value="attention-gpu">09 · SM100 attention warps: loads, two matrix products and correction</option><option value="output-residual">10 · Output projection, first residual and MoE-input norm</option><option value="router-math">11 · Router mathematics: sigmoid, correction bias and top8</option><option value="router-gpu">12 · Router GPU kernel, lane by lane</option><option value="ep-math">13 · Expert-parallel dispatch, receive rows and synchronization</option><option value="expert-math">14 · One expert's gate/up/down mathematics</option><option value="expert-gpu">15 · B200 grouped FP8 GEMM: derive tiles and launch geometry</option><option value="pipeline-math">16 · Shared-memory slots, circular reuse, barrier phases and TMEM</option><option value="silu-down">17 · SiLU×up, quantization and the down projection</option><option value="combine-math">18 · Combine eight expert outputs and add the second residual</option><option value="tail-math">19 · Final norm, vocabulary projection, sampling and host-visible IDs</option><option value="kernel-programming">20 · How to program these kernels: ownership and synchronization rules</option><option value="launches">21 · Kernel-by-kernel execution ledger</option><option value="checks">22 · Arithmetic checks and what requires a GPU measurement</option></select></label>
+<button id="close-notes" type="button">Close comments</button><label>Find <input id="find" type="search" placeholder="Q norm, transfer, expert…"></label><button id="find-next" type="button">Next</button><output id="find-count"></output></div>
+<p class="legend"><mark class="hl-ir">COMPILER</mark> <mark class="hl-mem">MEMORY</mark> <mark class="hl-gpu">KERNEL / GPU</mark> <mark class="hl-sync">ORDER / SYNC</mark> <mark class="hl-shape">SHAPE / WATCH</mark></p>
+<p class="evidence">SOURCE · inspected MAX 937a3889bfa2 · pinned checkpoint 0a6536713b0b · 31 December 2026. Examples are mathematical illustrations. GPU-LAB · no model execution or measured launches.</p></header><main><section class="math-section" id="kernel-contract"><h2>00 · What this guide implements</h2><p>This page follows the mathematics and GPU programming of every block in the MiniMax decoder. Read the full lifecycle tree for startup/compilation. Here the focus is: which values a kernel reads, what each cooperating group computes, how it synchronizes, and where it stores the result.</p><p>The fixed example is eight requests with 64 prefill tokens each on eight B200 GPUs. DP attention gives each rank64 rows. Each of the62 layers has its own256 experts; a token selects8. FP8 block-scaled projections and BF16 activation/cache examples are used. Source guards, rather than the model name alone, determine which kernel variant runs.</p><pre class="diagram text"><code>Python                    Mojo host                         GPU entry
+record operation ──────→ receive typed views ────────────→ threads/warps
+                          choose implementation            load / compute
+                          allocate scratch if needed        synchronize
+                          bind kernel parameters            store
+                          ctx.enqueue_function(kernel) ────→
+
+TensorValue during trace     runtime tensor view          device tensor memory
+symbolic handle              pointer+layout+shape          actual bytes</code></pre><p>Kernel code is a normal Mojo function or callable kernel object. <code>ctx.enqueue_function</code> supplies grid, block, arguments and shared-memory bytes. Template/comptime parameters specialize the entry. This differs from executing a Python forward method on the GPU.</p><p>SOURCE links open the complete file at the cited line, with syntax highlighting. Excerpts below are exact local source ranges, not reconstructed pseudocode. Mathematical diagrams use ideal arithmetic unless finite-precision behavior is explicitly discussed. No GPU execution was performed for this guide.</p><details class="comment"><summary>Source excerpt · host launch API</summary><div><p><a class="source" href="deep_sources.html?file=device_mojo&amp;line=2649#L2649" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L2649">Open the complete source ↗</a> · L2649–2672</p><pre class="diagram"><code> 2649      <span class="tok-key">def</span> enqueue_function[
+ 2650          *Ts: DevicePassable
+ 2651      ](
+ 2652          self,
+ 2653          f: DeviceFunction,
+ 2654          *args: *Ts,
+ 2655          grid_dim: Dim,
+ 2656          block_dim: Dim,
+ 2657          cluster_dim: OptionalReg[Dim] = None,
+ 2658          shared_mem_bytes: OptionalReg[Int] = None,
+ 2659          <span class="tok-key">var</span> attributes: List[LaunchAttribute] = [],
+ 2660          <span class="tok-key">var</span> constant_memory: List[ConstantMemoryMapping] = [],
+ 2661      ) <span class="tok-key">raises</span>:
+ 2662          <span class="tok-string">&quot;&quot;</span>&quot;Enqueues a checked compiled function <span class="tok-key">for</span> execution on this stream.
+ 2663
+ 2664          Parameters:
+ 2665              Ts: Argument types (must be DevicePassable).
+ 2666
+ 2667          Args:
+ 2668              f: The checked compiled function to execute.
+ 2669              args: Arguments to pass to the function.
+ 2670              grid_dim: Dimensions of the compute grid, made up of thread blocks.
+ 2671              block_dim: Dimensions of each thread block <span class="tok-key">in</span> the grid.
+ 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></section><section class="math-section" id="embedding-math"><h2>01 · Embedding gather, vocabulary sharding and DP split</h2><p>Input IDs are integers. Embedding is row selection: H[t,d]=E[token_id[t],d], for d=0…3071. This stage has no reduction over 3072 and no matrix multiplication.</p><pre class="diagram text"><code>E[200064,3072] → vocabulary rows split into 8 ranges
+
+GPU r has rows [25008r,25008(r+1))
+valid[t] = (start_r ≤ id[t] &lt; end_r)
+local_id[t] = (id[t]−start_r) × valid[t]
+partial_r[t,d] = E_r[local_id[t],d] × valid[t]
+H[t,d] = Σ_r partial_r[t,d]</code></pre><p>For ID25011, rank1 reads local row3. Every other rank masks that token to zero. The collective sum returns the real vector on every rank. Its safe index and output mask are both needed: masking only after an out-of-range gather would not prevent an invalid read.</p><p>GPU work can be indexed over the output rectangle. For a row-major table, adjacent output channels read adjacent weight values. SIMD loads group neighboring channels; threads cover the rest of the row and other token rows. The generic gather callback maps destination coordinates to source coordinates. It does not privately allocate another whole embedding table per thread.</p><pre class="diagram text"><code>thread/callback watches output(t=5,d=100…107)
+    ID[5]=25011; rank1 owns it
+    read E_rank1[3,100…107]
+    write partial_rank1[5,100…107]
+
+allreduce SUM partial outputs across 8 ranks
+then split complete requests:
+    global[512,3072] →8 local[64,3072] tensors</code></pre><p>The embedding table is a long-lived model resource. Output hidden states are invocation activations. Collectives use peer synchronization; a block-local barrier cannot synchronize all eight GPUs. Source: <a class="source" href="deep_sources.html?file=embedding&amp;line=130#L130" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L130">Python object ↗</a>, <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=1999#L1999" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L1999">registered gather ↗</a>, <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">coordinate mapping ↗</a>, <a class="source" href="deep_sources.html?file=allreduce_gpu&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/comm/allreduce.mojo · L1">collective implementation ↗</a>.</p><details class="comment"><summary>Source excerpt · vocabulary interval, safe index and gather</summary><div><p><a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">Open the complete source ↗</a> · L225–258</p><pre class="diagram"><code>  225      <span class="tok-key">def</span> _per_device_call(
+  226          self, indices: TensorValue, device_idx: int
+  227      ) -&gt; TensorValue:
+  228          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Computes the embeddings for the input indices, for a single device.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  229          <span class="tok-comment"># Copy a shard from the embedding weights onto the device.</span>
+  230          device = self.devices[device_idx]
+  231          vocab_start_index = self.shard_size * device_idx
+  232          vocab_end_index = min(
+  233              self.shard_size * (device_idx + 1), self.vocab_size
+  234          )
+  235          embedding_shard = self.weight[vocab_start_index:vocab_end_index].to(
+  236              device
+  237          )
+  238
+  239          <span class="tok-comment"># Process indices so that all tokens are between 0 and the shard size.</span>
+  240
+  241          <span class="tok-comment"># Set up mask so that the 1=tokens within range, 0=tokens out of range.</span>
+  242          input_mask = ops.logical_and(
+  243              indices &gt;= vocab_start_index, indices &lt; vocab_end_index
+  244          )
+  245
+  246          <span class="tok-comment"># Tokens that are out of this range are masked out.</span>
+  247          indices -= vocab_start_index
+  248
+  249          <span class="tok-comment"># Apply mask to avoid searching for out-of-bound tokens</span>
+  250          indices *= input_mask
+  251
+  252          result = ops.gather(embedding_shard, indices, axis=0)
+  253          <span class="tok-key">if</span> self.weight.quantization_encoding is not None:
+  254              result = ops.dequantize(self.weight.quantization_encoding, result)
+  255          result *= ops.cast(
+  256              ops.unsqueeze(input_mask, -1), result.dtype
+  257          )  <span class="tok-comment"># Apply input mask again</span>
+  258          <span class="tok-key">return</span> result</code></pre></div></details><details class="comment"><summary>Source excerpt · gather body contract</summary><div><p><a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">Open the complete source ↗</a> · L829–858</p><pre class="diagram"><code>  829  <span class="tok-key">def</span> _gather_impl[
+  830      dtype: DType,
+  831      indices_type: DType,
+  832      InputFnType: ImplicitlyCopyable
+  833      &amp; RegisterPassable
+  834      &amp; <span class="tok-key">def</span>[width: Int, element_alignment: Int](Coord) -&gt; SIMD[dtype, width],
+  835      IndicesFnType: ImplicitlyCopyable
+  836      &amp; RegisterPassable
+  837      &amp; <span class="tok-key">def</span>[width: Int](Coord) -&gt; SIMD[indices_type, width],
+  838      OutputFnType: ImplicitlyCopyable
+  839      &amp; RegisterPassable
+  840      &amp; <span class="tok-key">def</span>[width: SIMDLength, element_alignment: Int](
+  841          Coord, SIMD[dtype, width]
+  842      ) -&gt; None,
+  843      PrefetchFnType: ImplicitlyCopyable
+  844      &amp; RegisterPassable
+  845      &amp; <span class="tok-key">def</span>(Coord, Coord) -&gt; None,
+  846      *,
+  847      has_prefetch: Bool,
+  848      target: StaticString = <span class="tok-string">&quot;cpu&quot;</span>,
+  849  ](
+  850      axis: Axis,
+  851      input_shape: IndexList,
+  852      indices_shape: IndexList,
+  853      output_shape: IndexList,
+  854      *,
+  855      input_fn: InputFnType,
+  856      indices_fn: IndicesFnType,
+  857      output_fn: OutputFnType,
+  858      prefetch_fn: PrefetchFnType,</code></pre></div></details></section><section class="math-section" id="norm-math"><h2>02 · Pre-attention, pre-MoE and final RMSNorm</h2><p>The same operation family appears at three3072-channel sites: before attention, before MoE and after the last decoder block. Each site has its own gamma Weight. They do not share learned gamma just because they share code.</p><pre class="diagram text"><code>For one token t and row width D=3072:
+    ssq[t]     = Σ(d=0…3071) x[t,d]²
+    inv_rms[t] = 1 / sqrt(ssq[t]/3072 +1e−6)
+    y[t,d]     = x[t,d] × inv_rms[t] × gamma[d]</code></pre><p>The reduction stage visits all channels of one row. Each thread/lane computes partial sums from the values assigned to it. A reduction combines those sums into the row statistic. Output work uses that statistic for every channel. Different rows have different statistics and can be processed independently.</p><pre class="diagram text"><code>same row
+  lanes load channel groups → squares in accumulation dtype
+  lane partial sums → warp / row reduction → inv_rms
+  lanes revisit/reuse row tiles → multiply gamma → store Y
+
+rowwise.Row stores the access pattern and optional cached tiles
+row.reduce performs the reduction
+row.elementwise performs normalized scaling and output callback
+rowwise.launch chooses the GPU traversal</code></pre><p>For BF16 input the accumulation is wider. With <code>multiply_before_cast=False</code>, the source casts the normalized value before multiplying gamma in the input dtype. WithTrue, multiplication is in the accumulation dtype before the cast. Both implement the same real-number equation, but can differ after rounding. The MiniMax3072-wide norm factory explicitly setsFalse.</p><p>Final norm operates on8 last-token vectors per rank after their allgather. The two norms within a block operate on64 token rows per rank in our prefill. Source: <a class="source" href="deep_sources.html?file=block&amp;line=474#L474" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L474">factory ↗</a>, <a class="source" href="deep_sources.html?file=rms_body&amp;line=47#L47" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L47">Mojo algorithm ↗</a>, <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1">GPU row launch machinery ↗</a>.</p><div class="animation" data-animation><h3>Watch · one3072-channel RMSNorm row</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">channels 0…511</div><div class="anim-box">channels 512…1023</div><div class="anim-box">channels 1024…1535</div><div class="anim-box">channels 1536…2047</div><div class="anim-box">channels 2048…2559</div><div class="anim-box">channels 2560…3071</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Load six512-value regions of the same row", "active": [0, 1, 2, 3, 4, 5], "watch": "Illustrative values in region g are all g+1. Gamma=1.\nThe tensor still has shape[64,3072]; we watch token5 only."}, {"title": "Region0: add512\u00d71\u00b2 to the row sum", "active": [0], "done": [], "watch": "partial=512\nrunning sum after region0=512"}, {"title": "Region1: add512\u00d72\u00b2 to the row sum", "active": [1], "done": [0], "watch": "partial=2048\nrunning sum after region1=2560"}, {"title": "Region2: add512\u00d73\u00b2 to the row sum", "active": [2], "done": [0, 1], "watch": "partial=4608\nrunning sum after region2=7168"}, {"title": "Region3: add512\u00d74\u00b2 to the row sum", "active": [3], "done": [0, 1, 2], "watch": "partial=8192\nrunning sum after region3=15360"}, {"title": "Region4: add512\u00d75\u00b2 to the row sum", "active": [4], "done": [0, 1, 2, 3], "watch": "partial=12800\nrunning sum after region4=28160"}, {"title": "Region5: add512\u00d76\u00b2 to the row sum", "active": [5], "done": [0, 1, 2, 3, 4], "watch": "partial=18432\nrunning sum after region5=46592"}, {"title": "Reduce \u2192 reciprocal RMS \u2192 scale every coordinate", "active": [0, 1, 2, 3, 4, 5], "watch": "sum_sq=46592; mean_sq=46592/3072=15.1666666667\ninv_rms=1/sqrt(mean_sq+1e-6)=0.256776287\nThese regions illustrate partial sums; actual lane mapping follows rowwise dispatch."}]</script></div><details class="comment"><summary>Source excerpt · reduction, normalization, gamma and cast order</summary><div><p><a class="source" href="deep_sources.html?file=rms_body&amp;line=120#L120" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L120">Open the complete source ↗</a> · L120–168</p><pre class="diagram"><code>  120          <span class="tok-key">var</span> ssq = row.reduce[ReduceSum[accum, params.simd_width]](
+  121              square, load
+  122          ).acc
+  123          <span class="tok-key">var</span> inv_rms = rsqrt(
+  124              ssq / axis_size_accum + <span class="tok-key">comptime</span> (epsilon.cast[accum]())
+  125          )
+  126
+  127          <span class="tok-comment"># gamma indexed by the reduced axis. Its inner (lane) stride is 1 when</span>
+  128          <span class="tok-comment"># the reduced axis is inner (lanes are consecutive reduced positions),</span>
+  129          <span class="tok-comment"># else 0 (lanes are columns at one position — one gamma, splatted). A</span>
+  130          <span class="tok-comment"># strided load handles both via a compile-time stride, no branching.</span>
+  131          <span class="tok-key">comptime</span> g_stride = 1 <span class="tok-key">if</span> reduce_dim == rank - 1 <span class="tok-key">else</span> 0
+  132
+  133          <span class="tok-comment"># Emit: per-element normalize, scale by gamma, and store.</span>
+  134          @inline(.always)
+  135          <span class="tok-key">def</span> write[
+  136              width: Int
+  137          ](tile: SIMD[dtype, width], idx: RowCoord[row_rank]) {
+  138              <span class="tok-key">var</span> gamma,
+  139              <span class="tok-key">var</span> inv_rms,
+  140              <span class="tok-key">var</span> output_fn,
+  141              <span class="tok-key">var</span> ctx_p,
+  142          }:
+  143              <span class="tok-key">comptime</span> alignment = ctx_p.element_alignment[dtype, width]()
+  144              <span class="tok-key">var</span> col = Int(idx.coord[reduce_dim])
+  145              <span class="tok-key">var</span> g_raw = strided_load[width, g_stride, alignment=alignment](
+  146                  gamma.ptr_at_offset(Coord(col))
+  147              )
+  148              <span class="tok-key">var</span> normed = tile.cast[accum]() * inv_rms.slice[width]()
+  149
+  150              <span class="tok-comment"># `multiply_before_cast` matches legacy: True multiplies gamma in</span>
+  151              <span class="tok-comment"># `accum` then casts; False casts the normed value first, then</span>
+  152              <span class="tok-comment"># multiplies gamma in the input dtype.</span>
+  153              <span class="tok-key">comptime</span> <span class="tok-key">if</span> multiply_before_cast:
+  154                  <span class="tok-key">var</span> gamma_with_offset = g_raw.cast[accum]() + <span class="tok-key">comptime</span> (
+  155                      weight_offset.cast[accum]()
+  156                  )
+  157                  <span class="tok-key">var</span> result = (normed * gamma_with_offset).cast[dtype]()
+  158                  output_fn[width, alignment](idx.coord, result)
+  159              <span class="tok-key">else</span>:
+  160                  <span class="tok-key">var</span> gamma_with_offset = g_raw + <span class="tok-key">comptime</span> (
+  161                      weight_offset.cast[dtype]()
+  162                  )
+  163                  <span class="tok-key">var</span> result = normed.cast[dtype]() * gamma_with_offset
+  164                  output_fn[width, alignment](idx.coord, result)
+  165
+  166          <span class="tok-comment"># `gamma`/`inv_rms`/`output_fn` ride into `elementwise`.</span>
+  167          row.elementwise(write, load)
+  168</code></pre></div></details></section><section class="math-section" id="quant-math"><h2>03 · FP8 values, scales and real dot products</h2><p>An FP8 value alone is not the reconstructed real number. For a scale convention storing dequantization factors, x≈qx×sx and w≈qw×sw. The checkpoint&#x27;s block scales and runtime activation scales must match their corresponding coordinates.</p><p>For this block-FP8 case, activation groups contain128 input features per row, and weight scales cover128×128 weight blocks. Matrix weights are stored as[output,input]. The formula below fixes one token t and output feature n.</p><pre class="diagram text"><code>k_group b = floor(k/128)
+output-scale group a = floor(n/128)
+
+C[t,n] ≈ Σ_b sx[t,b] × sw[a,b] ×
+                      Σ(k=128b…128b+127) qx[t,k] × qw[n,k]</code></pre><p>The scales can change from one 128-feature chunk to the next. Multiplying one global scale at the very end would be incorrect unless all relevant scales were equal. FP32 accumulation reduces summation error but does not undo the rounding used to quantize qx/qw.</p><p>Dynamic activation quantization first finds the maximum absolute value in each group, derives a representable scale, divides values by it and converts them to FP8. Zero/small groups require the source&#x27;s guards. Its exact scale rounding/clamping depends on the configured scale dtype and quantization path.</p><pre class="diagram text"><code>128 BF16 activation values
+   → max(abs(x)) over the group
+   → scale s suitable for FP8 range
+   → qx=convert_fp8(x/s)
+   → store qx[128] + one scale</code></pre><p>For128-value groups the source chooses SIMD16. One group uses 8 lanes, so32-lane warp can process4 groups. Four warps/block give128 threads and 16 row-groups/block. Grid y indexes feature groups. For the expert down input width1536, there are12 groups. Row-bounded launches use device offsets to skip receive-buffer capacity beyond the live rows.</p><p>The selected launcher binds <code>_QuantizeFp8Kernel</code>; it passes a generated input reader. This reader may calculate SiLU×up before the quantizer sees its input. It is an accessor capability, not an arbitrary Python function called from the GPU. Source: <a class="source" href="deep_sources.html?file=quant_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L392">launcher ↗</a>, <a class="source" href="deep_sources.html?file=quant_gpu&amp;line=556#L556" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L556">kernel object ↗</a>, <a class="source" href="deep_sources.html?file=strategy&amp;line=134#L134" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L134">Python FP8 contract ↗</a>.</p><details class="comment"><summary>Source excerpt · derive group/thread dimensions</summary><div><p><a class="source" href="deep_sources.html?file=quant_gpu&amp;line=277#L277" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L277">Open the complete source ↗</a> · L277–292</p><pre class="diagram"><code>  277      <span class="tok-key">comptime</span> group_size = num_cols <span class="tok-key">if</span> group_size_or_per_token == -1 <span class="tok-key">else</span> group_size_or_per_token
+  278      <span class="tok-key">comptime</span> simd_width = 16 <span class="tok-key">if</span> group_size % 16 == 0 <span class="tok-key">else</span> 8 <span class="tok-key">if</span> group_size % 8 == 0 <span class="tok-key">else</span> 4
+  279      <span class="tok-key">comptime</span> warp_size = ctx.default_device_info.warp_size
+  280      <span class="tok-key">comptime</span> max_warps_per_block = ctx.default_device_info.max_thread_block_size <span class="tok-comment">// warp_size</span>
+  281      <span class="tok-key">comptime</span> warps_per_block = min(
+  282          ceildiv(group_size <span class="tok-comment">// simd_width, warp_size), max_warps_per_block</span>
+  283      )
+  284      <span class="tok-key">comptime</span> num_threads = warps_per_block * warp_size
+  285
+  286      <span class="tok-key">comptime</span> assert (
+  287          group_size % simd_width == 0
+  288      ), <span class="tok-string">&quot;group size must be multiple of simd size&quot;</span>
+  289
+  290      <span class="tok-comment"># TODO: MOCO-4295</span>
+  291      @inline(.always)
+  292      <span class="tok-key">def</span> wrap[</code></pre></div></details><details class="comment"><summary>Source excerpt · selected kernel and row-bounded grid</summary><div><p><a class="source" href="deep_sources.html?file=quant_gpu&amp;line=364#L364" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L364">Open the complete source ↗</a> · L364–406</p><pre class="diagram"><code>  364              <span class="tok-key">var</span> kernel = _QuantizeFp8Kernel[
+  365                  num_threads=num_threads,
+  366                  group_size=group_size,
+  367                  simd_width=simd_width,
+  368              ](
+  369                  wrap,
+  370                  scaled_output.address_space_cast[.GENERIC](),
+  371                  scales.address_space_cast[.GENERIC](),
+  372                  scale_ub.cast[scales_dtype](),
+  373                  0.0,
+  374                  None,
+  375                  num_rows,
+  376              )
+  377
+  378              ctx.enqueue_function(
+  379                  kernel,
+  380                  grid_dim=(num_rows, num_cols <span class="tok-comment">// group_size, 1),</span>
+  381                  block_dim=num_threads,
+  382                  attributes=pdl_launch_attributes(pdl_level),
+  383              )
+  384
+  385
+  386  <span class="tok-comment">########################################################</span>
+  387  <span class="tok-comment"># dynamic scaled fp8 quantization</span>
+  388  <span class="tok-comment">########################################################</span>
+  389
+  390
+  391  @inline(.always)
+  392  <span class="tok-key">def</span> quantize_dynamic_scaled_fp8[
+  393      out_dtype: DType,
+  394      in_dtype: DType,
+  395      scales_dtype: DType,
+  396      InputFnType: _row_col_input_fn_trait[in_dtype],
+  397      <span class="tok-comment">//,</span>
+  398      group_size_or_per_token: Int,
+  399      num_cols: Int,
+  400      pdl_level: PDLLevel = PDLLevel.ON,
+  401      row_bounded: Bool = False,
+  402  ](
+  403      input_fn: InputFnType,
+  404      scaled_output: TileTensor[mut=True, out_dtype, ...],
+  405      scales: TileTensor[mut=True, scales_dtype, ...],
+  406      scale_ub: Float32,</code></pre></div></details></section><section class="math-section" id="qkv-math"><h2>04 · Q/K/V projection: one joined algebra, several implementation duties</h2><p>The attention input is X[64,3072]. Query output width is6144, key width1024 and value width1024. The larger Q width is intentional:48 query heads require48×128 channels even though the residual width is3072.</p><pre class="diagram text"><code>Stored weights                  Logical multiplication
+WQ[6144,3072] ─┐
+WK[1024,3072] ─┼→ Wstack[8192,3072]
+WV[1024,3072] ─┘                   │ transpose view
+                                  ▼
+              X[64,3072] × Wstack.T[3072,8192]
+                         = Q | K | V</code></pre><p>Follow token5 and Q coordinate1671. The result is sum(k=0…3071) X[5,k]WQ[1671,k]. No other output feature&#x27;s sum is added into it. The implementation groups many such dot products into tiles to reuse the same X and W data across output values.</p><p>FP8 input preparation supplies quantized X and its scales. Joined weight scales follow Q,K,V row order. The registered <code>.scale</code> adapter reconstructs cache views and invokes the scaled ragged implementation. This preserves the meaning of output columns when storing them.</p><pre class="diagram text"><code>Python attention.wqkv
+  → quantized_fused_qkv_matmul
+  → registered scaled QKV/cache adapter
+  → _matmul_blockwise_scaled_fp8_common
+      ├─ allocate scratch[64,8192] in output dtype
+      ├─ blockwise_scaled_fp8_with_epilogue
+      │    ├─ selected SM100 FP8 GEMM writes scratch
+      │    └─ elementwise value_epilogue_wrapper reads scratch
+      └─ callback routes Q to output, K/V into paged cache</code></pre><p>The SM100 dense block-FP8 wrapper has its own configuration: for128-column scale granularity it builds an MMA shape(128,192,32), cluster(2,1,1), cta_group=2. Its MatmulConfig derives block tiles. This is a different path from the MoE grouped GEMM later in this guide. Do not reuse the A100 lesson&#x27;s128×128 or grid(96,4,1).</p><p>Global scratch bytes for BF16 are64×8192×2=1MiB. This scratch is not dynamic shared memory. Shared staging holds only the currently processed tile/chunks per CTA. Source: <a class="source" href="deep_sources.html?file=attention&amp;line=143#L143" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L143">join ↗</a>, <a class="source" href="deep_sources.html?file=quant_ops&amp;line=684#L684" target="_blank" rel="noopener" title="max/python/max/nn/quant_ops.py · L684">format dispatch ↗</a>, <a class="source" href="deep_sources.html?file=qkv_kernel&amp;line=2508#L2508" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache_ragged.mojo · L2508">scratch ↗</a>, <a class="source" href="deep_sources.html?file=quant_gpu&amp;line=2261#L2261" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L2261">SM100 guard and two duties ↗</a>.</p><details class="comment"><summary>Source excerpt · join Q/K/V declarations</summary><div><p><a class="source" href="deep_sources.html?file=attention&amp;line=143#L143" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L143">Open the complete source ↗</a> · L143–158</p><pre class="diagram"><code>  143      <span class="tok-key">def</span> wqkv(self) -&gt; TensorValue:
+  144          wq: TensorValue = self.q_proj.weight
+  145          wk: TensorValue = self.k_proj.weight
+  146          wv: TensorValue = self.v_proj.weight
+  147          <span class="tok-key">return</span> ops.concat((wq, wk, wv)).to(self.devices[0])
+  148
+  149      <span class="tok-key">def</span> _qkv_weight_scale(self) -&gt; TensorValue:
+  150          assert self.q_proj.weight_scale is not None
+  151          assert self.k_proj.weight_scale is not None
+  152          assert self.v_proj.weight_scale is not None
+  153          q_scale_w = self.q_proj.weight_scale
+  154          k_scale_w = self.k_proj.weight_scale
+  155          v_scale_w = self.v_proj.weight_scale
+  156          q_scale: TensorValue | Weight = (
+  157              q_scale_w.reshape((1,)) <span class="tok-key">if</span> len(q_scale_w.shape) == 0 <span class="tok-key">else</span> q_scale_w
+  158          )</code></pre></div></details><details class="comment"><summary>Source excerpt · allocate selected FP8 GEMM scratch</summary><div><p><a class="source" href="deep_sources.html?file=qkv_kernel&amp;line=2540#L2540" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache_ragged.mojo · L2540">Open the complete source ↗</a> · L2540–2560</p><pre class="diagram"><code> 2540      <span class="tok-key">var</span> scratch_buffer = context.enqueue_create_buffer[output_dtype](
+ 2541          TOTAL_SEQ_LEN * N
+ 2542      )
+ 2543      <span class="tok-key">var</span> c_tt = TileTensor(
+ 2544          ptr=scratch_buffer.unsafe_ptr(),
+ 2545          layout=row_major((TOTAL_SEQ_LEN, Idx[N])),
+ 2546      )
+ 2547
+ 2548      blockwise_scaled_fp8_with_epilogue[
+ 2549          transpose_b=True,
+ 2550          scales_granularity_mnk=scales_granularity_mnk,
+ 2551          has_epilogue_fn=True,
+ 2552      ](
+ 2553          c_tt,
+ 2554          hidden_state,
+ 2555          weight,
+ 2556          input_scale,
+ 2557          weight_scale,
+ 2558          context,
+ 2559          epilogue_fn,
+ 2560      )</code></pre></div></details><details class="comment"><summary>Source excerpt · SM100 matmul followed by mapped epilogue</summary><div><p><a class="source" href="deep_sources.html?file=quant_gpu&amp;line=2325#L2325" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L2325">Open the complete source ↗</a> · L2325–2348</p><pre class="diagram"><code> 2325              <span class="tok-key">def</span> value_epilogue_wrapper[
+ 2326                  simd_width: Int, alignment: Int = 1
+ 2327              ](idx: Coord) {<span class="tok-key">var</span> c, <span class="tok-key">var</span> epilogue_fn}:
+ 2328                  <span class="tok-key">var</span> c_val = c.load[simd_width](idx)
+ 2329                  epilogue_fn[c_type, simd_width, alignment=alignment](idx, c_val)
+ 2330
+ 2331              blockwise_fp8_matmul[
+ 2332                  transpose_b=transpose_b,
+ 2333                  a_scales_type=a_scales_type,
+ 2334                  b_scales_type=b_scales_type,
+ 2335                  config=matmul_config,
+ 2336                  n_scale_granularity=scales_granularity_mnk[1],
+ 2337              ](c, a, b, a_scales, b_scales, ctx)
+ 2338              elementwise[
+ 2339                  simd_size,
+ 2340                  target=<span class="tok-string">&quot;gpu&quot;</span>,
+ 2341                  _trace_description=<span class="tok-string">&quot;elementwise_blockwise_scaled_fp8_epilogue&quot;</span>,
+ 2342              ](value_epilogue_wrapper, Coord(m, n), ctx)
+ 2343          <span class="tok-key">else</span>:
+ 2344              blockwise_fp8_matmul[
+ 2345                  transpose_b=transpose_b,
+ 2346                  a_scales_type=a_scales_type,
+ 2347                  b_scales_type=b_scales_type,
+ 2348                  config=matmul_config,</code></pre></div></details></section><section class="math-section" id="qk-norm"><h2>05 · Q/K RMSNorm: full projection widths and cache callbacks</h2><p>Q and K have different normalization widths. Q reduces6144 values per token. K reduces1024. Dividing Q by128 or K by128 would implement a different model.</p><pre class="diagram text"><code>Q[64,48,128] → flatten[64,6144]
+    mean_Q[t]=Σ(c=0…6143) Q[t,c]² /6144
+    Qhat[t,c]=Q[t,c]×rsqrt(mean_Q[t]+eps)×gammaQ[c]
+            → reshape[64,48,128]
+
+K cache current token row:8 heads ×128 channels
+    mean_K[t]=Σ(c=0…1023) K[t,c]² /1024
+    Khat[t,c]=K[t,c]×rsqrt(mean_K[t]+eps)×gammaK[c]</code></pre><p>The Q Python helper flattens the projection explicitly before <code>ops.rms_norm</code>. The K helper supplies callbacks to the same normalization family, allowing a logical row to live in paged storage rather than a contiguous temporary matrix.</p><pre class="diagram text"><code>key_cache_input_fn(idx=(t,c))
+  bi,ti       = locate t in input_row_offsets
+  p           = cache_lengths[bi]+ti
+  head,dim    = divmod(c,128)
+  return k_cache.load(bi,p,head,dim)
+
+rowwise RMSNorm performs the1024-value reduction and gamma scaling
+
+key_cache_output_fn(idx=(t,c),value)
+  recompute the same bi,p,head,dim
+  k_cache.store(bi,p,head,dim,value)</code></pre><p>The input/output callbacks map storage. They do not change the mathematical reduction width. New K entries are normalized in place after QKV stores and before RoPE. V is unaffected. The block-local reduction needs synchronization between participating lanes; the graph chain/stream protocol orders the separate cache-writing operations.</p><p>Watch token5, K coordinate263: head=2,dim=7. This coordinate&#x27;s value contributes to the same statistic as all other1023 K values for token5. Source: <a class="source" href="deep_sources.html?file=attention&amp;line=275#L275" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L275">Q helper ↗</a>, <a class="source" href="deep_sources.html?file=norm_cache&amp;line=2538#L2538" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L2538">K helper ↗</a>, <a class="source" href="deep_sources.html?file=norm_cache&amp;line=2611#L2611" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L2611">load callback ↗</a>, <a class="source" href="deep_sources.html?file=norm_cache&amp;line=2645#L2645" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L2645">store callback ↗</a>.</p><details class="comment"><summary>Source excerpt · full Q-projection reduction</summary><div><p><a class="source" href="deep_sources.html?file=attention&amp;line=275#L275" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L275">Open the complete source ↗</a> · L275–295</p><pre class="diagram"><code>  275      <span class="tok-key">def</span> _apply_q_rms_norm(self, xq: TensorValue) -&gt; TensorValue:
+  276          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Apply per-projection RMSNorm to Q matching the HF reference.
+  277
+  278          The HF reference applies RMSNorm to the flat Q projection output
+  279          [seq, n_heads * head_dim] before reshaping to heads. RMS is
+  280          computed across ALL heads together (6144 dims), not per-head (128).
+  281          &quot;</span><span class="tok-string">&quot;&quot;</span>
+  282          q_dim = self.n_heads * self.kv_params.head_dim
+  283          xq_flat = ops.reshape(xq, shape=[-1, q_dim])
+  284          xq_normed = ops.rms_norm(
+  285              xq_flat,
+  286              weight=self.q_norm.to(xq.device),
+  287              epsilon=self.qk_norm_eps,
+  288          )
+  289          <span class="tok-key">return</span> xq_normed.reshape((-1, self.n_heads, self.kv_params.head_dim))
+  290
+  291      <span class="tok-key">def</span> __call__(
+  292          self,
+  293          layer_idx: TensorValue,
+  294          x: TensorValue,
+  295          kv_collection: PagedCacheValues,</code></pre></div></details><details class="comment"><summary>Source excerpt · load a logical row through paged cache</summary><div><p><a class="source" href="deep_sources.html?file=norm_cache&amp;line=2611#L2611" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L2611">Open the complete source ↗</a> · L2611–2649</p><pre class="diagram"><code> 2611      <span class="tok-key">def</span> key_cache_input_fn[
+ 2612          width: Int, alignment: Int
+ 2613      ](idx: Coord) {<span class="tok-key">var</span> k_cache, <span class="tok-key">var</span> input_row_offsets} -&gt; SIMD[dtype, width]:
+ 2614          <span class="tok-key">comptime</span> assert (
+ 2615              idx.rank == rank
+ 2616          ), <span class="tok-string">&quot;rms_norm_key_cache input lambda index should have rank &quot;</span> + String(
+ 2617              rank
+ 2618          )
+ 2619
+ 2620          <span class="tok-key">var</span> global_token_idx = Int(idx[0])
+ 2621          <span class="tok-key">var</span> batch_idx, token_idx = get_batch_and_token_idx_from_row_offsets(
+ 2622              input_row_offsets, global_token_idx
+ 2623          )
+ 2624
+ 2625          <span class="tok-key">var</span> cache_length = k_cache.cache_length(batch_idx)
+ 2626          <span class="tok-key">var</span> cache_token_idx = token_idx + cache_length
+ 2627
+ 2628          <span class="tok-key">var</span> head_idx: Int
+ 2629          <span class="tok-key">var</span> head_dim_idx: Int
+ 2630
+ 2631          <span class="tok-key">comptime</span> <span class="tok-key">if</span> per_head_norm:
+ 2632              head_idx = Int(idx[1])
+ 2633              head_dim_idx = Int(idx[2])
+ 2634          <span class="tok-key">else</span>:
+ 2635              head_idx, head_dim_idx = divmod(Int(idx[1]), params.head_size)
+ 2636
+ 2637          <span class="tok-key">return</span> k_cache.load[width=width](
+ 2638              bs=batch_idx,
+ 2639              tok_idx=cache_token_idx,
+ 2640              head_idx=head_idx,
+ 2641              head_dim_idx=head_dim_idx,
+ 2642          ).cast[dtype]()
+ 2643
+ 2644      @inline(.always)
+ 2645      <span class="tok-key">def</span> key_cache_output_fn[
+ 2646          width: SIMDLength, alignment: Int
+ 2647      ](idx: Coord, val: SIMD[dtype, width]) {
+ 2648          <span class="tok-key">var</span> k_cache, <span class="tok-key">var</span> input_row_offsets
+ 2649      } -&gt; None:</code></pre></div></details><details class="comment"><summary>Source excerpt · write normalized K back</summary><div><p><a class="source" href="deep_sources.html?file=norm_cache&amp;line=2645#L2645" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L2645">Open the complete source ↗</a> · L2645–2683</p><pre class="diagram"><code> 2645      <span class="tok-key">def</span> key_cache_output_fn[
+ 2646          width: SIMDLength, alignment: Int
+ 2647      ](idx: Coord, val: SIMD[dtype, width]) {
+ 2648          <span class="tok-key">var</span> k_cache, <span class="tok-key">var</span> input_row_offsets
+ 2649      } -&gt; None:
+ 2650          <span class="tok-key">comptime</span> assert (
+ 2651              idx.rank == rank
+ 2652          ), <span class="tok-string">&quot;rms_norm_key_cache output lambda index should have rank &quot;</span> + String(
+ 2653              rank
+ 2654          )
+ 2655
+ 2656          <span class="tok-key">var</span> global_token_idx = Int(idx[0])
+ 2657          <span class="tok-key">var</span> batch_idx, token_idx = get_batch_and_token_idx_from_row_offsets(
+ 2658              input_row_offsets, global_token_idx
+ 2659          )
+ 2660
+ 2661          <span class="tok-key">var</span> cache_length = k_cache.cache_length(batch_idx)
+ 2662          <span class="tok-key">var</span> cache_token_idx = token_idx + cache_length
+ 2663
+ 2664          <span class="tok-key">var</span> head_idx: Int
+ 2665          <span class="tok-key">var</span> head_dim_idx: Int
+ 2666
+ 2667          <span class="tok-key">comptime</span> <span class="tok-key">if</span> per_head_norm:
+ 2668              head_idx = Int(idx[1])
+ 2669              head_dim_idx = Int(idx[2])
+ 2670          <span class="tok-key">else</span>:
+ 2671              head_idx, head_dim_idx = divmod(Int(idx[1]), params.head_size)
+ 2672          k_cache.store(
+ 2673              bs=batch_idx,
+ 2674              tok_idx=cache_token_idx,
+ 2675              head_idx=head_idx,
+ 2676              head_dim_idx=head_dim_idx,
+ 2677              val=val.cast[cache_dtype](),
+ 2678          )
+ 2679
+ 2680      <span class="tok-key">with</span> Trace[TraceLevel.OP, target=target](
+ 2681          <span class="tok-string">&quot;rms_norm_kv_cache_ragged_paged_nhead_&quot;</span>
+ 2682          + String(kv_collection.kv_params.num_heads)
+ 2683          + <span class="tok-string">&quot;.hdim_&quot;</span></code></pre></div></details></section><section class="math-section" id="partial-rope"><h2>06 · Partial RoPE: exact pairs, frequencies and GPU callback</h2><p>MiniMax rotates the first 64 channels of each Q/K head in this non-interleaved path. It pairs prefix channel j withj+32 for j=0…31. Channels64…127 pass through. This is neither a rotation of all 128 channels nor adjacent-pair interleaving.</p><pre class="diagram text"><code>ν_j = 5000000^(−2j/64)
+φ   = position ×ν_j
+
+old_a = x[j]             old_b = x[j+32]
+y[j]    = old_a cosφ − old_b sinφ
+y[j+32] = old_a sinφ + old_b cosφ
+
+Both formulas use the OLD pair. Do not overwrite old_a then reuse y[j].</code></pre><p>The coefficient tensor has 32 cosine/sine pairs, flattened to 64 scalars per position. The callback obtains <code>rope_dim</code> from this width. The MiniMax subclass divides the frequency exponent by64, not128.</p><pre class="diagram text"><code>rope_fn[width,alignment](idx)
+  idx=(token_row,head_axis,channel_group)
+  bi = request containing token_row
+  ti = token_row−offsets[bi]
+  position = cache_lengths[bi]+ti
+  head_axis&lt;48     → Q output
+  head_axis≥48     → K cache head(head_axis−48)</code></pre><p>For our rank, offsets=[0,64]. Row5 has bi=0,ti=5,position5 during prefill. At the next decode invocation, offsets=[0,1], row0 has position64 because the prefix cache has 64 tokens. <code>bi</code> is a request index within that rank&#x27;s local batch; it is not the GPU rank.</p><p>The semantic callback domain is[64,56,128]. Elementwise selects a SIMD width and backend traversal; <code>_GridStrideKernel</code> and <code>_ClcKernel</code> are available backend forms. The callback executes inside the selected kernel entry. A kernel can grid-stride over more coordinate groups than resident threads.</p><p>Q suffix callbacks copy identity-transformed values into Q output. K suffix work returns without modifying those already-normalized cache values. The K helper rotates only current-token positions; old cached prefixes remain available. Source: <a class="source" href="deep_sources.html?file=qk_rope&amp;line=406#L406" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L406">branch ↗</a>, <a class="source" href="deep_sources.html?file=qk_rope&amp;line=420#L420" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L420">callback ↗</a>, <a class="source" href="deep_sources.html?file=qk_rope&amp;line=111#L111" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L111">Q helper ↗</a>, <a class="source" href="deep_sources.html?file=qk_rope&amp;line=217#L217" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L217">K helper ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">backend ↗</a>.</p><div class="animation" data-animation><h3>Watch · the same Q/K pair at different positions</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">prefix0…31</div><div class="anim-box">prefix32…63</div><div class="anim-box">unchanged64…95</div><div class="anim-box">unchanged96…127</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Position0, pair j=0", "active": [0, 1], "watch": "nu_0=1; angle=0; cos=1.000000; sin=0.000000\nx[0]=2; x[32]=3 \u2192 y[0]=2.000000, y[32]=3.000000\nChannels64\u2026127 unchanged. Apply independently to each Q/K head."}, {"title": "Position1, pair j=0", "active": [0, 1], "watch": "nu_0=1; angle=1; cos=0.540302; sin=0.841471\nx[0]=2; x[32]=3 \u2192 y[0]=-1.443808, y[32]=3.303849\nChannels64\u2026127 unchanged. Apply independently to each Q/K head."}, {"title": "Position5, pair j=0", "active": [0, 1], "watch": "nu_0=1; angle=5; cos=0.283662; sin=-0.958924\nx[0]=2; x[32]=3 \u2192 y[0]=3.444097, y[32]=-1.066862\nChannels64\u2026127 unchanged. Apply independently to each Q/K head."}, {"title": "Position64, pair j=0", "active": [0, 1], "watch": "nu_0=1; angle=64; cos=0.391857; sin=0.920026\nx[0]=2; x[32]=3 \u2192 y[0]=-1.976364, y[32]=3.015624\nChannels64\u2026127 unchanged. Apply independently to each Q/K head."}]</script></div><details class="comment"><summary>Source excerpt · MiniMax frequency exponent</summary><div><p><a class="source" href="deep_sources.html?file=rope&amp;line=52#L52" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/rotary_embedding.py · L52">Open the complete source ↗</a> · L52–67</p><pre class="diagram"><code>   52          rotary_dim = int(partial_rotary_factor * n)
+   53          rope_angles = rotary_dim <span class="tok-comment">// 2</span>
+   54
+   55          iota = ops.range(
+   56              0,
+   57              2 * rope_angles,
+   58              step=2,
+   59              dtype=DType.float64,
+   60              device=DeviceRef.CPU(),
+   61          )
+   62          <span class="tok-comment"># Normalize by rotary_dim (not head_dim) to match HF reference</span>
+   63          inv_freq_rotated = ops.cast(
+   64              1.0 / (self.theta ** (iota / rotary_dim)), DType.float32
+   65          )
+   66
+   67          <span class="tok-key">return</span> inv_freq_rotated</code></pre></div></details><details class="comment"><summary>Source excerpt · selected prefix branch</summary><div><p><a class="source" href="deep_sources.html?file=qk_rope&amp;line=406#L406" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L406">Open the complete source ↗</a> · L406–412</p><pre class="diagram"><code>  406      <span class="tok-key">comptime</span> has_nope_prefix = has_nope and not interleaved
+  407      <span class="tok-key">comptime</span> <span class="tok-key">if</span> has_nope and not interleaved:
+  408          <span class="tok-key">comptime</span> assert (
+  409              rope_dim % 2 == 0
+  410          ), <span class="tok-string">&quot;prefix partial RoPE rope_dim must be even for split layout&quot;</span>
+  411
+  412      <span class="tok-key">var</span> k_cache = kv_collection.get_key_cache(Int(layer_idx))</code></pre></div></details><details class="comment"><summary>Source excerpt · token/request/position watch</summary><div><p><a class="source" href="deep_sources.html?file=qk_rope&amp;line=420#L420" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L420">Open the complete source ↗</a> · L420–450</p><pre class="diagram"><code>  420      <span class="tok-key">def</span> rope_fn[width: Int, alignment: Int = 1](idx: Coord) {<span class="tok-key">var</span>}:
+  421          <span class="tok-key">comptime</span> assert idx.rank == 3, <span class="tok-string">&quot;Invalid rank passed to rope kernel&quot;</span>
+  422
+  423          <span class="tok-key">comptime</span> <span class="tok-key">if</span> width == 1:
+  424              <span class="tok-key">return</span>
+  425          <span class="tok-key">else</span>:
+  426              <span class="tok-key">var</span> global_token_idx = Int(idx[0])
+  427
+  428              <span class="tok-key">var</span> batch_idx: Int = get_batch_from_row_offsets(
+  429                  input_row_offsets, global_token_idx
+  430              )
+  431              <span class="tok-key">var</span> token_idx = Int(
+  432                  UInt32(global_token_idx) - input_row_offsets[batch_idx]
+  433              )
+  434              <span class="tok-key">var</span> head_idx = Int(idx[1])
+  435              <span class="tok-key">var</span> head_dim_idx = Int(idx[2])
+  436
+  437              <span class="tok-comment"># Use position_ids if provided, otherwise fall back to cache calculation</span>
+  438              <span class="tok-key">var</span> post_seq_idx = k_cache.cache_length(batch_idx) + token_idx
+  439
+  440              <span class="tok-key">var</span> position_ids_idx = post_seq_idx
+  441              <span class="tok-key">if</span> <span class="tok-key">case</span> .Some(position_ids) = position_ids:
+  442                  <span class="tok-key">comptime</span> PIdTensor = type_of(position_ids)
+  443                  <span class="tok-key">comptime</span> assert PIdTensor.flat_rank == 2
+  444
+  445                  <span class="tok-key">comptime</span> <span class="tok-key">if</span> <span class="tok-key">case</span> .Some(sections) = mrope_section:
+  446                      <span class="tok-key">var</span> section_idx = 0
+  447
+  448                      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(len(sections)):
+  449                          <span class="tok-key">comptime</span> val = Int(sections[i])
+  450                          <span class="tok-key">if</span> head_dim_idx &lt; val:</code></pre></div></details><details class="comment"><summary>Source excerpt · Q and K helper calls</summary><div><p><a class="source" href="deep_sources.html?file=qk_rope&amp;line=487#L487" target="_blank" rel="noopener" title="max/kernels/src/nn/fused_qk_rope.mojo · L487">Open the complete source ↗</a> · L487–525</p><pre class="diagram"><code>  487              <span class="tok-key">if</span> is_q_proj:
+  488                  rope_q_proj[
+  489                      interleaved=interleaved,
+  490                      has_nope_prefix=has_nope_prefix,
+  491                      rope_dim=rope_dim,
+  492                      alignment=_alignment,
+  493                  ](
+  494                      q_proj,
+  495                      output,
+  496                      idx,
+  497                      f_c_temp,
+  498                      q_head_size,
+  499                  )
+  500              <span class="tok-key">else</span>:
+  501                  <span class="tok-key">comptime</span> <span class="tok-key">if</span> has_nope_prefix:
+  502                      <span class="tok-key">if</span> head_dim_idx &gt;= rope_dim:
+  503                          <span class="tok-key">return</span>
+  504                  <span class="tok-key">elif</span> has_nope:
+  505                      <span class="tok-key">if</span> head_dim_idx &lt; unroped_dim:
+  506                          <span class="tok-key">return</span>
+  507
+  508                  head_idx -= num_q_heads
+  509                  <span class="tok-comment"># in case k_head_size != q_head_size</span>
+  510                  head_dim_idx += k_head_size - q_head_size
+  511                  rope_k_cache[
+  512                      interleaved=interleaved,
+  513                      has_nope_prefix=has_nope_prefix,
+  514                      rope_prefix_dim=rope_dim,
+  515                  ](
+  516                      k_cache,
+  517                      batch_idx,
+  518                      head_idx,
+  519                      post_seq_idx,
+  520                      head_dim_idx,
+  521                      f_c_temp,
+  522                      k_head_size,
+  523                  )
+  524
+  525      <span class="tok-key">var</span> launch_shape = (</code></pre></div></details></section><section class="math-section" id="kv-math"><h2>07 · KV append and page addressing, including views</h2><p>The QKV store callback maps joined output columns into three destinations. Q is a transient output. K and V enter persistent paged storage for this layer.</p><pre class="diagram text"><code>column c                     destination and head/channel
+0 ≤c&lt;6144                    Q[t,c]
+6144 ≤c&lt;7168                 K: divmod(c−6144,128)
+7168 ≤c&lt;8192                 V: divmod(c−7168,128)</code></pre><p>K normalization and RoPE later modify K&#x27;s current entries. V stays as produced by QKV. A KV view holds storage plus address/layout information; constructing a view does not allocate another pool or duplicate stored prefix tokens.</p><pre class="diagram text"><code>Illustrative page sizeP=16, cache positionp=53
+logical page=53//16=3; slot=53%16=5
+LUT[request0,logical page3]=physical page91
+
+base pool + layer7 + K/V selector + physical page91
+          + slot5 + head2 + channel7</code></pre><p>The actual byte address follows the source strides/layout. The drawing gives logical selectors without assuming a universal physical dimension order. K and V views select different halves/kinds within the managed storage. <code>layer_idx=7</code> selects that decoder layer&#x27;s entries; it is unrelated to the expert index.</p><p>With BF16 cache, one cached token at one layer needs2×8×128×2=4096 bytes for K and V. Across62 layers that is253952 bytes=248KiB per token, excluding padding/page/metadata overhead. For one 64-token request it is15.5MiB; across eight such requests124MiB. This is payload math, not the allocated KV pool capacity.</p><p>Data/chain order is QKV store→K RMSNorm→K partial RoPE→attention read. Prefix ownership/cache length updates belong to the cache manager and request protocol. Source: <a class="source" href="deep_sources.html?file=l_kv_types&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/kv_cache/types.mojo · L1">typed cache views/addressing ↗</a>, <a class="source" href="deep_sources.html?file=qkv_kernel&amp;line=868#L868" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache_ragged.mojo · L868">output mapping ↗</a>, <a class="source" href="deep_sources.html?file=norm_cache&amp;line=263#L263" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache.mojo · L263">K view ↗</a>.</p><details class="comment"><summary>Source excerpt · split output columns into Q and K/V cache writes</summary><div><p><a class="source" href="deep_sources.html?file=qkv_kernel&amp;line=868#L868" target="_blank" rel="noopener" title="max/kernels/src/nn/kv_cache_ragged.mojo · L868">Open the complete source ↗</a> · L868–932</p><pre class="diagram"><code>  868  <span class="tok-key">def</span> _store_fused_qkv_element[
+  869      dtype: DType,
+  870      val_dtype: DType,
+  871      cache_t: KVCacheT,
+  872      width: SIMDLength,
+  873      <span class="tok-comment">//,</span>
+  874      *,
+  875      mla: Bool,
+  876  ](
+  877      output: TileTensor[mut=True, dtype, address_space=.GENERIC, ...],
+  878      input_row_offsets: TileTensor[
+  879          mut=False, .uint32, address_space=.GENERIC, ...
+  880      ],
+  881      k_cache: cache_t,
+  882      v_cache: OptionalReg[cache_t],
+  883      q_dim: Int,
+  884      qk_offset: Int,
+  885      idx: Coord,
+  886      output_val: SIMD[val_dtype, width],
+  887  ):
+  888      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Stores one fused-QKV output vector: Q columns go to `output`, K and V
+  889      columns go to their cache.
+  890
+  891      With `mla`, every non-Q column belongs to the single latent head in
+  892      `k_cache` and `v_cache` is unused.
+  893      &quot;</span><span class="tok-string">&quot;&quot;</span>
+  894      <span class="tok-key">comptime</span> kv_type = cache_t.dtype
+  895      <span class="tok-key">comptime</span> kv_params = cache_t.kv_params
+  896
+  897      <span class="tok-key">var</span> col = Int(idx[1])
+  898      <span class="tok-key">if</span> col &lt; q_dim:
+  899          output.store[alignment=align_of[dtype]()](
+  900              idx,
+  901              rebind[SIMD[dtype, width]](output_val),
+  902          )
+  903          <span class="tok-key">return</span>
+  904
+  905      <span class="tok-key">var</span> global_token_idx = Int(idx[0])
+  906
+  907      <span class="tok-key">var</span> batch_idx: Int = get_batch_from_row_offsets(
+  908          input_row_offsets, global_token_idx
+  909      )
+  910
+  911      <span class="tok-key">var</span> token_idx = Int(UInt32(global_token_idx) - input_row_offsets[batch_idx])
+  912
+  913      <span class="tok-key">var</span> h_idx: Int
+  914      <span class="tok-key">var</span> hd_idx: Int
+  915      <span class="tok-key">var</span> cache: cache_t
+  916
+  917      <span class="tok-key">comptime</span> <span class="tok-key">if</span> mla:
+  918          cache = k_cache
+  919          h_idx = 0
+  920          hd_idx = col - q_dim
+  921      <span class="tok-key">else</span>:
+  922          <span class="tok-key">if</span> col &lt; qk_offset:
+  923              cache = k_cache
+  924              h_idx, hd_idx = udivmod(col - q_dim, kv_params.head_size)
+  925          <span class="tok-key">else</span>:
+  926              cache = v_cache.value()
+  927              h_idx, hd_idx = udivmod(col - qk_offset, kv_params.head_size)
+  928
+  929      <span class="tok-key">var</span> cache_length = cache.cache_length(batch_idx)
+  930      <span class="tok-key">var</span> cache_token_idx = token_idx + cache_length
+  931      cache.store(
+  932          batch_idx,</code></pre></div></details></section><section class="math-section" id="attention-math"><h2>08 · GQA = scores, causal softmax and weighted V together</h2><p>Query head h uses KV head floor(h/6). For h=13, KV head2 supplies both keys and values. Heads12…17 share that KV head, but each has a different query projection and its own probability distribution.</p><pre class="diagram text"><code>For head13 and token t:
+s[t,p] = Σ(d=0…127) Qhat_rot[t,13,d] Khat_rot[p,2,d] /sqrt128
+s[t,p] = −∞ when p &gt; prefix_length+t
+
+P[t,p] = exp(s[t,p]−max(s[t,:])) / Σ_visible exp(s[t,p]−max(s[t,:]))
+O[t,13,d] = Σ_visible P[t,p] V[p,2,d]</code></pre><p>For prefix-free prefill, conceptual scores for one request have shape[48,64,64]. Token5 can see only positions0…5. For next decode it has one query row and 65 visible key positions. These conceptual matrices explain the math; FlashAttention avoids a full stored score/probability matrix.</p><p>Online softmax uses chunks of K/V. For one query row/head it carries running maximum m, denominator l and numerator o[d]. When a new tile raises the maximum, previous l/o must be rescaled.</p><pre class="diagram text"><code>new_m = max(old_m, tile_max)
+alpha = exp(old_m−new_m)
+p     = exp(tile_scores−new_m)
+new_l = alpha×old_l + sum(p)
+new_o = alpha×old_o + p@V_tile
+final O = new_o/new_l</code></pre><p>This is how chunks combine into the same full softmax result. Averaging tile-local softmax outputs is wrong because each tile has another denominator. Split-key implementations merge partial outputs with their max/logsumexp information for the same reason.</p><p>Source path: <a class="source" href="deep_sources.html?file=attention&amp;line=361#L361" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L361">Python causal GQA ↗</a>, <a class="source" href="deep_sources.html?file=l_builtin_attention&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/attention.mojo · L1">registered attention ↗</a>, <a class="source" href="deep_sources.html?file=l_mha&amp;line=2430#L2430" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/mha.mojo · L2430">host dispatcher ↗</a>, <a class="source" href="deep_sources.html?file=sm100_attention&amp;line=365#L365" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo · L365">SM100 dispatch ↗</a>.</p><div class="animation" data-animation><h3>Watch · online softmax for token5, head13, one output channel</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">key0</div><div class="anim-box">key1</div><div class="anim-box">key2</div><div class="anim-box">key3</div><div class="anim-box">key4</div><div class="anim-box">key5</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Watch query token5, key tile0", "active": [0, 1], "done": [], "watch": "Illustrative scores for visible keys0\u20265; future keys6\u202663 are masked.\ns=[0.2, -0.4]; V[d]=[2, 4]\nm=0.200000, l=1.548812, o[d]=4.195247; current o/l=2.708687\nReal kernel tile widths differ; this stepper isolates online-softmax arithmetic."}, {"title": "Watch query token5, key tile1", "active": [2, 3], "done": [0, 1], "watch": "Illustrative scores for visible keys0\u20265; future keys6\u202663 are masked.\ns=[1.1, 0.6]; V[d]=[-1, 3]\nm=1.100000, l=2.236230, o[d]=2.525252; current o/l=1.129245\nReal kernel tile widths differ; this stepper isolates online-softmax arithmetic."}, {"title": "Watch query token5, key tile2", "active": [4, 5], "done": [0, 1, 2, 3], "watch": "Illustrative scores for visible keys0\u20265; future keys6\u202663 are masked.\ns=[-0.8, 0.3]; V[d]=[5, 7]\nm=1.100000, l=2.835128, o[d]=6.418398; current o/l=2.263883\nReal kernel tile widths differ; this stepper isolates online-softmax arithmetic."}]</script></div><details class="comment"><summary>Source excerpt · causal Python call</summary><div><p><a class="source" href="deep_sources.html?file=attention&amp;line=361#L361" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L361">Open the complete source ↗</a> · L361–373</p><pre class="diagram"><code>  361          attn_out = flash_attention_ragged(
+  362              self.kv_params,
+  363              input=xq,
+  364              kv_collection=kv_collection,
+  365              layer_idx=layer_idx,
+  366              input_row_offsets=input_row_offsets,
+  367              mask_variant=MHAMaskVariant.CAUSAL_MASK,
+  368              scale=self.scale,
+  369          )
+  370
+  371          <span class="tok-comment"># Output projection</span>
+  372          attn_out = ops.reshape(attn_out, shape=[total_seq_len, -1])
+  373          <span class="tok-key">return</span> self.o_proj(attn_out)</code></pre></div></details><details class="comment"><summary>Source excerpt · actual SM100 entry and launch contract</summary><div><p><a class="source" href="deep_sources.html?file=sm100_attention&amp;line=797#L797" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo · L797">Open the complete source ↗</a> · L797–853</p><pre class="diagram"><code>  797                          <span class="tok-key">comptime</span> KernelStruct = SM100MHA2Q[
+  798                              q_tma_op.tile_shape,
+  799                              q_tma_op.desc_shape,
+  800                              KVType,
+  801                              output_type,
+  802                              MaskType,
+  803                              SchedulerType,
+  804                              fa4_config,
+  805                              ValidLengthType,
+  806                              SinkType,
+  807                              KVRowOffsetsType,
+  808                              _is_cache_length_accurate,
+  809                              MaxPromptLenType,
+  810                              PartitionType,
+  811                          ]
+  812                          <span class="tok-comment"># Every config uses the static `kernel` entry; the cluster</span>
+  813                          <span class="tok-comment"># size is baked into its `nvvm.cluster_dim` metadata.</span>
+  814                          <span class="tok-key">comptime</span> kernel = KernelStruct.kernel
+  815
+  816                          <span class="tok-key">var</span> cluster_dim: OptionalReg[Dim] = None
+  817                          <span class="tok-comment"># Unifies pair-CTA (cluster_size==2) and num_q==1 split-K</span>
+  818                          <span class="tok-comment"># (cluster_size==P): both are the comptime `cluster_size()`,</span>
+  819                          <span class="tok-comment"># matching the static `nvvm.cluster_dim` metadata on the</span>
+  820                          <span class="tok-comment"># `kernel` entry (split-K is compiled once per static P).</span>
+  821                          <span class="tok-key">comptime</span> <span class="tok-key">if</span> fa4_config.cluster_size() &gt; 1:
+  822                              cluster_dim = Dim(fa4_config.cluster_size(), 1, 1)
+  823                          <span class="tok-key">comptime</span> name = String(
+  824                              <span class="tok-string">&quot;nq&quot;</span>,
+  825                              fa4_config.num_q,
+  826                              <span class="tok-string">&quot;d&quot;</span>,
+  827                              fa4_config.qk_depth,
+  828                              <span class="tok-string">&quot;qh&quot;</span>,
+  829                              fa4_config.num_q_heads,
+  830                              <span class="tok-string">&quot;kvh&quot;</span>,
+  831                              fa4_config.num_kv_heads,
+  832                              <span class="tok-string">&quot;.&quot;</span>,
+  833                          )
+  834                          ctx.enqueue_function[kernel](
+  835                              q_tma_op,
+  836                              k_tma_op,
+  837                              v_tma_op,
+  838                              ragged_tma_store,
+  839                              k,
+  840                              scale,
+  841                              batch_size,
+  842                              max_cache_valid_length,
+  843                              pack,
+  844                              <span class="tok-comment"># Total query-row count, used only by the workspace</span>
+  845                              <span class="tok-comment"># (traditional/unfused) split-K egress as the per-partition</span>
+  846                              <span class="tok-comment"># `o_partial`/`lse_partial` row stride; harmless (unused)</span>
+  847                              <span class="tok-comment"># for every other config.</span>
+  848                              UInt32(num_rows_q),
+  849                              grid_dim=SchedulerType.grid_dim(
+  850                                  batch_size,
+  851                                  block_x,
+  852                                  num_partitions.as_uint32(),
+  853                              ),</code></pre></div></details></section><section class="math-section" id="attention-gpu"><h2>09 · SM100 attention warps: loads, two matrix products and correction</h2><p>The B200 attention path is not just a call to the QKV GEMM kernel. It fuses QKᵀ, masking/online softmax and PV while reading paged K/V. The implementation assigns warps different duties and coordinates them with shared/TMEM pipelines.</p><pre class="diagram text"><code>load warp              MMA warp             softmax warps        correction warps
+Q/K/V tiles ─ready─→    QKᵀ scores ─ready─→   mask,max,exp,sum ─→   running scale/output
+                            ↑                       │
+                            └────── P @ V ←─────────┘</code></pre><p>In the linked <code>SM100MHA2Q.kernel</code> role dispatch, warps0…7 handle softmax,8…11 correction,13 loads, and 12 MMA. Other warps serve initialization/unused roles as the selected configuration dictates. The code also has a runtime1Q-compatible path. These are source branch roles, not a claim that every 64-token case runs the same2Q configuration.</p><p>The host constructs <code>KernelStruct=SM100MHA2Q[...]</code> and enqueues <code>KernelStruct.kernel</code>. Grid comes from <code>SchedulerType.grid_dim(batch_size,block_x,num_partitions)</code>; block threads and shared-memory bytes come from the selected FA4 configuration. Cluster size/split-key choices depend on the dispatcher. This guide does not substitute an arbitrary256-thread grid for those contracts.</p><pre class="diagram text"><code>watch for one scheduled work tile
+  request        = local request0
+  query head(s)  = selected48-head output group
+  KV head        = GQA mapping
+  query rows     = a tile within64 rows
+  visible keys   = cache prefix + current causal range
+  K/V addresses  = page table lookup, not contiguous dense B assumption</code></pre><p>Load completion and buffer-reuse barriers protect shared tiles. MMA completion makes score/output fragments available in TMEM. Softmax and correction warps retain per-query statistics. Epilogue writes only the output region assigned to the work tile. Source: <a class="source" href="deep_sources.html?file=sm100_attention_body&amp;line=79#L79" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo · L79">kernel structure ↗</a>, <a class="source" href="deep_sources.html?file=attn_load&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/load_warp.mojo · L1">load duties ↗</a>, <a class="source" href="deep_sources.html?file=attn_mma&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/mma_warp.mojo · L1">MMA duties ↗</a>, <a class="source" href="deep_sources.html?file=attn_softmax&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/softmax_warp.mojo · L1">softmax ↗</a>, <a class="source" href="deep_sources.html?file=attn_correct&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/correction_warp.mojo · L1">correction ↗</a>.</p><details class="comment"><summary>Source excerpt · softmax warps</summary><div><p><a class="source" href="deep_sources.html?file=sm100_attention_body&amp;line=648#L648" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo · L648">Open the complete source ↗</a> · L648–669</p><pre class="diagram"><code>  648          <span class="tok-key">if</span> warp_idx &lt; 8:
+  649              <span class="tok-comment"># softmax $warp_group_idx</span>
+  650              warpgroup_reg_alloc[num_reg_softmax]()
+  651
+  652              <span class="tok-key">comptime</span> <span class="tok-key">if</span> not cluster_discipline:
+  653                  <span class="tok-key">if</span> not seq_info.is_valid():
+  654                      <span class="tok-key">return</span>
+  655
+  656              <span class="tok-key">if</span> seq_info.is_valid():
+  657                  <span class="tok-key">var</span> pos: PositionSummary = PositionSummary.create[
+  658                      ragged=Self.ragged,
+  659                      _is_cache_length_accurate=Self._is_cache_length_accurate,
+  660                  ](
+  661                      kv_lut,
+  662                      seq_info,
+  663                      num_keys_arg,
+  664                      kv_input_row_offsets,
+  665                      max_seq_len,
+  666                  )
+  667
+  668                  fa4_softmax[
+  669                      Self.KVLUTType,</code></pre></div></details><details class="comment"><summary>Source excerpt · correction warps</summary><div><p><a class="source" href="deep_sources.html?file=sm100_attention_body&amp;line=697#L697" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo · L697">Open the complete source ↗</a> · L697–716</p><pre class="diagram"><code>  697          <span class="tok-key">elif</span> warp_idx &lt; 12:
+  698              <span class="tok-comment"># correction</span>
+  699              warpgroup_reg_dealloc[num_reg_correction]()
+  700
+  701              <span class="tok-key">comptime</span> <span class="tok-key">if</span> not cluster_discipline:
+  702                  <span class="tok-key">if</span> not seq_info.is_valid():
+  703                      <span class="tok-key">return</span>
+  704
+  705              <span class="tok-key">if</span> seq_info.is_valid():
+  706                  <span class="tok-key">var</span> pos: PositionSummary = PositionSummary.create[
+  707                      ragged=Self.ragged,
+  708                      _is_cache_length_accurate=Self._is_cache_length_accurate,
+  709                  ](
+  710                      kv_lut,
+  711                      seq_info,
+  712                      num_keys_arg,
+  713                      kv_input_row_offsets,
+  714                      max_seq_len,
+  715                  )
+  716                  fa4_correction[</code></pre></div></details><details class="comment"><summary>Source excerpt · load warp</summary><div><p><a class="source" href="deep_sources.html?file=sm100_attention_body&amp;line=730#L730" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo · L730">Open the complete source ↗</a> · L730–747</p><pre class="diagram"><code>  730              <span class="tok-key">if</span> warp_idx == 13:  <span class="tok-comment"># produce</span>
+  731                  warpgroup_reg_dealloc[num_reg_other]()
+  732
+  733                  <span class="tok-key">comptime</span> <span class="tok-key">if</span> not cluster_discipline:
+  734                      <span class="tok-key">if</span> not seq_info.is_valid():
+  735                          <span class="tok-key">return</span>
+  736
+  737                  <span class="tok-key">if</span> seq_info.is_valid():
+  738                      <span class="tok-key">var</span> pos: PositionSummary = PositionSummary.create[
+  739                          ragged=Self.ragged,
+  740                          _is_cache_length_accurate=Self._is_cache_length_accurate,
+  741                      ](
+  742                          kv_lut,
+  743                          seq_info,
+  744                          num_keys_arg,
+  745                          kv_input_row_offsets,
+  746                          max_seq_len,
+  747                      )</code></pre></div></details><details class="comment"><summary>Source excerpt · MMA warp</summary><div><p><a class="source" href="deep_sources.html?file=sm100_attention_body&amp;line=825#L825" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo · L825">Open the complete source ↗</a> · L825–843</p><pre class="diagram"><code>  825              <span class="tok-key">elif</span> warp_idx == 12:  <span class="tok-comment"># Q @ K&#x27;, P @ V</span>
+  826                  warpgroup_reg_dealloc[num_reg_other]()
+  827
+  828                  <span class="tok-key">comptime</span> <span class="tok-key">if</span> not cluster_discipline:
+  829                      <span class="tok-key">if</span> not seq_info.is_valid():
+  830                          tcgen05_release_allocation_lock[Int32(Self.cta_group)]()
+  831                          tcgen05_dealloc[Int32(Self.cta_group)](
+  832                              tmem_addr, UInt32(Self.config.sm100_tmem_cols)
+  833                          )
+  834                          <span class="tok-key">return</span>
+  835                  <span class="tok-key">var</span> execute: Bool = seq_info.is_valid()
+  836                  <span class="tok-key">comptime</span> <span class="tok-key">if</span> Self.pair_cta:
+  837                      <span class="tok-comment"># ---- Pair-CTA: leader-only guard ----</span>
+  838                      execute &amp;= broadcast(block_rank_in_cluster()) % 2 == 0
+  839                  <span class="tok-key">if</span> execute:
+  840                      <span class="tok-key">var</span> pos: PositionSummary = PositionSummary.create[
+  841                          ragged=Self.ragged,
+  842                          _is_cache_length_accurate=Self._is_cache_length_accurate,
+  843                      ](</code></pre></div></details></section><section class="math-section" id="output-residual"><h2>10 · Output projection, first residual and MoE-input norm</h2><p>Attention produces[64,48,128]. Merging heads gives[64,6144] without summing the heads. Output projection maps this wider feature vector back to the3072-wide residual stream.</p><pre class="diagram text"><code>A[t,128h+d] = attention_output[t,h,d]
+D[t,j] = Σ(k=0…6143) A[t,k] WO[j,k]
+H1[t,j] = H[t,j]+D[t,j]
+U = RMSNorm(H1,gamma_moe)</code></pre><p>WO storage shape is[3072,6144]; its transpose view is[6144,3072]. This is a matrix multiply like QKV, with different dimensions and weights. Residual addition is only coordinatewise addition; RMSNorm additionally needs a row reduction.</p><p>DP attention keeps all heads local and therefore does not allreduce O-projection partial sums across ranks. In TP mode, ranks would own partial head features and need the mode-specific collectives. Do not insert those collectives into this DP example.</p><p>H1 must remain available until the second residual after MoE. A compiler cannot reuse H1&#x27;s backing memory for unrelated scratch before its live consumers finish unless it preserves the required values elsewhere. Source: <a class="source" href="deep_sources.html?file=attention&amp;line=373#L373" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/layers/attention.py · L373">output call ↗</a>, <a class="source" href="deep_sources.html?file=block&amp;line=352#L352" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L352">mode behavior ↗</a>, <a class="source" href="deep_sources.html?file=block&amp;line=237#L237" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L237">MoE-input norm ↗</a>.</p><details class="comment"><summary>Source excerpt · mode-specific residual/collective behavior</summary><div><p><a class="source" href="deep_sources.html?file=block&amp;line=352#L352" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L352">Open the complete source ↗</a> · L352–386</p><pre class="diagram"><code>  352      <span class="tok-key">def</span> _post_attention(
+  353          self,
+  354          xs: list[TensorValue],
+  355          attn_outs: list[TensorValue],
+  356          signal_buffers: list[BufferValue],
+  357      ) -&gt; list[TensorValue]:
+  358          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Residual connection and collective after attention.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  359          <span class="tok-key">match</span> self.mode:
+  360              <span class="tok-key">case</span> ParallelismMode.TP_TP:
+  361                  attn_outs = ops.allreduce.sum(attn_outs, signal_buffers)
+  362                  <span class="tok-key">return</span> [
+  363                      x + attn_out
+  364                      <span class="tok-key">for</span> x, attn_out <span class="tok-key">in</span> zip(xs, attn_outs, strict=True)
+  365                  ]
+  366              <span class="tok-key">case</span> ParallelismMode.TP_EP:
+  367                  <span class="tok-key">if</span> self.use_allreduce:
+  368                      attn_outs = ops.allreduce.sum(attn_outs, signal_buffers)
+  369                      <span class="tok-key">return</span> [
+  370                          x + attn_out
+  371                          <span class="tok-key">for</span> x, attn_out <span class="tok-key">in</span> zip(xs, attn_outs, strict=True)
+  372                      ]
+  373                  <span class="tok-comment"># attn_outs[i] is device i&#x27;s partial o_proj sum (no allreduce).</span>
+  374                  <span class="tok-comment"># Add the residual only on device 0 so it isn&#x27;t counted P times</span>
+  375                  <span class="tok-comment"># after the reduce-scatter, which leaves sequence-parallel</span>
+  376                  <span class="tok-comment"># [S/P, H] hidden states for the EP MoE.</span>
+  377                  hs = [xs[0] + attn_outs[0], *attn_outs[1:]]
+  378                  <span class="tok-key">return</span> ops.reducescatter.sum(hs, signal_buffers, axis=0)
+  379              <span class="tok-key">case</span> ParallelismMode.DP_EP:
+  380                  <span class="tok-key">return</span> [
+  381                      x + attn_out
+  382                      <span class="tok-key">for</span> x, attn_out <span class="tok-key">in</span> zip(xs, attn_outs, strict=True)
+  383                  ]
+  384              <span class="tok-key">case</span> _:
+  385                  raise ValueError(f<span class="tok-string">&quot;Unsupported parallelism mode: {self.mode}&quot;</span>)
+  386</code></pre></div></details></section><section class="math-section" id="router-math"><h2>11 · Router mathematics: sigmoid, correction bias and top8</h2><p>The router is a learned3072→256 projection. Its input is the normalized hidden vector U, not the token ID or Q attention vector.</p><pre class="diagram text"><code>l[t,e] = Σ(d=0…3071) U[t,d] Wrouter[e,d]
+s[t,e] = 1/(1+exp(−l[t,e]))
+selection_key[t,e] = s[t,e]+bias[e]
+I[t,:] = top8 expert IDs by selection_key
+
+w[t,r] = s[t,I[t,r]] / Σ(j=0…7) s[t,I[t,j]]</code></pre><p>The final factor also includes <code>routed_scaling_factor</code>; this MiniMax gate construction uses its default1. The zero-selected-sum guard keeps zero weights rather than dividing by zero. This is not a softmax over 256 logits. Sigmoid gives an independent score to each expert, followed by normalization over the selected set.</p><p>Correction bias changes competition for selection. It does not add directly to the final mixture coefficient. A source-level <code>moe_router_group_limited(...,n_groups=1)</code> emits the specialized single-group op; the general multi-group kernel is a different path.</p><pre class="diagram text"><code>outputs
+topk_ids[64,8]         integer destination experts
+router_weights[64,8]   floating-point mixture coefficients
+
+Neither output is an expert activation vector.
+They control later dispatch and weighted return.</code></pre><p>Source: <a class="source" href="deep_sources.html?file=router&amp;line=28#L28" target="_blank" rel="noopener" title="max/python/max/nn/moe/sigmoid_router.py · L28">gate ↗</a>, <a class="source" href="deep_sources.html?file=l_kernels&amp;line=7129#L7129" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py · L7129">graph op choice ↗</a>, <a class="source" href="deep_sources.html?file=router_adapter&amp;line=2288#L2288" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo · L2288">adapter ↗</a>.</p><details class="comment"><summary>Source excerpt · sigmoid and bias inputs</summary><div><p><a class="source" href="deep_sources.html?file=router&amp;line=119#L119" target="_blank" rel="noopener" title="max/python/max/nn/moe/sigmoid_router.py · L119">Open the complete source ↗</a> · L119–131</p><pre class="diagram"><code>  119          logits = self._gate_logits(hidden_states)
+  120          scores = ops.sigmoid(logits.cast(self.correction_bias_dtype))
+  121          <span class="tok-key">return</span> moe_router_group_limited(
+  122              scores,
+  123              self.e_score_correction_bias,
+  124              self.num_experts,
+  125              self.num_experts_per_token,
+  126              n_groups=1,
+  127              topk_group=1,
+  128              norm_weights=self.norm_topk_prob,
+  129              routed_scaling_factor=self.routed_scaling_factor,
+  130          )
+  131</code></pre></div></details><details class="comment"><summary>Source excerpt · single-group graph-op selection</summary><div><p><a class="source" href="deep_sources.html?file=l_kernels&amp;line=7129#L7129" target="_blank" rel="noopener" title="max/python/max/nn/kernels.py · L7129">Open the complete source ↗</a> · L7129–7147</p><pre class="diagram"><code> 7129      <span class="tok-key">if</span> n_groups == 1:
+ 7130          parameters: dict[str, int | str | DType | bool] = {
+ 7131              <span class="tok-string">&quot;n_routed_experts&quot;</span>: n_routed_experts,
+ 7132              <span class="tok-string">&quot;n_experts_per_tok&quot;</span>: n_experts_per_tok,
+ 7133              <span class="tok-string">&quot;norm_weights&quot;</span>: norm_weights,
+ 7134          }
+ 7135          op_name = <span class="tok-string">&quot;mo.moe.single.group.router&quot;</span>
+ 7136      <span class="tok-key">else</span>:
+ 7137          parameters = {
+ 7138              <span class="tok-string">&quot;n_routed_experts&quot;</span>: n_routed_experts,
+ 7139              <span class="tok-string">&quot;n_experts_per_tok&quot;</span>: n_experts_per_tok,
+ 7140              <span class="tok-string">&quot;n_groups&quot;</span>: n_groups,
+ 7141              <span class="tok-string">&quot;topk_group&quot;</span>: topk_group,
+ 7142              <span class="tok-string">&quot;norm_weights&quot;</span>: norm_weights,
+ 7143          }
+ 7144          op_name = <span class="tok-string">&quot;mo.moe.router.group.limited&quot;</span>
+ 7145
+ 7146      results = ops.custom(
+ 7147          op_name,</code></pre></div></details></section><section class="math-section" id="router-gpu"><h2>12 · Router GPU kernel, lane by lane</h2><p>The selected launcher uses 4 tokens/block and 4 warps/block. For64 local token rows, grid=(16,1,1), block=(128,1,1). One warp computes one token&#x27;s top8. This source-derived launch is a useful concrete contrast with GEMM&#x27;s many-warps-cooperating-on-one-tile pattern.</p><pre class="diagram text"><code>token_idx = block_idx.x×4 + warp_id
+block1: warp0→token4, warp1→token5, warp2→token6, warp3→token7
+
+vec=4; span=4×32=128; steps=ceil(256/128)=2
+lane l loads:
+  step0: experts4l…4l+3
+  step1: experts128+4l…131+4l</code></pre><p>Each lane stores eight original scores, expert IDs and corrected keys. It locally sorts those eight candidates. In each of eight rounds, lanes compare their current best key using a warp maximum; ties choose the lower expert ID. The winning lane removes that candidate, exposing its next candidate for later rounds.</p><p>After selecting all 8, shuffles move each winner&#x27;s original unbiased score to the lane assigned its output slot. Lanes0…7 normalize their scores and store IDs/weights. The algorithm need not globally sort256 numbers into a full output array.</p><pre class="diagram text"><code>warp token5
+  32 lanes ×8 candidates → local sorted heads
+             │
+        round0 maximum → slot0 ID
+        round1 maximum → slot1 ID
+                  …
+        round7 maximum → slot7 ID
+             │
+        original-score shuffles → sum → normalize → stores</code></pre><p>Each token warp is independent, so the four warps do not combine their candidate sets. PDL/stream dependencies connect the kernel to score producers and EP consumers; warp shuffles coordinate selection within the token warp. Source: <a class="source" href="deep_sources.html?file=router_gpu&amp;line=1330#L1330" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1330">kernel ↗</a>, <a class="source" href="deep_sources.html?file=router_gpu&amp;line=1982#L1982" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1982">launch ↗</a>, <a class="source" href="deep_sources.html?file=router_gpu&amp;line=1468#L1468" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1468">selection rounds ↗</a>.</p><div class="animation" data-animation><h3>Watch · block1 routes tokens4…7</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">warp0/token4</div><div class="anim-box">warp1/token5</div><div class="anim-box">warp2/token6</div><div class="anim-box">warp3/token7</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Four independent token warps load expert scores", "active": [0, 1, 2, 3], "watch": "block_idx.x=1; token_idx=block_idx.x\u00d74+warp_id\nEach warp covers256 experts. Lane0 holds0\u20263 and128\u2026131."}, {"title": "Follow warp1: retain biased keys and original scores", "active": [1], "watch": "key[e]=sigmoid(logit[e])+bias[e]; score[e]=sigmoid(logit[e])\nEach lane sorts8 candidates locally."}, {"title": "Warp1 top-k round0", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot0.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round1", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot1.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round2", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot2.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round3", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot3.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round4", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot4.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round5", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot5.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round6", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot6.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Warp1 top-k round7", "active": [1], "watch": "Warp max of current lane heads \u2192 selected expert for slot7.\nTie \u2192 lowest expert ID. Remove that winner; retain its unbiased score.\nOther token warps run the same algorithm on their own data."}, {"title": "Lanes0\u20267 store selected IDs and normalized original scores", "active": [0, 1, 2, 3], "watch": "Each warp reduces only its8 selected original scores.\nweights sum to1 when the sum is nonzero and routed_scaling_factor=1."}]</script></div><details class="comment"><summary>Source excerpt · four token warps per block</summary><div><p><a class="source" href="deep_sources.html?file=router_gpu&amp;line=1982#L1982" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1982">Open the complete source ↗</a> · L1982–2023</p><pre class="diagram"><code> 1982          <span class="tok-key">comptime</span> tokens_per_block = 4
+ 1983          <span class="tok-key">comptime</span> num_threads = (
+ 1984              tokens_per_block * gpu_ctx.default_device_info.warp_size
+ 1985          )
+ 1986
+ 1987          <span class="tok-key">comptime</span> kernel = single_group_router_kernel[
+ 1988              scores_type,
+ 1989              expert_indices.LayoutType,
+ 1990              expert_weight.LayoutType,
+ 1991              type_of(scores_layout),
+ 1992              n_routed_experts,
+ 1993              n_experts_per_tok,
+ 1994              norm_weights,
+ 1995              num_threads,
+ 1996              ScoresInputFnType=ScoresInputFnType,
+ 1997              BiasInputFnType=BiasInputFnType,
+ 1998              ExpertIndicesEngine=expert_indices.Engine,
+ 1999              ExpertWeightsEngine=expert_weight.Engine,
+ 2000          ]
+ 2001
+ 2002          gpu_ctx.enqueue_function[kernel](
+ 2003              expert_indices,
+ 2004              expert_weight,
+ 2005              Int32(num_tokens),
+ 2006              routed_scaling_factor,
+ 2007              host_args=(scores_input_fn, bias_input_fn),
+ 2008              grid_dim=ceildiv(num_tokens, tokens_per_block),
+ 2009              block_dim=num_threads,
+ 2010              attributes=pdl_launch_attributes(PDLLevel.ON),
+ 2011          )
+ 2012
+ 2013
+ 2014  @__llvm_metadata(
+ 2015      MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(num_threads))
+ 2016  )
+ 2017  @__name(t<span class="tok-string">&quot;router_gemv_partials_{hidden_type}_{weight_type}_t{num_threads}&quot;</span>)
+ 2018  <span class="tok-key">def</span> router_gemv_partials_kernel[
+ 2019      hidden_type: DType,
+ 2020      weight_type: DType,
+ 2021      PartialsLayoutType: TensorLayout,
+ 2022      HiddenLayoutType: TensorLayout,
+ 2023      GateWeightLayoutType: TensorLayout,</code></pre></div></details><details class="comment"><summary>Source excerpt · lane mapping</summary><div><p><a class="source" href="deep_sources.html?file=router_gpu&amp;line=1406#L1406" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1406">Open the complete source ↗</a> · L1406–1423</p><pre class="diagram"><code> 1406      <span class="tok-key">comptime</span> vec = 4 <span class="tok-key">if</span> n_routed_experts % (4 * WARP_SIZE) == 0 <span class="tok-key">else</span> (
+ 1407          2 <span class="tok-key">if</span> n_routed_experts % (2 * WARP_SIZE) == 0 <span class="tok-key">else</span> 1
+ 1408      )
+ 1409      <span class="tok-key">comptime</span> span = vec * WARP_SIZE
+ 1410      <span class="tok-key">comptime</span> steps = ceildiv(n_routed_experts, span)
+ 1411      <span class="tok-key">comptime</span> experts_per_lane = steps * vec
+ 1412      <span class="tok-key">comptime</span> assert experts_per_lane &lt;= 32, <span class="tok-string">&quot;a lane holds at most 32 experts&quot;</span>
+ 1413
+ 1414      <span class="tok-key">comptime</span> no_expert = Int32(n_routed_experts)
+ 1415      <span class="tok-key">comptime</span> dead = min_or_neg_inf[scores_type]()
+ 1416
+ 1417      <span class="tok-comment"># Lanes past n_experts_per_tok hold zero weight, so the sum can span the</span>
+ 1418      <span class="tok-comment"># next power of two.</span>
+ 1419      <span class="tok-key">comptime</span> sum_lanes = next_power_of_two(n_experts_per_tok)
+ 1420
+ 1421      <span class="tok-key">var</span> token_idx = Int(block_idx.x) * (num_threads <span class="tok-comment">// WARP_SIZE) + Int(</span>
+ 1422          warp_id()
+ 1423      )</code></pre></div></details><details class="comment"><summary>Source excerpt · warp rounds, original scores and normalization</summary><div><p><a class="source" href="deep_sources.html?file=router_gpu&amp;line=1468#L1468" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1468">Open the complete source ↗</a> · L1468–1507</p><pre class="diagram"><code> 1468              <span class="tok-key">comptime</span> <span class="tok-key">for</span> r <span class="tok-key">in</span> range(n_experts_per_tok):
+ 1469                  <span class="tok-key">var</span> top = warp.lane_group_max[num_lanes=WARP_SIZE](key[0])
+ 1470                  <span class="tok-key">var</span> winner = _warp_min_u32(
+ 1471                      UInt32(expert[0]) <span class="tok-key">if</span> key[0] == top <span class="tok-key">else</span> UInt32(no_expert)
+ 1472                  )
+ 1473                  <span class="tok-key">var</span> mine = UInt32(expert[0]) == winner
+ 1474                  won[r] = score[0]
+ 1475                  owners[r] = (winner % UInt32(span)) <span class="tok-comment">// UInt32(vec)</span>
+ 1476                  <span class="tok-key">if</span> lane == r:
+ 1477                      selected = Int32(winner)
+ 1478                  <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(heads - 1):
+ 1479                      key[i] = key[i + 1] <span class="tok-key">if</span> mine <span class="tok-key">else</span> key[i]
+ 1480                      expert[i] = expert[i + 1] <span class="tok-key">if</span> mine <span class="tok-key">else</span> expert[i]
+ 1481                      score[i] = score[i + 1] <span class="tok-key">if</span> mine <span class="tok-key">else</span> score[i]
+ 1482                  <span class="tok-key">if</span> mine:
+ 1483                      key[heads - 1] = dead
+ 1484                      expert[heads - 1] = no_expert
+ 1485
+ 1486              <span class="tok-comment"># Off the rounds&#x27; dependence chain: each winner&#x27;s unbiased score</span>
+ 1487              <span class="tok-comment"># comes from the lane that held it.</span>
+ 1488              weight = Scalar[scores_type](0)
+ 1489              <span class="tok-key">comptime</span> <span class="tok-key">for</span> r <span class="tok-key">in</span> range(n_experts_per_tok):
+ 1490                  <span class="tok-key">var</span> w = warp.shuffle_idx(won[r], owners[r])
+ 1491                  <span class="tok-key">if</span> lane == r:
+ 1492                      weight = w
+ 1493
+ 1494              <span class="tok-key">var</span> weights_sum = warp.lane_group_sum[num_lanes=sum_lanes](weight)
+ 1495
+ 1496              <span class="tok-comment"># An all-zero selection keeps zero weights rather than 0 / 0.</span>
+ 1497              <span class="tok-key">comptime</span> <span class="tok-key">if</span> norm_weights:
+ 1498                  <span class="tok-key">if</span> weights_sum != 0:
+ 1499                      weight /= weights_sum
+ 1500
+ 1501              weight *= Scalar[scores_type](routed_scaling_factor)
+ 1502
+ 1503              <span class="tok-key">if</span> lane &lt; n_experts_per_tok:
+ 1504                  expert_indices.store((token_idx, lane), selected)
+ 1505                  expert_weights[token_idx, lane] = weight
+ 1506
+ 1507</code></pre></div></details></section><section class="math-section" id="ep-math"><h2>13 · Expert-parallel dispatch, receive rows and synchronization</h2><p>The512 global tokens produce512×8=4096 selected token–expert assignments in one layer. Experts are partitioned across ranks. With ordinary contiguous ownership, owner(e)=floor(e/32), local_expert=e%32.</p><pre class="diagram text"><code>rank0 owns experts  0…31       rank4 owns128…159
+rank1 owns experts 32…63       rank5 owns160…191
+rank2 owns experts 64…95       rank6 owns192…223
+rank3 owns experts 96…127      rank7 owns224…255</code></pre><p>DP attention and EP MoE are different distributions. Rank3 initially owns request R3&#x27;s64 rows. During MoE it sends each row to its selected expert owners and also receives rows from other DP ranks for its local experts. After combine, it regains results for its original64 rows.</p><pre class="diagram text"><code>source rank3, token5, top-k slot1 selects expert35
+    ├─ source identity (3,5,1)
+    ├─ expert owner rank1, local expert3
+    └─ payload hidden[3072] + format metadata/scales
+             │ peer communication
+             ▼
+rank1 receives assignments from all source ranks
+packs expert35 rows into its contiguous expert segment
+row_offsets delimit segments; expert_ids selects weight sets</code></pre><p>For the FP8 dispatch variant the graph chooses <code>ops.distributed_ep.dispatch_fp8</code>. Its output includes received hidden/scales, offsets, expert IDs and source information. The source information must survive because outputs arrive in packed/expert order, not original request order.</p><p>The non-overlap path binds <code>dispatch_kernel</code> in the EP host implementation. It combines sending and receiving/offset duties. On the NVIDIA branch its grid uses the target SM count and its block uses the target max thread-block size. The B200 target record gives148 and 1024 respectively for that branch; this is a different launch from the128-thread router or224-thread grouped GEMM.</p><pre class="diagram text"><code>communication CTA: copy/publish payload to the destination
+auxiliary CTA:     observe completion counts; prepare offsets/readiness
+receiver CTA:      wait for arrivals; copy into grouped input layout
+
+payload writes → ordered ready signal → receiver may consume</code></pre><p>A block barrier coordinates one CTA. Peer counters/signals and memory ordering coordinate GPUs. Stream/device-chain dependencies order the graph operations. Replacing all these mechanisms with a single <code>barrier()</code> would not synchronize the distributed computation.</p><p>Actual rows per expert are dynamic.16 rows/expert is merely4096/256. <code>EPBatchManager._common_grouped_matmul_metadata()</code> supplies CPU constants for maximum per-expert capacity and local-expert count; live work is still described by device offsets/IDs. Thus <code>usage_stats.to(CPU)</code> in this path need not perform a measured-count D2H copy.</p><p>Source: <a class="source" href="deep_sources.html?file=ep_forward&amp;line=113#L113" target="_blank" rel="noopener" title="max/python/max/nn/moe/expert_parallel.py · L113">multi-device forward ↗</a>, <a class="source" href="deep_sources.html?file=ep_ops&amp;line=1288#L1288" target="_blank" rel="noopener" title="max/python/max/nn/comm/ep/ep_kernels.py · L1288">FP8 op ↗</a>, <a class="source" href="deep_sources.html?file=ep_host&amp;line=577#L577" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep.mojo · L577">host dispatch ↗</a>, <a class="source" href="deep_sources.html?file=ep_gpu&amp;line=5999#L5999" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep_comm.mojo · L5999">GPU entry ↗</a>, <a class="source" href="deep_sources.html?file=ep_manager&amp;line=363#L363" target="_blank" rel="noopener" title="max/python/max/nn/comm/ep/ep_manager.py · L363">metadata distinction ↗</a>.</p><div class="animation" data-animation><h3>Watch · token(rank3,row5) visits its selected experts</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">rank0 / expert2</div><div class="anim-box">rank1 / expert35</div><div class="anim-box">rank2 / expert68</div><div class="anim-box">rank3 / expert101</div><div class="anim-box">rank4 / expert134</div><div class="anim-box">rank5 / expert167</div><div class="anim-box">rank6 / expert200</div><div class="anim-box">rank7 / expert233</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Router defines eight destinations", "active": [0, 1, 2, 3, 4, 5, 6, 7], "watch": "Synthetic selected IDs=[2,35,68,101,134,167,200,233]\nFor each route retain(src_rank=3,src_row=5,slot)."}, {"title": "Dispatch packs token rows and quantization metadata", "active": [0, 1, 2, 3, 4, 5, 6, 7], "watch": "Token hidden width3072. Destination=floor(expert/32).\nThe same token appears in8 assignments; its weights are not sent."}, {"title": "Each owner groups received rows by expert", "active": [0, 1, 2, 3, 4, 5, 6, 7], "watch": "row_offsets define packed segments; expert_ids choose weight sets.\nCounts depend on routing.16 rows/expert is only the uniform average."}, {"title": "Owners compute gate/up \u2192 SiLU\u00d7up \u2192 down", "active": [0, 1, 2, 3, 4, 5, 6, 7], "watch": "Every route returns a3072-wide output from its own expert network."}, {"title": "Combine returns and weights the eight outputs", "active": [3], "done": [0, 1, 2, 3, 4, 5, 6, 7], "watch": "For synthetic channel d:\nscores=[.9,.8,.7,.6,.5,.4,.3,.2], outputs=[10,20,30,40,50,60,70,80]\nsum(score\u00d7output)/sum(score)=156/4.4=35.45454545\nStore at rank3,row5,channel d; add the retained residual."}]</script></div><details class="comment"><summary>Source excerpt · capacity metadata on CPU</summary><div><p><a class="source" href="deep_sources.html?file=ep_manager&amp;line=363#L363" target="_blank" rel="noopener" title="max/python/max/nn/comm/ep/ep_manager.py · L363">Open the complete source ↗</a> · L363–381</p><pre class="diagram"><code>  363      <span class="tok-key">def</span> _common_grouped_matmul_metadata(self) -&gt; TensorValue:
+  364          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Common grouped matmul metadata for all devices. Shape: (2,). Contains
+  365          the max number of tokens per expert and the number of active experts.
+  366          &quot;</span><span class="tok-string">&quot;&quot;</span>
+  367          n_ranks = self.config.n_gpus_per_node * self.config.n_nodes
+  368          max_recv_tokens_per_expert = self.config.max_tokens_per_rank * n_ranks
+  369          n_active_experts = self.config.n_experts <span class="tok-comment">// n_ranks + (</span>
+  370              1 <span class="tok-key">if</span> self.config.fused_shared_expert <span class="tok-key">else</span> 0
+  371          )
+  372          <span class="tok-key">return</span> ops.constant(
+  373              [
+  374                  max_recv_tokens_per_expert,
+  375                  n_active_experts,
+  376              ],
+  377              dtype=DType.uint32,
+  378              device=DeviceRef.CPU(),
+  379          )
+  380
+  381      @property</code></pre></div></details><details class="comment"><summary>Source excerpt · distributed FP8 dispatch selection</summary><div><p><a class="source" href="deep_sources.html?file=ep_ops&amp;line=1288#L1288" target="_blank" rel="noopener" title="max/python/max/nn/comm/ep/ep_kernels.py · L1288">Open the complete source ↗</a> · L1288–1305</p><pre class="diagram"><code> 1288      <span class="tok-key">elif</span> is_fp8:
+ 1289          assert quant_config is not None
+ 1290          <span class="tok-key">return</span> ops.distributed_ep.dispatch_fp8(
+ 1291              input_tokens,
+ 1292              topk_ids,
+ 1293              send_buf_ptrs,
+ 1294              recv_buf_ptrs,
+ 1295              recv_count_ptrs,
+ 1296              atomic_counters,
+ 1297              output_types_per_device,
+ 1298              hidden_size=config.hidden_size,
+ 1299              top_k=config.top_k,
+ 1300              n_experts=config.n_experts,
+ 1301              max_token_per_rank=config.max_tokens_per_rank,
+ 1302              n_gpus_per_node=config.n_gpus_per_node,
+ 1303              n_nodes=config.n_nodes,
+ 1304              fused_shared_expert=config.fused_shared_expert,
+ 1305              dispatch_scale_granularity=str(</code></pre></div></details><details class="comment"><summary>Source excerpt · bind the dispatch GPU entry</summary><div><p><a class="source" href="deep_sources.html?file=ep_host&amp;line=817#L817" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep.mojo · L817">Open the complete source ↗</a> · L817–840</p><pre class="diagram"><code>  817      <span class="tok-key">comptime</span> fused_dispatch = dispatch_kernel[
+  818          dispatch_dtype,
+  819          hw_info.max_thread_block_size,
+  820          input_tokens.LayoutType,
+  821          topk_ids.LayoutType,
+  822          row_offsets.LayoutType,
+  823          expert_ids.LayoutType,
+  824          src_info.LayoutType,
+  825          hw_info.sm_count,
+  826          n_experts,
+  827          n_ranks,
+  828          max_token_per_rank,
+  829          n_gpus_per_node,  <span class="tok-comment"># p2p world size</span>
+  830          token_fmt_type,
+  831          InputScalesFnType=InputScalesFnType,
+  832          fused_shared_expert=fused_shared_expert,
+  833          has_input_scales=has_input_scales,
+  834          skip_a2a=skip_a2a,
+  835          use_shmem=use_shmem,
+  836          allreduce_world_size=allreduce_world_size,
+  837          InputTokensEngine=input_tokens.Engine,
+  838          TopkIdsEngine=topk_ids.Engine,
+  839          RowOffsetsEngine=row_offsets.Engine,
+  840          ExpertIdsEngine=expert_ids.Engine,</code></pre></div></details></section><section class="math-section" id="expert-math"><h2>14 · One expert&#x27;s gate/up/down mathematics</h2><p>Each expert transforms a3072-channel input back to 3072 channels through its 1536-channel gated intermediate. The256 experts in a layer have different weights. Eight selected experts evaluate the same token vector; their results are later weighted and summed.</p><pre class="diagram text"><code>G[t,j]  = Σ(d=0…3071) U[t,d] Wgate[j,d]
+Up[t,j] = Σ(d=0…3071) U[t,d] Wup[j,d]
+Z[t,j]  = (G[t,j]/(1+exp(−G[t,j]))) × Up[t,j]
+D[t,d] = Σ(j=0…1535) Z[t,j] Wdown[d,j]</code></pre><p>Gate/up join output rows into Wgu[3072,3072]. Joined output J has 3072 channels: G first 1536, Up next1536. The word gate in this expert means its SwiGLU projection; it is not the top8 router&#x27;s256-score gate.</p><pre class="diagram text"><code>U_e[m_e,3072] × Wgu_e.T[3072,3072] → J_e[m_e,3072]
+                   J_e = [ G_e | Up_e ]
+                     SiLU(G_e)×Up_e
+                           ▼
+                       Z_e[m_e,1536]
+                           │ ×Wdown_e.T[1536,3072]
+                           ▼
+                       D_e[m_e,3072]</code></pre><p>In a grouped GEMM, A stores segments of rows for several experts and B has an expert dimension. Offset[g]:offset[g+1] identifies A/C rows for group g. expert_ids[g] selects the corresponding expert weight matrix. A single launch schedules tiles across many groups; it does not multiply all groups by one shared W.</p><pre class="diagram text"><code>Packed A on rank1
+offset[0] ┌──────── expert32 rows ────────┐
+offset[1] ├──────── expert33 rows ────────┤
+offset[2] ├──────── expert34 rows ────────┤
+offset[3] ├──────── expert35 rows ────────┤ ← uses Wgu[local3]
+          │             …               │
+offset[32]└─────────────────────────────┘</code></pre><p>If an expert receives0 rows, it contributes no real tile work for this batch. Padding for alignment is not another token. Shifting expert indices or mismatching offsets/scales would produce the wrong model even if the GEMM arithmetic itself were correct.</p><p>Source: <a class="source" href="deep_sources.html?file=moe_fp8&amp;line=449#L449" target="_blank" rel="noopener" title="max/python/max/nn/moe/moe_fp8.py · L449">local compute ↗</a>, <a class="source" href="deep_sources.html?file=strategy&amp;line=71#L71" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L71">operand contract ↗</a>, <a class="source" href="deep_sources.html?file=gemm&amp;line=2932#L2932" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2932">GPU dispatcher ↗</a>.</p><details class="comment"><summary>Source excerpt · FP8 strategy</summary><div><p><a class="source" href="deep_sources.html?file=strategy&amp;line=134#L134" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L134">Open the complete source ↗</a> · L134–159</p><pre class="diagram"><code>  134  <span class="tok-key">class</span> Fp8Strategy:
+  135      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;FP8 quantization for MoE.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  136
+  137      <span class="tok-key">def</span> __init__(self, config: QuantConfig, dtype: DType):
+  138          self.config = config
+  139          self.dtype = dtype
+  140
+  141      <span class="tok-key">def</span> quantize(
+  142          self,
+  143          tensor: TensorValue,
+  144          group_size: int,
+  145      ) -&gt; tuple[TensorValue, TensorValue]:
+  146          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Quantizes activations to FP8 and returns (quantized, scales).&quot;</span><span class="tok-string">&quot;&quot;</span>
+  147          <span class="tok-key">return</span> quantize_dynamic_scaled_float8(
+  148              tensor,
+  149              self.config.input_scale,
+  150              self.config.weight_scale,
+  151              group_size_or_per_token=group_size,
+  152              out_type=self.dtype,
+  153              scales_type=self.config.weight_scale.dtype,
+  154          )
+  155
+  156      <span class="tok-key">def</span> grouped_quantize(
+  157          self,
+  158          tensor: TensorValue,
+  159          group_size: int,</code></pre></div></details><details class="comment"><summary>Source excerpt · grouped GEMM operand tuple</summary><div><p><a class="source" href="deep_sources.html?file=strategy&amp;line=197#L197" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L197">Open the complete source ↗</a> · L197–212</p><pre class="diagram"><code>  197          hidden, input_scales, expert_start, expert_ids, usage_stats = (
+  198              expert_inputs
+  199          )
+  200
+  201          <span class="tok-key">return</span> grouped_dynamic_scaled_fp8_matmul(
+  202              hidden,
+  203              weight,
+  204              input_scales,
+  205              weight_scales,
+  206              expert_start,
+  207              expert_ids,
+  208              usage_stats.to(DeviceRef.CPU()),
+  209              self.config.input_scale,
+  210              self.config.weight_scale,
+  211          )
+  212</code></pre></div></details></section><section class="math-section" id="expert-gpu"><h2>15 · B200 grouped FP8 GEMM: derive tiles and launch geometry</h2><p>The SM100 grouped-FP8 dispatcher selects MMA shape(64,128,32), cta_group=1, cluster(1,1,1). The configuration helper derives the block tile as(mma_M/cta_group,mma_N/cta_group,128/sizeof(FP8)). Thus this branch&#x27;s block tile is(64,128,128).</p><pre class="diagram text"><code>BM=64; BN=128; BK=128
+MMA_K=32
+
+gate/up: N=3072, K=3072
+  output-column tiles =3072/128=24
+  K chunks            =3072/128=24
+  MMA depth steps/chunk=128/32=4
+
+down: N=3072, K=1536
+  output-column tiles =24
+  K chunks            =1536/128=12
+  MMA depth steps/chunk=4</code></pre><p>For an expert with 16 real rows, there isceil(16/64)=1 row tile. Gate/up therefore has 24 output tiles for that expert, each with only 16 valid rows. For80 rows,ceil(80/64)=2 row tiles and 48 output tiles. Edge masks/bounded loads preserve correctness for incomplete tiles. These examples illustrate live row counts; the actual distribution is dynamic.</p><p>The persistent launch is grid=(148,1,1), block=(224,1,1). It launches <code>blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel</code>. CTAs keep asking their tile scheduler for work across expert segments. The grid is148 persistent workers, not the number of expert output tiles.</p><pre class="diagram text"><code>one 224-thread CTA =7 warps
+warp0…3     epilogue: read completed accumulators, convert/store
+warp4       scheduler role reserved by the launch/role layout
+warp5       main load: TMA/partial-tile input pipeline
+warp6       MMA: tcgen05 instructions and accumulator lifetime</code></pre><p>The current body constructs TileScheduler and uses <code>fetch_next_work()</code> in its active role loops. The launcher reserves a scheduler warp; do not infer an additional work-stealing protocol simply from that role&#x27;s name. Each role must follow the same tile identity to load/compute/store the correct expert&#x27;s output.</p><pre class="diagram text"><code>work=(expert35,m_tile0,n_tile2)
+  valid A rows: expert35 segment intersected with rows0…63
+  output cols:256…383
+  K chunks:0…23 for gate/up
+  result: Dtile[row,256…383] after ALL chunks</code></pre><p>FP32 Tensor Core accumulation uses TMEM in this SM100 implementation. Epilogue code reads accumulator fragments, applies block-scale corrections as required, converts to output dtype and stores only valid rows/columns. TMA/shared descriptors encode tile layout/swizzles; they do not replicate the whole W into shared memory.</p><p>An A-scale row-stride alignment check can fall back to the naive grouped FP8 kernel. Empty workloads skip launches. Source: <a class="source" href="deep_sources.html?file=gemm&amp;line=3055#L3055" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L3055">configuration ↗</a>, <a class="source" href="deep_sources.html?file=sm100_config&amp;line=206#L206" target="_blank" rel="noopener" title="max/kernels/src/linalg/matmul/gpu/sm100_structured/structured_kernels/config.mojo · L206">tile derivation ↗</a>, <a class="source" href="deep_sources.html?file=gemm&amp;line=2597#L2597" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2597">launch preparation ↗</a>, <a class="source" href="deep_sources.html?file=gemm&amp;line=1996#L1996" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L1996">GPU body ↗</a>, <a class="source" href="deep_sources.html?file=sm100&amp;line=56#L56" target="_blank" rel="noopener" title="max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo · L56">roles ↗</a>.</p><details class="comment"><summary>Source excerpt · selected grouped-GEMM configuration</summary><div><p><a class="source" href="deep_sources.html?file=gemm&amp;line=3055#L3055" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L3055">Open the complete source ↗</a> · L3055–3078</p><pre class="diagram"><code> 3055              <span class="tok-key">comptime</span> umma_shape: IndexList[3] = Index(64, 128, 32)
+ 3056
+ 3057              <span class="tok-key">comptime</span> config = MatmulConfig[a_type, b_type, c_type, transpose_b](
+ 3058                  cluster_shape=Index(1, 1, 1),
+ 3059                  mma_shape=umma_shape,
+ 3060                  cta_group=1,
+ 3061                  AB_swapped=False,
+ 3062                  k_group_size=1,
+ 3063              )
+ 3064              <span class="tok-comment"># Pass TileTensors directly — conversion happens inside.</span>
+ 3065              grouped_matmul_sm100_blockwise_scaled_fp8_persistent[
+ 3066                  config=config,
+ 3067              ](
+ 3068                  c,
+ 3069                  a,
+ 3070                  b,
+ 3071                  a_scales,
+ 3072                  b_scales,
+ 3073                  a_offsets,
+ 3074                  expert_ids,
+ 3075                  max_num_tokens_per_expert,
+ 3076                  num_active_experts,
+ 3077                  ctx,
+ 3078              )</code></pre></div></details><details class="comment"><summary>Source excerpt · derive block tile</summary><div><p><a class="source" href="deep_sources.html?file=sm100_config&amp;line=206#L206" target="_blank" rel="noopener" title="max/kernels/src/linalg/matmul/gpu/sm100_structured/structured_kernels/config.mojo · L206">Open the complete source ↗</a> · L206–216</p><pre class="diagram"><code>  206  <span class="tok-key">def</span> _compute_block_tile_shape[
+  207      a_type: DType
+  208  ](mma_shape: IndexList[3], cta_group: Int) -&gt; IndexList[3]:
+  209      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Compute block tile shape from MMA shape and CTA group.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  210      <span class="tok-key">return</span> Index(
+  211          mma_shape[0] <span class="tok-comment">// cta_group,</span>
+  212          mma_shape[1] <span class="tok-comment">// cta_group,</span>
+  213          128 <span class="tok-comment">// size_of[a_type](),</span>
+  214      )
+  215
+  216</code></pre></div></details><details class="comment"><summary>Source excerpt · persistent launch</summary><div><p><a class="source" href="deep_sources.html?file=gemm&amp;line=2889#L2889" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2889">Open the complete source ↗</a> · L2889–2926</p><pre class="diagram"><code> 2889      <span class="tok-key">var</span> grid_dim = (
+ 2890          B200.sm_count,
+ 2891          1,
+ 2892          1,
+ 2893      )
+ 2894
+ 2895      <span class="tok-key">comptime</span> cluster_shape = config.cluster_shape
+ 2896
+ 2897      <span class="tok-comment"># TODO</span>
+ 2898      <span class="tok-key">var</span> problem_shape = StaticTuple[Int32, 3](
+ 2899          Int32(max_num_tokens_per_expert), Int32(N), Int32(K)
+ 2900      )
+ 2901
+ 2902      ctx.enqueue_function[kernel, dump_asm=False](
+ 2903          Int32(num_active_experts),
+ 2904          a_tma_op,
+ 2905          b_tma_op,
+ 2906          c_tma_op,
+ 2907          c.as_unsafe_any_origin(),
+ 2908          a_scales_tma_op,
+ 2909          a_offsets.as_unsafe_any_origin(),
+ 2910          Int32(ceildiv(K, BK)),
+ 2911          b_scales_2d.as_unsafe_any_origin(),
+ 2912          expert_ids.as_unsafe_any_origin(),
+ 2913          problem_shape,
+ 2914          a.as_unsafe_any_origin(),
+ 2915          a_scales.as_unsafe_any_origin(),
+ 2916          grid_dim=grid_dim,
+ 2917          <span class="tok-comment"># 1 TMA, 1 MMA, 1 Scheduler, 4 EPILOGUE warps</span>
+ 2918          block_dim=(32 * 7),
+ 2919          shared_mem_bytes=smem_size,
+ 2920          func_attribute=FuncAttribute.MAX_DYNAMIC_SHARED_SIZE_BYTES(
+ 2921              UInt32(smem_size)
+ 2922          ),
+ 2923      )
+ 2924
+ 2925
+ 2926  <span class="tok-comment"># ===----------------------------------------------------------------------=== #</span></code></pre></div></details><details class="comment"><summary>Source excerpt · group offsets and tile scheduler</summary><div><p><a class="source" href="deep_sources.html?file=gemm&amp;line=2273#L2273" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2273">Open the complete source ↗</a> · L2273–2286</p><pre class="diagram"><code> 2273      <span class="tok-comment"># var scheduler = TileScheduler[</span>
+ 2274      <span class="tok-comment">#     num_stages = config.num_clc_pipeline_stages,</span>
+ 2275      <span class="tok-comment">#     cluster_shape = Index[dtype = DType.uint32](</span>
+ 2276      <span class="tok-comment">#         config.cluster_shape[0],</span>
+ 2277      <span class="tok-comment">#         config.cluster_shape[1],</span>
+ 2278      <span class="tok-comment">#         config.cluster_shape[2],</span>
+ 2279      <span class="tok-comment">#     ),</span>
+ 2280      <span class="tok-comment">#     block_swizzle_size = config.block_swizzle_size,</span>
+ 2281      <span class="tok-comment">#     rasterize_order = config.raster_order,</span>
+ 2282      <span class="tok-comment"># ](cluster_dim, clc_response, clc_full_mbar, clc_empty_mbar)</span>
+ 2283
+ 2284      <span class="tok-key">var</span> scheduler = TileScheduler[
+ 2285          static_MN=expert_n,
+ 2286          cluster=Index(</code></pre></div></details></section><section class="math-section" id="pipeline-math"><h2>16 · Shared-memory slots, circular reuse, barrier phases and TMEM</h2><p>Take one gate/up output tile[64,128]. To finish it the CTA needs64 rows×all 3072 input features and all 3072 features×128 output columns. It processes128 input features at a time.</p><pre class="diagram text"><code>chunk j:
+  A_tile[64,128] × logical B_tile[128,128]
+      → contribution to THE SAME C_tile[64,128]
+
+C_tile = contribution0 + contribution1 + … + contribution23</code></pre><p>Every output coordinate receives3072 multiply-add terms. BK=128 means128 terms per chunk×24 chunks. MMA_K=32 gives four depth steps inside each chunk. A warp&#x27;s role is not one scalar output: Tensor Core instructions compute fragments cooperatively and place accumulated results in TMEM.</p><p>Shared-memory slots hold staged input chunks/scales. Each CTA has its own region. If S stages are available, the ring reuses slot j%S after the previous consumer releases it. Stage index and phase distinguish generations of the same physical storage.</p><pre class="diagram text"><code>S=3 illustration
+chunk0 →slot0   chunk1 →slot1   chunk2 →slot2
+chunk3 →slot0 reused only after chunk0&#x27;s consumer releases it
+chunk4 →slot1 reused only after chunk1&#x27;s consumer releases it
+
+producer: wait EMPTY → issue load → publish FULL
+consumer: wait FULL  → MMA consumes → publish EMPTY</code></pre><p>The real stage count is computed from shared-memory capacity. For this branch FP8 A/B and FP32 scales give per-stage payload64×128+128×128+64×4=24832 bytes. Two8-byte stage barriers bring the pipeline term to 24848 bytes. Other allocations—output staging, accumulator barriers, scheduler response/barriers and TMEM-address bookkeeping—are reserved first.</p><pre class="diagram text"><code>budget        = B200.shared_memory_per_multiprocessor −1024
+reserved      = CLC/scheduler + accumulator barriers + output/TMEM bookkeeping
+per_stage     = A_tile_bytes + B_tile_bytes + A_scales_bytes +2×8
+S             = floor((budget−reserved)/per_stage)
+launch_smem   = reserved + S×per_stage</code></pre><p>This is not simply floor(shared_capacity/A_tile_size), and it is not the full model/input/output footprint. The exact reserved terms come from config/output dtype. The source asserts S≥1.</p><p><code>external_memory[...,address_space=SHARED]()</code> gets a view/pointer into the dynamic shared allocation provided by the launch. All threads in that CTA refer to the same region. Local pointer/view variables can exist in every thread without allocating224 independent copies of that region. A separate block gets separate shared storage.</p><p>TMEM stores Tensor Core accumulators. It has its own allocation/commit/read/deallocation synchronization; it is neither ordinary global model memory nor another spelling of shared memory. Input full/empty barriers, MMA-completion barriers and epilogue completion protect different resources.</p><p>Source: <a class="source" href="deep_sources.html?file=gemm&amp;line=2120#L2120" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2120">shared region ↗</a>, <a class="source" href="deep_sources.html?file=gemm&amp;line=2833#L2833" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2833">stage count ↗</a>, <a class="source" href="deep_sources.html?file=tma_state&amp;line=569#L569" target="_blank" rel="noopener" title="max/kernels/src/layout/tma_async.mojo · L569">index/phase ↗</a>, <a class="source" href="deep_sources.html?file=pipeline&amp;line=97#L97" target="_blank" rel="noopener" title="max/kernels/src/structured_kernels/pipeline.mojo · L97">producer-consumer contract ↗</a>.</p><div class="animation" data-animation><h3>Watch · a ring with3 slots (illustrative S)</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">slot0</div><div class="anim-box">slot1</div><div class="anim-box">slot2</div><div class="anim-box">TMEM accumulator</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "K chunk0: slot0, generation0", "active": [0, 3], "watch": "chunk0 covers features0\u2026127\nProducer waits for EMPTY slot0; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk1: slot1, generation0", "active": [1, 3], "watch": "chunk1 covers features128\u2026255\nProducer waits for EMPTY slot1; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk2: slot2, generation0", "active": [2, 3], "watch": "chunk2 covers features256\u2026383\nProducer waits for EMPTY slot2; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk3: slot0, generation1", "active": [0, 3], "watch": "chunk3 covers features384\u2026511\nProducer waits for EMPTY slot0; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk4: slot1, generation1", "active": [1, 3], "watch": "chunk4 covers features512\u2026639\nProducer waits for EMPTY slot1; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk5: slot2, generation1", "active": [2, 3], "watch": "chunk5 covers features640\u2026767\nProducer waits for EMPTY slot2; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "K chunk6: slot0, generation2", "active": [0, 3], "watch": "chunk6 covers features768\u2026895\nProducer waits for EMPTY slot0; load input/scales; publish FULL.\nMMA waits for FULL; add contribution; release slot.\nThe SAME output tile retains its accumulated sum across chunks.\nThis3-slot visualization teaches reuse; source computes actual stage count."}, {"title": "After all24 K chunks, write gate/up tile", "active": [3], "done": [0, 1, 2], "watch": "K=3072; BK=128;3072/128=24 chunks.\nDown projection uses1536/128=12 chunks.\nMMA_K=32:4 MMA depth steps fit one128-feature input chunk."}]</script></div><details class="comment"><summary>Source excerpt · shared bytes and stage-count formula</summary><div><p><a class="source" href="deep_sources.html?file=gemm&amp;line=2780#L2780" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2780">Open the complete source ↗</a> · L2780–2844</p><pre class="diagram"><code> 2780      <span class="tok-key">comptime</span> b200_smem = B200.shared_memory_per_multiprocessor - 1024
+ 2781      <span class="tok-key">comptime</span> a_smem_bytes_per_stage = BM * BK * size_of[a_type]()
+ 2782      <span class="tok-key">comptime</span> b_smem_bytes_per_stage = BN * BK * size_of[b_type]()
+ 2783      <span class="tok-key">comptime</span> a_scales_smem_bytes_per_stage = BM * size_of[a_scales_type]()
+ 2784      <span class="tok-key">comptime</span> AB_smem_per_stage = a_smem_bytes_per_stage + b_smem_bytes_per_stage
+ 2785
+ 2786      <span class="tok-key">comptime</span> c_smem_bytes = config.output_tile_shape[
+ 2787          0
+ 2788      ] * config.output_tile_shape[1] * config.num_output_stages * size_of[
+ 2789          c_type
+ 2790      ]()
+ 2791
+ 2792      <span class="tok-key">comptime</span> MBAR_BYTES = size_of[Int64]()  <span class="tok-comment"># 8 bytes per barrier</span>
+ 2793      <span class="tok-key">comptime</span> CLC_RESPONSE_BYTES = size_of[Int128]()  <span class="tok-comment"># 16 bytes per response</span>
+ 2794      <span class="tok-key">comptime</span> TMEM_ADDR_BYTES = size_of[
+ 2795          Int32
+ 2796      ]()  <span class="tok-comment"># 4 bytes or 32 bits for tensor memory address</span>
+ 2797
+ 2798      <span class="tok-key">comptime</span> accum_full_mbar_bytes = MBAR_BYTES * config.num_accum_pipeline_stages
+ 2799      <span class="tok-key">comptime</span> accum_empty_mbar_bytes = MBAR_BYTES * config.num_accum_pipeline_stages
+ 2800
+ 2801      <span class="tok-key">comptime</span> clc_response_bytes = CLC_RESPONSE_BYTES * config.num_clc_pipeline_stages
+ 2802      <span class="tok-key">comptime</span> clc_full_mbar_bytes = MBAR_BYTES * config.num_clc_pipeline_stages
+ 2803      <span class="tok-key">comptime</span> clc_empty_mbar_bytes = MBAR_BYTES * config.num_clc_pipeline_stages
+ 2804      <span class="tok-key">comptime</span> clc_throttle_full_mbar_bytes = MBAR_BYTES * config.num_clc_pipeline_stages
+ 2805      <span class="tok-key">comptime</span> clc_throttle_empty_mbar_bytes = MBAR_BYTES * config.num_clc_pipeline_stages
+ 2806
+ 2807      <span class="tok-key">comptime</span> tmem_addr_bytes = TMEM_ADDR_BYTES
+ 2808      <span class="tok-key">comptime</span> tmem_dealloc_mbar_bytes = MBAR_BYTES
+ 2809
+ 2810      <span class="tok-key">comptime</span> tmem_writeout_smem = c_smem_bytes + tmem_addr_bytes + tmem_dealloc_mbar_bytes
+ 2811      <span class="tok-key">comptime</span> accum_smem = accum_full_mbar_bytes + accum_empty_mbar_bytes
+ 2812      <span class="tok-key">comptime</span> clc_smem = (
+ 2813          clc_response_bytes
+ 2814          + clc_full_mbar_bytes
+ 2815          + clc_empty_mbar_bytes
+ 2816          + clc_throttle_full_mbar_bytes
+ 2817          + clc_throttle_empty_mbar_bytes
+ 2818      )
+ 2819      <span class="tok-key">comptime</span> smem_leftover = (b200_smem) - (
+ 2820          clc_smem + accum_smem + tmem_writeout_smem
+ 2821      )
+ 2822
+ 2823      <span class="tok-key">comptime</span> tma_mbar_bytes_per_stage = MBAR_BYTES
+ 2824      <span class="tok-key">comptime</span> mma_mbar_bytes_per_stage = MBAR_BYTES
+ 2825
+ 2826      <span class="tok-key">comptime</span> producer_consumer_smem_per_stage = (
+ 2827          AB_smem_per_stage
+ 2828          + a_scales_smem_bytes_per_stage
+ 2829          + tma_mbar_bytes_per_stage
+ 2830          + mma_mbar_bytes_per_stage
+ 2831      )
+ 2832
+ 2833      <span class="tok-key">comptime</span> max_pipeline_stages: Int = (
+ 2834          smem_leftover <span class="tok-comment">// producer_consumer_smem_per_stage</span>
+ 2835      )
+ 2836
+ 2837      <span class="tok-key">comptime</span> assert (
+ 2838          max_pipeline_stages &gt;= 1
+ 2839      ), <span class="tok-string">&quot;not enough smem even for one pipeline stage!&quot;</span>
+ 2840
+ 2841      <span class="tok-key">comptime</span> producer_consumer_smem = producer_consumer_smem_per_stage * max_pipeline_stages
+ 2842
+ 2843      <span class="tok-key">comptime</span> smem_size = (
+ 2844          clc_smem + accum_smem + producer_consumer_smem + tmem_writeout_smem</code></pre></div></details><details class="comment"><summary>Source excerpt · one CTA shared-memory address map</summary><div><p><a class="source" href="deep_sources.html?file=gemm&amp;line=2120#L2120" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2120">Open the complete source ↗</a> · L2120–2141</p><pre class="diagram"><code> 2120      <span class="tok-key">var</span> base_ptr_smem = external_memory[
+ 2121          Scalar[a_type],
+ 2122          address_space=.SHARED,
+ 2123          alignment=128,
+ 2124      ]()
+ 2125
+ 2126      <span class="tok-key">comptime</span> a_smem_size = a_smem_layout.size() * num_pipeline_stages
+ 2127      <span class="tok-key">comptime</span> b_smem_size = b_smem_layout.size() * num_pipeline_stages
+ 2128      <span class="tok-key">comptime</span> c_smem_size = config.output_tile_shape[
+ 2129          0
+ 2130      ] * config.output_tile_shape[1] * config.num_output_stages
+ 2131
+ 2132      <span class="tok-key">comptime</span> a_scales_smem_size = a_scales_smem_layout.size() * num_pipeline_stages
+ 2133
+ 2134      <span class="tok-key">var</span> a_smem_base = base_ptr_smem
+ 2135      <span class="tok-key">var</span> b_smem_base = a_smem_base.unsafe_offset(a_smem_size).unsafe_bitcast[
+ 2136          Scalar[b_type]
+ 2137      ]()
+ 2138      <span class="tok-key">var</span> c_smem_base = b_smem_base.unsafe_offset(b_smem_size).unsafe_bitcast[
+ 2139          Scalar[c_type]
+ 2140      ]()
+ 2141      <span class="tok-key">var</span> a_scales_smem_base = c_smem_base.unsafe_offset(</code></pre></div></details><details class="comment"><summary>Source excerpt · stage index and phase</summary><div><p><a class="source" href="deep_sources.html?file=tma_state&amp;line=569#L569" target="_blank" rel="noopener" title="max/kernels/src/layout/tma_async.mojo · L569">Open the complete source ↗</a> · L569–608</p><pre class="diagram"><code>  569  <span class="tok-key">struct</span> PipelineState[num_stages: Int](Defaultable, TrivialRegisterPassable):
+  570      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Manages state for a multi-stage pipeline with circular buffer semantics.
+  571
+  572      PipelineState provides a mechanism for tracking the current stage in a
+  573      multi-stage pipeline, particularly useful for double or triple buffering
+  574      in GPU tensor operations. It maintains an index that cycles through the
+  575      available stages, a phase bit that toggles when the index wraps around,
+  576      and a monotonically increasing count.
+  577
+  578      This struct is commonly used with TMA operations to coordinate the use of
+  579      multiple buffers in a pipeline fashion, allowing for overlapping computation
+  580      and data transfer.
+  581
+  582      Parameters:
+  583          num_stages: The number of stages in the pipeline (e.g., 2 for double buffering,
+  584                     3 for triple buffering).
+  585      &quot;</span><span class="tok-string">&quot;&quot;</span>
+  586
+  587      <span class="tok-key">var</span> _index: UInt32
+  588      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;The current stage index in the pipeline.
+  589
+  590      This field tracks which buffer in the circular pipeline is currently active.
+  591      Values range from 0 to num_stages-1 and wrap around when incremented past
+  592      the last stage.
+  593      &quot;</span><span class="tok-string">&quot;&quot;</span>
+  594
+  595      <span class="tok-key">var</span> _phase: UInt32
+  596      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;The current phase bit of the pipeline.
+  597
+  598      This field alternates between 0 and 1 each time the index completes a full cycle.
+  599      It&#x27;s used to detect when a full pipeline cycle has completed, particularly
+  600      useful for synchronization in producer-consumer scenarios.
+  601      &quot;</span><span class="tok-string">&quot;&quot;</span>
+  602
+  603      <span class="tok-key">var</span> _count: UInt32
+  604      <span class="tok-string">&quot;&quot;</span>&quot;A monotonically increasing counter tracking pipeline iterations.
+  605
+  606      This counter increments <span class="tok-key">with</span> each pipeline advancement, providing a
+  607      total count of how many times the pipeline has been advanced since
+  608      initialization. Useful <span class="tok-key">for</span> tracking progress and debugging.</code></pre></div></details></section><section class="math-section" id="silu-down"><h2>17 · SiLU×up, quantization and the down projection</h2><p>For each received row and intermediate channel j, compute z=SiLU(g)×up. Gate/up values come from the same expert and row; mixing one expert&#x27;s gate with another&#x27;s up would be incorrect.</p><pre class="diagram text"><code>joined gate/up row[3072]
+       G[0…1535]       Up[1536…3071]
+             \          /
+              SiLU(G[j]) × Up[j]
+                       │
+                    Z[1536]
+                       │128-value scale groups → FP8 Z + scales
+                       ▼
+             Wdown[3072,1536] grouped GEMM
+                       ▼
+                  expert output[3072]</code></pre><p>The selected <code>Fp8Strategy.fused_silu_quantize</code> records <code>_gated_activation_ops</code> and then row-bounded quantization. The compiler can compose activation loads into the quantizer&#x27;s input accessor. The launched quantizer is <code>_QuantizeFp8Kernel</code>; the separate shmem <code>fused_silu_kernel</code> is not the selected FP8 strategy here.</p><p>Inside a128-value quantization group, each of 8 lanes handles16 values. Lane-group max finds the scale. Converted FP8 values and scale are stored for down GEMM. Device expert offsets bound the live rows, avoiding work over the worst-case receive-buffer capacity.</p><p>The down grouped GEMM retains expert_start, expert_ids and usage metadata from dispatch while replacing hidden/scales with Z and its scales. It uses 12 K chunks instead of gate/up&#x27;s24 because its input width is1536.</p><p>Source: <a class="source" href="deep_sources.html?file=strategy&amp;line=104#L104" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L104">activation + quantization ↗</a>, <a class="source" href="deep_sources.html?file=quant_gpu&amp;line=556#L556" target="_blank" rel="noopener" title="max/kernels/src/linalg/fp8_quantization.mojo · L556">GPU quantizer ↗</a>, <a class="source" href="deep_sources.html?file=moe_fp8&amp;line=627#L627" target="_blank" rel="noopener" title="max/python/max/nn/moe/moe_fp8.py · L627">metadata preserved into down GEMM ↗</a>.</p><details class="comment"><summary>Source excerpt · activation feeding grouped FP8 quantization</summary><div><p><a class="source" href="deep_sources.html?file=strategy&amp;line=239#L239" target="_blank" rel="noopener" title="max/python/max/nn/moe/quant_strategy.py · L239">Open the complete source ↗</a> · L239–254</p><pre class="diagram"><code>  239          activated = _gated_activation_ops(
+  240              gate_up_projs, activation or GatedActivation()
+  241          )
+  242          assert self.config.input_scale.block_size is not None
+  243          <span class="tok-key">return</span> self.grouped_quantize(
+  244              activated,
+  245              self.config.input_scale.block_size[1],
+  246              None,
+  247              expert_start_indices,
+  248              None,
+  249              expert_ids,
+  250          )
+  251
+  252
+  253  <span class="tok-key">class</span> _PreparedSwigluOperands(NamedTuple):
+  254      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Operands the fused SwiGLU kernels share, normalized once.&quot;</span><span class="tok-string">&quot;&quot;</span></code></pre></div></details><details class="comment"><summary>Source excerpt · down operands preserve expert metadata</summary><div><p><a class="source" href="deep_sources.html?file=moe_fp8&amp;line=627#L627" target="_blank" rel="noopener" title="max/python/max/nn/moe/moe_fp8.py · L627">Open the complete source ↗</a> · L627–648</p><pre class="diagram"><code>  627          down_inputs = (down_in, silu_scales) + expert_inputs[2:]
+  628          <span class="tok-key">if</span> isinstance(strategy, (BlockScaledStrategy, Mxfp6Strategy)):
+  629              <span class="tok-key">return</span> strategy.grouped_matmul(
+  630                  self.down_proj,
+  631                  down_scales,
+  632                  expert_inputs=down_inputs,
+  633                  estimated_total_m=estimated_total_m,
+  634                  a_scales_max_padded_m=mxfp4_ep_max_padded_m,
+  635                  decode_grid_m_cap=mxfp4_decode_grid_m_cap,
+  636                  decode_grid_m_rows=mxfp4_decode_grid_m_rows,
+  637              )
+  638          <span class="tok-key">return</span> strategy.grouped_matmul(
+  639              self.down_proj,
+  640              down_scales,
+  641              expert_scales=nvfp4.down_expert <span class="tok-key">if</span> nvfp4 <span class="tok-key">else</span> None,
+  642              expert_inputs=down_inputs,
+  643              estimated_total_m=estimated_total_m,
+  644          )
+  645
+  646      <span class="tok-key">def</span> _expert_matmuls(
+  647          self,
+  648          x: TensorValue,</code></pre></div></details></section><section class="math-section" id="combine-math"><h2>18 · Combine eight expert outputs and add the second residual</h2><p>The return path sends each3072-wide expert result back to its original rank/token/top-k slot. The original router_weights, which remained associated with the source token, supply the combination coefficients.</p><pre class="diagram text"><code>for token t and hidden channel d:
+    moe[t,d] = Σ(r=0…7) w[t,r] × Expert[I[t,r]](U[t,:])[d]
+    H2[t,d]  = H1[t,d] + moe[t,d]</code></pre><p>This sum is along the selected-expert axis. It neither joins features to 24576 channels nor reduces all tokens into one vector. Tokens and hidden channels remain distinct output coordinates.</p><pre class="diagram text"><code>origin=(rank3,token5)
+slot0 output[d] ─×w0─┐
+slot1 output[d] ─×w1─┤
+          …         ├─ SUM → moe[5,d]
+slot7 output[d] ─×w7─┘
+
+repeat for d=0…3071</code></pre><p>The fused combine entry sends available expert results back, waits for required arrivals, then reduces/stores the token output. Receive order can differ from top-k order; origin/slot metadata preserves the association. Local block barriers coordinate local copying/reduction; remote arrival flags/counters provide cross-GPU readiness.</p><p>For the illustration with selected scores[.9,.8,.7,.6,.5,.4,.3,.2] and coordinate outputs[10,20,30,40,50,60,70,80], weighted numerator is156 and score sum4.4, giving 35.45454545. Adding H1 completes this layer. The next layer repeats all stages with its own weights and routing decisions.</p><p>Source: <a class="source" href="deep_sources.html?file=ep_host&amp;line=1359#L1359" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep.mojo · L1359">host combine ↗</a>, <a class="source" href="deep_sources.html?file=ep_gpu&amp;line=6255#L6255" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep_comm.mojo · L6255">GPU entry ↗</a>, <a class="source" href="deep_sources.html?file=ep_gpu&amp;line=5891#L5891" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep_comm.mojo · L5891">return reduction ↗</a>, <a class="source" href="deep_sources.html?file=block&amp;line=387#L387" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L387">residual mode behavior ↗</a>.</p><details class="comment"><summary>Source excerpt · combine GPU entry</summary><div><p><a class="source" href="deep_sources.html?file=ep_gpu&amp;line=6255#L6255" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep_comm.mojo · L6255">Open the complete source ↗</a> · L6255–6282</p><pre class="diagram"><code> 6255  <span class="tok-key">def</span> combine_kernel[
+ 6256      input_type: DType,
+ 6257      num_threads: Int,
+ 6258      input_tokens_layout: TensorLayout,
+ 6259      src_info_layout: TensorLayout,
+ 6260      n_sms: Int,
+ 6261      top_k: Int,
+ 6262      n_experts: Int,
+ 6263      n_ranks: Int,
+ 6264      msg_bytes: Int,
+ 6265      max_tokens_per_rank: Int,
+ 6266      p2p_world_size: Int,
+ 6267      StoreFnType: EPCombineStoreFn,
+ 6268      RouterWeightsFnType: RouterWeightsFn,
+ 6269      has_router_weights: Bool,
+ 6270      fused_shared_expert: Bool = False,
+ 6271      skip_a2a: Bool = False,
+ 6272      use_shmem: Bool = True,
+ 6273      allreduce_world_size: Int = 1,
+ 6274      *,
+ 6275      <span class="tok-comment"># Callers bind this kernel before the call, so there is no tile argument</span>
+ 6276      <span class="tok-comment"># to infer the engines from.</span>
+ 6277      InputTokensEngine: TensorEngine = DefaultEngine[element_width=1],
+ 6278      SrcInfoEngine: TensorEngine = DefaultEngine[element_width=1],
+ 6279  ](
+ 6280      input_tokens: TileTensor[
+ 6281          input_type,
+ 6282          input_tokens_layout,</code></pre></div></details><details class="comment"><summary>Source excerpt · second residual / mode alternatives</summary><div><p><a class="source" href="deep_sources.html?file=block&amp;line=387#L387" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L387">Open the complete source ↗</a> · L387–424</p><pre class="diagram"><code>  387      <span class="tok-key">def</span> _post_mlp(
+  388          self,
+  389          hs: list[TensorValue],
+  390          mlp_outs: list[TensorValue],
+  391          signal_buffers: list[BufferValue],
+  392      ) -&gt; list[TensorValue]:
+  393          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Residual connection and collective after the MoE.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  394          <span class="tok-key">match</span> self.mode:
+  395              <span class="tok-key">case</span> ParallelismMode.TP_TP:
+  396                  mlp_outs = ops.allreduce.sum(mlp_outs, signal_buffers)
+  397                  <span class="tok-key">return</span> [
+  398                      h + mlp_out <span class="tok-key">for</span> h, mlp_out <span class="tok-key">in</span> zip(hs, mlp_outs, strict=True)
+  399                  ]
+  400              <span class="tok-key">case</span> ParallelismMode.TP_EP:
+  401                  <span class="tok-key">if</span> self.use_allreduce:
+  402                      mlp_outs = ops.allreduce.sum(mlp_outs, signal_buffers)
+  403                      <span class="tok-key">return</span> [
+  404                          h + mlp_out
+  405                          <span class="tok-key">for</span> h, mlp_out <span class="tok-key">in</span> zip(hs, mlp_outs, strict=True)
+  406                      ]
+  407                  <span class="tok-comment"># Hidden states are sequence-parallel [S/P, H] here; add the</span>
+  408                  <span class="tok-comment"># residual then allgather to restore the full [S, H] layout.</span>
+  409                  hs = [
+  410                      h + mlp_out <span class="tok-key">for</span> h, mlp_out <span class="tok-key">in</span> zip(hs, mlp_outs, strict=True)
+  411                  ]
+  412                  <span class="tok-key">return</span> ops.allgather(hs, signal_buffers, axis=0)
+  413              <span class="tok-key">case</span> ParallelismMode.DP_EP:
+  414                  <span class="tok-key">return</span> [
+  415                      h + mlp_out <span class="tok-key">for</span> h, mlp_out <span class="tok-key">in</span> zip(hs, mlp_outs, strict=True)
+  416                  ]
+  417              <span class="tok-key">case</span> _:
+  418                  raise ValueError(f<span class="tok-string">&quot;Unsupported parallelism mode: {self.mode}&quot;</span>)
+  419
+  420
+  421  <span class="tok-key">class</span> MiniMaxM2(DistributedLogitsPostprocessMixin, Module):
+  422      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;MiniMax-M2 model supporting single-GPU, DP+EP, TP+TP, and TP+EP.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  423
+  424      <span class="tok-key">def</span> __init__(self, config: MiniMaxM2Config) -&gt; None:</code></pre></div></details></section><section class="math-section" id="tail-math"><h2>19 · Final norm, vocabulary projection, sampling and host-visible IDs</h2><p>After block61, choose the last current-token row for every request using offsets[1:]−1. In our DP example each rank initially contributes one[1,3072] row. Allgather makes all 8 request rows available to every vocabulary-head shard.</p><pre class="diagram text"><code>last_h[8,3072]
+  → final RMSNorm[8,3072]
+  → each rank: × Whead_r.T[3072,25008]
+  → local logits[8,25008]
+  → allgather vocabulary axis
+  → logits[8,200064], castFP32</code></pre><p>For vocabulary ID25011, head rank1 produces local column3. Head rank0 produces IDs0…25007. This collective is a concatenation/allgather of different columns; embedding used a sum of masked contributions. Confusing the two would corrupt either token embeddings or logits.</p><p>The head is untied from the embedding table in this checkpoint. It is another learned projection. Target GEMM/GEMV dispatch may differ from QKV because only 8 rows reach the head in our example and each vocabulary shard has 25008 outputs.</p><p>Sampling operates after logits. Greedy argmax chooses a vocabulary column; stochastic settings can alter logits/probabilities and select with RNG. This top-k, if enabled, is vocabulary sampling and is unrelated to MoE&#x27;s top8 expert routes.</p><pre class="diagram text"><code>GPU logits → sampler → selected IDs[8]
+                       │ device→host transfer/readiness
+                       ▼
+CPU detokenizer → text fragments / stop state</code></pre><p>The selected-ID transfer is not a copy of every model activation. Prefix KV stays on device for decode. Next decode uses one new token per request, the same weights and the grown cache lengths. Source: <a class="source" href="deep_sources.html?file=block&amp;line=612#L612" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L612">tail ↗</a>, <a class="source" href="deep_sources.html?file=l_linear&amp;line=755#L755" target="_blank" rel="noopener" title="max/python/max/nn/linear.py · L755">head gather ↗</a>, <a class="source" href="deep_sources.html?file=l_sampler&amp;line=1#L1" target="_blank" rel="noopener" title="max/python/max/pipelines/sampling/sampling.py · L1">sampling ↗</a>, <a class="source" href="deep_sources.html?file=l_pipeline&amp;line=712#L712" target="_blank" rel="noopener" title="max/python/max/pipelines/lib/pipeline_variants/text_generation.py · L712">host read ↗</a>.</p><details class="comment"><summary>Source excerpt · last rows, norm, head and logits</summary><div><p><a class="source" href="deep_sources.html?file=block&amp;line=612#L612" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L612">Open the complete source ↗</a> · L612–648</p><pre class="diagram"><code>  612          last_token_per_dev = [
+  613              ops.gather(h[i], input_row_offsets_list[i][1:] - 1, axis=0)
+  614              <span class="tok-key">for</span> i <span class="tok-key">in</span> range(len(self.devices))
+  615          ]
+  616          <span class="tok-key">if</span> self.dp_attention:
+  617              <span class="tok-comment"># DP attention: allgather last tokens from each DP rank so every</span>
+  618              <span class="tok-comment"># device sees the full batch before lm_head.</span>
+  619              last_token_distributed = ops.allgather(
+  620                  last_token_per_dev, signal_buffers
+  621              )
+  622              norm_last_token = forward_sharded_layers(
+  623                  self.norm_shards, last_token_distributed
+  624              )
+  625          <span class="tok-key">else</span>:
+  626              <span class="tok-comment"># TP / single-GPU: every device already holds the full batch, so</span>
+  627              <span class="tok-comment"># each holds all last tokens — no allgather needed.</span>
+  628              norm_last_token = forward_sharded_layers(
+  629                  self.norm_shards, last_token_per_dev
+  630              )
+  631          last_logits = ops.cast(
+  632              self.lm_head(norm_last_token, signal_buffers)[0],
+  633              DType.float32,
+  634          )
+  635          <span class="tok-key">return</span> logits_outputs(
+  636              last_logits, None, None, ReturnHiddenStates.NONE, []
+  637          )
+  638
+  639      <span class="tok-key">def</span> input_types(
+  640          self, kv_params: KVCacheParamInterface
+  641      ) -&gt; tuple[TensorType | BufferType, ...]:
+  642          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Get input types for graph construction.&quot;</span><span class="tok-string">&quot;&quot;</span>
+  643          device_ref = self.devices[0]
+  644
+  645          tokens_type = TensorType(
+  646              DType.int64, shape=[<span class="tok-string">&quot;total_seq_len&quot;</span>], device=device_ref
+  647          )
+  648          input_row_offsets_type = TensorType(</code></pre></div></details><details class="comment"><summary>Source excerpt · head shards and allgather</summary><div><p><a class="source" href="deep_sources.html?file=l_linear&amp;line=751#L751" target="_blank" rel="noopener" title="max/python/max/nn/linear.py · L751">Open the complete source ↗</a> · L751–757</p><pre class="diagram"><code>  751          linear_outs = [
+  752              self.distributed_linear_layers[i](x[i])
+  753              <span class="tok-key">for</span> i <span class="tok-key">in</span> range(self.num_devices)
+  754          ]
+  755          <span class="tok-key">return</span> ops.allgather(linear_outs, signal_buffers, axis=-1)
+  756
+  757</code></pre></div></details></section><section class="math-section" id="kernel-programming"><h2>20 · How to program these kernels: ownership and synchronization rules</h2><p>Start with the output domain and its unique owner. Then choose how cooperating threads produce that owner&#x27;s result. Use the actual layout to turn coordinates into addresses. Finally specify which resource becomes ready at each synchronization point.</p><pre class="diagram text"><code>gather:       output(t,d) owns one selected embedding value
+RMSNorm:      a row reduction precedes each scaled output coordinate
+RoPE:         a pair needs both old values before either new value is stored
+attention:    query/head owns running max, sum and weighted numerator
+router:       one warp owns one token&#x27;s256 candidates and top8 outputs
+grouped GEMM: expert/output tile owns its accumulated dot products
+EP combine:   source token/channel owns a sum across 8 route results</code></pre><p>A TileTensor supplies layout, dtype and storage access. A tile/view changes the addressed region without necessarily allocating values. A callback supplies loads/stores or arithmetic allowed by an implementation&#x27;s ABI. A kernel launch passes instantiated objects/settings to GPU execution; the Python model classes are gone by this point.</p><pre class="diagram text"><code>global/model storage       shared staging              accumulators
+weights/X/KV/EP buffers →  per resident CTA tiles  →  registers or SM100 TMEM
+         lifetime: model     lifetime: CTA              lifetime: work tile</code></pre><p>Threads run the same SPMD function but can choose roles from lane/warp/block indices. <code>external_memory(SHARED)</code> gives them references to the CTA&#x27;s common region. A per-thread <code>var</code> accumulator/view/pointer does not imply that every thread owns an independent copy of the shared tensor.</p><p>Use warp shuffles/reductions for participating lanes; use <code>barrier()</code> for the block when all its threads must rendezvous. Async copies require their completion mechanism before consuming data. Producer/consumer/TMA barriers additionally manage staged-buffer reuse. Cross-GPU transfers require peer protocol synchronization. A graph/device chain orders side effects between operations. These scopes are not interchangeable.</p><pre class="diagram text"><code>scope                 example
+thread                private index / scalar arithmetic
+warp                  router maximum / winner-score shuffle
+CTA                   shared input tile load before read
+pipeline stage        full/empty mbarrier phase
+device stream         ordered launches / PDL contracts
+multiple GPUs         EP payload publication + ready counters
+CPU consumer          selected-ID Buffer ready before to_numpy</code></pre><p>Grid and block dimensions count logical launched work. An SM is physical execution hardware. A persistent grid can have148 CTAs while computing far more output tiles over time. Residency is constrained by registers, shared memory, TMEM, warp/CTA limits and cluster requirements; launched threads are not simultaneously active physical cores.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=device_mojo&amp;line=2649#L2649" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L2649">launch API ↗</a>, <a class="source" href="deep_sources.html?file=gpu_memory&amp;line=827#L827" target="_blank" rel="noopener" title="max/mojo/max/gpu/memory/memory.mojo · L827">shared address API ↗</a>, <a class="source" href="deep_sources.html?file=gpu_sync&amp;line=114#L114" target="_blank" rel="noopener" title="max/mojo/max/gpu/sync/sync.mojo · L114">block barrier ↗</a>, <a class="source" href="deep_sources.html?file=pipeline&amp;line=97#L97" target="_blank" rel="noopener" title="max/kernels/src/structured_kernels/pipeline.mojo · L97">staged resource protocol ↗</a>.</p><details class="comment"><summary>Source excerpt · dynamic shared view API</summary><div><p><a class="source" href="deep_sources.html?file=gpu_memory&amp;line=827#L827" target="_blank" rel="noopener" title="max/mojo/max/gpu/memory/memory.mojo · L827">Open the complete source ↗</a> · L827–854</p><pre class="diagram"><code>  827  <span class="tok-key">def</span> external_memory[
+  828      dtype: TrivialRegisterPassable,
+  829      *,
+  830      address_space: AddressSpace,
+  831      alignment: Int,
+  832      name: StaticString = <span class="tok-string">&quot;extern_ptr_syml&quot;</span>,
+  833  ]() -&gt; Pointer[dtype, MutUntrackedOrigin, address_space=address_space]:
+  834      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Gets a pointer to dynamically allocated external memory.
+  835
+  836      This function returns a pointer to external memory that can be used for dynamic
+  837      shared memory allocations in GPU kernels. The memory is allocated in the specified
+  838      address space with the given alignment requirements.
+  839
+  840      Parameters:
+  841          dtype: The dtype of elements stored in the memory. Must be a trivial register dtype.
+  842          address_space: The memory address space to allocate in (e.g. shared, global).
+  843          alignment: The minimum alignment requirement in bytes for the allocated memory.
+  844          name: Optional symbolic name for the external memory allocation. Defaults to
+  845              &quot;</span>extern_ptr_syml&quot;.
+  846
+  847      Returns:
+  848          A properly aligned pointer to the allocated external memory <span class="tok-key">in</span> the
+  849          specified address space.
+  850
+  851      Note:
+  852
+  853      - The memory is not initialized and must be explicitly written before reading.
+  854      - The allocation size is determined at kernel launch time.</code></pre></div></details><details class="comment"><summary>Source excerpt · CTA synchronization API</summary><div><p><a class="source" href="deep_sources.html?file=gpu_sync&amp;line=114#L114" target="_blank" rel="noopener" title="max/mojo/max/gpu/sync/sync.mojo · L114">Open the complete source ↗</a> · L114–138</p><pre class="diagram"><code>  114  <span class="tok-key">def</span> barrier():
+  115      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Performs a synchronization barrier at the block level.
+  116
+  117      This is equivalent to __syncthreads() in CUDA. All threads in a thread block must
+  118      execute this function before any thread can proceed past the barrier. This ensures
+  119      memory operations before the barrier are visible to all threads after the barrier.
+  120      &quot;</span><span class="tok-string">&quot;&quot;</span>
+  121
+  122      <span class="tok-key">comptime</span> <span class="tok-key">if</span> <span class="tok-key">case</span> .Some(_barrier) = CurrentMaxPlugin.barrier_fn:
+  123          _barrier()
+  124      <span class="tok-key">else</span>:
+  125          CompilationTarget.unsupported_target_error[
+  126              operation=__get_current_function_name()
+  127          ]()
+  128
+  129
+  130  @fieldwise_init
+  131  <span class="tok-key">struct</span> AMDScheduleBarrierMask(
+  132      Equatable, Intable, TrivialRegisterPassable, Writable
+  133  ):
+  134      <span class="tok-string">&quot;&quot;</span>&quot;Represents different instruction scheduling masks <span class="tok-key">for</span> AMDGPU scheduling instructions.
+  135
+  136      These masks control which types of instructions can be reordered across a barrier <span class="tok-key">for</span>
+  137      performance optimization. When used <span class="tok-key">with</span> schedule_barrier(), the mask determines which
+  138      instructions the compiler is allowed to move across the barrier point.</code></pre></div></details></section><section class="math-section" id="launches"><h2>21 · Kernel-by-kernel execution ledger</h2><p>This ledger lists the explained responsibilities and concrete source entries. Compiler fusion, runtime guards and specialized variants can change the observed launch list; a GPU trace is required for a measured list.</p><pre class="diagram text"><code>work                    source entry / family                     writes
+embedding gather        gather→elementwise selected backend        hidden partials
+embedding collective    allreduce implementation                   replicated H
+pre-attention RMSNorm   rowwise normalization launch               X
+activation FP8 prepare  _QuantizeFp8Kernel / selected format         Xq,scales
+QKV FP8 GEMM            selected SM100 blockwise FP8 entry           scratch
+QKV output mapping     elementwise(value_epilogue_wrapper)          Q,current K,V
+Q normalization         rowwise width6144                           normalized Q
+K normalization         rowwise width1024 + cache callbacks         normalized K
+partial RoPE            elementwise(rope_fn)                         Q′,rotated K
+paged attention         selected SM100MHA2Q.kernel or guarded path  O
+output projection       selected quantized Linear matmul            D
+residual + next norm    elementwise/rowwise, eligible fusion         H1,U
+router score matmul     gate_score Linear                           logits256
+sigmoid/router          single_group_router_kernel + accessors      IDs,weights
+EP dispatch             dispatch_kernel, FP8 protocol               expert rows
+expert gate/up          blackwell_gmm_tma_umma_warp_specialized...    J
+SiLU/quantization       _QuantizeFp8Kernel with activation reader    Zq,scales
+expert down             same grouped family, K1536                  expert outputs
+EP return               combine_kernel                              weighted MoE
+second residual         elementwise/eligible fused path              H2
+                         ↑ repeat62 decoder blocks
+last-row gather         gather / collective                         last H
+final norm              rowwise width3072                           normalized H
+vocab projection        local Linear + allgather                     logits
+sampler                 request-selected sampling graph             token IDs
+host transfer           DeviceContext/driver copy                   CPU IDs</code></pre><p>Concrete source-selected geometry examples in this guide: single-group router16×128 on one 64-token rank; persistent grouped GEMM148×224 for the shown B200 branch; fused NVIDIA EP dispatch uses target SM count×max block threads. Attention/rowwise/elementwise have source dispatchers and must retain their runtime/configuration dependence.</p><p>There is no extra Python-per-token loop over all trained Weight matrices inside a GPU kernel. Python builds the graph; compiled host routines and GPU entries perform each invocation. Source: <a class="source" href="deep_sources.html?file=router_gpu&amp;line=1982#L1982" target="_blank" rel="noopener" title="max/kernels/src/nn/moe.mojo · L1982">router launcher ↗</a>, <a class="source" href="deep_sources.html?file=gemm&amp;line=2918#L2918" target="_blank" rel="noopener" title="max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo · L2918">grouped launcher ↗</a>, <a class="source" href="deep_sources.html?file=ep_host&amp;line=577#L577" target="_blank" rel="noopener" title="max/kernels/src/shmem/ep.mojo · L577">EP launcher ↗</a>, <a class="source" href="deep_sources.html?file=sm100_attention&amp;line=365#L365" target="_blank" rel="noopener" title="max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo · L365">attention launcher ↗</a>.</p></section><section class="math-section" id="checks"><h2>22 · Arithmetic checks and what requires a GPU measurement</h2><p>The lesson checks matrix dimensions, coordinate mappings, routed weighted sums, online-softmax merging, partial-RoPE pairing and source-link anchors on CPU. These checks establish the examples, not model inference accuracy/performance.</p><pre class="diagram text"><code>shape checks
+ 48×128=6144;8×128=1024;6144+1024+1024=8192
+ 48/8=6 query heads per KV head
+ 512×8=4096 token–expert assignments
+ 256/8=32 experts owned per rank
+ 3072/128=24 gate/up K chunks
+ 1536/128=12 down K chunks
+
+launch distinction
+ router: ceil(64/4)=16 blocks,4warps/block,128threads/block
+ grouped:148 persistent CTAs,7warps/CTA,224threads/CTA</code></pre><p>GPU-LAB: confirm the actual checkpoint dtypes/scales loaded, compiler fusions, selected attention/FP8 variants, expert imbalance, peer traffic, memory reuse and launch parameters. Record the model/MAX revisions and flags with measurements. No real routing IDs or weight values are fabricated in this reader; synthetic numerical watches are labeled as such.</p></section></main><footer>Read a source link in a new tab. Comments keep object diagrams, buffers and numerical examples beside their call.
+<a href="deep_sources.html">Offline source explorer</a> · <a href="../../../ModularTeamTechTalkPdf/GEX%20Overview.pdf">GEX Overview</a>
+</footer></body></html>

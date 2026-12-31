@@ -1,0 +1,3158 @@
+[
+  {
+    "id": "root",
+    "parent": "",
+    "depth": 0,
+    "label": "MiniMax M2.7 \u00b7 one lifecycle, call and dependency tree"
+  },
+  {
+    "id": "orientation",
+    "parent": "root",
+    "depth": 1,
+    "label": "00 \u00b7 Read this path and its concrete example"
+  },
+  {
+    "id": "contract",
+    "parent": "orientation",
+    "depth": 2,
+    "label": "SOURCE contract \u00b7 MiniMaxAI/MiniMax-M2.7, pinned checkpoint 0a6536713b0b"
+  },
+  {
+    "id": "call-3",
+    "parent": "contract",
+    "depth": 3,
+    "label": "{SHAPE:62 blocks; hidden width 3072; vocabulary 200064; 256 experts per block; top-k=8}"
+  },
+  {
+    "id": "call-4",
+    "parent": "contract",
+    "depth": 3,
+    "label": "{SHAPE:48 Q heads \u00d7128 =6144; 8 K heads \u00d7128 =1024; 8 V heads \u00d7128 =1024}"
+  },
+  {
+    "id": "call-5",
+    "parent": "contract",
+    "depth": 3,
+    "label": "{SHAPE:QKV joined output =8192; GQA ratio=6; rotary dimension=64 of 128}"
+  },
+  {
+    "id": "call-6",
+    "parent": "contract",
+    "depth": 3,
+    "label": "Additional Q/K work is normalization with learned gamma vectors; the source does not add another pair of Q/K Linear projections."
+  },
+  {
+    "id": "call-7",
+    "parent": "contract",
+    "depth": 3,
+    "label": "Partial refers to RoPE here. Pre-attention, post-attention, Q and K RMSNorm each reduce their complete specified row width."
+  },
+  {
+    "id": "call-8",
+    "parent": "contract",
+    "depth": 3,
+    "label": "[[recipe|model_path:|Selected recipe \u2192 8 B200 GPUs, data_parallel_degree=8, ep_size=8]]"
+  },
+  {
+    "id": "call-9",
+    "parent": "call-8",
+    "depth": 4,
+    "label": "DP attention owns local sequences; EP distributes whole experts; embedding and LM head shard the vocabulary."
+  },
+  {
+    "id": "call-10",
+    "parent": "call-8",
+    "depth": 4,
+    "label": "FP8 checkpoint path is the main quantized example; activations/cache/output dtype is stated at each operation."
+  },
+  {
+    "id": "call-11",
+    "parent": "call-8",
+    "depth": 4,
+    "label": "TP attention, non-EP, NVFP4/MXFP4 and optional fused-MoE branches are alternatives, not simultaneous work in this example."
+  },
+  {
+    "id": "scenario",
+    "parent": "orientation",
+    "depth": 2,
+    "label": "One batch \u00b7 requests R0\u2026R7, 64 prefill tokens each \u2192 512 token rows in total"
+  },
+  {
+    "id": "call-13",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "Global offsets=[0,64,128,192,256,320,384,448,512]; empty prefix for the first prefill."
+  },
+  {
+    "id": "call-14",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "DP rank r processes request Rr: local offsets=[0,64], local {SHAPE:T=64}."
+  },
+  {
+    "id": "call-15",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "Follow local token t=5, layer \u2113=7, query head hq=13, KV head hk=floor(13/6)=2."
+  },
+  {
+    "id": "call-16",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "All 62 blocks execute in sequence; each block has its own weights, router and 256 experts."
+  },
+  {
+    "id": "call-17",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "Later decode: one new token per request \u2192 8 total rows, T=1 on each rank; prefix cache length becomes64."
+  },
+  {
+    "id": "call-18",
+    "parent": "scenario",
+    "depth": 3,
+    "label": "Examples compute shapes and arithmetic. They do not claim checkpoint values, routing decisions or measured occupancy."
+  },
+  {
+    "id": "startup",
+    "parent": "root",
+    "depth": 1,
+    "label": "A \u00b7 STARTUP \u2014 server objects, model declarations and weight ownership"
+  },
+  {
+    "id": "call-20",
+    "parent": "startup",
+    "depth": 2,
+    "label": "[[arch||Architecture registry selects MiniMaxM2ForCausalLM \u2192 MiniMaxM2Model]]"
+  },
+  {
+    "id": "call-21",
+    "parent": "call-20",
+    "depth": 3,
+    "label": "The model family implementation is minimax_m2; this checkpoint configuration supplies the M2.7 dimensions."
+  },
+  {
+    "id": "call-22",
+    "parent": "call-20",
+    "depth": 3,
+    "label": "[[l_kernel_tokenizer|class TextTokenizer|TextTokenizer owns tokenizer/chat encoding state]]"
+  },
+  {
+    "id": "call-23",
+    "parent": "call-22",
+    "depth": 4,
+    "label": "Load tokenizer vocabulary, special tokens and chat template associated with this checkpoint."
+  },
+  {
+    "id": "call-24",
+    "parent": "call-22",
+    "depth": 4,
+    "label": "CPU text encoding produces integer IDs. GPU embedding later uses those IDs as vocabulary row indices."
+  },
+  {
+    "id": "call-25",
+    "parent": "call-22",
+    "depth": 4,
+    "label": "Tokenizer vocabulary semantics and the model's 200064 output rows are different contracts; do not manufacture token IDs from words in the lesson."
+  },
+  {
+    "id": "call-26",
+    "parent": "call-20",
+    "depth": 3,
+    "label": "[[model|class MiniMaxM2Model|MiniMaxM2Model extends LlamaModelBase and AlwaysSignalBuffersMixin]]"
+  },
+  {
+    "id": "call-27",
+    "parent": "call-26",
+    "depth": 4,
+    "label": "Reuses common engine, weight-loading and execution plumbing; supplies MiniMax graph construction and batch processor."
+  },
+  {
+    "id": "call-28",
+    "parent": "call-26",
+    "depth": 4,
+    "label": "`self.state_dict` owns adapted loaded weight data; `self.model` is the compiled engine Model after loading."
+  },
+  {
+    "id": "call-29",
+    "parent": "call-26",
+    "depth": 4,
+    "label": "[[model|def _create_model_config|_create_model_config \u2192 MiniMaxM2Config.initialize_from_config \u2192 finalize]]"
+  },
+  {
+    "id": "call-30",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "[[config|class MiniMaxM2Config|Extend Llama3Config with MoE, partial RoPE and EP settings]]"
+  },
+  {
+    "id": "call-31",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "Keep head_dim=128 explicit: hidden_size/num_attention_heads=64 is NOT this model's head dimension."
+  },
+  {
+    "id": "call-32",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "num_attention_heads=48; num_key_value_heads=8; hidden_size=3072; intermediate_size=1536."
+  },
+  {
+    "id": "call-33",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "attention_multiplier defaults to sqrt(1/128); theta=5000000; epsilon=1e-6."
+  },
+  {
+    "id": "call-34",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "Cache dtype follows selected encoding/cache configuration; BF16 cache is the illustrated setting."
+  },
+  {
+    "id": "call-35",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "Detect router weight, correction bias and attention weight dtypes from the state dictionary."
+  },
+  {
+    "id": "call-36",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "EP enabled when multiple devices and ep_size>1; recipe selects the DP_EP mode."
+  },
+  {
+    "id": "call-37",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "Build EPConfig(hidden_size=3072, top_k=8, n_experts=256, n_gpus_per_node=8)."
+  },
+  {
+    "id": "call-38",
+    "parent": "call-29",
+    "depth": 5,
+    "label": "max_tokens_per_rank sizes communication capacity; it is not the observed number of rows received by any expert."
+  },
+  {
+    "id": "load",
+    "parent": "startup",
+    "depth": 2,
+    "label": "[[weights|def convert_safetensor_state_dict|Load checkpoint files \u2192 adapt names \u2192 associate concrete host buffers]]"
+  },
+  {
+    "id": "call-40",
+    "parent": "load",
+    "depth": 3,
+    "label": "[[l_weights_safetensors|class SafetensorWeights|SafetensorWeights retains file-backed data and metadata]]"
+  },
+  {
+    "id": "call-41",
+    "parent": "call-40",
+    "depth": 4,
+    "label": "[[l_safetensors_storage||Native safetensors storage / mapping boundary]]"
+  },
+  {
+    "id": "call-42",
+    "parent": "call-40",
+    "depth": 4,
+    "label": "{MEM:Memory-mapped checkpoint bytes are host-visible storage}; page residency follows file access and the loader path."
+  },
+  {
+    "id": "call-43",
+    "parent": "call-40",
+    "depth": 4,
+    "label": "WeightData records name, dtype, shape and backing data. A Buffer is a typed runtime view/owner over storage, not the Python Weight declaration."
+  },
+  {
+    "id": "call-44",
+    "parent": "call-40",
+    "depth": 4,
+    "label": "File mapping does not allocate a GPU tensor. Device placement and copies happen through initialization/runtime work."
+  },
+  {
+    "id": "call-45",
+    "parent": "load",
+    "depth": 3,
+    "label": "[[weights|MINIMAX_M2_SAFETENSOR_MAP|Map HuggingFace names into MAX module names]]"
+  },
+  {
+    "id": "call-46",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "Strip model.; block_sparse_moe becomes mlp; gate.weight becomes mlp.gate.gate_score.weight."
+  },
+  {
+    "id": "call-47",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "Expert w1 \u2192 gate_proj; w3 \u2192 up_proj; w2 \u2192 down_proj."
+  },
+  {
+    "id": "call-48",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "weight_scale_inv \u2192 weight_scale; retain quantization scales alongside FP8 values."
+  },
+  {
+    "id": "call-49",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "layers.7.self_attn.q_proj.weight and layers.7.self_attn.q_norm.weight stay separate named tensors."
+  },
+  {
+    "id": "call-50",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "Skip model.layers.62\u202671 prefixes and quantizer metadata suffixes in this adapter."
+  },
+  {
+    "id": "call-51",
+    "parent": "call-45",
+    "depth": 4,
+    "label": "Checkpoint MTP settings do not add MTP decoding to this 62-layer graph; no speculative/MTP launch is claimed here."
+  },
+  {
+    "id": "objects",
+    "parent": "load",
+    "depth": 3,
+    "label": "[[model|def graph_specs|graph_specs \u2192 nn_model=MiniMaxM2(model_config)]]"
+  },
+  {
+    "id": "call-53",
+    "parent": "objects",
+    "depth": 4,
+    "label": "[[block|class MiniMaxM2(Distributed|MiniMaxM2 owns config, devices, layer objects, RoPE, embedding, final norm, LM head and EP manager]]"
+  },
+  {
+    "id": "call-54",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "`self.layers = LayerList(...)` holds62 MiniMaxM2TransformerBlock objects indexed0\u202661."
+  },
+  {
+    "id": "call-55",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "`self.rope` is MiniMaxM2RotaryEmbedding; coefficient graph is reused across blocks/devices as permitted."
+  },
+  {
+    "id": "call-56",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "`self.ep_manager` is shared communication orchestration; each block retains a reference."
+  },
+  {
+    "id": "call-57",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "[[block|create_norm = functools.partial|create_norm() constructs a new width3072 RMSNorm object each time]]"
+  },
+  {
+    "id": "call-58",
+    "parent": "call-57",
+    "depth": 6,
+    "label": "Norm dtype follows loaded gamma/config; default factory falls back to FP32. Do not assume all gamma storage is BF16."
+  },
+  {
+    "id": "call-59",
+    "parent": "call-57",
+    "depth": 6,
+    "label": "multiply_before_cast=False preserves the selected rounding contract."
+  },
+  {
+    "id": "call-60",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "[[block|class MiniMaxM2TransformerBlock|Construct block \u2113 with its own self.self_attn and self.mlp]]"
+  },
+  {
+    "id": "call-61",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "[[attention|class MiniMaxM2Attention|self.self_attn=MiniMaxM2Attention(...)]]"
+  },
+  {
+    "id": "call-62",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.q_proj = Linear(3072,6144); Weight[6144,3072]."
+  },
+  {
+    "id": "call-63",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.k_proj = Linear(3072,1024); Weight[1024,3072]."
+  },
+  {
+    "id": "call-64",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.v_proj = Linear(3072,1024); Weight[1024,3072]."
+  },
+  {
+    "id": "call-65",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.o_proj = Linear(6144,3072); Weight[3072,6144]."
+  },
+  {
+    "id": "call-66",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.q_norm = Weight[6144]; self.k_norm = Weight[1024]."
+  },
+  {
+    "id": "call-67",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "self.n_heads=48; self.num_key_value_heads=8; self.qk_norm_eps=1e-6."
+  },
+  {
+    "id": "call-68",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "These gamma declarations multiply normalized Q/K coordinates; they are not projection matrices."
+  },
+  {
+    "id": "call-69",
+    "parent": "call-61",
+    "depth": 7,
+    "label": "DP mode replicates all these declarations across 8 device shards; each replica handles different requests."
+  },
+  {
+    "id": "call-70",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "self.input_layernorm = create_norm(); gamma_pre[3072]."
+  },
+  {
+    "id": "call-71",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "self.post_attention_layernorm = create_norm(); gamma_moe[3072]."
+  },
+  {
+    "id": "call-72",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "These two norms have independent weights and separate attributes, even though their shapes match."
+  },
+  {
+    "id": "call-73",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "[[block|def _get_mlp|self.mlp = MoEQuantized(..., num_experts=256, num_experts_per_token=8, moe_dim=1536)]]"
+  },
+  {
+    "id": "call-74",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "self.mlp.gate = SigmoidTopKRouter; gate_score Weight[256,3072]; e_score_correction_bias[256]."
+  },
+  {
+    "id": "call-75",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "Each expert e has gate_proj[1536,3072], up_proj[1536,3072], down_proj[3072,1536]."
+  },
+  {
+    "id": "call-76",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "256 experts PER block, not256 shared across the entire model."
+  },
+  {
+    "id": "call-77",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "In EP each rank owns32 expert objects/weights per block; rank r conventionally owns32r\u202632r+31."
+  },
+  {
+    "id": "call-78",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "Gate and correction bias are replicated; expert projections are partitioned by expert ID."
+  },
+  {
+    "id": "call-79",
+    "parent": "call-73",
+    "depth": 7,
+    "label": "No shared expert is requested by this checkpoint's shared_intermediate_size=0."
+  },
+  {
+    "id": "call-80",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "`.shard(config.devices)` builds shard objects with device-local declarations and sharding rules."
+  },
+  {
+    "id": "call-81",
+    "parent": "call-60",
+    "depth": 6,
+    "label": "Base objects describe checkpoint naming; shard objects describe the computation and device placement."
+  },
+  {
+    "id": "call-82",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "[[embedding|class VocabParallelEmbedding|self.embed_tokens = VocabParallelEmbedding(200064,3072)]]"
+  },
+  {
+    "id": "call-83",
+    "parent": "call-82",
+    "depth": 6,
+    "label": "weight[200064,3072]; 8 vocabulary intervals of 25008 rows."
+  },
+  {
+    "id": "call-84",
+    "parent": "call-82",
+    "depth": 6,
+    "label": "Each rank's interval is[25008r,25008(r+1)); every token ID belongs to exactly one interval."
+  },
+  {
+    "id": "call-85",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "[[block|self.norm = create_norm()|self.norm = separate final RMSNorm[3072]; replicated norm_shards]]"
+  },
+  {
+    "id": "call-86",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "[[l_linear|class ColumnParallelLinear|self.lm_head = ColumnParallelLinear(3072,200064)]]"
+  },
+  {
+    "id": "call-87",
+    "parent": "call-86",
+    "depth": 6,
+    "label": "Untied checkpoint: head weight and embedding weight have separate registry names and storage."
+  },
+  {
+    "id": "call-88",
+    "parent": "call-86",
+    "depth": 6,
+    "label": "Vocabulary output columns are sharded; each shard stores weight[25008,3072]."
+  },
+  {
+    "id": "call-89",
+    "parent": "call-86",
+    "depth": 6,
+    "label": "`self.distributed_linear_layers` retains the local Linear children used in forward."
+  },
+  {
+    "id": "call-90",
+    "parent": "call-53",
+    "depth": 5,
+    "label": "Optional layer subgraph grouping contains all 62 layer indices; it changes graph organization, not layer count."
+  },
+  {
+    "id": "call-91",
+    "parent": "load",
+    "depth": 3,
+    "label": "[[model|nn_model.load_state_dict|nn_model.load_state_dict(self.state_dict, weight_alignment=1, ...)]]"
+  },
+  {
+    "id": "call-92",
+    "parent": "call-91",
+    "depth": 4,
+    "label": "[[l_nn_layer|def load_state_dict|Walk module/Weight declarations and associate loaded values by complete name]]"
+  },
+  {
+    "id": "call-93",
+    "parent": "call-91",
+    "depth": 4,
+    "label": "{MEM:Host Buffer references are associated with Weight declarations}; tracing can refer to them without reading every matrix element."
+  },
+  {
+    "id": "call-94",
+    "parent": "call-91",
+    "depth": 4,
+    "label": "K/V and every expert retain their own checkpoint names and Buffer views; their backing checkpoint files were mapped earlier during loading."
+  },
+  {
+    "id": "call-95",
+    "parent": "call-91",
+    "depth": 4,
+    "label": "GraphSpec(weights=nn_model.state_dict()) carries the concrete registry into session.load."
+  },
+  {
+    "id": "ep-init",
+    "parent": "startup",
+    "depth": 2,
+    "label": "[[model|def _init_distributed_runtime|_init_distributed_runtime \u2192 EPCommInitializer.ep_init(session)]]"
+  },
+  {
+    "id": "call-97",
+    "parent": "ep-init",
+    "depth": 3,
+    "label": "[[ep_manager|class EPCommInitializer|Create EP communication state and device-accessible peer buffers]]"
+  },
+  {
+    "id": "call-98",
+    "parent": "call-97",
+    "depth": 4,
+    "label": "{MEM:EP communication allocation is distinct from weight storage and the KV-cache pool}."
+  },
+  {
+    "id": "call-99",
+    "parent": "call-97",
+    "depth": 4,
+    "label": "Receive/send buffers, counters and routing metadata must be sized consistently on all ranks."
+  },
+  {
+    "id": "call-100",
+    "parent": "call-97",
+    "depth": 4,
+    "label": "Buffers survive across layer/invocation use as managed resources; tokens and counters are refreshed by the protocol."
+  },
+  {
+    "id": "call-101",
+    "parent": "call-97",
+    "depth": 4,
+    "label": "Virtual-device compile-only mode skips real EP allocation; this reader does not execute initialization."
+  },
+  {
+    "id": "setup-kv",
+    "parent": "startup",
+    "depth": 2,
+    "label": "Cache manager and signal buffers complete model/runtime setup"
+  },
+  {
+    "id": "call-103",
+    "parent": "setup-kv",
+    "depth": 3,
+    "label": "Allocate configured paged KV pools per device; layer and K/V selectors address slices inside those pools."
+  },
+  {
+    "id": "call-104",
+    "parent": "setup-kv",
+    "depth": 3,
+    "label": "DP attention retains8 KV heads per local request; TP would shard KV heads and use different dimensions."
+  },
+  {
+    "id": "call-105",
+    "parent": "setup-kv",
+    "depth": 3,
+    "label": "Signal buffers support collective operations; they are synchronization resources, not hidden-state tensors."
+  },
+  {
+    "id": "call-106",
+    "parent": "setup-kv",
+    "depth": 3,
+    "label": "EP buffers, KV buffers, model weights and transient activations have different owners/lifetimes."
+  },
+  {
+    "id": "trace",
+    "parent": "root",
+    "depth": 1,
+    "label": "B \u00b7 GRAPH TRACE \u2014 Python objects record one distributed decoder graph"
+  },
+  {
+    "id": "call-108",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[graphs|class GraphSpec|GraphSpec.trace invokes MiniMaxM2.trace with typed symbolic inputs]]"
+  },
+  {
+    "id": "call-109",
+    "parent": "call-108",
+    "depth": 3,
+    "label": "[[block|def trace|MiniMaxM2.trace creates Graph(name, forward, input_types)]]"
+  },
+  {
+    "id": "call-110",
+    "parent": "call-109",
+    "depth": 4,
+    "label": "Flat inputs: tokens, input_row_offsets, return_n_logits, DP splits, host offsets, signals, KV leaves, EP leaves."
+  },
+  {
+    "id": "call-111",
+    "parent": "call-109",
+    "depth": 4,
+    "label": "forward reconstructs per-device cache collections and lists of signal buffers."
+  },
+  {
+    "id": "call-112",
+    "parent": "call-109",
+    "depth": 4,
+    "label": "{SHAPE:tokens[total_seq_len], offsets[batch+1]; widths/head counts are static, token counts can be dynamic}."
+  },
+  {
+    "id": "call-113",
+    "parent": "call-109",
+    "depth": 4,
+    "label": "A TensorValue is a symbolic IR result. It does not contain this request's computed activations while tracing."
+  },
+  {
+    "id": "trace-weights",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[l_graph_weight|def _mlir_value|Weight \u2192 TensorValue \u2192 Weight._mlir_value \u2192 Graph.add_weight]]"
+  },
+  {
+    "id": "call-115",
+    "parent": "trace-weights",
+    "depth": 3,
+    "label": "[[l_graph|def add_weight|Graph.add_weight checks the named declaration and existing external reference]]"
+  },
+  {
+    "id": "call-116",
+    "parent": "call-115",
+    "depth": 4,
+    "label": "Same Weight/name can reuse its symbolic reference; distinct learned tensors retain distinct names."
+  },
+  {
+    "id": "call-117",
+    "parent": "call-115",
+    "depth": 4,
+    "label": "[[l_graph|mo.constant_external|Insert mo.constant_external(name, tensor type, alignment, alias information)]]"
+  },
+  {
+    "id": "call-118",
+    "parent": "call-117",
+    "depth": 5,
+    "label": "{IR:This op declares a named tensor supplied by the weights registry}; it does not embed230B learned numbers in graph IR."
+  },
+  {
+    "id": "call-119",
+    "parent": "call-117",
+    "depth": 5,
+    "label": "name example: layers.7.mlp.experts.35.gate_proj.weight; dtype/shape must match the supplied value."
+  },
+  {
+    "id": "call-120",
+    "parent": "call-117",
+    "depth": 5,
+    "label": "Weight alignment1 is a guarantee attached by loading; it is not a request for1-byte-sized allocations."
+  },
+  {
+    "id": "call-121",
+    "parent": "call-117",
+    "depth": 5,
+    "label": "alias=False describes an ordinary unaliased external declaration; shard/alias declarations retain their actual metadata."
+  },
+  {
+    "id": "call-122",
+    "parent": "call-117",
+    "depth": 5,
+    "label": "graph._weights holds symbolic declarations/references; GraphSpec.weights holds concrete runtime data."
+  },
+  {
+    "id": "call-123",
+    "parent": "call-115",
+    "depth": 4,
+    "label": "[[l_graph_transfer|def transfer_to|weight_tensor.to(weight.device) \u2192 ops.transfer_to records placement]]"
+  },
+  {
+    "id": "call-124",
+    "parent": "call-123",
+    "depth": 5,
+    "label": "{MEM:CPU external tensor \u2192 GPU tensor + transfer dependency}; tracing does not issue a DMA copy."
+  },
+  {
+    "id": "call-125",
+    "parent": "call-123",
+    "depth": 5,
+    "label": "If already on the requested device, the operation may reuse the value."
+  },
+  {
+    "id": "call-126",
+    "parent": "call-123",
+    "depth": 5,
+    "label": "Shard/slice/concat access and INIT hoisting determine final storage; do not infer one fresh buffer from every .to call."
+  },
+  {
+    "id": "trace-embed",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[embedding|def _per_device_call|MiniMaxM2.__call__ \u2192 VocabParallelEmbedding.__call__]]"
+  },
+  {
+    "id": "call-128",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "Broadcast token IDs to 8 devices using signal buffers."
+  },
+  {
+    "id": "call-129",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "Slice each vocabulary interval from the embedding Weight and request device placement."
+  },
+  {
+    "id": "call-130",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "Compute mask=(start\u2264id<end); local_id=(id\u2212start)\u00d7mask."
+  },
+  {
+    "id": "call-131",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "ops.gather(local_weight,local_id,axis=0) \u2192 [512,3072]; zero rows whose mask is false."
+  },
+  {
+    "id": "call-132",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "allreduce SUM the8 partial embeddings \u2192 same complete[512,3072] hidden matrix on every rank."
+  },
+  {
+    "id": "call-133",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "Token ID25011 belongs to rank1: local row3. Other ranks contribute zero for this token."
+  },
+  {
+    "id": "call-134",
+    "parent": "trace-embed",
+    "depth": 3,
+    "label": "Gather reads weight rows; allreduce combines partial values. This is not a matrix multiply."
+  },
+  {
+    "id": "call-135",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[block|freqs_cis = [self.rope.freqs_cis|Build/distribute the positional coefficient graph]]"
+  },
+  {
+    "id": "call-136",
+    "parent": "call-135",
+    "depth": 3,
+    "label": "[[rope|def _compute_inv_freqs|rotary_dim=64; inv_freq[j]=theta^(\u22122j/64), j=0\u202631]]"
+  },
+  {
+    "id": "call-137",
+    "parent": "call-135",
+    "depth": 3,
+    "label": "Outer product with positions \u219232 angles; stack cosine/sine \u219264 scalars per position."
+  },
+  {
+    "id": "call-138",
+    "parent": "call-135",
+    "depth": 3,
+    "label": "Flattened freqs row therefore has width64; MiniMax override returns32 frequencies rather than 64 padded frequencies."
+  },
+  {
+    "id": "call-139",
+    "parent": "call-135",
+    "depth": 3,
+    "label": "Coefficients are fixed for the model positions and eligible for constant/invariant preparation."
+  },
+  {
+    "id": "call-140",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[dp|def split_batch_replicated|split_batch_replicated partitions complete requests for DP attention]]"
+  },
+  {
+    "id": "call-141",
+    "parent": "call-140",
+    "depth": 3,
+    "label": "Use host offsets/DP split metadata to slice hidden rows and create local ragged offsets."
+  },
+  {
+    "id": "call-142",
+    "parent": "call-140",
+    "depth": 3,
+    "label": "Our rank0 gets global rows0\u202663; rank1 gets64\u2026127; \u2026; rank7 gets448\u2026511."
+  },
+  {
+    "id": "call-143",
+    "parent": "call-140",
+    "depth": 3,
+    "label": "Each rank enters the decoder with h_r[64,3072]. Global token labels and local row indices must not be mixed."
+  },
+  {
+    "id": "trace-layer",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[block|h = forward_sequential_layers|forward_sequential_layers iterates all 62 decoder blocks]]"
+  },
+  {
+    "id": "call-145",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "layer_idx is a CPU scalar selecting this layer's KV slice; each Weight name already contains its layer index."
+  },
+  {
+    "id": "call-146",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[block|input_layernorm_shards|MiniMaxM2TransformerBlock.__call__ \u2192 input_layernorm_shards]]"
+  },
+  {
+    "id": "call-147",
+    "parent": "call-146",
+    "depth": 4,
+    "label": "Preserve original h_r for the first residual; X_r=RMSNorm(h_r,gamma_pre)[64,3072]."
+  },
+  {
+    "id": "call-148",
+    "parent": "call-146",
+    "depth": 4,
+    "label": "ops.rms_norm records sum-of-squares reduction, epsilon and gamma scaling contract."
+  },
+  {
+    "id": "trace-qkv",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[attention|def __call__|self.self_attn_shards[r](layer_idx,X_r,KV_r,freqs_r,local_offsets)]]"
+  },
+  {
+    "id": "call-150",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[attention|def wqkv|wqkv property joins q_proj.weight, k_proj.weight, v_proj.weight along output rows]]"
+  },
+  {
+    "id": "call-151",
+    "parent": "call-150",
+    "depth": 5,
+    "label": "Wstack[8192,3072] is stored as Q rows0\u20266143, K rows6144\u20267167, V rows7168\u20268191."
+  },
+  {
+    "id": "call-152",
+    "parent": "call-150",
+    "depth": 5,
+    "label": "Logical multiplication is X[64,3072] \u00d7 Wstack.T[3072,8192]."
+  },
+  {
+    "id": "call-153",
+    "parent": "call-150",
+    "depth": 5,
+    "label": "Joined output equals[XWQ.T | XWK.T | XWV.T]; Q,K,V remain separate feature groups."
+  },
+  {
+    "id": "call-154",
+    "parent": "call-150",
+    "depth": 5,
+    "label": "Join weight scales in the same order so quantized blocks retain the correct scale association."
+  },
+  {
+    "id": "call-155",
+    "parent": "call-150",
+    "depth": 5,
+    "label": "Python records concat; preparation may form reusable joined device storage during INIT."
+  },
+  {
+    "id": "call-156",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[quant_ops|def quantized_fused_qkv_matmul|quantized_fused_qkv_matmul selects the quantized/custom QKV/cache op]]"
+  },
+  {
+    "id": "call-157",
+    "parent": "call-156",
+    "depth": 5,
+    "label": "FP8 block-scale path supplies Weight and scale tensors, cache leaves, local offsets and layer index."
+  },
+  {
+    "id": "call-158",
+    "parent": "call-156",
+    "depth": 5,
+    "label": "This op returns Q and writes K,V to cache through its output mapping; a full standalone QKV activation is not required by the API."
+  },
+  {
+    "id": "call-159",
+    "parent": "call-156",
+    "depth": 5,
+    "label": "Input-scale computation, selected matmul and cache-store epilogue are part of the implementation."
+  },
+  {
+    "id": "call-160",
+    "parent": "call-156",
+    "depth": 5,
+    "label": "For unquantized attention weights the source uses fused_qkv_ragged_matmul instead; do not run both branches."
+  },
+  {
+    "id": "trace-qnorm",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[attention|def _apply_q_rms_norm|Reshape Q to[64,48,128] \u2192 flatten to[64,6144] \u2192 ops.rms_norm]]"
+  },
+  {
+    "id": "call-162",
+    "parent": "trace-qnorm",
+    "depth": 5,
+    "label": "{SHAPE:One Q mean square per token over 6144 values}, not48 separate means over 128."
+  },
+  {
+    "id": "call-163",
+    "parent": "trace-qnorm",
+    "depth": 5,
+    "label": "gamma_Q[6144] scales each corresponding query coordinate; reshape back to heads afterward."
+  },
+  {
+    "id": "trace-knorm",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[l_kernels|def rms_norm_key_cache|rms_norm_key_cache(...,per_head_norm=False) records in-place K normalization]]"
+  },
+  {
+    "id": "call-165",
+    "parent": "trace-knorm",
+    "depth": 5,
+    "label": "{SHAPE:One K mean square per current token over 1024 values}; gamma_K[1024]."
+  },
+  {
+    "id": "call-166",
+    "parent": "trace-knorm",
+    "depth": 5,
+    "label": "This accesses current K entries already written to the paged cache; prefix entries retain their earlier normalized values."
+  },
+  {
+    "id": "call-167",
+    "parent": "trace-knorm",
+    "depth": 5,
+    "label": "Cache buffer and chain encode ordering: QKV cache store \u2192 K norm \u2192 K RoPE \u2192 attention read."
+  },
+  {
+    "id": "trace-rope",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[l_kernels|def fused_qk_ragged_rope|fused_qk_ragged_rope(Q,offsets,KV,freqs,layer_idx,interleaved=False)]]"
+  },
+  {
+    "id": "call-169",
+    "parent": "trace-rope",
+    "depth": 5,
+    "label": "Normalize first; then rotate Q and K. V receives neither Q/K normalization nor RoPE here."
+  },
+  {
+    "id": "call-170",
+    "parent": "trace-rope",
+    "depth": 5,
+    "label": "Non-interleaved partial-RoPE branch rotates the first 64 channels: pairs(j,j+32), j=0\u202631."
+  },
+  {
+    "id": "call-171",
+    "parent": "trace-rope",
+    "depth": 5,
+    "label": "Channels64\u2026127 pass through unchanged. This pairing is within the64-channel prefix, not(j,j+64)."
+  },
+  {
+    "id": "call-172",
+    "parent": "trace-rope",
+    "depth": 5,
+    "label": "KV leaves are references to cache blocks, page metadata and lengths; flattening does not copy the pool."
+  },
+  {
+    "id": "call-173",
+    "parent": "trace-rope",
+    "depth": 5,
+    "label": "`ops.inplace_custom` threads the device chain through mutable cache access."
+  },
+  {
+    "id": "trace-attn",
+    "parent": "trace-qkv",
+    "depth": 4,
+    "label": "[[l_kernels|def flash_attention_ragged|flash_attention_ragged \u2192 causal GQA over current Q and paged K,V]]"
+  },
+  {
+    "id": "call-175",
+    "parent": "trace-attn",
+    "depth": 5,
+    "label": "Q[64,48,128]; cache heads=8; query head13 uses KV head2."
+  },
+  {
+    "id": "call-176",
+    "parent": "trace-attn",
+    "depth": 5,
+    "label": "Conceptual scores[48,64,64] for this prefix-free request; masked softmax runs along visible key positions."
+  },
+  {
+    "id": "call-177",
+    "parent": "trace-attn",
+    "depth": 5,
+    "label": "Output[64,48,128]; reshape to[64,6144]."
+  },
+  {
+    "id": "call-178",
+    "parent": "trace-attn",
+    "depth": 5,
+    "label": "[[attention|return self.o_proj(attn_out)|self.o_proj \u2192 Linear(6144\u21923072) \u2192 attention output[64,3072]]"
+  },
+  {
+    "id": "call-179",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[block|def _post_attention|_post_attention \u2192 h_r + attention_out_r in DP_EP mode]]"
+  },
+  {
+    "id": "call-180",
+    "parent": "call-179",
+    "depth": 4,
+    "label": "{SHAPE:H1_r[64,3072]}; no attention-output allreduce in the selected DP branch."
+  },
+  {
+    "id": "call-181",
+    "parent": "call-179",
+    "depth": 4,
+    "label": "Keep H1_r live as the second residual source."
+  },
+  {
+    "id": "call-182",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[block|post_attention_layernorm_shards|post_attention_layernorm_shards(H1_r) \u2192 U_r[64,3072]]"
+  },
+  {
+    "id": "call-183",
+    "parent": "call-182",
+    "depth": 4,
+    "label": "Independent gamma_moe[3072]; no weight reuse with gamma_pre or gamma_Q/K."
+  },
+  {
+    "id": "trace-router",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[ep_forward|def _ep_forward|forward_moe_sharded_layers \u2192 _ep_forward(moe_shards,U_per_rank)]]"
+  },
+  {
+    "id": "call-185",
+    "parent": "trace-router",
+    "depth": 4,
+    "label": "[[router|def _gate_logits|SigmoidTopKRouter._gate_logits \u2192 gate_score(U cast to gate_dtype)]]"
+  },
+  {
+    "id": "call-186",
+    "parent": "call-185",
+    "depth": 5,
+    "label": "Gate matrix[256,3072]; router logits[64,256]."
+  },
+  {
+    "id": "call-187",
+    "parent": "call-185",
+    "depth": 5,
+    "label": "Sigmoid in correction_bias_dtype \u2192 s[t,e]."
+  },
+  {
+    "id": "call-188",
+    "parent": "trace-router",
+    "depth": 4,
+    "label": "[[router|return moe_router_group_limited|Select top8 using s[t,e]+bias[e]; return expert IDs and weights]]"
+  },
+  {
+    "id": "call-189",
+    "parent": "call-188",
+    "depth": 5,
+    "label": "Mixture weights use UNBIASED sigmoid scores for selected IDs; normalize their sum when norm_topk_prob=True."
+  },
+  {
+    "id": "call-190",
+    "parent": "call-188",
+    "depth": 5,
+    "label": "{SHAPE:topk_ids[64,8], router_weights[64,8]}; normalization here is not softmax over 256 experts."
+  },
+  {
+    "id": "call-191",
+    "parent": "call-188",
+    "depth": 5,
+    "label": "Routing does not combine expert outputs yet; it defines destinations and their final weights."
+  },
+  {
+    "id": "trace-dispatch",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[ep_manager|def ep_dispatch_all|EPBatchManager.ep_dispatch_all \u2192 one multi-device graph operation]]"
+  },
+  {
+    "id": "call-193",
+    "parent": "trace-dispatch",
+    "depth": 4,
+    "label": "Input each U_r, selected IDs, communication buffers and optional scales; output per-rank received expert rows and metadata."
+  },
+  {
+    "id": "call-194",
+    "parent": "trace-dispatch",
+    "depth": 4,
+    "label": "Gather all 512 tokens' selected routes \u21924096 token\u2013expert assignments across 8 ranks."
+  },
+  {
+    "id": "call-195",
+    "parent": "trace-dispatch",
+    "depth": 4,
+    "label": "A token can send to several experts on the same rank; top8 does not force exactly one expert on every GPU."
+  },
+  {
+    "id": "call-196",
+    "parent": "trace-dispatch",
+    "depth": 4,
+    "label": "All-to-all is token data movement; it does not copy the entire expert-weight collection per request."
+  },
+  {
+    "id": "trace-experts",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[moe_fp8|def _local_ep_compute|Each local MoE shard computes its received expert rows]]"
+  },
+  {
+    "id": "call-198",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "Group rows by local expert; `row_offsets` delineate segments; `expert_ids` identifies each segment's weights."
+  },
+  {
+    "id": "call-199",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "FP8 strategy prepares block scales and calls grouped gate/up projection."
+  },
+  {
+    "id": "call-200",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "{SHAPE:A_e[m_e,3072] \u00d7 Wgu_e.T[3072,3072] \u2192 J_e[m_e,3072]}."
+  },
+  {
+    "id": "call-201",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "Split J_e into G_e[ m_e,1536 ] and Up_e[ m_e,1536 ]."
+  },
+  {
+    "id": "call-202",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "SiLU(G_e) \u00d7 Up_e \u2192 Z_e[ m_e,1536 ]; quantize for down GEMM in the selected FP8 path."
+  },
+  {
+    "id": "call-203",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "{SHAPE:Z_e[m_e,1536] \u00d7 Wdown_e.T[1536,3072] \u2192 D_e[m_e,3072]}."
+  },
+  {
+    "id": "call-204",
+    "parent": "trace-experts",
+    "depth": 4,
+    "label": "`m_e` depends on routing; mean512/32=16 rows/expert per rank under uniform assignment is only an average."
+  },
+  {
+    "id": "trace-combine",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "[[ep_manager|def ep_combine_all|ep_combine_all returns expert outputs to the originating tokens]]"
+  },
+  {
+    "id": "call-206",
+    "parent": "trace-combine",
+    "depth": 4,
+    "label": "Source rank, token row and top-k slot identify which output belongs to which route."
+  },
+  {
+    "id": "call-207",
+    "parent": "trace-combine",
+    "depth": 4,
+    "label": "MoE[t,d]=sum(slot=0\u20267) router_weights[t,slot] \u00d7 D_selected_expert[t,d]."
+  },
+  {
+    "id": "call-208",
+    "parent": "trace-combine",
+    "depth": 4,
+    "label": "Results are weighted and SUMMED along the expert-route axis, not concatenated."
+  },
+  {
+    "id": "call-209",
+    "parent": "trace-combine",
+    "depth": 4,
+    "label": "Return each local MoE result[64,3072] to its DP owner."
+  },
+  {
+    "id": "call-210",
+    "parent": "trace-combine",
+    "depth": 4,
+    "label": "[[block|def _post_mlp|_post_mlp \u2192 H1_r + MoE_r \u2192 H2_r[64,3072]]"
+  },
+  {
+    "id": "call-211",
+    "parent": "call-210",
+    "depth": 5,
+    "label": "No residual allreduce in this DP_EP branch; preserve the request ordering."
+  },
+  {
+    "id": "call-212",
+    "parent": "call-210",
+    "depth": 5,
+    "label": "ops.rebind expresses the resulting shape contract for the next block."
+  },
+  {
+    "id": "call-213",
+    "parent": "trace-layer",
+    "depth": 3,
+    "label": "Feed H2 into block\u2113+1; repeat through block61 with separate weights and caches."
+  },
+  {
+    "id": "trace-tail",
+    "parent": "trace",
+    "depth": 2,
+    "label": "[[block|last_token_per_dev =|Gather each local request's last hidden row after the62 blocks]]"
+  },
+  {
+    "id": "call-215",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "Local offsets[1:]\u22121 selects row63 for our prefill; it selects row0 during one-token decode."
+  },
+  {
+    "id": "call-216",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "Allgather last-token vectors across DP ranks \u2192[8,3072] on every rank."
+  },
+  {
+    "id": "call-217",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "final norm_shards normalize width3072 using the final gamma."
+  },
+  {
+    "id": "call-218",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "ColumnParallelLinear computes each vocabulary shard logits[8,25008]."
+  },
+  {
+    "id": "call-219",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "allgather along final axis \u2192 full logits[8,200064]; select rank0 result and cast to FP32."
+  },
+  {
+    "id": "call-220",
+    "parent": "trace-tail",
+    "depth": 3,
+    "label": "logits_outputs wraps decoder outputs; sampling occurs afterward, not inside this62-layer forward."
+  },
+  {
+    "id": "compile",
+    "parent": "root",
+    "depth": 1,
+    "label": "C \u00b7 COMPILE \u2014 symbolic tensor graph becomes executable memory and dependency work"
+  },
+  {
+    "id": "compile-entry",
+    "parent": "compile",
+    "depth": 2,
+    "label": "[[l_engine|def load|InferenceSession.load(graph,weights_registry) crosses the native compiler boundary]]"
+  },
+  {
+    "id": "call-223",
+    "parent": "compile-entry",
+    "depth": 3,
+    "label": "[[l_frontend|MOFContext::compileToBinary|compileToBinary \u2192 graph compiler pipeline]]"
+  },
+  {
+    "id": "call-224",
+    "parent": "compile-entry",
+    "depth": 3,
+    "label": "A compatible compiled-cache hit may reuse prior code; the tree below explains a compilation miss."
+  },
+  {
+    "id": "call-225",
+    "parent": "compile-entry",
+    "depth": 3,
+    "label": "Compiler manipulates operations, types, use-def edges and target information; it does not execute token dot products."
+  },
+  {
+    "id": "call-226",
+    "parent": "compile-entry",
+    "depth": 3,
+    "label": "Static:3072/6144/1024/8192 widths,62 layers, head counts, dtype, target. Dynamic:token rows, sequence lengths, routed expert counts."
+  },
+  {
+    "id": "compile-mo",
+    "parent": "compile",
+    "depth": 2,
+    "label": "{IR:RMO \u2192 MO \u00b7 legalize general graph operations and expose model algebra}"
+  },
+  {
+    "id": "call-228",
+    "parent": "compile-mo",
+    "depth": 3,
+    "label": "[[l_q_rmo_legalize||LegalizeRMOOps normalizes ranks/broadcasting into supported tensor operations]]"
+  },
+  {
+    "id": "call-229",
+    "parent": "call-228",
+    "depth": 4,
+    "label": "Matmul after 2D views: [M,K]\u00d7[K,N]\u2192[M,N]; same output shape does not imply same IR operation identity."
+  },
+  {
+    "id": "call-230",
+    "parent": "call-228",
+    "depth": 4,
+    "label": "Replace old result handles with new handles and reconnect users; no tensor elements are copied by that rewrite."
+  },
+  {
+    "id": "call-231",
+    "parent": "compile-mo",
+    "depth": 3,
+    "label": "[[l_compiler|buildMoPipeline|buildMoPipeline runs the MO optimization sequence]]"
+  },
+  {
+    "id": "call-232",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "Infer/check shapes and layout constraints; fold constant shape/position expressions where possible."
+  },
+  {
+    "id": "call-233",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "Embedding: mask/local index/gather/allreduce remain represented with their data/communication edges."
+  },
+  {
+    "id": "call-234",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "Norm: identify reduction+scaling contract; retain3072/6144/1024 row widths and dtype rounding choices."
+  },
+  {
+    "id": "call-235",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "QKV: keep the fused custom operation's scale parameters, Q output and mutable-cache effects."
+  },
+  {
+    "id": "call-236",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "Q/K norm and partial RoPE must remain ordered after the current-token cache stores."
+  },
+  {
+    "id": "call-237",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "Attention: opaque paged-attention call expresses causal mask,48:8 head relation and scale."
+  },
+  {
+    "id": "call-238",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "MoE: routing, multi-device dispatch, grouped matmuls, activation and combine are not replaced with a dense FFN."
+  },
+  {
+    "id": "call-239",
+    "parent": "call-231",
+    "depth": 4,
+    "label": "LM head: gather/norm/vocab-sharded matmul/allgather/cast preserve their axis contracts."
+  },
+  {
+    "id": "compile-map",
+    "parent": "compile",
+    "depth": 2,
+    "label": "{IR:MO \u2192 MAP \u00b7 index accesses, iteration domains, callbacks and fusion boundaries}"
+  },
+  {
+    "id": "call-241",
+    "parent": "compile-map",
+    "depth": 3,
+    "label": "[[l_mo_map||MOToMAP lowers eligible tensor operations into accessed regions]]"
+  },
+  {
+    "id": "call-242",
+    "parent": "call-241",
+    "depth": 4,
+    "label": "Scalar/elementwise example y[t,d]=h[t,d]+o[t,d] becomes loads, addition and a store accessor."
+  },
+  {
+    "id": "call-243",
+    "parent": "call-241",
+    "depth": 4,
+    "label": "Gather maps output(t,d)\u2192weight(local_id[t],d); norm maps each row to a reduction then an output transform."
+  },
+  {
+    "id": "call-244",
+    "parent": "call-241",
+    "depth": 4,
+    "label": "Complex/custom kernels retain typed opaque-call contracts instead of becoming arbitrary scalar loops."
+  },
+  {
+    "id": "call-245",
+    "parent": "call-241",
+    "depth": 4,
+    "label": "Immutable learned parameters, mutable caches and side-effect chains have different access roles."
+  },
+  {
+    "id": "call-246",
+    "parent": "compile-map",
+    "depth": 3,
+    "label": "[[l_compiler|MAP::createFuseKernels|FuseKernels considers legal prologues/epilogues and access regions]]"
+  },
+  {
+    "id": "call-247",
+    "parent": "call-246",
+    "depth": 4,
+    "label": "A compatible sigmoid/cast can feed the router through its score reader; which fusion fires needs actual compiled IR."
+  },
+  {
+    "id": "call-248",
+    "parent": "call-246",
+    "depth": 4,
+    "label": "Pointwise SiLU\u00d7up can fuse or use a specialized combined kernel; math remains the same."
+  },
+  {
+    "id": "call-249",
+    "parent": "call-246",
+    "depth": 4,
+    "label": "FP8 quantized grouped GEMM has scale/group metadata contracts; arbitrary input fusion is not automatically allowed."
+  },
+  {
+    "id": "call-250",
+    "parent": "call-246",
+    "depth": 4,
+    "label": "K-cache mutation and peer communication ordering cannot be erased merely to combine launches."
+  },
+  {
+    "id": "call-251",
+    "parent": "call-246",
+    "depth": 4,
+    "label": "Do not assume one graph operation equals one GPU launch; a host implementation can enqueue several kernels."
+  },
+  {
+    "id": "call-252",
+    "parent": "compile-map",
+    "depth": 3,
+    "label": "[[l_compiler|MAP::createAllocateAccumulatingBuffers|AllocateAccumulatingBuffers and view legalization provide valid output destinations]]"
+  },
+  {
+    "id": "call-253",
+    "parent": "call-252",
+    "depth": 4,
+    "label": "Reduction partials, cast results and materialized views acquire appropriate storage contracts."
+  },
+  {
+    "id": "call-254",
+    "parent": "call-252",
+    "depth": 4,
+    "label": "Source shape-only views can later become actual materializations when required by a kernel ABI."
+  },
+  {
+    "id": "compile-mogg",
+    "parent": "compile",
+    "depth": 2,
+    "label": "{IR:MAP \u2192 MOGG \u00b7 typed implementation calls, captured views and outlined routines}"
+  },
+  {
+    "id": "call-256",
+    "parent": "compile-mogg",
+    "depth": 3,
+    "label": "[[l_compiler|MAP::createMAPToMOGG|MAPToMOGG translates settled regions into routines and implementation calls]]"
+  },
+  {
+    "id": "call-257",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "Norms \u2192 ReduceRMSNorm with input/output views, gamma and epsilon."
+  },
+  {
+    "id": "call-258",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "FP8 QKV/cache \u2192 registered attention adapter with input and scale views plus mutable cache leaves."
+  },
+  {
+    "id": "call-259",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "K norm/RoPE \u2192 registered routines containing layer/cache/position metadata."
+  },
+  {
+    "id": "call-260",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "Attention \u2192 paged ragged attention adapter and target-specific host dispatcher."
+  },
+  {
+    "id": "call-261",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "Routing \u2192 single-group router adapter with expert scores/bias and two outputs."
+  },
+  {
+    "id": "call-262",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "EP \u2192 typed multi-device communication calls; grouped GEMM \u2192 expert offsets/IDs/scales/output views."
+  },
+  {
+    "id": "call-263",
+    "parent": "call-256",
+    "depth": 4,
+    "label": "Vocabulary head \u2192 local matmul plus collective communication primitives."
+  },
+  {
+    "id": "call-264",
+    "parent": "compile-mogg",
+    "depth": 3,
+    "label": "[[l_compiler|MOGG::createConformCallOperands|ConformCallOperands validates implementation argument/access contracts]]"
+  },
+  {
+    "id": "call-265",
+    "parent": "call-264",
+    "depth": 4,
+    "label": "A tensor view contains pointer/layout/shape and possibly accessor callbacks; it is not a Python Layer object."
+  },
+  {
+    "id": "call-266",
+    "parent": "call-264",
+    "depth": 4,
+    "label": "Plain-input contracts require materialized or valid directly readable operands; output callbacks implement supported epilogues."
+  },
+  {
+    "id": "call-267",
+    "parent": "call-264",
+    "depth": 4,
+    "label": "QKV store callback can map output columns into Q or KV without returning a whole joined tensor."
+  },
+  {
+    "id": "call-268",
+    "parent": "compile-mogg",
+    "depth": 3,
+    "label": "[[l_compiler|MOGG::createOutlineRoutines|OutlineRoutines fixes callable bodies and captures]]"
+  },
+  {
+    "id": "call-269",
+    "parent": "call-268",
+    "depth": 4,
+    "label": "Equivalent code can be shared between layers while per-layer weights, gamma and cache index remain separate inputs."
+  },
+  {
+    "id": "call-270",
+    "parent": "call-268",
+    "depth": 4,
+    "label": "Shared generated code does not share or merge different learned Weight buffers."
+  },
+  {
+    "id": "compile-mgp",
+    "parent": "compile",
+    "depth": 2,
+    "label": "{IR:MOGG \u2192 MGP \u00b7 tensor storage, shape specifications, device contexts and dependencies}"
+  },
+  {
+    "id": "call-272",
+    "parent": "compile-mgp",
+    "depth": 3,
+    "label": "[[l_mogg_mgp|LogicalResult MOGraphLowering::lower(MO::ConstantExternalOp|External weights lower to registry lookups with shape/byte/alignment/alias metadata]]"
+  },
+  {
+    "id": "call-273",
+    "parent": "call-272",
+    "depth": 4,
+    "label": "INIT associates layers.7.self_attn.q_proj.weight with its loaded host value, then prepares required device storage."
+  },
+  {
+    "id": "call-274",
+    "parent": "call-272",
+    "depth": 4,
+    "label": "Expert scales and values have distinct registry entries; both are needed for meaningful FP8 arithmetic."
+  },
+  {
+    "id": "call-275",
+    "parent": "compile-mgp",
+    "depth": 3,
+    "label": "[[l_mogg_mgp|LogicalResult MOGraphLowering::lower(MO::TransferOp|mo.transfer \u2192 createOutputStorage \u2192 transfer lowering]]"
+  },
+  {
+    "id": "call-276",
+    "parent": "call-275",
+    "depth": 4,
+    "label": "{MEM:Plan destination buffers and host-to-device copies}; destination dtype/shape determine bytes."
+  },
+  {
+    "id": "call-277",
+    "parent": "call-275",
+    "depth": 4,
+    "label": "WQ[6144,3072] FP8 payload=18 MiB; WK and WV each3 MiB; joined FP8 Wstack=24 MiB before scales."
+  },
+  {
+    "id": "call-278",
+    "parent": "call-275",
+    "depth": 4,
+    "label": "A BF16 version has twice those payload sizes; do not reuse Llama's96 MiB figure here."
+  },
+  {
+    "id": "call-279",
+    "parent": "call-275",
+    "depth": 4,
+    "label": "Each full embedding/head BF16 table is1172.25 MiB; one 25008-row shard is146.53125 MiB."
+  },
+  {
+    "id": "call-280",
+    "parent": "call-275",
+    "depth": 4,
+    "label": "Planning may alias/reuse storage or arrange concatenation in-place; these footprints are not guaranteed new allocations."
+  },
+  {
+    "id": "call-281",
+    "parent": "compile-mgp",
+    "depth": 3,
+    "label": "[[l_compiler|createConcatInPlacePass|ConcatInPlace / ExecInvariantCodeMotion / buffer reuse / dynamic memory planning]]"
+  },
+  {
+    "id": "call-282",
+    "parent": "call-281",
+    "depth": 4,
+    "label": "Eligible constant weight joins, scales, casts, transfers and positional coefficients move to initialization."
+  },
+  {
+    "id": "call-283",
+    "parent": "call-281",
+    "depth": 4,
+    "label": "Request activations, router IDs, EP packing and KV writes remain invocation-dependent work."
+  },
+  {
+    "id": "call-284",
+    "parent": "call-281",
+    "depth": 4,
+    "label": "H1 remains live through MoE for its residual; cache/EP/weight storage has a longer lifetime than scratch tensors."
+  },
+  {
+    "id": "call-285",
+    "parent": "call-281",
+    "depth": 4,
+    "label": "Device chains and guarded buffers preserve mutable-cache and communication order across callbacks/streams."
+  },
+  {
+    "id": "call-286",
+    "parent": "call-281",
+    "depth": 4,
+    "label": "Dynamic expert counts constrain workspace planning; estimates are not substitutes for actual row_offsets."
+  },
+  {
+    "id": "compile-code",
+    "parent": "compile",
+    "depth": 2,
+    "label": "{IR:EmitMojo \u2192 specialization/JIT \u2192 host and GPU code resources}"
+  },
+  {
+    "id": "call-288",
+    "parent": "compile-code",
+    "depth": 3,
+    "label": "[[l_compiler|createEmitMojo|EmitMojo emits typed wrappers, shape construction and accessor bodies]]"
+  },
+  {
+    "id": "call-289",
+    "parent": "call-288",
+    "depth": 4,
+    "label": "Generated wrapper receives DeviceContext(s), activation views, weights/scales, signals, KV and EP metadata."
+  },
+  {
+    "id": "call-290",
+    "parent": "call-288",
+    "depth": 4,
+    "label": "Callback captures contain only the required state; Python module objects stop at graph construction."
+  },
+  {
+    "id": "call-291",
+    "parent": "compile-code",
+    "depth": 3,
+    "label": "[[l_jit|compileMojoToBinary|JitCompileKernels compiles wrappers and their selected dependencies]]"
+  },
+  {
+    "id": "call-292",
+    "parent": "call-291",
+    "depth": 4,
+    "label": "Specialize dtypes, layouts, shapes and target constants; host code retains runtime shape dispatch where needed."
+  },
+  {
+    "id": "call-293",
+    "parent": "call-291",
+    "depth": 4,
+    "label": "Device code contains gather, reduction, RoPE, Tensor Core attention/GEMM, packing, atomics and stores."
+  },
+  {
+    "id": "call-294",
+    "parent": "call-291",
+    "depth": 4,
+    "label": "NVIDIA backend emits target device code and host launch stubs; it does not launch this request during compilation."
+  },
+  {
+    "id": "call-295",
+    "parent": "call-291",
+    "depth": 4,
+    "label": "Compilation cache can reuse compatible artifacts; runtime-dependent routing is still computed each invocation."
+  },
+  {
+    "id": "compile-mef",
+    "parent": "compile",
+    "depth": 2,
+    "label": "[[l_compiler|ErrorOr<BufferRef> M::MO::convertMGPToMEF|MGP \u2192 MEF serializes primitive calls, resources and dependency edges]]"
+  },
+  {
+    "id": "call-297",
+    "parent": "compile-mef",
+    "depth": 3,
+    "label": "INIT program retains weights, reusable joined storage and prepared coefficient resources."
+  },
+  {
+    "id": "call-298",
+    "parent": "compile-mef",
+    "depth": 3,
+    "label": "EXECUTE program includes distributed embedding,62 decoder blocks, final gather/norm/head and logits."
+  },
+  {
+    "id": "call-299",
+    "parent": "compile-mef",
+    "depth": 3,
+    "label": "Nodes describe runnable primitive work; edges describe data/readiness/side effects."
+  },
+  {
+    "id": "call-300",
+    "parent": "compile-mef",
+    "depth": 3,
+    "label": "MEF is not the checkpoint payload and not a second Python module hierarchy."
+  },
+  {
+    "id": "call-301",
+    "parent": "compile-mef",
+    "depth": 3,
+    "label": "Separate sampler graph can compile through the same representations; it consumes decoder logits later."
+  },
+  {
+    "id": "initialization",
+    "parent": "root",
+    "depth": 1,
+    "label": "D \u00b7 INITIALIZATION \u2014 allocate resources and finish invariant preparation"
+  },
+  {
+    "id": "call-303",
+    "parent": "initialization",
+    "depth": 2,
+    "label": "[[l_mef||ExecutableModel retains compiled program and model resources]]"
+  },
+  {
+    "id": "call-304",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "Named host weight buffers enter the registry and survive as required by the executable's initialization path."
+  },
+  {
+    "id": "call-305",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "{MEM:Device weight allocation and host\u2192device transfer} follow the compiled transfer/preparation program."
+  },
+  {
+    "id": "call-306",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "Embedding/head vocabulary shards transfer according to their selected ranges; attention replicas receive their weights."
+  },
+  {
+    "id": "call-307",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "Each EP rank keeps only its 32 local expert sets per layer in the selected expert-parallel partition."
+  },
+  {
+    "id": "call-308",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "Joined QKV, expert gate/up storage and scale layout may be prepared once and reused."
+  },
+  {
+    "id": "call-309",
+    "parent": "call-303",
+    "depth": 3,
+    "label": "Actual allocator may suballocate/reuse buffers; documented logical footprints are not an allocation trace."
+  },
+  {
+    "id": "call-310",
+    "parent": "initialization",
+    "depth": 2,
+    "label": "[[l_device_context||DeviceContext provides stream, allocation, copy and kernel launch services]]"
+  },
+  {
+    "id": "call-311",
+    "parent": "call-310",
+    "depth": 3,
+    "label": "Driver allocations create device memory; shared-memory/TMEM/register storage is a different GPU execution resource."
+  },
+  {
+    "id": "call-312",
+    "parent": "call-310",
+    "depth": 3,
+    "label": "{SYNC:Transfers and initialization produce readiness dependencies} before kernels use the buffers."
+  },
+  {
+    "id": "call-313",
+    "parent": "call-310",
+    "depth": 3,
+    "label": "Configured KV pool and EP peer resources remain distinct from compiler scratch and weight allocations."
+  },
+  {
+    "id": "init-ready",
+    "parent": "initialization",
+    "depth": 2,
+    "label": "After successful initialization the serving runtime can accept executable batches"
+  },
+  {
+    "id": "call-315",
+    "parent": "init-ready",
+    "depth": 3,
+    "label": "No trained matrices are reloaded and concatenated in Python for every token."
+  },
+  {
+    "id": "call-316",
+    "parent": "init-ready",
+    "depth": 3,
+    "label": "Position coefficients can be reused; request cache lengths and page tables change over time."
+  },
+  {
+    "id": "call-317",
+    "parent": "init-ready",
+    "depth": 3,
+    "label": "This offline reader proves code paths/shapes from source; initialization latency and memory peaks require GPU-LAB evidence."
+  },
+  {
+    "id": "request",
+    "parent": "root",
+    "depth": 1,
+    "label": "E \u00b7 REQUEST / HOST EXECUTION \u2014 prepare this batch and schedule ready work"
+  },
+  {
+    "id": "call-319",
+    "parent": "request",
+    "depth": 2,
+    "label": "[[l_kernel_tokenizer|class TextTokenizer|Tokenize/chat-encode requests on CPU \u2192 integer token IDs]]"
+  },
+  {
+    "id": "call-320",
+    "parent": "call-319",
+    "depth": 3,
+    "label": "Scheduler chooses a compatible prefill/decode batch and owns request progress/cache assignments."
+  },
+  {
+    "id": "call-321",
+    "parent": "call-319",
+    "depth": 3,
+    "label": "Text encoding precedes the GPU model; detokenization follows selected token IDs."
+  },
+  {
+    "id": "call-322",
+    "parent": "request",
+    "depth": 2,
+    "label": "[[batch_mm|def prepare_initial_token_inputs|MiniMaxM2BatchProcessor.prepare_initial_token_inputs]]"
+  },
+  {
+    "id": "call-323",
+    "parent": "call-322",
+    "depth": 3,
+    "label": "Reuses Llama3EpBatchProcessor to prepare token Buffers, row offsets, DP splits and EP input leaves."
+  },
+  {
+    "id": "call-324",
+    "parent": "call-322",
+    "depth": 3,
+    "label": "{MEM:Copy token IDs/required offsets to device}; retain host metadata where graph inputs require CPU Buffers."
+  },
+  {
+    "id": "call-325",
+    "parent": "call-322",
+    "depth": 3,
+    "label": "Assemble MiniMaxM2Inputs(tokens,offsets,signals,KV,DP metadata,EP buffers)."
+  },
+  {
+    "id": "call-326",
+    "parent": "call-322",
+    "depth": 3,
+    "label": "[[model|def buffers|MiniMaxM2Inputs.buffers preserves the exact flat graph-input order]]"
+  },
+  {
+    "id": "call-327",
+    "parent": "call-326",
+    "depth": 4,
+    "label": "Values are references to prepared Buffers; flattening is not another copy of all model/cache contents."
+  },
+  {
+    "id": "call-328",
+    "parent": "call-326",
+    "depth": 4,
+    "label": "Host/device location and dtype must match the traced TensorType/BufferType signature."
+  },
+  {
+    "id": "execute",
+    "parent": "request",
+    "depth": 2,
+    "label": "[[llama_model|def execute|Pipeline model execute \u2192 compiled Model.execute(*buffers)]]"
+  },
+  {
+    "id": "call-330",
+    "parent": "execute",
+    "depth": 3,
+    "label": "{HOST:Host submits an invocation}; the62 layer Python forwards do not rerun their dot products per token."
+  },
+  {
+    "id": "call-331",
+    "parent": "execute",
+    "depth": 3,
+    "label": "[[l_execution||Native execution API extracts inputs, sets up outputs and invokes compiled code]]"
+  },
+  {
+    "id": "call-332",
+    "parent": "execute",
+    "depth": 3,
+    "label": "[[l_invokable||MEFInvokable creates invocation execution state]]"
+  },
+  {
+    "id": "call-333",
+    "parent": "call-332",
+    "depth": 4,
+    "label": "AsyncValue readiness makes primitive work runnable when required operands become available."
+  },
+  {
+    "id": "call-334",
+    "parent": "call-332",
+    "depth": 4,
+    "label": "A chain orders side effects; it is not a numeric tensor containing hidden states."
+  },
+  {
+    "id": "call-335",
+    "parent": "call-332",
+    "depth": 4,
+    "label": "CPU workers enqueue ready host routines; independent work may proceed according to dependencies."
+  },
+  {
+    "id": "call-336",
+    "parent": "execute",
+    "depth": 3,
+    "label": "Host routines receive DeviceContext(s), concrete tensor views and selected branch settings."
+  },
+  {
+    "id": "call-337",
+    "parent": "execute",
+    "depth": 3,
+    "label": "{GPU:ctx.enqueue_function[kernel]} submits a specific GPU entry with grid/block/shared-memory settings."
+  },
+  {
+    "id": "call-338",
+    "parent": "execute",
+    "depth": 3,
+    "label": "Enqueue returning does not mean all device stores finished. Downstream work still needs its readiness/stream ordering."
+  },
+  {
+    "id": "call-339",
+    "parent": "execute",
+    "depth": 3,
+    "label": "Kernel launch, kernel completion, host-visible Buffer and host read are four different events."
+  },
+  {
+    "id": "gpu",
+    "parent": "root",
+    "depth": 1,
+    "label": "F \u00b7 DEVICE EXECUTION \u2014 the same invocation computes every block and returns logits"
+  },
+  {
+    "id": "gpu-embedding",
+    "parent": "gpu",
+    "depth": 2,
+    "label": "Embedding gather + collective \u2192 initial hidden states"
+  },
+  {
+    "id": "call-342",
+    "parent": "gpu-embedding",
+    "depth": 3,
+    "label": "[[gather_adapter||Gather registered adapter \u2192 gather implementation]]"
+  },
+  {
+    "id": "call-343",
+    "parent": "call-342",
+    "depth": 4,
+    "label": "Each output coordinate(t,d) reads local_weight[local_id[t],d] and applies the shard mask."
+  },
+  {
+    "id": "call-344",
+    "parent": "call-342",
+    "depth": 4,
+    "label": "{GPU:Gather traversal kernel} covers token rows and channels using its selected SIMD/thread geometry."
+  },
+  {
+    "id": "call-345",
+    "parent": "call-342",
+    "depth": 4,
+    "label": "It loads model rows from global memory and stores activation values; it performs no3072-term dot product."
+  },
+  {
+    "id": "call-346",
+    "parent": "gpu-embedding",
+    "depth": 3,
+    "label": "[[allreduce_gpu||Allreduce device protocol sums partial embedding tensors]]"
+  },
+  {
+    "id": "call-347",
+    "parent": "call-346",
+    "depth": 4,
+    "label": "Peer-visible buffers/signals order contributions; each row has one nonzero vocabulary owner."
+  },
+  {
+    "id": "call-348",
+    "parent": "call-346",
+    "depth": 4,
+    "label": "Output is replicated[512,3072]; DP split produces8 independent local[64,3072] views/copies as lowered."
+  },
+  {
+    "id": "gpu-layer",
+    "parent": "gpu",
+    "depth": 2,
+    "label": "For layer \u2113=0\u202661, operate on local H[64,3072] on each rank"
+  },
+  {
+    "id": "gpu-pre",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[rms_adapter|struct ReduceRMSNorm|ReduceRMSNorm.execute \u2192 rowwise RMSNorm]]"
+  },
+  {
+    "id": "call-351",
+    "parent": "gpu-pre",
+    "depth": 4,
+    "label": "[[rms_body||Rowwise normalization body loads X and accumulates mean squares in the compute type]]"
+  },
+  {
+    "id": "call-352",
+    "parent": "gpu-pre",
+    "depth": 4,
+    "label": "Each token row reduces3072 channels; r=rsqrt(sum(X\u00b2)/3072+1e-6)."
+  },
+  {
+    "id": "call-353",
+    "parent": "gpu-pre",
+    "depth": 4,
+    "label": "Multiply normalized coordinates by this layer's gamma_pre; obey cast/multiply ordering from the operation."
+  },
+  {
+    "id": "call-354",
+    "parent": "gpu-pre",
+    "depth": 4,
+    "label": "[[rowwise_gpu||GPU row traversal selects threads/warps and enqueues a rowwise reduction/map kernel]]"
+  },
+  {
+    "id": "call-355",
+    "parent": "call-354",
+    "depth": 5,
+    "label": "Threads cooperate across a row; partial sums reduce before final scaling/stores."
+  },
+  {
+    "id": "call-356",
+    "parent": "call-354",
+    "depth": 5,
+    "label": "{SYNC:Reduction/shuffle/shared-memory synchronization} belongs to the chosen rowwise kernel."
+  },
+  {
+    "id": "call-357",
+    "parent": "call-354",
+    "depth": 5,
+    "label": "Each output row is independent; normalized tensor stays device-resident."
+  },
+  {
+    "id": "gpu-qkv",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[l_builtin_attention|struct Struct_fused_qkv_matmul_padded_ragged_scale|FP8 QKV adapter reconstructs typed cache views and calls the ragged scaled implementation]]"
+  },
+  {
+    "id": "call-359",
+    "parent": "gpu-qkv",
+    "depth": 4,
+    "label": "[[qkv_kernel|def generic_fused_qkv_matmul_kv_cache_paged_ragged_scale|generic_fused_qkv_matmul_kv_cache_paged_ragged_scale]]"
+  },
+  {
+    "id": "call-360",
+    "parent": "call-359",
+    "depth": 5,
+    "label": "{MEM:Q destination and cache views refer to different storage}; no new full KV pool is constructed."
+  },
+  {
+    "id": "call-361",
+    "parent": "call-359",
+    "depth": 5,
+    "label": "Read weight values/scales and current X; map each output column to Q or K/V."
+  },
+  {
+    "id": "call-362",
+    "parent": "gpu-qkv",
+    "depth": 4,
+    "label": "[[qkv_kernel|def _fused_qkv_matmul_kv_cache_ragged_impl_scale|Scaled QKV body defines the output/cache epilogue]]"
+  },
+  {
+    "id": "call-363",
+    "parent": "call-362",
+    "depth": 5,
+    "label": "Column c<6144 \u2192 Q[t,c]."
+  },
+  {
+    "id": "call-364",
+    "parent": "call-362",
+    "depth": 5,
+    "label": "6144\u2264c<7168 \u2192 K cache at head=floor((c\u22126144)/128), dim=(c\u22126144)%128."
+  },
+  {
+    "id": "call-365",
+    "parent": "call-362",
+    "depth": 5,
+    "label": "7168\u2264c<8192 \u2192 V cache at head=floor((c\u22127168)/128), dim=(c\u22127168)%128."
+  },
+  {
+    "id": "call-366",
+    "parent": "call-362",
+    "depth": 5,
+    "label": "Position p=cache_lengths[request]+local token within that request."
+  },
+  {
+    "id": "call-367",
+    "parent": "call-362",
+    "depth": 5,
+    "label": "Page lookup resolves logical position into physical page+slot; layer_idx selects this layer."
+  },
+  {
+    "id": "call-368",
+    "parent": "gpu-qkv",
+    "depth": 4,
+    "label": "[[qkv_kernel|def _matmul_blockwise_scaled_fp8_common|FP8 common path allocates GEMM scratch, then applies the cache-store mapping]]"
+  },
+  {
+    "id": "call-369",
+    "parent": "call-368",
+    "depth": 5,
+    "label": "{MEM:context.enqueue_create_buffer} can allocate scratch for this selected output path."
+  },
+  {
+    "id": "call-370",
+    "parent": "call-368",
+    "depth": 5,
+    "label": "The source uses a temporary matmul result then an elementwise epilogue here; \u201cfused QKV API\u201d does not guarantee a single launch."
+  },
+  {
+    "id": "call-371",
+    "parent": "call-368",
+    "depth": 5,
+    "label": "Kernel math: C[t,c]=sum(k=0\u20263071) X[t,k]\u00d7Wstack[c,k], with quantization scales applied."
+  },
+  {
+    "id": "call-372",
+    "parent": "call-368",
+    "depth": 5,
+    "label": "Dispatcher chooses target-appropriate FP8 matmul implementation; A100's128\u00d7128 example is not this B200 launch."
+  },
+  {
+    "id": "gpu-qnorm",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[attention|def _apply_q_rms_norm|Q RMSNorm body \u2192 rowwise reduction width6144]]"
+  },
+  {
+    "id": "call-374",
+    "parent": "gpu-qnorm",
+    "depth": 4,
+    "label": "Flatten head/channel index c=128hq+d; all 48 heads participate in ONE token statistic."
+  },
+  {
+    "id": "call-375",
+    "parent": "gpu-qnorm",
+    "depth": 4,
+    "label": "qhat[t,c]=gamma_Q[c]\u00d7q[t,c]/sqrt(sum_c q[t,c]\u00b2/6144+1e-6)."
+  },
+  {
+    "id": "call-376",
+    "parent": "gpu-qnorm",
+    "depth": 4,
+    "label": "Restoring[64,48,128] changes indexing, not the number of values."
+  },
+  {
+    "id": "gpu-knorm",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[l_kernels|def rms_norm_key_cache|K cache RMSNorm body \u2192 current-token cache rows, width1024]]"
+  },
+  {
+    "id": "call-378",
+    "parent": "gpu-knorm",
+    "depth": 4,
+    "label": "Select this layer and request; load current K values across 8 heads; gamma index=128hk+d."
+  },
+  {
+    "id": "call-379",
+    "parent": "gpu-knorm",
+    "depth": 4,
+    "label": "khat[p,c]=gamma_K[c]\u00d7k[p,c]/sqrt(sum_c k[p,c]\u00b2/1024+1e-6)."
+  },
+  {
+    "id": "call-380",
+    "parent": "gpu-knorm",
+    "depth": 4,
+    "label": "Store normalized K into the same logical cache positions; V is left as produced by QKV."
+  },
+  {
+    "id": "call-381",
+    "parent": "gpu-knorm",
+    "depth": 4,
+    "label": "{SYNC:K norm must finish before RoPE reads these cache entries}; device dependencies encode the ordering."
+  },
+  {
+    "id": "gpu-rope",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[qk_rope|var launch_shape|fused Q/K RoPE \u2192 elementwise domain(T,48+8,128)]]"
+  },
+  {
+    "id": "call-383",
+    "parent": "gpu-rope",
+    "depth": 4,
+    "label": "Illustrative rank domain=(64,56,128); callback groups depend on selected SIMD width."
+  },
+  {
+    "id": "call-384",
+    "parent": "gpu-rope",
+    "depth": 4,
+    "label": "{GPU:elementwise GPU backend enqueues its selected traversal entry}; callback is rope_fn[width,alignment](idx)."
+  },
+  {
+    "id": "call-385",
+    "parent": "gpu-rope",
+    "depth": 4,
+    "label": "[[qk_rope|def rope_fn|rope_fn reads idx=(global_token_idx,head_idx,head_dim_idx)]]"
+  },
+  {
+    "id": "call-386",
+    "parent": "call-385",
+    "depth": 5,
+    "label": "Find request bi from local row offsets; ti=row\u2212offsets[bi]; p=cache_lengths[bi]+ti."
+  },
+  {
+    "id": "call-387",
+    "parent": "call-385",
+    "depth": 5,
+    "label": "Local rank0 row5 \u2192 bi=0,ti=5,p=5 in prefill; decode row0 later \u2192p=64."
+  },
+  {
+    "id": "call-388",
+    "parent": "call-385",
+    "depth": 5,
+    "label": "head_idx<48 selects Q; head_idx\u221248 selects one of 8 K heads otherwise."
+  },
+  {
+    "id": "call-389",
+    "parent": "call-385",
+    "depth": 5,
+    "label": "rope_dim=freqs width=64; has_nope_prefix=True because partial and interleaved=False."
+  },
+  {
+    "id": "call-390",
+    "parent": "call-385",
+    "depth": 5,
+    "label": "Coefficients are(cos(p\u00d7theta^(\u22122j/64)),sin(...)), j=0\u202631."
+  },
+  {
+    "id": "call-391",
+    "parent": "gpu-rope",
+    "depth": 4,
+    "label": "[[qk_rope|def rope_q_proj|rope_q_proj pairs channels j and j+32 in the first 64-channel prefix]]"
+  },
+  {
+    "id": "call-392",
+    "parent": "call-391",
+    "depth": 5,
+    "label": "a=q[j],b=q[j+32] \u2192 a\u2032=a cos\u2212b sin; b\u2032=a sin+b cos."
+  },
+  {
+    "id": "call-393",
+    "parent": "call-391",
+    "depth": 5,
+    "label": "Q channels64\u2026127 are copied through identity rotation into Q output."
+  },
+  {
+    "id": "call-394",
+    "parent": "gpu-rope",
+    "depth": 4,
+    "label": "[[qk_rope|def rope_k_cache|rope_k_cache loads/rotates/stores K prefix pairs in place]]"
+  },
+  {
+    "id": "call-395",
+    "parent": "call-394",
+    "depth": 5,
+    "label": "K channels64\u2026127 return without rewriting; their normalized values are already in cache."
+  },
+  {
+    "id": "call-396",
+    "parent": "call-394",
+    "depth": 5,
+    "label": "Q output is transient attention input; Q never becomes a persistent KV-cache entry."
+  },
+  {
+    "id": "call-397",
+    "parent": "call-394",
+    "depth": 5,
+    "label": "V has no rotation work in this callback; its cache entries were written earlier."
+  },
+  {
+    "id": "gpu-attn",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[l_mha|def flash_attention_ragged|Ragged paged attention host dispatcher chooses target/shape/mask implementation]]"
+  },
+  {
+    "id": "call-399",
+    "parent": "gpu-attn",
+    "depth": 4,
+    "label": "Construct K/V views from layer, request lookup table, page_size and cache lengths."
+  },
+  {
+    "id": "call-400",
+    "parent": "gpu-attn",
+    "depth": 4,
+    "label": "For hq=13, hk=2; six query heads12\u202617 share K/V head2 but have distinct Q and softmax results."
+  },
+  {
+    "id": "call-401",
+    "parent": "gpu-attn",
+    "depth": 4,
+    "label": "Score S[t,p]=dot(Q[t,13,:],K[p,2,:])/sqrt(128)."
+  },
+  {
+    "id": "call-402",
+    "parent": "gpu-attn",
+    "depth": 4,
+    "label": "Mask p>prefix+t; softmax over visible positions; output O[t,13,d]=sum_p P[t,p]V[p,2,d]."
+  },
+  {
+    "id": "call-403",
+    "parent": "gpu-attn",
+    "depth": 4,
+    "label": "[[sm100_attention||SM100 dispatcher and launch contracts]]"
+  },
+  {
+    "id": "call-404",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "Prefill/decode paths, tiling and partitioning depend on sequence lengths and target guards."
+  },
+  {
+    "id": "call-405",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "A selected attention CTA handles query/head/key tiles, not one entire model request per thread."
+  },
+  {
+    "id": "call-406",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "{GPU:Target attention kernel} loads Q and paged K/V tiles, performs matrix products and online softmax."
+  },
+  {
+    "id": "call-407",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "{SYNC:Pipeline barriers protect staged K/V tiles}; softmax statistics and weighted output accumulate across key chunks."
+  },
+  {
+    "id": "call-408",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "Conceptual score matrix is useful for math; optimized attention does not require writing the whole[48,64,64] score tensor."
+  },
+  {
+    "id": "call-409",
+    "parent": "call-403",
+    "depth": 5,
+    "label": "Split-key variants additionally reduce partial attention outputs/statistics; never average independent softmaxes without their normalizers."
+  },
+  {
+    "id": "gpu-oproj",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "Output projection \u2192 first residual \u2192 MoE-input RMSNorm"
+  },
+  {
+    "id": "call-411",
+    "parent": "gpu-oproj",
+    "depth": 4,
+    "label": "Flatten heads O[64,48,128]\u2192A[64,6144]."
+  },
+  {
+    "id": "call-412",
+    "parent": "gpu-oproj",
+    "depth": 4,
+    "label": "Linear computes A\u00d7WO.T[6144,3072]\u2192D[64,3072]."
+  },
+  {
+    "id": "call-413",
+    "parent": "gpu-oproj",
+    "depth": 4,
+    "label": "Add original H: H1[t,d]=H[t,d]+D[t,d]; elementwise/fused epilogue choice depends on lowering."
+  },
+  {
+    "id": "call-414",
+    "parent": "gpu-oproj",
+    "depth": 4,
+    "label": "RMSNorm(H1,gamma_moe)[64,3072] \u2192 U; keep H1 for second residual."
+  },
+  {
+    "id": "call-415",
+    "parent": "gpu-oproj",
+    "depth": 4,
+    "label": "These operators do not use allreduce in the DP attention branch."
+  },
+  {
+    "id": "gpu-router",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "[[router|def __call__|Router gate matmul \u2192 sigmoid \u2192 single-group selection]]"
+  },
+  {
+    "id": "call-417",
+    "parent": "gpu-router",
+    "depth": 4,
+    "label": "{SHAPE:U[64,3072]\u00d7Wgate.T[3072,256]\u2192logits[64,256]}."
+  },
+  {
+    "id": "call-418",
+    "parent": "gpu-router",
+    "depth": 4,
+    "label": "[[l_kernels|if n_groups == 1:|moe_router_group_limited selects mo.moe.single.group.router for n_groups=1]]"
+  },
+  {
+    "id": "call-419",
+    "parent": "call-418",
+    "depth": 5,
+    "label": "[[router_adapter|struct Struct_moe_single_group_router|Single-group registered adapter forwards score/bias accessors]]"
+  },
+  {
+    "id": "call-420",
+    "parent": "gpu-router",
+    "depth": 4,
+    "label": "[[router_gpu|def single_group_router[|single_group_router specializes n_experts=256,top_k=8]]"
+  },
+  {
+    "id": "call-421",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "{GPU:gpu_ctx.enqueue_function[kernel] \u2192 single_group_router_kernel}."
+  },
+  {
+    "id": "call-422",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "Source:4 tokens/block;128 threads=4 warps; grid=ceildiv(64,4)=16 blocks per rank."
+  },
+  {
+    "id": "call-423",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "One warp handles one token; each lane holds8 experts using two4-wide loads."
+  },
+  {
+    "id": "call-424",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "Lane l loads IDs4l\u20264l+3 and 128+4l\u2026131+4l; all 32 lanes cover256 experts."
+  },
+  {
+    "id": "call-425",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "Sort each lane's candidates; repeat8 warp-wide maximum selections, breaking ties toward smaller expert ID."
+  },
+  {
+    "id": "call-426",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "Preserve original scores separately from biased keys; shuffle winners' original scores to lanes0\u20267."
+  },
+  {
+    "id": "call-427",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "Normalize those8 scores and store IDs/weights; guard zero sum to avoid division by zero."
+  },
+  {
+    "id": "call-428",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "No cross-warp data exchange is needed between the four independent token warps."
+  },
+  {
+    "id": "call-429",
+    "parent": "call-420",
+    "depth": 5,
+    "label": "PDL/stream ordering links this kernel to its score producer and EP consumers."
+  },
+  {
+    "id": "gpu-ep",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "EP dispatch \u2192 local expert computation \u2192 weighted return"
+  },
+  {
+    "id": "gpu-dispatch",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "[[ep_host|def ep_fused_dispatch_kernel_api|EP host adapter selects fused dispatch_kernel for the non-overlap path]]"
+  },
+  {
+    "id": "call-432",
+    "parent": "gpu-dispatch",
+    "depth": 5,
+    "label": "{GPU:dispatch_kernel} combines dispatch-async and dispatch-wait duties in one device launch."
+  },
+  {
+    "id": "call-433",
+    "parent": "gpu-dispatch",
+    "depth": 5,
+    "label": "[[ep_gpu|def dispatch_kernel|Communication CTAs send token rows/scales to expert owners; auxiliary CTAs monitor progress/offsets]]"
+  },
+  {
+    "id": "call-434",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Read topk_ids; owner(e)=floor(e/32), local_expert=e%32 for the ordinary contiguous placement."
+  },
+  {
+    "id": "call-435",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Encode source rank, source row and top-k slot so return traffic can reconstruct token order."
+  },
+  {
+    "id": "call-436",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Publish counts/messages with the protocol's memory ordering; receiving CTAs must wait for ready data."
+  },
+  {
+    "id": "call-437",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Offset preparation groups received rows by expert and adds required alignment padding."
+  },
+  {
+    "id": "call-438",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Padding is storage/protocol overhead; it is not an extra real token contribution."
+  },
+  {
+    "id": "call-439",
+    "parent": "call-433",
+    "depth": 6,
+    "label": "Slots in receive buffers are not model token positions; row_offsets/expert_ids provide their interpretation."
+  },
+  {
+    "id": "call-440",
+    "parent": "gpu-dispatch",
+    "depth": 5,
+    "label": "Expert payload stays GPU/peer-visible; normal dispatch does not round-trip token vectors through Python CPU arrays."
+  },
+  {
+    "id": "gpu-gemm",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "[[gemm|def grouped_matmul_dynamic_scaled_fp8|FP8 strategy \u2192 grouped_matmul_dynamic_scaled_fp8]]"
+  },
+  {
+    "id": "call-442",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "A[received_rows,3072], B[32,3072,3072] for gate/up, plus A/B scales, offsets and expert IDs."
+  },
+  {
+    "id": "call-443",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "Each expert segment computes its own matrix multiplication; tiles from different experts do not multiply each other's weights."
+  },
+  {
+    "id": "call-444",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "EP grouped-matmul metadata is a CPU constant of capacity/local-expert bounds; actual live segments remain in device row_offsets."
+  },
+  {
+    "id": "call-445",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "usage_stats.to(CPU) therefore does not imply a mandatory measured-count D2H copy in this path."
+  },
+  {
+    "id": "call-446",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "[[gemm|comptime umma_shape|SM100 branch chooses MMA shape(64,128,32) and calls the persistent implementation]]"
+  },
+  {
+    "id": "call-447",
+    "parent": "call-446",
+    "depth": 6,
+    "label": "MMA shape is an instruction/tile configuration input; block tile/pipeline settings derive from MatmulConfig."
+  },
+  {
+    "id": "call-448",
+    "parent": "call-446",
+    "depth": 6,
+    "label": "N=3072 output features for gate/up; K=3072 input features. Down uses N=3072,K=1536."
+  },
+  {
+    "id": "call-449",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "[[gemm|def grouped_matmul_sm100_blockwise_scaled_fp8_persistent|Host builds TMA descriptors, computes shared-memory stages and binds the persistent kernel]]"
+  },
+  {
+    "id": "call-450",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "Unaligned scale-row stride can fall back to naive grouped FP8; empty workloads return without launch."
+  },
+  {
+    "id": "call-451",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "{GPU:ctx.enqueue_function[kernel]} launches the selected persistent grouped FP8 kernel."
+  },
+  {
+    "id": "call-452",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "SOURCE branch grid=(B200.sm_count,1,1)=(148,1,1); block=(7\u00d732,1,1)=(224,1,1)."
+  },
+  {
+    "id": "call-453",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "{SHAPE:1 TMA warp +1 MMA warp +1 reserved scheduler warp +4 epilogue warps}; roles differ from A100's four equal warp tiles."
+  },
+  {
+    "id": "call-454",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "One persistent CTA may process multiple expert/output tiles;148 is not the total number of matrix tiles."
+  },
+  {
+    "id": "call-455",
+    "parent": "call-449",
+    "depth": 6,
+    "label": "Dynamic shared-memory bytes include staged inputs/scales, output staging and barriers; full weights stay global."
+  },
+  {
+    "id": "call-456",
+    "parent": "gpu-gemm",
+    "depth": 5,
+    "label": "[[scheduler||Grouped tile scheduler selects expert segment and output tile]]"
+  },
+  {
+    "id": "call-457",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Active load/MMA/epilogue role loops use TileScheduler.fetch_next_work(); a reserved scheduler warp does not prove a separate active scheduling protocol."
+  },
+  {
+    "id": "call-458",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Map work into(expert,m_tile,n_tile), use row_offsets for A and expert ID for B."
+  },
+  {
+    "id": "call-459",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Pipeline producer loads the next input K tile; consumer issues tcgen05 MMA on ready operands."
+  },
+  {
+    "id": "call-460",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "FP32 accumulators live in Tensor Memory (TMEM) in this SM100 path; do not label them all as ordinary per-thread registers."
+  },
+  {
+    "id": "call-461",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Input/accumulator pipeline slots carry barrier phase state; a slot is reusable only after its consumers release it."
+  },
+  {
+    "id": "call-462",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Scale correction is applied at the granularity required by blockwise FP8 math."
+  },
+  {
+    "id": "call-463",
+    "parent": "call-456",
+    "depth": 6,
+    "label": "Epilogue warps read completed accumulators, convert output dtype and store the correct expert rows."
+  },
+  {
+    "id": "gpu-silu",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "[[strategy|def fused_silu_quantize|Fp8Strategy.fused_silu_quantize records SiLU\u00d7up then row-bounded FP8 quantization]]"
+  },
+  {
+    "id": "call-465",
+    "parent": "gpu-silu",
+    "depth": 5,
+    "label": "For coordinate(t,j): z=silu(G[t,j])\u00d7Up[t,j]; j=0\u20261535."
+  },
+  {
+    "id": "call-466",
+    "parent": "gpu-silu",
+    "depth": 5,
+    "label": "Plain activation graph ops feed the quantizer input reader; the compiler can fuse this input computation."
+  },
+  {
+    "id": "call-467",
+    "parent": "gpu-silu",
+    "depth": 5,
+    "label": "[[quant_gpu|struct _QuantizeFp8Kernel|Dynamic FP8 launcher enqueues _QuantizeFp8Kernel with the generated reader]]"
+  },
+  {
+    "id": "call-468",
+    "parent": "call-467",
+    "depth": 6,
+    "label": "Compute group max-abs/scales and write FP8 Z plus scale values for down GEMM."
+  },
+  {
+    "id": "call-469",
+    "parent": "call-467",
+    "depth": 6,
+    "label": "Row bound comes from device expert offsets; allocated receive-buffer capacity is not all live work."
+  },
+  {
+    "id": "call-470",
+    "parent": "call-467",
+    "depth": 6,
+    "label": "With128-value groups, SIMD16 gives8 lanes/group,4 groups/warp and 4 warps/block."
+  },
+  {
+    "id": "call-471",
+    "parent": "gpu-silu",
+    "depth": 5,
+    "label": "`var acc` in GEMM accumulates dot products; this stage applies nonlinear math and range reduction."
+  },
+  {
+    "id": "call-472",
+    "parent": "gpu-silu",
+    "depth": 5,
+    "label": "The separate shmem fused_silu_kernel belongs to other specialized format paths; it is not this FP8 strategy call."
+  },
+  {
+    "id": "call-473",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "Down grouped GEMM uses Z[received_rows,1536] and expert Wdown[32,3072,1536]."
+  },
+  {
+    "id": "call-474",
+    "parent": "call-473",
+    "depth": 5,
+    "label": "Same scheduling/pipeline family; different K width and operand weights/scales."
+  },
+  {
+    "id": "call-475",
+    "parent": "call-473",
+    "depth": 5,
+    "label": "Produce one 3072-wide expert output for each token\u2013expert assignment."
+  },
+  {
+    "id": "gpu-combine",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "[[ep_host|def ep_fused_combine_kernel_api|EP host adapter \u2192 combine_kernel]]"
+  },
+  {
+    "id": "call-477",
+    "parent": "gpu-combine",
+    "depth": 5,
+    "label": "[[ep_gpu|def combine_kernel|Send expert outputs back; wait for arrivals; reduce selected route outputs]]"
+  },
+  {
+    "id": "call-478",
+    "parent": "call-477",
+    "depth": 6,
+    "label": "Return payload identifies original rank/token/slot; ordering of arrival need not equal top-k order."
+  },
+  {
+    "id": "call-479",
+    "parent": "call-477",
+    "depth": 6,
+    "label": "Wait until all required routes have produced their output before consuming them."
+  },
+  {
+    "id": "call-480",
+    "parent": "call-477",
+    "depth": 6,
+    "label": "For each token/channel, multiply each route output by its router weight then sum8 terms."
+  },
+  {
+    "id": "call-481",
+    "parent": "call-477",
+    "depth": 6,
+    "label": "{SYNC:Peer completion signaling and local memory fences/barriers} make the data visible before reduction."
+  },
+  {
+    "id": "call-482",
+    "parent": "call-477",
+    "depth": 6,
+    "label": "Store MoE_r[64,3072] on the original DP rank."
+  },
+  {
+    "id": "call-483",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "Add retained H1 to MoE output \u2192 H2; this layer's residual completes."
+  },
+  {
+    "id": "call-484",
+    "parent": "gpu-ep",
+    "depth": 4,
+    "label": "Optional fused-MoE/special formats are guarded alternate paths; this selected FP8 chain is the explained path."
+  },
+  {
+    "id": "call-485",
+    "parent": "gpu-layer",
+    "depth": 3,
+    "label": "Continue through the next layer; only after block61 does the output feed the tail."
+  },
+  {
+    "id": "gpu-tail",
+    "parent": "gpu",
+    "depth": 2,
+    "label": "Final last-row gather \u2192 final norm \u2192 distributed LM head"
+  },
+  {
+    "id": "call-487",
+    "parent": "gpu-tail",
+    "depth": 3,
+    "label": "Gather row63 per local prefill request \u2192[1,3072]; allgather \u2192[8,3072] per device."
+  },
+  {
+    "id": "call-488",
+    "parent": "gpu-tail",
+    "depth": 3,
+    "label": "Final RMSNorm reduces3072 channels independently for each of 8 requests."
+  },
+  {
+    "id": "call-489",
+    "parent": "gpu-tail",
+    "depth": 3,
+    "label": "Local vocab matmul:[8,3072]\u00d7[3072,25008]\u2192[8,25008]."
+  },
+  {
+    "id": "call-490",
+    "parent": "gpu-tail",
+    "depth": 3,
+    "label": "allgather columns in vocabulary order\u2192[8,200064]; cast selected complete result to FP32."
+  },
+  {
+    "id": "call-491",
+    "parent": "gpu-tail",
+    "depth": 3,
+    "label": "{MEM:Logits remain device-resident} for sampling unless an API explicitly requests a host copy."
+  },
+  {
+    "id": "return",
+    "parent": "root",
+    "depth": 1,
+    "label": "G \u00b7 SAMPLING / HOST RETURN \u2014 choose IDs, decode text and advance cache state"
+  },
+  {
+    "id": "call-493",
+    "parent": "return",
+    "depth": 2,
+    "label": "[[l_sampler||Sampling graph consumes decoder logits and request sampling settings]]"
+  },
+  {
+    "id": "call-494",
+    "parent": "call-493",
+    "depth": 3,
+    "label": "Greedy uses argmax; stochastic sampling may apply temperature/top-k/top-p and RNG according to request settings."
+  },
+  {
+    "id": "call-495",
+    "parent": "call-493",
+    "depth": 3,
+    "label": "These are post-decoder operations; MoE top-k routing is unrelated to vocabulary top-k sampling."
+  },
+  {
+    "id": "call-496",
+    "parent": "call-493",
+    "depth": 3,
+    "label": "A sampler may compile/execute its own kernels and return selected token IDs."
+  },
+  {
+    "id": "call-497",
+    "parent": "return",
+    "depth": 2,
+    "label": "[[l_pipeline|generated_tokens_host.to_numpy()|Pipeline transfers/reads selected token results on the host]]"
+  },
+  {
+    "id": "call-498",
+    "parent": "call-497",
+    "depth": 3,
+    "label": "{MEM:Device\u2192host selected-ID Buffer}; readiness/synchronization is needed before CPU reads its contents."
+  },
+  {
+    "id": "call-499",
+    "parent": "call-497",
+    "depth": 3,
+    "label": "This is not a copy of all weights, attention intermediates or the whole KV cache."
+  },
+  {
+    "id": "call-500",
+    "parent": "call-497",
+    "depth": 3,
+    "label": "[[l_kernel_detokenizer||Incremental detokenizer turns selected IDs into streamed text]]"
+  },
+  {
+    "id": "call-501",
+    "parent": "call-497",
+    "depth": 3,
+    "label": "Update request state, stopping conditions and committed KV length; retain cached K/V for the next step."
+  },
+  {
+    "id": "call-502",
+    "parent": "return",
+    "depth": 2,
+    "label": "Next decode uses one new token per active request and the same compiled graph/weights with new runtime shapes/metadata."
+  },
+  {
+    "id": "call-503",
+    "parent": "call-502",
+    "depth": 3,
+    "label": "Prefix64 \u2192 next RoPE position64; attention sees65 keys including the newly appended token."
+  },
+  {
+    "id": "call-504",
+    "parent": "call-502",
+    "depth": 3,
+    "label": "Each MoE router computes new top8 for the new hidden vector; experts can differ from the prefill token's choices."
+  },
+  {
+    "id": "call-505",
+    "parent": "call-502",
+    "depth": 3,
+    "label": "On completion release/recycle cache/communication-request resources according to their managers; model weights remain loaded."
+  },
+  {
+    "id": "enhancements",
+    "parent": "root",
+    "depth": 1,
+    "label": "H \u00b7 Reading checks, branch boundaries and next measurements"
+  },
+  {
+    "id": "check-shapes",
+    "parent": "enhancements",
+    "depth": 2,
+    "label": "Shape ledger follows one request across the complete invocation"
+  },
+  {
+    "id": "call-508",
+    "parent": "check-shapes",
+    "depth": 3,
+    "label": "token_ids[64]\u2192embedding[64,3072]\u2192norm[64,3072]\u2192Q[64,6144],K/V[64,1024]."
+  },
+  {
+    "id": "call-509",
+    "parent": "check-shapes",
+    "depth": 3,
+    "label": "Q norm/partial RoPE\u2192[64,48,128]; cache K/V\u21928 heads per position."
+  },
+  {
+    "id": "call-510",
+    "parent": "check-shapes",
+    "depth": 3,
+    "label": "GQA\u2192[64,48,128]\u2192WO\u2192[64,3072]\u2192residual/norm\u2192router[64,256]."
+  },
+  {
+    "id": "call-511",
+    "parent": "check-shapes",
+    "depth": 3,
+    "label": "8 selected experts\u2192weighted sum[64,3072]\u2192residual; repeat62 blocks."
+  },
+  {
+    "id": "call-512",
+    "parent": "check-shapes",
+    "depth": 3,
+    "label": "last_token[1,3072]\u2192allgather[8,3072]\u2192final norm\u2192vocab shards\u2192logits[8,200064]."
+  },
+  {
+    "id": "branches",
+    "parent": "enhancements",
+    "depth": 2,
+    "label": "Source branches that can change the actual launch sequence"
+  },
+  {
+    "id": "call-514",
+    "parent": "branches",
+    "depth": 3,
+    "label": "TP attention splits heads and combines full-projection Q/K statistics; DP keeps all heads local."
+  },
+  {
+    "id": "call-515",
+    "parent": "branches",
+    "depth": 3,
+    "label": "TP_EP reduce-scatter/allgather and TP_TP allreduce differ from DP_EP residual behavior."
+  },
+  {
+    "id": "call-516",
+    "parent": "branches",
+    "depth": 3,
+    "label": "NVFP4/MX formats have different scale storage, packing and specialized kernel choices."
+  },
+  {
+    "id": "call-517",
+    "parent": "branches",
+    "depth": 3,
+    "label": "Shared-expert overlap, EPLB remapping, fused-MoE and FFN-fused combine-send require their explicit guards."
+  },
+  {
+    "id": "call-518",
+    "parent": "branches",
+    "depth": 3,
+    "label": "Prefill versus decode attention, scale alignment fallbacks and compiler fusion can change kernel count."
+  },
+  {
+    "id": "call-519",
+    "parent": "branches",
+    "depth": 3,
+    "label": "Native/vendor/driver boundaries remain source-linked; no invented single kernel covers every target."
+  },
+  {
+    "id": "measure",
+    "parent": "enhancements",
+    "depth": 2,
+    "label": "GPU-LAB enhancement \u00b7 capture concrete execution after the source walkthrough"
+  },
+  {
+    "id": "call-521",
+    "parent": "measure",
+    "depth": 3,
+    "label": "Record checkpoint revision, MAX revision, recipe, flags, actual device and batch/routing counts."
+  },
+  {
+    "id": "call-522",
+    "parent": "measure",
+    "depth": 3,
+    "label": "Dump transformed IR to inspect which fusions, invariant moves and allocations occurred."
+  },
+  {
+    "id": "call-523",
+    "parent": "measure",
+    "depth": 3,
+    "label": "Capture launch names/grid/block/shared bytes and communication traffic on8 B200 GPUs."
+  },
+  {
+    "id": "call-524",
+    "parent": "measure",
+    "depth": 3,
+    "label": "Measure peak memory, initialization time, prefill/decode latency and real expert imbalance."
+  },
+  {
+    "id": "call-525",
+    "parent": "measure",
+    "depth": 3,
+    "label": "Keep this source-derived explanation separate from measured launch/occupancy claims."
+  }
+]

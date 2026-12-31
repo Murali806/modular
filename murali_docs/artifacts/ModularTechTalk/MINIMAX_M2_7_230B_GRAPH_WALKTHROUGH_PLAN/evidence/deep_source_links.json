@@ -1,0 +1,1772 @@
+[
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "self.q_norm = Weight",
+    "line": 98
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "self.q_proj = linear_cls",
+    "line": 113
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _get_mlp",
+    "line": 241
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "class MiniMaxM2Model",
+    "line": 78
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "class MiniMaxM2(Distributed",
+    "line": 421
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "class MiniMaxM2Attention",
+    "line": 53
+  },
+  {
+    "alias": "weights",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "needle": "MINIMAX_M2_SAFETENSOR_MAP",
+    "line": 58
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "nn_model.load_state_dict",
+    "line": 212
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "def _local_ep_compute",
+    "line": 449
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "def ep_init",
+    "line": 1343
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "shared_mem_bytes=smem_size",
+    "line": 2919
+  },
+  {
+    "alias": "l_graph",
+    "path": "max/python/max/graph/graph.py",
+    "needle": "def add_weight",
+    "line": 1619
+  },
+  {
+    "alias": "l_graph_transfer",
+    "path": "max/python/max/graph/ops/transfer_to.py",
+    "needle": "def transfer_to",
+    "line": 26
+  },
+  {
+    "alias": "l_mogg_mgp",
+    "path": "GraphCompiler/lib/Conversion/MOGGToMGP/MOGGToMGP.cpp",
+    "needle": "LogicalResult MOGraphLowering::lower(MO::TransferOp",
+    "line": 1086
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "def _per_device_call",
+    "line": 225
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "return self.allreduce",
+    "line": 223
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _apply_q_rms_norm",
+    "line": 275
+  },
+  {
+    "alias": "rope",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/rotary_embedding.py",
+    "needle": "def _compute_inv_freqs",
+    "line": 44
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "comptime has_nope_prefix",
+    "line": 406
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_q_proj",
+    "line": 111
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "attn_out = flash_attention_ragged",
+    "line": 361
+  },
+  {
+    "alias": "config",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "needle": "def calculate_attention_multiplier",
+    "line": 80
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "scores = ops.sigmoid",
+    "line": 120
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "return moe_router_group_limited",
+    "line": 121
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "def _local_ep_compute",
+    "line": 449
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "last_token_per_dev =",
+    "line": 612
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "return ops.allgather(linear_outs",
+    "line": 755
+  },
+  {
+    "alias": "l_q_rmo_legalize",
+    "path": "GraphCompiler/lib/RMODialect/Transforms/LegalizeRMOOps.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_async",
+    "path": "AsyncRT/include/AsyncRT/Runtime/AsyncValue.h",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_invokable",
+    "path": "MLRT/lib/GraphRT/MEFExecutor/MEFInvokable.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _matmul_blockwise_scaled_fp8_common",
+    "line": 2508
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _store_fused_qkv_element",
+    "line": 868
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "var launch_shape",
+    "line": 525
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "if n_groups == 1:",
+    "line": 7129
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime tokens_per_block = 4",
+    "line": 1982
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "def single_group_router_kernel",
+    "line": 1330
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def dispatch_kernel",
+    "line": 5999
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def dispatch_wait_kernel",
+    "line": 4761
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_dispatch_kernel_api",
+    "line": 577
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime umma_shape",
+    "line": 3055
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "B200.sm_count",
+    "line": 2890
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "block_dim=(32 * 7)",
+    "line": 2918
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "var load_mma_pipeline",
+    "line": 2165
+  },
+  {
+    "alias": "tma_state",
+    "path": "max/kernels/src/layout/tma_async.mojo",
+    "needle": "struct PipelineState",
+    "line": 569
+  },
+  {
+    "alias": "pipeline",
+    "path": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "needle": "struct ProducerConsumerPipeline",
+    "line": 97
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "def fused_silu_quantize",
+    "line": 104
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "struct _QuantizeFp8Kernel",
+    "line": 556
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_kernel",
+    "line": 6255
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_wait_kernel",
+    "line": 5891
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _select_parallelism_mode",
+    "line": 109
+  },
+  {
+    "alias": "ep_forward",
+    "path": "max/python/max/nn/moe/expert_parallel.py",
+    "needle": "if batch_mgr.config.fused_moe_ready",
+    "line": 274
+  },
+  {
+    "alias": "weights",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "needle": "skip_prefixes",
+    "line": 93
+  },
+  {
+    "alias": "recipe",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/recipes/minimax_m2_8x_b200.yaml",
+    "needle": "model_path:",
+    "line": 14
+  },
+  {
+    "alias": "arch",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/arch.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_kernel_tokenizer",
+    "path": "max/python/max/pipelines/lib/tokenizer.py",
+    "needle": "class TextTokenizer",
+    "line": 597
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "class MiniMaxM2Model",
+    "line": 78
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "def _create_model_config",
+    "line": 96
+  },
+  {
+    "alias": "config",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "needle": "class MiniMaxM2Config",
+    "line": 35
+  },
+  {
+    "alias": "weights",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "needle": "def convert_safetensor_state_dict",
+    "line": 71
+  },
+  {
+    "alias": "l_weights_safetensors",
+    "path": "max/python/max/graph/weights/load_safetensors.py",
+    "needle": "class SafetensorWeights",
+    "line": 34
+  },
+  {
+    "alias": "l_safetensors_storage",
+    "path": "GraphCompiler/lib/Support/SafeTensor/SafeTensor.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "weights",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "needle": "MINIMAX_M2_SAFETENSOR_MAP",
+    "line": 58
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "def graph_specs",
+    "line": 206
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "class MiniMaxM2(Distributed",
+    "line": 421
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "create_norm = functools.partial",
+    "line": 474
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "class MiniMaxM2TransformerBlock",
+    "line": 140
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "class MiniMaxM2Attention",
+    "line": 53
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _get_mlp",
+    "line": 241
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "class VocabParallelEmbedding",
+    "line": 130
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "self.norm = create_norm()",
+    "line": 507
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "class ColumnParallelLinear",
+    "line": 628
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "nn_model.load_state_dict",
+    "line": 212
+  },
+  {
+    "alias": "l_nn_layer",
+    "path": "max/python/max/nn/layer/layer.py",
+    "needle": "def load_state_dict",
+    "line": 489
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "def _init_distributed_runtime",
+    "line": 172
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "class EPCommInitializer",
+    "line": 1282
+  },
+  {
+    "alias": "graphs",
+    "path": "max/python/max/pipelines/lib/graph_specs.py",
+    "needle": "class GraphSpec",
+    "line": 78
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def trace",
+    "line": 696
+  },
+  {
+    "alias": "l_graph_weight",
+    "path": "max/python/max/graph/weight.py",
+    "needle": "def _mlir_value",
+    "line": 854
+  },
+  {
+    "alias": "l_graph",
+    "path": "max/python/max/graph/graph.py",
+    "needle": "def add_weight",
+    "line": 1619
+  },
+  {
+    "alias": "l_graph",
+    "path": "max/python/max/graph/graph.py",
+    "needle": "mo.constant_external",
+    "line": 1673
+  },
+  {
+    "alias": "l_graph_transfer",
+    "path": "max/python/max/graph/ops/transfer_to.py",
+    "needle": "def transfer_to",
+    "line": 26
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "def _per_device_call",
+    "line": 225
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "freqs_cis = [self.rope.freqs_cis",
+    "line": 564
+  },
+  {
+    "alias": "rope",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/rotary_embedding.py",
+    "needle": "def _compute_inv_freqs",
+    "line": 44
+  },
+  {
+    "alias": "dp",
+    "path": "max/python/max/nn/data_parallelism/split_batch.py",
+    "needle": "def split_batch_replicated",
+    "line": 121
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "h = forward_sequential_layers",
+    "line": 603
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "input_layernorm_shards",
+    "line": 231
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def __call__",
+    "line": 291
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def wqkv",
+    "line": 143
+  },
+  {
+    "alias": "quant_ops",
+    "path": "max/python/max/nn/quant_ops.py",
+    "needle": "def quantized_fused_qkv_matmul",
+    "line": 684
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _apply_q_rms_norm",
+    "line": 275
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def rms_norm_key_cache",
+    "line": 6489
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def fused_qk_ragged_rope",
+    "line": 1972
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def flash_attention_ragged",
+    "line": 4718
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "return self.o_proj(attn_out)",
+    "line": 373
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_attention",
+    "line": 352
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "post_attention_layernorm_shards",
+    "line": 237
+  },
+  {
+    "alias": "ep_forward",
+    "path": "max/python/max/nn/moe/expert_parallel.py",
+    "needle": "def _ep_forward",
+    "line": 113
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "def _gate_logits",
+    "line": 98
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "return moe_router_group_limited",
+    "line": 121
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "def ep_dispatch_all",
+    "line": 1012
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "def _local_ep_compute",
+    "line": 449
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "def ep_combine_all",
+    "line": 1076
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_mlp",
+    "line": 387
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "last_token_per_dev =",
+    "line": 612
+  },
+  {
+    "alias": "l_engine",
+    "path": "max/python/max/engine/api.py",
+    "needle": "def load",
+    "line": 782
+  },
+  {
+    "alias": "l_frontend",
+    "path": "GraphCompiler/lib/FrameworkFrontend/FrameworkFrontend.cpp",
+    "needle": "MOFContext::compileToBinary",
+    "line": 377
+  },
+  {
+    "alias": "l_q_rmo_legalize",
+    "path": "GraphCompiler/lib/RMODialect/Transforms/LegalizeRMOOps.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "buildMoPipeline",
+    "line": 117
+  },
+  {
+    "alias": "l_mo_map",
+    "path": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "MAP::createFuseKernels",
+    "line": 343
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "MAP::createAllocateAccumulatingBuffers",
+    "line": 351
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "MAP::createMAPToMOGG",
+    "line": 597
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "MOGG::createConformCallOperands",
+    "line": 373
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "MOGG::createOutlineRoutines",
+    "line": 374
+  },
+  {
+    "alias": "l_mogg_mgp",
+    "path": "GraphCompiler/lib/Conversion/MOGGToMGP/MOGGToMGP.cpp",
+    "needle": "LogicalResult MOGraphLowering::lower(MO::ConstantExternalOp",
+    "line": 850
+  },
+  {
+    "alias": "l_mogg_mgp",
+    "path": "GraphCompiler/lib/Conversion/MOGGToMGP/MOGGToMGP.cpp",
+    "needle": "LogicalResult MOGraphLowering::lower(MO::TransferOp",
+    "line": 1086
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "createConcatInPlacePass",
+    "line": 390
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "createEmitMojo",
+    "line": 484
+  },
+  {
+    "alias": "l_jit",
+    "path": "GraphCompiler/lib/MOGGDialect/Transforms/JitCompileKernels.cpp",
+    "needle": "compileMojoToBinary",
+    "line": 64
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "ErrorOr<BufferRef> M::MO::convertMGPToMEF",
+    "line": 692
+  },
+  {
+    "alias": "l_mef",
+    "path": "GraphCompiler/lib/MEFModel/MEFModel.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_device_context",
+    "path": "MLRT/lib/Driver/DeviceContext/DeviceContext.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_kernel_tokenizer",
+    "path": "max/python/max/pipelines/lib/tokenizer.py",
+    "needle": "class TextTokenizer",
+    "line": 597
+  },
+  {
+    "alias": "batch_mm",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/batch_processor.py",
+    "needle": "def prepare_initial_token_inputs",
+    "line": 34
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "def buffers",
+    "line": 47
+  },
+  {
+    "alias": "llama_model",
+    "path": "max/python/max/pipelines/architectures/llama3/model.py",
+    "needle": "def execute",
+    "line": 201
+  },
+  {
+    "alias": "l_execution",
+    "path": "max/lib/max_license/API/c/ModelExecution.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_invokable",
+    "path": "MLRT/lib/GraphRT/MEFExecutor/MEFInvokable.cpp",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "gather_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "allreduce_gpu",
+    "path": "max/kernels/src/comm/allreduce.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "rms_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo",
+    "needle": "struct ReduceRMSNorm",
+    "line": 743
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_builtin_attention",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/attention.mojo",
+    "needle": "struct Struct_fused_qkv_matmul_padded_ragged_scale",
+    "line": 1739
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def generic_fused_qkv_matmul_kv_cache_paged_ragged_scale",
+    "line": 296
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _fused_qkv_matmul_kv_cache_ragged_impl_scale",
+    "line": 1164
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _matmul_blockwise_scaled_fp8_common",
+    "line": 2508
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _apply_q_rms_norm",
+    "line": 275
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def rms_norm_key_cache",
+    "line": 6489
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "var launch_shape",
+    "line": 525
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_fn",
+    "line": 420
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_q_proj",
+    "line": 111
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_k_cache",
+    "line": 217
+  },
+  {
+    "alias": "l_mha",
+    "path": "max/kernels/src/nn/attention/gpu/mha.mojo",
+    "needle": "def flash_attention_ragged",
+    "line": 2430
+  },
+  {
+    "alias": "sm100_attention",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "def __call__",
+    "line": 106
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "if n_groups == 1:",
+    "line": 7129
+  },
+  {
+    "alias": "router_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "needle": "struct Struct_moe_single_group_router",
+    "line": 2288
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "def single_group_router[",
+    "line": 1684
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_dispatch_kernel_api",
+    "line": 577
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def dispatch_kernel",
+    "line": 5999
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "def grouped_matmul_dynamic_scaled_fp8",
+    "line": 2932
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime umma_shape",
+    "line": 3055
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "def grouped_matmul_sm100_blockwise_scaled_fp8_persistent",
+    "line": 2597
+  },
+  {
+    "alias": "scheduler",
+    "path": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "def fused_silu_quantize",
+    "line": 104
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "struct _QuantizeFp8Kernel",
+    "line": 556
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_combine_kernel_api",
+    "line": 1359
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_kernel",
+    "line": 6255
+  },
+  {
+    "alias": "l_sampler",
+    "path": "max/python/max/pipelines/sampling/sampling.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_pipeline",
+    "path": "max/python/max/pipelines/lib/pipeline_variants/text_generation.py",
+    "needle": "generated_tokens_host.to_numpy()",
+    "line": 712
+  },
+  {
+    "alias": "l_kernel_detokenizer",
+    "path": "max/python/max/serve/pipelines/incremental_detokenizer.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "device_mojo",
+    "path": "max/mojo/max/gpu/host/_legacy/device_context.mojo",
+    "needle": "def enqueue_function",
+    "line": 2649
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "class VocabParallelEmbedding",
+    "line": 130
+  },
+  {
+    "alias": "gather_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
+    "needle": "struct Gather",
+    "line": 1999
+  },
+  {
+    "alias": "gather_gpu",
+    "path": "max/kernels/src/nn/gather_scatter.mojo",
+    "needle": "def _gather_impl",
+    "line": 829
+  },
+  {
+    "alias": "allreduce_gpu",
+    "path": "max/kernels/src/comm/allreduce.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "def _per_device_call",
+    "line": 225
+  },
+  {
+    "alias": "gather_gpu",
+    "path": "max/kernels/src/nn/gather_scatter.mojo",
+    "needle": "def _gather_impl",
+    "line": 829
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "create_norm = functools.partial",
+    "line": 474
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "def rms_norm[",
+    "line": 47
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "var ssq = row.reduce",
+    "line": 120
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "def quantize_dynamic_scaled_fp8",
+    "line": 392
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "struct _QuantizeFp8Kernel",
+    "line": 556
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "class Fp8Strategy",
+    "line": 134
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "comptime group_size = num_cols",
+    "line": 277
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "var kernel = _QuantizeFp8Kernel",
+    "line": 364
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def wqkv",
+    "line": 143
+  },
+  {
+    "alias": "quant_ops",
+    "path": "max/python/max/nn/quant_ops.py",
+    "needle": "def quantized_fused_qkv_matmul",
+    "line": 684
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _matmul_blockwise_scaled_fp8_common",
+    "line": 2508
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "def blockwise_scaled_fp8_with_epilogue",
+    "line": 2261
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def wqkv",
+    "line": 143
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "var scratch_buffer = context.enqueue_create_buffer",
+    "line": 2540
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "def value_epilogue_wrapper",
+    "line": 2325
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _apply_q_rms_norm",
+    "line": 275
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "def rms_norm_kv_cache_ragged_paged",
+    "line": 2538
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "def key_cache_input_fn",
+    "line": 2611
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "def key_cache_output_fn",
+    "line": 2645
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _apply_q_rms_norm",
+    "line": 275
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "def key_cache_input_fn",
+    "line": 2611
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "def key_cache_output_fn",
+    "line": 2645
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "comptime has_nope_prefix",
+    "line": 406
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_fn",
+    "line": 420
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_q_proj",
+    "line": 111
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_k_cache",
+    "line": 217
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "struct _GridStrideKernel",
+    "line": 392
+  },
+  {
+    "alias": "rope",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/rotary_embedding.py",
+    "needle": "rotary_dim = int",
+    "line": 52
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "comptime has_nope_prefix",
+    "line": 406
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "def rope_fn",
+    "line": 420
+  },
+  {
+    "alias": "qk_rope",
+    "path": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "needle": "if is_q_proj:",
+    "line": 487
+  },
+  {
+    "alias": "l_kv_types",
+    "path": "max/kernels/src/kv_cache/types.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _store_fused_qkv_element",
+    "line": 868
+  },
+  {
+    "alias": "norm_cache",
+    "path": "max/kernels/src/nn/kv_cache.mojo",
+    "needle": "var k_cache = kv_collection.get_key_cache",
+    "line": 263
+  },
+  {
+    "alias": "qkv_kernel",
+    "path": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "needle": "def _store_fused_qkv_element",
+    "line": 868
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "attn_out = flash_attention_ragged",
+    "line": 361
+  },
+  {
+    "alias": "l_builtin_attention",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/attention.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_mha",
+    "path": "max/kernels/src/nn/attention/gpu/mha.mojo",
+    "needle": "def flash_attention_ragged",
+    "line": 2430
+  },
+  {
+    "alias": "sm100_attention",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
+    "needle": "def mha_sm100_dispatch",
+    "line": 365
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "attn_out = flash_attention_ragged",
+    "line": 361
+  },
+  {
+    "alias": "sm100_attention",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
+    "needle": "comptime KernelStruct = SM100MHA2Q",
+    "line": 797
+  },
+  {
+    "alias": "sm100_attention_body",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "needle": "struct SM100MHA2Q",
+    "line": 79
+  },
+  {
+    "alias": "attn_load",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/load_warp.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "attn_mma",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/mma_warp.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "attn_softmax",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/softmax_warp.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "attn_correct",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/correction_warp.mojo",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "sm100_attention_body",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "needle": "if warp_idx < 8:",
+    "line": 648
+  },
+  {
+    "alias": "sm100_attention_body",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "needle": "elif warp_idx < 12:",
+    "line": 697
+  },
+  {
+    "alias": "sm100_attention_body",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "needle": "if warp_idx == 13:",
+    "line": 730
+  },
+  {
+    "alias": "sm100_attention_body",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "needle": "elif warp_idx == 12:",
+    "line": 825
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "return self.o_proj(attn_out)",
+    "line": 373
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_attention",
+    "line": 352
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "post_attention_layernorm_shards",
+    "line": 237
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_attention",
+    "line": 352
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "class SigmoidTopKRouter",
+    "line": 28
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "if n_groups == 1:",
+    "line": 7129
+  },
+  {
+    "alias": "router_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "needle": "struct Struct_moe_single_group_router",
+    "line": 2288
+  },
+  {
+    "alias": "router",
+    "path": "max/python/max/nn/moe/sigmoid_router.py",
+    "needle": "logits = self._gate_logits",
+    "line": 119
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "if n_groups == 1:",
+    "line": 7129
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "def single_group_router_kernel",
+    "line": 1330
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime tokens_per_block = 4",
+    "line": 1982
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime for r in range(n_experts_per_tok)",
+    "line": 1468
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime tokens_per_block = 4",
+    "line": 1982
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime vec = 4 if n_routed_experts",
+    "line": 1406
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime for r in range(n_experts_per_tok)",
+    "line": 1468
+  },
+  {
+    "alias": "ep_forward",
+    "path": "max/python/max/nn/moe/expert_parallel.py",
+    "needle": "def _ep_forward",
+    "line": 113
+  },
+  {
+    "alias": "ep_ops",
+    "path": "max/python/max/nn/comm/ep/ep_kernels.py",
+    "needle": "elif is_fp8:",
+    "line": 1288
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_dispatch_kernel_api",
+    "line": 577
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def dispatch_kernel",
+    "line": 5999
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "def _common_grouped_matmul_metadata",
+    "line": 363
+  },
+  {
+    "alias": "ep_manager",
+    "path": "max/python/max/nn/comm/ep/ep_manager.py",
+    "needle": "def _common_grouped_matmul_metadata",
+    "line": 363
+  },
+  {
+    "alias": "ep_ops",
+    "path": "max/python/max/nn/comm/ep/ep_kernels.py",
+    "needle": "elif is_fp8:",
+    "line": 1288
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "comptime fused_dispatch = dispatch_kernel",
+    "line": 817
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "def _local_ep_compute",
+    "line": 449
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "def grouped_matmul",
+    "line": 71
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "def grouped_matmul_dynamic_scaled_fp8",
+    "line": 2932
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "class Fp8Strategy",
+    "line": 134
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "hidden, input_scales, expert_start, expert_ids, usage_stats",
+    "line": 197
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime umma_shape: IndexList[3] = Index(64, 128, 32)",
+    "line": 3055
+  },
+  {
+    "alias": "sm100_config",
+    "path": "max/kernels/src/linalg/matmul/gpu/sm100_structured/structured_kernels/config.mojo",
+    "needle": "def _compute_block_tile_shape",
+    "line": 206
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "def grouped_matmul_sm100_blockwise_scaled_fp8_persistent",
+    "line": 2597
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "def blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel",
+    "line": 1996
+  },
+  {
+    "alias": "sm100",
+    "path": "max/kernels/src/linalg/matmul/gpu/sm100/matmul.mojo",
+    "needle": "struct WarpRole",
+    "line": 56
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime umma_shape: IndexList[3] = Index(64, 128, 32)",
+    "line": 3055
+  },
+  {
+    "alias": "sm100_config",
+    "path": "max/kernels/src/linalg/matmul/gpu/sm100_structured/structured_kernels/config.mojo",
+    "needle": "def _compute_block_tile_shape",
+    "line": 206
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "var grid_dim = (",
+    "line": 2889
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "var scheduler = TileScheduler[",
+    "line": 2273
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "var base_ptr_smem = external_memory",
+    "line": 2120
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime max_pipeline_stages: Int",
+    "line": 2833
+  },
+  {
+    "alias": "tma_state",
+    "path": "max/kernels/src/layout/tma_async.mojo",
+    "needle": "struct PipelineState",
+    "line": 569
+  },
+  {
+    "alias": "pipeline",
+    "path": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "needle": "struct ProducerConsumerPipeline",
+    "line": 97
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "comptime b200_smem",
+    "line": 2780
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "var base_ptr_smem = external_memory",
+    "line": 2120
+  },
+  {
+    "alias": "tma_state",
+    "path": "max/kernels/src/layout/tma_async.mojo",
+    "needle": "struct PipelineState",
+    "line": 569
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "def fused_silu_quantize",
+    "line": 104
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "struct _QuantizeFp8Kernel",
+    "line": 556
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "down_inputs = (down_in, silu_scales)",
+    "line": 627
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "activated = _gated_activation_ops",
+    "line": 239
+  },
+  {
+    "alias": "moe_fp8",
+    "path": "max/python/max/nn/moe/moe_fp8.py",
+    "needle": "down_inputs = (down_in, silu_scales)",
+    "line": 627
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_combine_kernel_api",
+    "line": 1359
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_kernel",
+    "line": 6255
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_wait_kernel",
+    "line": 5891
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_mlp",
+    "line": 387
+  },
+  {
+    "alias": "ep_gpu",
+    "path": "max/kernels/src/shmem/ep_comm.mojo",
+    "needle": "def combine_kernel",
+    "line": 6255
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "def _post_mlp",
+    "line": 387
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "last_token_per_dev =",
+    "line": 612
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "return ops.allgather(linear_outs",
+    "line": 755
+  },
+  {
+    "alias": "l_sampler",
+    "path": "max/python/max/pipelines/sampling/sampling.py",
+    "needle": "",
+    "line": 1
+  },
+  {
+    "alias": "l_pipeline",
+    "path": "max/python/max/pipelines/lib/pipeline_variants/text_generation.py",
+    "needle": "generated_tokens_host.to_numpy()",
+    "line": 712
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "last_token_per_dev =",
+    "line": 612
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "linear_outs = [",
+    "line": 751
+  },
+  {
+    "alias": "device_mojo",
+    "path": "max/mojo/max/gpu/host/_legacy/device_context.mojo",
+    "needle": "def enqueue_function",
+    "line": 2649
+  },
+  {
+    "alias": "gpu_memory",
+    "path": "max/mojo/max/gpu/memory/memory.mojo",
+    "needle": "def external_memory",
+    "line": 827
+  },
+  {
+    "alias": "gpu_sync",
+    "path": "max/mojo/max/gpu/sync/sync.mojo",
+    "needle": "def barrier",
+    "line": 114
+  },
+  {
+    "alias": "pipeline",
+    "path": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "needle": "struct ProducerConsumerPipeline",
+    "line": 97
+  },
+  {
+    "alias": "gpu_memory",
+    "path": "max/mojo/max/gpu/memory/memory.mojo",
+    "needle": "def external_memory",
+    "line": 827
+  },
+  {
+    "alias": "gpu_sync",
+    "path": "max/mojo/max/gpu/sync/sync.mojo",
+    "needle": "def barrier",
+    "line": 114
+  },
+  {
+    "alias": "router_gpu",
+    "path": "max/kernels/src/nn/moe.mojo",
+    "needle": "comptime tokens_per_block = 4",
+    "line": 1982
+  },
+  {
+    "alias": "gemm",
+    "path": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "needle": "block_dim=(32 * 7)",
+    "line": 2918
+  },
+  {
+    "alias": "ep_host",
+    "path": "max/kernels/src/shmem/ep.mojo",
+    "needle": "def ep_fused_dispatch_kernel_api",
+    "line": 577
+  },
+  {
+    "alias": "sm100_attention",
+    "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
+    "needle": "def mha_sm100_dispatch",
+    "line": 365
+  }
+]
