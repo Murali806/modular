@@ -1,6 +1,6 @@
 # One connected Llama call-stack reader
 
-Date: December 31, 2026. Documentation baseline: `0890cabc0e`.
+Date: December 31, 2026. Documentation baseline: `ea6a31f3d4`.
 
 SOURCE: one-device BF16 Llama 2 7B example: T=512, D=4096, 32 query/KV
 heads ×128 channels, FFN width11008 and vocabulary32000. The A100 generic
@@ -40,7 +40,7 @@ Norm/RoPE/attention/FFN operations sit under the decoder block; the sampler
 is a separate execution after decoder output. Existing sky-blue, pink and
 red highlights remain, alongside compiler/memory/launch/sync highlights.
 
-CPU-RUN: PASS. The generated HTML is 1,266,932 bytes. All 1,231 local
+CPU-RUN: PASS. The generated HTML is 1,615,812 bytes. All 1,231 local
 links/assets/fragments resolve, including source-reader deep links. The 140
 referenced source snapshots match their SHA-256 hashes and available
 repository source files. Three inline excerpts match their exact line spans.
@@ -56,6 +56,14 @@ work without JavaScript. No browser errors. Arithmetic checks cover weight
 and output bytes, QKV/FFN grids and warp coordinates, KV page addresses and
 dense-versus-online causal attention correction.
 
+CPU-RUN: PASS. Each of the 28 connector levels has a distinct colour in
+dark, light and Codex themes. All 11,748 vertical segments and 994 elbows
+retain their level's colour, including beside expanded comments. Minimum
+connector contrast against the tree background is 5.00:1, 3.34:1 and 5.87:1
+respectively. Mobile containment and print contrast also pass. Connector
+screenshots are under
+`/local/mnt/workspace/.codex-tmp-q-compile/combined-call-stack/coloured-levels`.
+
 Visual review: connected top-level tree, compiler, QKV, object comments and
 FFN comments; rails continue beside the expanded content. Session-local
 screenshots are under
@@ -67,7 +75,7 @@ Token execution across the MAX stack pp. 31–47; Kernel Tech Talk pp. 12–17.
 These are source-based teaching diagrams. No inference, GPU benchmark or
 captured-IR result is claimed.
 
-Git scope: SHA-256 checks preserve all 31 pre-existing pending files. No
-original implementation directory changed. The correction consists only of
-the combined reader, its authoring/generation/validation files, inventory,
-plan and this evidence. The original individual kernel guides remain intact.
+Git scope: this update includes only the combined reader HTML/CSS, its
+connector generator and this evidence. Unrelated pending documentation stays
+outside the commit. Two Minimax files changed independently during validation;
+they were left untouched. No original implementation directory changed.

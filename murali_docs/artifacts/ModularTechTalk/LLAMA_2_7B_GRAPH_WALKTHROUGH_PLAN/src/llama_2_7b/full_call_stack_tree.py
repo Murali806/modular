@@ -600,9 +600,11 @@ def render_tree(root):
         if not depth:
             return ''
         width = depth * 3
-        path = ''.join(f'M{i * 3 + .5} 0V1' for i, active in enumerate(ancestors) if active)
-        svg = f'<svg viewBox="0 0 {width} 1" preserveAspectRatio="none"><path d="{path}"/></svg>'
-        elbow = '' if joint is None else f'<i class="joint {"last" if joint else "more"}"></i>'
+        paths = ''.join(f'<path style="--level:{i + 1}" d="M{i * 3 + .5} 0V1"/>'
+                        for i, active in enumerate(ancestors) if active)
+        svg = f'<svg viewBox="0 0 {width} 1" preserveAspectRatio="none">{paths}</svg>'
+        elbow = '' if joint is None else (
+            f'<i class="joint {"last" if joint else "more"}" style="--level:{depth}"></i>')
         return f'<span class="rails" aria-hidden="true" style="--indent:{width}ch">{svg}{elbow}</span>'
 
     def row(text, ancestors, kind, ident='', parent='', joint=None):
