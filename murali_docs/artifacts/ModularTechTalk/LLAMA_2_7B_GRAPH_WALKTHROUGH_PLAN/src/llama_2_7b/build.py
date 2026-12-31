@@ -207,6 +207,8 @@ def build():
     build_llama_kernel_pages(CHAPTERS, sources, REPO, OUT, header, footer, md)
     from kernel_pages import build_pages as build_kernel_guides
     build_kernel_guides(CHAPTERS, sources, OUT, header, footer, md)
+    from full_call_stack import build_page as build_full_call_stack
+    build_full_call_stack(sources, md)
     from gather_gpu_walkthrough import build_page as build_gather_gpu_walkthrough
     build_gather_gpu_walkthrough(sources, OUT)
     (OUT / "architecture_toy.js").unlink(missing_ok=True)  # Replaced by actual-dimension probes.
@@ -222,8 +224,10 @@ def build():
     from coverage import build_coverage
     build_coverage(CHAPTERS,header,footer)
     for path in OUT.rglob('*'):
-        # Keep the complete Q lifecycle/compile tree readable without scripting.
-        limit = 144 * 1024 if path == OUT / 'kernels/q_projection.html' else MAX_FILE
+        # Keep the explicitly requested complete static call trees in one page.
+        limits = {OUT / 'kernels/q_projection.html': 144 * 1024,
+                  OUT / 'full_call_stack.html': 2 * 1024 * 1024}
+        limit = limits.get(path, MAX_FILE)
         if path.is_file() and path.stat().st_size > limit:
             raise ValueError(f'{path.name} exceeds {limit // 1024} KiB: {path.stat().st_size}')
     files=[p for p in OUT.rglob('*') if p.is_file()]

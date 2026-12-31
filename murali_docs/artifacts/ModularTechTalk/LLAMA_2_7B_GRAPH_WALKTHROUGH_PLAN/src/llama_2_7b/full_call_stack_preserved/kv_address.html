@@ -1,0 +1,70 @@
+<details class="q-section" id="call-stack"><summary>00 · Full call stack · cache inputs → graph → compiler → store → attention</summary><div class="q-content"><pre class="study-tree" tabindex="0">
+Append this layer's K and V to the request's paged cache
+│  IN: QKV[T,12288], row offsets, prefix lengths, page lookup table, cache blocks.
+│  OUT: rotated Q[T,4096]; K/V writes update the existing cache allocation.
+│
+├─ A · CONSTRUCT: Llama3(config) → TransformerBlock(attention=AttentionWithRope(...))
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=attention&amp;line=109" title="max/python/max/nn/attention/attention_with_rope.py:109">AttentionWithRope keeps kv_params and the RoPE object ↗</a>
+│  │  kv_params: cache dtype, head count, head size and cache layout settings.
+│  │  layer_idx chooses which decoder layer's cache slice this invocation uses.
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=heads_cache_inputs&amp;line=128" title="max/python/max/nn/kv_cache/input_types.py:128">PagedCacheValues / KVCacheInputsPerDevice supplies the cache operands ↗</a>
+│     kv_blocks, page_stride, cache_lengths, lookup_table, max_prompt_length, max_cache_length.
+│     <span class="study-buffer">The runtime owns the cache allocation. The Python object groups buffer references.</span>
+│
+├─ B · TRACE: GraphSpec.trace → Llama3.trace → Transformer → TransformerBlock
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=attention&amp;line=498" title="max/python/max/nn/attention/attention_with_rope.py:498">AttentionWithRope.__call__ ↗</a>
+│     ├─ qkv = self.qkv_proj(normalized_X) → [T,12288]
+│     └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kernels&amp;line=438" title="max/python/max/nn/kernels.py:438">rope_split_store_ragged(kv_params, qkv, offsets, freqs, KV, layer_idx, n_heads, ...) ↗</a>
+│        ├─ q_dim=4096; K channels=4096; V channels=4096
+│        ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=heads_cache_inputs&amp;line=128" title="max/python/max/nn/kv_cache/input_types.py:128">flatten_without_attention_dispatch_metadata() ↗</a>
+│        │  Produces graph operands referring to the existing cache and metadata.
+│        └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=heads_custom&amp;line=132" title="max/python/max/graph/ops/custom.py:132">ops.inplace_custom(&quot;mo.rope_split_store.ragged.paged&quot;, ...) ↗</a>
+│           ├─ declare Q output type; pass KV blocks as a mutable input
+│           ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=heads_custom&amp;line=190" title="max/python/max/graph/ops/custom.py:190">thread the device chain through this operation ↗</a>
+│           │  Later attention must observe these K/V writes.
+│           └─ <span class="study-symbolic">Symbolic tensors are prepared for compilation.</span>
+│              Tracing creates an operation; it has not written token K/V into GPU memory.
+│
+├─ C · COMPILE / INIT: session.compile_reusing_mefs(...)
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_kernels&amp;line=1532" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1532">resolve Struct_rope_split_store_ragged_paged.execute ↗</a>
+│  │  The registered custom operation already combines RoPE, split and store.
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mo_map&amp;line=707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">MO → MAP: inspect the implementation&#x27;s tensor/mutation contract ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=q_map_lower_ops&amp;line=645" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp:645">MAP → MOGG: typed call, tensor views and context ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=compiler&amp;line=396" title="GraphCompiler/lib/GraphCompiler.cpp:396">MGP: output storage, lifetimes and dependency program ↗</a>
+│  │  Allocate eligible outputs; preserve cache mutation dependencies and backing buffers.
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=jit&amp;line=372" title="GraphCompiler/lib/MOGGDialect/Transforms/JitCompileKernels.cpp:372">compile the Mojo implementation for the selected target ↗</a>
+│     Compilation prepares code. Request-specific stores happen during model execution.
+│
+└─ D · EXECUTE: model.execute(...) → compiled decoder → registered store operation
+   └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_kernels&amp;line=1532" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1532">Struct_rope_split_store_ragged_paged.execute ↗</a>
+      ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kv_kernel&amp;line=3085" title="max/kernels/src/nn/kv_cache.mojo:3085">generic_get_paged_cache(blocks, page_stride, lengths, LUT, limits) ↗</a>
+      │  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kv_types&amp;line=4267" title="max/kernels/src/kv_cache/types.mojo:4267">PagedKVCacheCollection: typed views over runtime buffers ↗</a>
+      │     <span class="study-buffer">No copy of the whole cache: retain pointer, layout and metadata views.</span>
+      └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=397" title="max/kernels/src/nn/rope_split_store.mojo:397">rope_split_store_paged_ragged(...) ↗</a>
+         ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kv_types&amp;line=4550" title="max/kernels/src/kv_cache/types.mojo:4550">get_key_cache(layer_idx) → _get_cache[0](layer_idx) ↗</a>
+         ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kv_types&amp;line=4550" title="max/kernels/src/kv_cache/types.mojo:4550">get_value_cache(layer_idx) → _get_cache[1](layer_idx) ↗</a>
+         │  Select [page, K-or-V, layer, token-slot, head, channel].
+         │  The resulting K/V views expose [page, token-slot, head, channel].
+         └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=346" title="max/kernels/src/nn/rope_split_store.mojo:346">_rope_split_store_ragged → _rope_split_store_ragged_impl ↗</a>
+            └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=315" title="max/kernels/src/nn/rope_split_store.mojo:315">elementwise(callback, launch_shape=(T,12288), context) ↗</a>
+               ├─ CPU: visit coordinates on CPU; GPU: prepare and enqueue traversal
+               │  Enqueue can return before the GPU stores finish.
+               └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=127" title="max/kernels/src/nn/rope_split_store.mojo:127">rope_split_store_fn[width,alignment](coordinate) ↗</a>
+                  ├─ global_token_idx = coordinate[0]; col = coordinate[1]
+                  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=164" title="max/kernels/src/nn/rope_split_store.mojo:164">get_batch_from_row_offsets → bi; ti = token - offsets[bi ↗</a>]
+                  │  cache_pos = cache_lengths[bi] + ti
+                  │  WATCH: offsets=[0,3,5], lengths=[127,9], token=2 → bi=0, ti=2, pos=129.
+                  ├─ Q range 0:4096 → rotate → write Q output (Q is not stored in KV)
+                  ├─ K range 4096:8192 → rotate → <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=249" title="max/kernels/src/nn/rope_split_store.mojo:249">k_cache.store(bi,head,cache_pos,channel,val) ↗</a>
+                  └─ V range 8192:12288 → <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=rope_kernel&amp;line=297" title="max/kernels/src/nn/rope_split_store.mojo:297">v_cache.store(bi,head,cache_pos,channel,val) ↗</a>
+                     │  V values are stored without RoPE rotation.
+                     └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kv_types&amp;line=3811" title="max/kernels/src/kv_cache/types.mojo:3811">PagedKVCache.store ↗</a>
+                        ├─ logical_page, slot = divmod(cache_pos, page_size)
+                        ├─ physical_page = lookup_table[bi, logical_page]
+                        │  Example page_size=128: pos129 → logical_page1, slot1.
+                        │  LUT[0,1]=7 → physical page7. Page7 is not token7.
+                        ├─ validate indices according to the store implementation
+                        └─ blocks.store((physical_page,slot,head,channel), val)
+                           <span class="study-buffer">Write into the existing K or V layer view; no whole-cache append/copy.</span>
+                           Later flash_attention_ragged reads these same cache buffers.
+</pre></div></details>

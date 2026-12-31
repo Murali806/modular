@@ -1,0 +1,64 @@
+<details class="q-section" id="call-stack"><summary>00 · Full call stack · mask setting → compiled attention → online softmax</summary><div class="q-content"><pre class="study-tree" tabindex="0">
+Causal mask + softmax
+│  Mathematical input: scaled QK scores S[T,L] per head.
+│  Mathematical output: probabilities P[T,L], immediately used with V.
+│  Actual graph output: attention vectors [T,32,128].
+│
+├─ A · CONSTRUCT: Llama3 → AttentionWithRope
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=attention&amp;line=109" title="max/python/max/nn/attention/attention_with_rope.py:109">store mask_variant, KV parameters and scale ↗</a>
+│     Llama causal rule: key j is visible when j ≤ prefix_length + query_index.
+│     No learned weights are needed for masking or softmax.
+│
+├─ B · TRACE: TransformerBlock.self_attn → QKV → RoPE/store → Q
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=attention&amp;line=544" title="max/python/max/nn/attention/attention_with_rope.py:544">flash_attention_ragged(..., mask_variant, scale, ...) ↗</a>
+│     └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kernels&amp;line=4718" title="max/python/max/nn/kernels.py:4718">Python helper selects mask parameters and &quot;mo.mha.ragged.paged&quot; ↗</a>
+│        ├─ pass Q, packed row offsets, KV operands, layer_idx, scale, dispatch metadata
+│        └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=kernels&amp;line=4875" title="max/python/max/nn/kernels.py:4875">ops.inplace_custom → attention output TensorValue ↗</a>
+│           <span class="study-symbolic">Symbolic tensors are prepared for compilation.</span>
+│           This route does not create a separate ops.softmax(scores) node.
+│
+├─ C · COMPILE / INIT
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=builtin_attention&amp;line=2777" title="max/kernels/src/graph_compiler/builtin_kernels/attention.mojo:2777">resolve the paged-attention execute contract ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mo_map&amp;line=707" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:707">MO → MAP: preserve the custom implementation and operand access ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=q_map_lower_ops&amp;line=645" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp:645">MAP → MOGG: typed calls and tensor views ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=compiler&amp;line=396" title="GraphCompiler/lib/GraphCompiler.cpp:396">MGP: plan output/scratch lifetimes and cache ordering ↗</a>
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=jit&amp;line=372" title="GraphCompiler/lib/MOGGDialect/Transforms/JitCompileKernels.cpp:372">specialize Mojo for mask, dtype, head geometry and target ↗</a>
+│     A conceptual probability matrix does not force a global-memory P buffer.
+│
+└─ D · EXECUTE: model.execute → compiled decoder → paged attention
+   └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=builtin_attention&amp;line=2777" title="max/kernels/src/graph_compiler/builtin_kernels/attention.mojo:2777">Struct_mha_ragged_paged_scalar_args.execute ↗</a>
+      └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_kernels&amp;line=1936" title="max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo:1936">_execute_mha_ragged_paged_scalar_args ↗</a>
+         └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=ragged_kernel&amp;line=3861" title="max/kernels/src/nn/kv_cache_ragged.mojo:3861">generic_flash_attention_kv_cache_ragged ↗</a>
+            └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=ragged_kernel&amp;line=4018" title="max/kernels/src/nn/kv_cache_ragged.mojo:4018">_flash_attention_dispatch → this layer&#x27;s K/V and selected mask ↗</a>
+               └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=ragged_kernel&amp;line=3959" title="max/kernels/src/nn/kv_cache_ragged.mojo:3959">_launch_flash_attention_with_mask ↗</a>
+                  ├─ CPU → CPU attention; GPU → flash_attention → cache wrapper
+                  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=884" title="max/kernels/src/nn/attention/gpu/mha.mojo:884">flash_attention_dispatch ↗</a>
+                     ├─ select hardware and prefill/decode route
+                     └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=1420" title="max/kernels/src/nn/attention/gpu/mha.mojo:1420">FA2 prefill: enqueue mha[... ↗</a>]
+                        └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=1276" title="max/kernels/src/nn/attention/gpu/mha.mojo:1276">GPU: mha → mha_single_batch ↗</a>
+                           ├─ obtain request's prefix/start_pos, query tile and key length
+                           ├─ initialize running row maximum, row sum and output accumulators
+                           │  Mathematical state per query: m=-∞, l=0, u[128]=0.
+                           └─ for each key tile
+                              ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=3182" title="max/kernels/src/nn/attention/gpu/mha.mojo:3182">Q×K.T → p_reg_tile score fragments ↗</a>
+                              ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=3207" title="max/kernels/src/nn/attention/gpu/mha.mojo:3207">_apply_mask: scale scores and compute absolute query position ↗</a>
+                              │  query_position = start_pos + query_row
+                              │  <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_mask&amp;line=577" title="max/kernels/src/nn/attention/mha_mask.mojo:577">CausalMask.mask(coord, score_vec) ↗</a>
+                              │  ├─ compare query_position ≥ key_position for each lane
+                              │  └─ select original scaled score or MASK_VALUE
+                              │     Bounds checks also exclude invalid tail positions.
+                              ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_softmax&amp;line=1490" title="max/kernels/src/nn/softmax.mojo:1490">_online_softmax_iter_for_mma_output(..., use_exp2=True) ↗</a>
+                              │  ├─ reduce current scores together with previous row maximum
+                              │  │  m_new = max(m_old, current_tile_max)
+                              │  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_softmax&amp;line=1655" title="max/kernels/src/nn/softmax.mojo:1655">correction = exp2(m_old - m_new) ↗</a>
+                              │  ├─ replace score fragments by exp2(score - m_new)
+                              │  ├─ sum fragments across participating lanes/warps
+                              │  ├─ rescale previous output accumulators by correction
+                              │  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_softmax&amp;line=1783" title="max/kernels/src/nn/softmax.mojo:1783">save m_new; l_new = correction*l_old + tile_sum ↗</a>
+                              │     <span class="study-buffer">rowmax, rowsum and output fragments retain running state.</span>
+                              ├─ multiply current exponentiated weights by V → add to output
+                              │  This uses unnormalized weights relative to the new maximum.
+                              └─ after all key tiles: <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mha&amp;line=3426" title="max/kernels/src/nn/attention/gpu/mha.mojo:3426">output /= rowsum → store final attention vectors ↗</a>
+                                 The normalizer accounts for EVERY visible key tile.
+                                 The kernel does not independently normalize each tile to sum to 1.
+</pre></div></details>

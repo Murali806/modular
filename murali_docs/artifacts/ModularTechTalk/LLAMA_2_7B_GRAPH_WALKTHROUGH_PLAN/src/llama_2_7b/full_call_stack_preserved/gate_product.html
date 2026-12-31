@@ -1,0 +1,69 @@
+<details class="q-section" id="call-stack"><summary>00 · Full call stack · MLP object → graph → fused expressions → SiLU math</summary><div class="q-content"><pre class="study-tree" tabindex="0">
+FFN nonlinear gate · Z = SiLU(G) * U
+│  G[T,11008] = gate projection; U[T,11008] = up projection.
+│  Same-coordinate product: Z[t,f] = G[t,f]/(1+exp(-G[t,f])) * U[t,f].
+│
+├─ A · CONSTRUCT: Llama3(config)
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=config&amp;line=465" title="max/python/max/pipelines/architectures/llama3/model_config.py:465">config.stacked_mlp checks for a joined gate_up_proj checkpoint key ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama&amp;line=142" title="max/python/max/pipelines/architectures/llama3/llama3.py:142">mlp_cls = StackedMLP if stacked_mlp else MLP ↗</a>
+│  │  This detailed path follows ordinary MLP with gate_proj/up_proj child weights.
+│  └─ TransformerBlock(..., mlp=MLP(...)) stores self.mlp
+│     ├─ gate_proj / up_proj: each maps 4096 → 11008
+│     ├─ down_proj: maps 11008 → 4096
+│     └─ activation_function defaults to SiLU; the activation has no learned weights
+│
+├─ B · TRACE: GraphSpec.trace → Transformer → TransformerBlock.__call__
+│  ├─ h = x + attention_output
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=transformer&amp;line=316" title="max/python/max/nn/transformer/transformer.py:316">self.mlp(self.post_attention_layernorm(h)) ↗</a>
+│     │  IN: normalized symbolic X[T,4096]; h is retained for the later residual.
+│     └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=linear&amp;line=1048" title="max/python/max/nn/linear.py:1048">MLP.__call__(x) ↗</a>
+│        ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=linear&amp;line=1057" title="max/python/max/nn/linear.py:1057">_can_used_fused_mlp() chooses the gate/up projection route ↗</a>
+│        │  ├─ eligible joined route: concat gate/up weights → one linear(X, Wjoined)
+│        │  │  [T,4096] × [4096,22016] → joined output[T,22016]
+│        │  │  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=linear&amp;line=1077" title="max/python/max/nn/linear.py:1077">ops.split(output, [11008,11008], axis=1) → gate_out, up_out ↗</a>
+│        │  └─ separate route: gate_proj(X) and up_proj(X) → two [T,11008] results
+│        ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=stage_graph_elementwise&amp;line=1171" title="max/python/max/graph/ops/elementwise.py:1171">self.activation_function(gate_out) → ops.silu(gate_out) ↗</a>
+│        │  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=stage_graph_elementwise&amp;line=772" title="max/python/max/graph/ops/elementwise.py:772">_activation(x, rmo.MoSiluOp) ↗</a>
+│        │     ├─ restrict input to a concrete tensor dtype
+│        │     └─ Graph.current._add_op_generated(op_type, result=x.type, input=x, ...)
+│        │        OUT: symbolic SiLU(G)[T,11008], same shape and dtype as G.
+│        │        <span class="study-symbolic">Symbolic tensors are prepared for compilation.</span>
+│        └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=linear&amp;line=1090" title="max/python/max/nn/linear.py:1090">return self.down_proj(gate_out * up_out) ↗</a>
+│           ├─ * records a same-coordinate tensor product → Z[T,11008]
+│           ├─ down_proj records matmul → D[T,4096]
+│           └─ TransformerBlock returns h + D → next decoder layer
+│
+├─ C · COMPILE / INIT: graph → regions → typed code → buffer/dependency program
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_elementwise&amp;line=441" title="max/kernels/src/graph_compiler/builtin_kernels/elementwise.mojo:441">&quot;mo.silu&quot; → Silu(ElementwiseUnaryOp).elementwise ↗</a>
+│  │  Registered entry computes SIMD values. There is no Silu.execute method here.
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_elementwise&amp;line=153" title="max/kernels/src/graph_compiler/builtin_kernels/elementwise.mojo:153">&quot;mo.mul&quot; → Mul(ElementwiseBinaryOp).elementwise ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=mo_map&amp;line=98" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp:98">MO → MAP: represent loads and elementwise computations in access regions ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=fusion&amp;line=84" title="GraphCompiler/lib/MAPDialect/Transforms/FuseKernels.cpp:84">fusion combines eligible operations under their access contracts ↗</a>
+│  │  SiLU + multiply may share traversal; surrounding matmul fusion is contract-dependent.
+│  │  Joined gate/up GEMM alone does not prove that SiLU also ran inside that GEMM.
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=q_map_lower_ops&amp;line=907" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp:907">MAP → MOGG: lower iteration regions and generated calls ↗</a>
+│  ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=compiler&amp;line=396" title="GraphCompiler/lib/GraphCompiler.cpp:396">MGP: plan buffers for values that must be materialized ↗</a>
+│  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=jit&amp;line=372" title="GraphCompiler/lib/MOGGDialect/Transforms/JitCompileKernels.cpp:372">compile emitted Mojo and selected target code ↗</a>
+│     Exact fusion boundaries require the compiled IR for that configuration.
+│
+└─ D · EXECUTE: model.execute → compiled MLP work
+   ├─ run the selected gate/up matmul implementation
+   └─ run the generated elementwise region (when emitted as an independent traversal)
+      └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_primitives&amp;line=2211" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:2211">mogg.call.foreach → _foreach(shape, lambda_, ctx) ↗</a>
+         └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_functional&amp;line=238" title="max/mojo/max/algorithm/functional.mojo:238">elementwise → _elementwise_impl ↗</a>
+            ├─ CPU → CPU traversal; eligible plugin → plugin traversal
+            └─ GPU → <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_elementwise_gpu&amp;line=828" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo:828">_elementwise_impl_gpu ↗</a>
+               └─ chosen traversal prepares/enqueues work with the generated callback
+                  │  Grid-stride is one supported traversal; launch geometry is selected here.
+                  └─ callback at coordinate (token t, FFN feature f)
+                     ├─ load SIMD lanes of G and U through generated accessors
+                     ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_elementwise&amp;line=441" title="max/kernels/src/graph_compiler/builtin_kernels/elementwise.mojo:441">Silu.elementwise(g) → nn.activations.silu(g) ↗</a>
+                     │  └─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=llama_activations&amp;line=248" title="max/kernels/src/nn/activations.mojo:248">x_cast = g.cast[accum]() ↗</a>
+                     │     ├─ e = exp(-x_cast)
+                     │     ├─ sigmoid = 1/(1+e)
+                     │     └─ return (x_cast * sigmoid).cast[input_dtype]()
+                     ├─ <a class="study-source" target="_blank" rel="noopener" href="../sources.html?file=reg_elementwise&amp;line=153" title="max/kernels/src/graph_compiler/builtin_kernels/elementwise.mojo:153">Mul.elementwise(silu_g, up) → silu_g * up ↗</a>
+                     └─ <span class="study-buffer">store Z at the same (t,f) coordinates, or pass through a fused accessor</span>
+                        If attached to another compatible kernel, that kernel drives the region.
+                        Later down-projection consumes Z; residual adds h to its [T,4096] output.
+</pre></div></details>

@@ -1,0 +1,166 @@
+[
+  {
+    "stage": 0,
+    "page": "tokenizer.html",
+    "section": "tokenizer-full-call-stack",
+    "text_sha256": "3e4d9f4a31de58f048df42752e21db4a4fc32c96133abf861a4aaf552f59f3fa",
+    "chars": 32792
+  },
+  {
+    "stage": 1,
+    "page": "embedding.html",
+    "section": "embedding-call-stack",
+    "text_sha256": "61813fec2778fc2794ebff4aafb443accdf7cffc60f5dbaa903ff6fbf9bb8082",
+    "chars": 85400
+  },
+  {
+    "stage": 2,
+    "page": "rmsnorm.html",
+    "section": "rmsnorm-call-stack",
+    "text_sha256": "3332a0287e59cceb4dbc0360ecc6b3374c761f6b5a48c4c85acd7365dd3ce3a6",
+    "chars": 34624
+  },
+  {
+    "stage": 3,
+    "page": "q_projection.html",
+    "section": "q-overview",
+    "text_sha256": "06c80191855a53999e742652e673f2fd25d287f6078470c4f64d68784ffcd74e",
+    "chars": 68276
+  },
+  {
+    "stage": 4,
+    "page": "weight_join.html",
+    "section": "implementation",
+    "text_sha256": "0d6d5ab6d26cb0d372e441ee6bd3183b000f93ff51b91d57dcffe5347a0b2c12",
+    "chars": 4353
+  },
+  {
+    "stage": 5,
+    "page": "weight_join.html",
+    "section": "implementation",
+    "text_sha256": "0d6d5ab6d26cb0d372e441ee6bd3183b000f93ff51b91d57dcffe5347a0b2c12",
+    "chars": 4353
+  },
+  {
+    "stage": 6,
+    "page": "heads_rope.html",
+    "section": "heads-stack",
+    "text_sha256": "11dfd01ef48849e1b3f7383893eee98ec8fd7f88849e68fbfc21cd4a726ba28f",
+    "chars": 39158
+  },
+  {
+    "stage": 7,
+    "page": "kv_address.html",
+    "section": "call-stack",
+    "text_sha256": "5d3fcadc4c0c1d44c871bfea56342b27f6ab52d90f0b9c3da8fec5ec54aa4da0",
+    "chars": 4791,
+    "snapshot": "full_call_stack_preserved/kv_address.html"
+  },
+  {
+    "stage": 8,
+    "page": "qk.html",
+    "section": "call-stack",
+    "text_sha256": "c772c1bbc9ea1a1b246f5e39b8feda65a2ff2bed30ccb9398ed93d26302c3ad5",
+    "chars": 9083
+  },
+  {
+    "stage": 9,
+    "page": "causal_softmax.html",
+    "section": "call-stack",
+    "text_sha256": "ae632b6cfddc31f6b3a746661c1d0f074df69da91791ed40a5f485f3befc94a4",
+    "chars": 4190,
+    "snapshot": "full_call_stack_preserved/causal_softmax.html"
+  },
+  {
+    "stage": 10,
+    "page": "pv.html",
+    "section": "implementation",
+    "text_sha256": "1926002e45d11a44df910465e1cc8f1f9ceccac77565980707bcc911a199353d",
+    "chars": 3081
+  },
+  {
+    "stage": 11,
+    "page": "matmul.html",
+    "section": "implementation",
+    "text_sha256": "8a3d70a930b9fe1b63960a82142e8a8ede8ac12072ee9ec07ea0765df17ece15",
+    "chars": 4000
+  },
+  {
+    "stage": 12,
+    "page": "residual_add.html",
+    "section": "implementation",
+    "text_sha256": "075f3ef33f64ad0768f5bfbca57cf26726bd6fa5df71df3f28888b07dcab36f1",
+    "chars": 4145
+  },
+  {
+    "stage": 13,
+    "page": "rmsnorm.html",
+    "section": "rmsnorm-call-stack",
+    "text_sha256": "3332a0287e59cceb4dbc0360ecc6b3374c761f6b5a48c4c85acd7365dd3ce3a6",
+    "chars": 34624
+  },
+  {
+    "stage": 14,
+    "page": "weight_join.html",
+    "section": "implementation",
+    "text_sha256": "0d6d5ab6d26cb0d372e441ee6bd3183b000f93ff51b91d57dcffe5347a0b2c12",
+    "chars": 4353
+  },
+  {
+    "stage": 15,
+    "page": "weight_join.html",
+    "section": "implementation",
+    "text_sha256": "0d6d5ab6d26cb0d372e441ee6bd3183b000f93ff51b91d57dcffe5347a0b2c12",
+    "chars": 4353
+  },
+  {
+    "stage": 16,
+    "page": "gate_product.html",
+    "section": "call-stack",
+    "text_sha256": "de424aacb2a16a1f25076c43965c011cd4e9c6603422db38ff17a87d7729b3f7",
+    "chars": 4291,
+    "snapshot": "full_call_stack_preserved/gate_product.html"
+  },
+  {
+    "stage": 17,
+    "page": "matmul.html",
+    "section": "implementation",
+    "text_sha256": "8a3d70a930b9fe1b63960a82142e8a8ede8ac12072ee9ec07ea0765df17ece15",
+    "chars": 4000
+  },
+  {
+    "stage": 18,
+    "page": "residual_add.html",
+    "section": "implementation",
+    "text_sha256": "075f3ef33f64ad0768f5bfbca57cf26726bd6fa5df71df3f28888b07dcab36f1",
+    "chars": 4145
+  },
+  {
+    "stage": 19,
+    "page": "last_row.html",
+    "section": "implementation",
+    "text_sha256": "46366ac109d3e969ba6afa4e554ac6dd8cee90ff77dd15e30def4b5b9a02845c",
+    "chars": 3907
+  },
+  {
+    "stage": 20,
+    "page": "rmsnorm.html",
+    "section": "rmsnorm-call-stack",
+    "text_sha256": "3332a0287e59cceb4dbc0360ecc6b3374c761f6b5a48c4c85acd7365dd3ce3a6",
+    "chars": 34624
+  },
+  {
+    "stage": 21,
+    "page": "lm_head.html",
+    "section": "implementation",
+    "text_sha256": "515ac3c15524c9e170ac956f947c55e86e0da86200e6bbe28f6cb548bdbf7fe0",
+    "chars": 3080
+  },
+  {
+    "stage": 22,
+    "page": "sampling.html",
+    "section": "implementation",
+    "text_sha256": "8c9ef13dfb3260f79c11a5438b437785b53a9812a0ceefd9949fc7f4b2374894",
+    "chars": 4272
+  }
+]
