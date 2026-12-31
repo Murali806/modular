@@ -1,6 +1,8 @@
 <!-- section:intro -->
 
-The full reader keeps the existing trees and their wording. Each numbered cell is an architecture row. Open **S → C → R** once for the common lifecycle, then follow **00 → 22** for the tensor path. The copied phase trees describe the same model lifecycle; they do not mean that model loading or compilation repeats before every operation.
+One connected tree follows model setup, graph construction, compilation, initialization, request staging, compiled execution and host response. The detailed call subtrees are joined under their common callers. A **Comment** opens a diagram, watch table or worked example at that call; closing comments leaves the complete call tree visible.
+
+A source arrow opens the implementation in another tab. At queue, compiler and GPU boundaries, follow the stated dependency or handoff. For example, `ctx.enqueue_function` submits device work; its return does not mean that the device stores have completed.
 
 <div class="legend" aria-label="Highlight meanings">
 <span><mark class="hl-graph">GRAPH</mark> symbolic tensors</span>
@@ -98,7 +100,7 @@ create_norm() is called twice per block and once for the final norm.
 Each call constructs another RMSNorm object; their gamma declarations are distinct.
 </pre>
 
-SOURCE · [[llama|layers = [|construct the blocks]] · [[transformer|self.layers = LayerList(layers)|attach the Transformer children]] · [[attention|self.qkv_proj = StackedLinear(|attach the attention children]] · [[linear|class MLP(|MLP children]]. `config.stacked_qkv` is finalized from the loaded checkpoint names; if it is true, `qkv_proj` declares one joined weight `[12288,4096]` instead. See [[config|self.stacked_qkv = (|checkpoint-dependent setting]] and the full stage03 tree.
+SOURCE · [[llama|layers = [|construct the blocks]] · [[transformer|self.layers = LayerList(layers)|attach the Transformer children]] · [[attention|self.qkv_proj = StackedLinear(|attach the attention children]] · [[linear|class MLP(|MLP children]]. `config.stacked_qkv` is finalized from the loaded checkpoint names; if it is true, `qkv_proj` declares one joined weight `[12288,4096]` instead. See [[config|self.stacked_qkv = (|checkpoint-dependent setting]] and the joined QKV branch of this tree.
 
 <h3>3 · What does <code>self</code> refer to at each call?</h3>
 
@@ -163,7 +165,7 @@ Weight(name,shape,...)    state_dict[name] → Buffer     mo.constant_external(n
                   placement/copy → GPU tensor view → kernel operands
 </pre>
 
-SOURCE · [[nn_layer|def __setattr__(|Module attribute registration]] · [[nn_layer|self._weight_values[full_weight_name] = data|associate loaded values]] · [[graph|self._weights[weight.name] =|symbolic graph cache]]. A layer may declare many weights stored across checkpoint shards; neither the layer object nor its Weight declaration is a shard-file handle. See S for the host mapping and buffer lifetime.
+SOURCE · [[nn_layer|def __setattr__(|Module attribute registration]] · [[nn_layer|self._weight_values[full_weight_name] = data|associate loaded values]] · [[graph|self._weights[weight.name] =|symbolic graph cache]]. A layer may declare many weights stored across checkpoint shards; neither the layer object nor its Weight declaration is a shard-file handle. See the checkpoint-loading calls in the shared setup branch for host mapping and buffer lifetime.
 
 <h3>5 · Inside the Graph object</h3>
 
@@ -192,7 +194,7 @@ A TensorValue wraps an IR result or block argument and has a type/shape/device.
 Concrete activation bytes will be supplied/produced later by execution.
 </pre>
 
-SOURCE · [[graph|self._module = (|module/graph construction]] · [[graph|self._weights = {}|graph-owned bookkeeping]] · [[graph|self._always_ready_chain = _ChainValue(|initial chain]]. `input_types` declare argument contracts; they do not allocate the token or KV payload. See C for how these operations become accessors, typed implementation calls, buffers and dependencies.
+SOURCE · [[graph|self._module = (|module/graph construction]] · [[graph|self._weights = {}|graph-owned bookkeeping]] · [[graph|self._always_ready_chain = _ChainValue(|initial chain]]. `input_types` declare argument contracts; they do not allocate the token or KV payload. The compiler branch shows how these operations become accessors, typed implementation calls, buffers and dependencies.
 
 <h3>6 · Object tree versus tensor dependencies · one decoder block</h3>
 
@@ -219,7 +221,7 @@ Two edges can reuse one result; retaining x or h does not imply copying its matr
 The compiler decides legal buffer reuse, aliases, fusion and lifetimes.
 </pre>
 
-SOURCE · [[transformer|h = x + attn_out|attention residual]] · [[transformer|return h + mlp|FFN residual]]. In the GEX diagrams, read tensor edges as typed values, chain edges as dependencies, and runtime buffer edges as storage references. Keep these meanings separate while following C and R.
+SOURCE · [[transformer|h = x + attn_out|attention residual]] · [[transformer|return h + mlp|FFN residual]]. In the GEX diagrams, read tensor edges as typed values, chain edges as dependencies, and runtime buffer edges as storage references. Keep these meanings separate while following the compiler and runtime branches.
 
 <!-- section:setup -->
 
@@ -260,7 +262,7 @@ SETUP · host objects and named buffers
       Never infer a fresh cuda allocation from every Buffer or TileTensor view.
 </pre>
 
-SOURCE · [[weights_safetensors|class SafetensorWeights|safetensors loader]] · [[graph_weight|class Weight|Weight declaration]] · [[graph|def add_weight(|external reference and placement]] · [[mef|ExecutableModel::execute(|retained model resources]]. The original embedding/QKV trees below preserve the detailed loader, compiler and initialization callers.
+SOURCE · [[weights_safetensors|class SafetensorWeights|safetensors loader]] · [[graph_weight|class Weight|Weight declaration]] · [[graph|def add_weight(|external reference and placement]] · [[mef|ExecutableModel::execute(|retained model resources]]. The connected tree includes the detailed embedding/QKV loader, compiler and initialization callers at their shared lifecycle positions.
 
 <pre class="diagram">
 checkpoint storage     Python/runtime names           compiler IR             GPU view
@@ -442,7 +444,7 @@ EXECUTE · prepared IDs + offsets + KV buffers + controls
 │  ├─ ReduceRMSNorm / MatmulGPU / fused attention / generated foreach
 │  ├─ actual tensor addresses + shape/stride metadata + scalar settings
 │  └─ ctx.enqueue_function(selected_kernel, ..., grid_dim, block_dim)
-│     The specific selected function is named in each stage below.
+│     The specific selected function is named at its launch in the tree.
 │     Host dispatch may also submit storage/copy/event operations.
 │
 ├─ DRIVER · [[cuda|CUDADeviceFunction::cudaCallKernelDirect(|CUDADeviceFunction.cudaCallKernelDirect]]
@@ -462,7 +464,7 @@ EXECUTE · prepared IDs + offsets + KV buffers + controls
    ├─ stream order / event dependencies make downstream device uses valid
    ├─ runtime publishes output Buffer handles and propagates errors
    └─ host staging copy + tracked host read is used when CPU needs token values
-      Read H below for the final generated token → NumPy → response path.
+      Follow the host-result branch for generated token → NumPy → response.
 </pre>
 
 <pre class="diagram">
@@ -513,21 +515,21 @@ SOURCE · [[invokable|numOperandsNotReady(numOperandsBeforeExecuting + 1)|initia
 
 <p class="takeaway">HOST setup/request work prepares IDs and views. <mark class="hl-memory">batch_inplace_copy(destination_views, host_views)</mark> submits the input copies; the views retain the staging/device arenas they address.</p>
 
-The full original tokenizer lifecycle follows below, including its buffer examples. For the single-request prefill, token IDs have `T=512`, row offsets are `[0,512]`, and the prefix length starts at zero. Host tokenization itself is not a Mojo GPU kernel. The `_make_inputs` object retains tokens, offsets, KV leaves and control metadata until the model consumes them.
+The request branch retains the tokenizer lifecycle and its buffer examples. For the single-request prefill, token IDs have `T=512`, row offsets are `[0,512]`, and the prefix length starts at zero. Host tokenization itself is not a Mojo GPU kernel. The `_make_inputs` object retains tokens, offsets, KV leaves and control metadata until the model consumes them.
 
 <!-- section:stage-01 -->
 
 <p class="takeaway">A mapped embedding weight becomes a named registry Buffer, then a device tensor view. The gather callback reads <mark class="hl-memory">E[token_id, channel]</mark> and stores a hidden-state value; it does not copy the entire vocabulary table for each token.</p>
 
-The complete original embedding call tree is inline below, including its previously split compiler continuation. Its existing source links and labels are retained. Example: `E[32000,4096]` BF16 occupies **250 MiB**; the prefill result `[512,4096]` occupies **4 MiB** if materialized in BF16. Storage preparation belongs to setup/INIT; the request gather reads the already prepared table.
+The embedding calls are integrated into the common setup, trace, compiler and execution branches. Their existing source links and highlights are retained. Example: `E[32000,4096]` BF16 occupies **250 MiB**; the prefill result `[512,4096]` occupies **4 MiB** if materialized in BF16. Storage preparation belongs to setup/INIT; the request gather reads the already prepared table.
 
 <!-- section:stage-02 -->
 
-Site-specific watch: `layers.7.input_layernorm.weight[4096]`, epsilon from the model configuration, input/output `[512,4096]`. One gamma vector is reused across all token rows at this site. The original RMSNorm tree is retained below; stage 13 and stage 20 reuse its implementation with different objects/weights and input row counts.
+Site-specific watch: `layers.7.input_layernorm.weight[4096]`, epsilon from the model configuration, input/output `[512,4096]`. One gamma vector is reused across all token rows at this site. The first RMSNorm call contains the full adapter and numerical subtree. Later norm sites reuse that implementation with different objects/weights and input row counts.
 
 <!-- section:stage-03 -->
 
-<p class="takeaway">The detailed QKV tree remains intact, including its mmap/registry explanation, concat reasoning, compiler phases, dispatch, shared slots, kernel enqueue and GPU body. K and V rows below explain how their logical outputs use this same joined matmul.</p>
+<p class="takeaway">The QKV calls retain the mmap/registry explanation, concat reasoning, compiler phases, dispatch, shared slots, kernel enqueue and GPU body at the matching points of this shared lifecycle. K and V are output regions of this same joined matmul.</p>
 
 Watch `X[512,4096]`, `Wstack[12288,4096]`, `C[512,12288]`. Stacked weight storage is 96 MiB of BF16 values; the materialized joined output is 12 MiB. The diagram's transpose belongs to the **logical right operand** `[4096,12288]`; stored weight rows still number 12288.
 
@@ -548,7 +550,7 @@ Watch `X[512,4096]`, `Wstack[12288,4096]`, `C[512,12288]`. Stacked weight storag
    matmul is implied by the architecture row's separate mathematical label.
 </pre>
 
-SOURCE · [[linear|return ops.matmul(x, weight.T|linear matmul]] · [[attention|qkv = self.qkv_proj(x)|joined projection caller]]. The source-order weight-joining walkthrough is retained below.
+SOURCE · [[linear|return ops.matmul(x, weight.T|linear matmul]] · [[attention|qkv = self.qkv_proj(x)|joined projection caller]]. The weight-joining calls are expanded in the graph-preparation branch.
 
 <!-- section:stage-05 -->
 
@@ -763,7 +765,7 @@ SOURCE · [[llama_softmax|def _online_softmax_iter_for_mma_output|online reducti
    This is a view/axis merge, not a sum across heads.
 </pre>
 
-SOURCE · [[mha|# load V tile into smem|V staging]] · [[mha|# Apply softmax denumerator.|final division]] · [[attention|attn_out = ops.reshape(|head merge]]. The original source-order guide below also describes alternative partitioned attention paths; the FA2 example above has no separate split-partial combine launch.
+SOURCE · [[mha|# load V tile into smem|V staging]] · [[mha|# Apply softmax denumerator.|final division]] · [[attention|attn_out = ops.reshape(|head merge]]. Other partitioned attention paths have additional reduction launches; this selected FA2 example has no separate split-partial combine launch.
 
 <!-- section:stage-11 -->
 
@@ -804,7 +806,7 @@ SOURCE · [[transformer|h = x + attn_out|residual graph]] · [[reg_elementwise|s
 
 <!-- section:stage-13 -->
 
-Site-specific watch: `layers.7.post_attention_layernorm.weight[4096]` scales `h[512,4096]` before gate/up projection. It is a different gamma Buffer from stage02. Its result is the FFN input `A`, while original `h` remains live for stage18. The complete original RMSNorm tree follows unchanged.
+Site-specific watch: `layers.7.post_attention_layernorm.weight[4096]` scales `h[512,4096]` before gate/up projection. It is a different gamma Buffer from stage02. Its result is the FFN input `A`, while original `h` remains live for stage18. Follow the first RMSNorm numerical subtree for the same implementation; this call has its own input and gamma.
 
 <!-- section:stage-14 -->
 
@@ -971,7 +973,7 @@ SOURCE · [[linear|gate_out, up_out = ops.split|joined route and branch ordering
       Z[301,500] uses only G[301,500] and U[301,500].
 </pre>
 
-SOURCE · [[llama_activations|def silu[|SiLU numerical body]] · [[reg_elementwise|@extensibility.register("mo.mul")|multiply registration]] · [[reg_linalg|struct MatmulGPU|matmul input/output fusion contract]]. The preserved original tree below covers graph code and elementwise callback generation in more detail.
+SOURCE · [[llama_activations|def silu[|SiLU numerical body]] · [[reg_elementwise|@extensibility.register("mo.mul")|multiply registration]] · [[reg_linalg|struct MatmulGPU|matmul input/output fusion contract]]. The graph and compiler branches show how the scalar arithmetic becomes an elementwise callback.
 
 <!-- section:stage-17 -->
 
@@ -991,7 +993,7 @@ SOURCE · [[llama_activations|def silu[|SiLU numerical body]] · [[reg_elementwi
       The sum reduces 11008 features; QKV reduced 4096.
 </pre>
 
-SOURCE · [[linear|return self.down_proj(gate_out * up_out)|down projection caller]] · [[llama_gemm_multistage|def multistage_mma|generic K pipeline]]. The original matmul source-order walkthrough follows.
+SOURCE · [[linear|return self.down_proj(gate_out * up_out)|down projection caller]] · [[llama_gemm_multistage|def multistage_mma|generic K pipeline]]. The joined QKV branch expands the shared matmul adapter and GPU pipeline.
 
 <!-- section:stage-18 -->
 
@@ -1028,7 +1030,7 @@ SOURCE · [[transformer|last_h = ops.gather|last-row operation]] · [[reg_gather
 
 <!-- section:stage-20 -->
 
-Site-specific watch: the model's final norm uses its own `norm.weight[4096]`. With one request and LAST_TOKEN, the input is now `[1,4096]`, not `[512,4096]`. The graph still uses the RMSNorm contract, but runtime row count may change the selected rowwise launch. The original full norm tree is retained below.
+Site-specific watch: the model's final norm uses its own `norm.weight[4096]`. With one request and LAST_TOKEN, the input is now `[1,4096]`, not `[512,4096]`. The graph still uses the RMSNorm contract, but runtime row count may change the selected rowwise launch. The first norm subtree expands the shared algorithm; the actual row count and gamma here are different.
 
 <!-- section:stage-21 -->
 
@@ -1070,10 +1072,10 @@ SOURCE · [[transformer|last_logits = ops.cast|norm/head/cast order]] · [[llama
    ├─ follow configured filtering/temperature; do not assume a full vocabulary sort
    ├─ selected geometry may use shared/workspace synchronization between participants
    └─ write output token ID(s) into generated_tokens_device
-      HOST readback is the separate operation described in H below.
+      HOST readback follows as a separate copy/read operation in the tree.
 </pre>
 
-SOURCE · [[pipeline|def load_sampler_graphs(|sampler graph setup]] · [[kernels|def topk_fused_sampling(|graph operation]] · [[llama_topk|def fused_token_sampling_gpu|GPU adapter]] · [[llama_topk_fi|def topk_topp_sampling_from_prob|selected common sampler]]. The original sampler walkthrough follows; exact launch branches depend on selected output/policy options.
+SOURCE · [[pipeline|def load_sampler_graphs(|sampler graph setup]] · [[kernels|def topk_fused_sampling(|graph operation]] · [[llama_topk|def fused_token_sampling_gpu|GPU adapter]] · [[llama_topk_fi|def topk_topp_sampling_from_prob|selected common sampler]]. Exact launch branches depend on selected output/policy options.
 
 <!-- section:host-result -->
 
@@ -1128,6 +1130,6 @@ SOURCE · [[pipeline|generated_tokens_host = Buffer(|staging Buffer]] · [[pipel
 
 The PDF page numbers refer to the PDF viewer pages. Some deck diagrams describe newer or broader architecture; implementation links on each tree identify the checked repository path. Future-roadmap slides are not treated as enabled features. No trained weights, captured GPU profiles or generated execution artifacts are embedded in this page.
 
-**Preservation:** every existing imported section retains its visible text. IDs and relative links are repaired for this page; additional highlights change styling only. Repeated RMSNorm trees are retained at all three model sites. Pages with no section00 retain their older source-order walkthrough after the new detailed tree.
+**Tree assembly:** the detailed tokenizer, embedding, RMSNorm, QKV, RoPE and attention call subtrees are reused under one shared startup/trace/compiler/request lifecycle. Later norm sites point to the same implementation with their own inputs and gamma. FFN, residual, tail and sampling calls continue in decoder order. Inline comments hold the diagrams and worked examples. Common wrappers are joined so the page does not restart model setup for each architecture row.
 
-<a href="full_call_stack_inventory.json">Imported-section inventory and text hashes</a> · <a href="../../evidence/full_call_stack_validation.md">Validation evidence</a>.
+<a href="full_call_stack_inventory.json">Connected-call inventory and source-section hashes</a> · <a href="../../evidence/full_call_stack_validation.md">Validation evidence</a>.

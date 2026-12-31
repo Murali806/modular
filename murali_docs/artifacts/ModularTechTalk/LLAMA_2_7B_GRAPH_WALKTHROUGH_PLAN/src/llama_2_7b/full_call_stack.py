@@ -1,8 +1,7 @@
-"""Build one static, source-linked page containing every architecture call tree.
+"""Build one connected lifecycle/call tree with inline explanatory comments.
 
-Imported text is retained exactly. IDs/links are rebased and semantic highlights
-are added without changing the text. This page intentionally exceeds the small
-per-lesson size limit: the user requested all existing trees in one offline HTML.
+Existing source-linked subtrees are grafted under their shared lifecycle calls.
+The resulting page deliberately has no independent per-stage chapters.
 """
 import hashlib
 import html
@@ -227,6 +226,7 @@ def render_notes(raw, sources, md):
 
 
 def build_page(sources=None, md=None):
+    from full_call_stack_tree import build_tree, render_tree
     if sources is None:
         sources = load_sources()
     if md is None:
@@ -234,56 +234,68 @@ def build_page(sources=None, md=None):
     originals = imported_sources(sources, md)
     raw = (HERE / 'full_call_stack.md').read_text()
     sections = dict(re.findall(r'<!-- section:([\w-]+) -->\n(.*?)(?=<!-- section:|\Z)', raw, re.S))
-    assert set(sections) == {'intro', 'objects', 'setup', 'compiler', 'runtime', 'host-result', 'references'} | {f'stage-{i:02}' for i in range(23)}
     rendered = {key: render_notes(value, sources, md) for key, value in sections.items()}
-    nav = ''.join(f'<a href="#stage-{i:02}">{i:02} · {html.escape(title)}</a>'
-                  for i, (title, _, _) in enumerate(STAGES))
-    body = rendered['intro'] + '<nav class="stage-map" aria-label="All architecture stages">' + nav + '</nav>'
-    for key, title in [('objects', 'O · Llama objects · self · weight dictionaries · graph structure'),
-                       ('setup', 'S · Setup, model objects and weight ownership'),
-                       ('compiler', 'C · Compilation · RMO → MO → MAP → MOGG → MGP → Mojo / MEF'),
-                       ('runtime', 'R · Host execution · AsyncRT → MEF → DeviceContext → GPU')]:
-        body += f'<details class="chapter" id="{key}"><summary>{title}</summary><div class="content">{rendered[key]}</div></details>'
-    inventory = []
-    for i, (title, slug, ident) in enumerate(STAGES):
-        original = originals[slug]
-        digest = hashlib.sha256(plaintext(original).encode()).hexdigest()
-        copy = import_section(original, f'kernels/{slug}.html', f's{i:02}-')
-        assert plaintext(copy) == plaintext(original), (slug, 'import changed text')
-        entry = {'stage': i, 'page': slug + '.html', 'section': ident,
-                 'text_sha256': digest, 'chars': len(plaintext(original))}
-        if slug in PRESERVED:
-            entry['snapshot'] = f'full_call_stack_preserved/{slug}.html'
-        inventory.append(entry)
-        context = rendered[f'stage-{i:02}']
-        label = 'Preserved 00 call tree' if ident != 'implementation' else 'Preserved source-order walkthrough'
-        original_href = f'kernels/{slug}.html' + ('' if slug in PRESERVED else '#' + ident)
-        body += (f'<details class="chapter stage" id="stage-{i:02}"><summary>{i:02} · {html.escape(title)}</summary>'
-                 f'<div class="content">{context}<p class="provenance">SOURCE · {label} from '
-                 f'<a href="{original_href}" target="_blank" rel="noopener">{slug}.html ↗</a>.</p>'
-                 f'<div class="preserved" data-origin="{slug}" data-text-sha256="{digest}">{copy}</div>'
-                 '<p class="back"><a href="#all-stages">↑ All stages</a> · <a href="#compiler">Compiler detail</a> · '
-                 '<a href="#runtime">Host/device handoff</a></p></div></details>')
-    for key, title in [('host-result', 'H · Final device output → tracked host copy → response text'),
-                       ('references', 'Sources · technical PDFs and implementation boundaries')]:
-        body += f'<details class="chapter" id="{key}"><summary>{title}</summary><div class="content">{rendered[key]}</div></details>'
+    root = build_tree(sources, md, originals, rendered)
+    body, calls = render_tree(root)
+
+    # IDs from a shared explanatory fragment may occur at more than one use.
+    # Keep one anchor, and redirect unplaced old fragment links to their source.
+    seen = set()
+    def unique_id(match):
+        ident = match[1]
+        if ident in seen:
+            return ''
+        seen.add(ident)
+        return match[0]
+    body = re.sub(r' id="([^"]+)"', unique_id, body)
+    def fallback(match):
+        ident = html.unescape(match[1])
+        if ident in seen or not ident.startswith('orig-'):
+            return match[0]
+        for slug in originals:
+            prefix = f'orig-{slug}-'
+            if ident.startswith(prefix):
+                return f'href="kernels/{slug}.html#{ident[len(prefix):]}"'
+        raise AssertionError('Missing original fragment: ' + ident)
+    body = re.sub(r'href="#([^"]+)"', fallback, body)
+    assert len({call['id'] for call in calls}) == len(calls), 'Repeated call node'
+    for i in range(23):
+        assert f'stage-{i:02}' in seen, f'Missing stage {i}'
+
+    legend = re.search(r'<div class="legend".*?</div>', rendered['intro'], re.S)[0]
     page = ('<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">'
-            '<title>Llama 2 7B · All stages · Full call stack</title><link rel="stylesheet" href="full_call_stack.css">'
+            '<title>Llama 2 7B · One connected call stack</title><link rel="stylesheet" href="full_call_stack.css">'
             '<script defer src="full_call_stack.js"></script></head><body>'
-            '<a class="skip" href="#all-stages">Skip to call stacks</a><header class="toolbar">'
-            '<a href="architecture.html">← Architecture</a><a href="#objects">Objects / graph</a><a href="#compiler">Compiler</a><a href="#runtime">AsyncRT</a>'
-            '<a href="#host-result">Host result</a><button type="button" id="open-all">Expand all</button>'
-            '<button type="button" id="close-all">Collapse all</button><label>Theme <select id="theme-select">'
+            '<a class="skip" href="#giant-stack-root">Skip to connected tree</a><header class="toolbar">'
+            '<a href="architecture.html">← Architecture</a><a href="#setup">Setup</a><a href="#graph-prepare">Graph</a>'
+            '<a href="#compiler">Compiler</a><a href="#runtime">Execution</a><a href="#host-result">Host result</a>'
+            '<button type="button" id="open-all">Open comments</button>'
+            '<button type="button" id="close-all">Close comments</button><label>Theme <select id="theme-select">'
             '<option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option>'
             '</select></label></header><main id="all-stages"><p class="eyebrow">SOURCE · one device · Llama 2 7B</p>'
-            '<h1>All stages · full call stack</h1>' + body + '</main></body></html>')
-    assert len(page.encode()) < 2 * 1024 * 1024, 'Keep the complete static book under 2 MiB'
+            '<h1>One connected call stack</h1>'
+            '<p class="reading-note">Read down the connected branches. Model setup owns tracing, compilation and INIT; '
+            'the request then reaches the compiled decoder and returns a token to the host. '
+            'Open <b>Comment</b> beside a call for its diagrams and watch variables.</p>'
+            '<p class="reading-note">This is a lifecycle and dependency tree: queue submission, compiler rewriting and GPU work '
+            'are labelled at their boundaries. They are not one synchronous CPU stack. '
+            'The shared model uses T=512, D=4096, 32 heads ×128 and FFN width11008; launch examples are labelled.</p>'
+            + legend + body + '</main></body></html>')
+    assert len(page.encode()) < 2 * 1024 * 1024, 'Keep the complete static tree under 2 MiB'
     (OUT / 'full_call_stack.html').write_text(page)
     for ext in ['css', 'js']:
         shutil.copyfile(HERE / f'full_call_stack.{ext}', OUT / f'full_call_stack.{ext}')
+    inventory = {
+        'layout': 'one-connected-tree',
+        'stages': [{'stage': i, 'anchor': f'stage-{i:02}', 'label': title, 'source_page': slug + '.html'}
+                   for i, (title, slug, _) in enumerate(STAGES)],
+        'source_sections': [{'page': slug, 'text_sha256': hashlib.sha256(plaintext(text).encode()).hexdigest(),
+                             'chars': len(plaintext(text))} for slug, text in originals.items()],
+        'calls': calls,
+    }
     (OUT / 'full_call_stack_inventory.json').write_text(json.dumps(inventory, indent=2) + '\n')
-    print(f'Built full_call_stack.html: {len(page.encode()):,} bytes; all {len(STAGES)} stages.')
+    print(f'Built full_call_stack.html: {len(page.encode()):,} bytes; one tree, {len(calls)} calls; all {len(STAGES)} stages.')
 
 
 if __name__ == '__main__':

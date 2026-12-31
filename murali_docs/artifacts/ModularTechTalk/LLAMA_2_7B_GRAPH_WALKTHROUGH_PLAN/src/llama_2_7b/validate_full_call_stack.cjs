@@ -85,7 +85,8 @@ function luminance(rgb) {
 
 (async () => {
   arithmetic();
-  assert.equal(inventory.length,23);
+  assert.equal(inventory.layout,'one-connected-tree');
+  assert.equal(inventory.stages.length,23);
   assert(fs.statSync(book).size < 2*1024*1024);
   const browser = await chromium.launch({headless:true});
   try {
@@ -95,46 +96,65 @@ function luminance(rgb) {
     page.on('pageerror', e => errors.push(e.message));
     page.on('requestfailed', r => errors.push(r.url()));
     await page.goto(bookURL);
-    assert.equal(await page.locator('.chapter.stage').count(),23);
-    assert.equal(await page.locator('.chapter[open]').count(),0);
-    for (const id of ['objects','setup','compiler','runtime','host-result','references'])
+    assert.equal(await page.locator('.giant-tree').count(),1);
+    assert.equal(await page.locator('.chapter,.stage-map,.preserved').count(),0);
+    assert.equal(await page.locator('.stack-row.call').count(),inventory.calls.length);
+    assert.equal(await page.locator('.stack-comment[open]').count(),0);
+    assert(inventory.calls.length > 900,'The connected tree lost source depth');
+    for (const id of ['objects','setup','graph-prepare','compiler','model-init','runtime','host-result','references'])
       assert.equal(await page.locator('#'+id).count(),1,id);
     const ids = await page.locator('[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
     assert.equal(ids.length,new Set(ids).size,'Duplicate HTML IDs');
     const mainText = await page.locator('main').textContent();
     assert(!mainText.includes('FULLSTACKREFERENCE'));
-    assert(!mainText.includes('[[module|'));
+    assert(!/\[\[[a-z_]+\|/.test(mainText));
 
-    // Compare DOM text against the original independently loaded stage pages.
-    const originals = new Map();
-    for (const item of inventory) {
-      if (!originals.has(item.page)) {
-        const originalFile = path.join(out,'kernels',item.page);
-        await originalPage.goto(pathToFileURL(originalFile).href);
-        const id = item.page === 'tokenizer.html' ? 'tokenizer-full-stack-body'
-          : item.page === 'embedding.html' ? 'embedding-call-stack-body' : item.section;
-        if (item.snapshot && !fs.readFileSync(originalFile,'utf8').includes(`id="${id}"`))
-          await originalPage.setContent(fs.readFileSync(path.join(__dirname,item.snapshot),'utf8'));
-        await originalPage.locator('#'+id).waitFor({state:'attached'});
-        const raw = await originalPage.locator('#'+id).evaluate(node=>({
-          text:node.textContent,
-          highlights:[...node.querySelectorAll('mark,.qp-sky-highlight,.qp-dialect-prefix')]
-            .map(n=>({text:n.textContent,cls:n.className})),
-        }));
-        originals.set(item.page,raw);
+    // A single parent graph, rooted at one lifecycle; every displayed call is
+    // present even when every comment is closed.
+    const calls = await page.locator('.stack-row.call').evaluateAll(nodes=>nodes.map(n=>({
+      id:n.id,parent:n.dataset.parent,text:n.querySelector('.stack-text').textContent,
+    })));
+    const byID=new Map(calls.map(n=>[n.id,n]));
+    assert.equal(calls.filter(n=>!n.parent).length,1);
+    assert.equal(calls[0].id,'giant-stack-root');
+    for(let i=0;i<calls.length;i++) {
+      assert.equal(calls[i].id,inventory.calls[i].id);
+      assert.equal(calls[i].parent,inventory.calls[i].parent);
+      assert.equal(calls[i].text,inventory.calls[i].label);
+      let node=calls[i],seen=new Set();
+      while(node.parent) {
+        assert(!seen.has(node.id),'Cycle in call relationships');seen.add(node.id);
+        assert(byID.has(node.parent),'Missing parent '+node.parent);
+        node=byID.get(node.parent);
       }
-      const original = originals.get(item.page);
-      const prefix = '#stage-'+String(item.stage).padStart(2,'0')+' .preserved';
-      assert.equal(await page.locator(prefix).textContent(),original.text,item.page);
-      for (const mark of original.highlights) {
-        if (!mark.cls) continue;
-        const selector = prefix+' .'+mark.cls.trim().split(/\s+/).join('.');
-        const kept = await page.locator(selector).allTextContents();
-        assert(kept.includes(mark.text),`Missing original highlight: ${mark.cls} ${item.page}`);
-      }
+      assert.equal(node.id,'giant-stack-root');
     }
-    console.log('PASS: all 23 copied sections match their original pages in browser text; original highlights retained.');
-
+    const ordered=['setup','graph-prepare','compiler','model-init','stage-00','runtime',
+      ...Array.from({length:22},(_,i)=>'stage-'+String(i+1).padStart(2,'0')),'host-result','reuse'];
+    let previous=-1;
+    for(const id of ordered) {
+      const index=calls.findIndex(n=>n.id===id);assert(index>previous,`Call order: ${id}`);previous=index;
+    }
+    function descendant(id,ancestor) {
+      for(let n=byID.get(id);n;n=byID.get(n.parent))if(n.id===ancestor)return true;
+      return false;
+    }
+    assert(descendant('compiler','setup'));
+    assert(descendant('runtime','stage-00'));
+    for(let i=2;i<=18;i++)assert(descendant('stage-'+String(i).padStart(2,'0'),'decoder-layer-7'));
+    for(let i=19;i<=21;i++)assert(descendant('stage-'+i,'runtime'));
+    assert(!descendant('stage-22','runtime'),'Sampler is a separate execution after decoder output');
+    assert(descendant('qgpu-device-kernel','stage-03'));
+    assert.equal(await page.locator('.stack-comment[data-call]').count(),await page.locator('.stack-comment').count());
+    const originCounts={};for(const call of inventory.calls)originCounts[call.origin]=(originCounts[call.origin]||0)+1;
+    assert(originCounts.embedding>250);assert(originCounts.q_projection>200);assert(originCounts.rmsnorm>75);
+    assert(originCounts.heads_rope>25);assert(originCounts.qk>45);assert(originCounts['qkv-source-path']>25);
+    for(const cls of ['qp-sky-highlight','qp-dialect-prefix','hl-memory','hl-launch','hl-sync','hl-compiler'])
+      assert(await page.locator('.'+cls).count()>0,`Lost highlight ${cls}`);
+    assert(mainText.includes('symbolic tensors are prepared for compilation'));
+    assert(mainText.includes('mo.constant_external'));
+    assert(mainText.includes('generated_tokens_host.inplace_copy_from'));
+    console.log('PASS: one connected tree; parent relationships, shared lifecycle, all 23 stages in order, inline comments and retained highlights.');
     const refs = await page.locator('a[href],link[href],script[src]').evaluateAll(nodes=>nodes.map(n=>({
       url:n.getAttribute('href')||n.getAttribute('src'),target:n.getAttribute('target'),
     })));
@@ -154,8 +174,16 @@ function luminance(rgb) {
         const fragment = decodeURIComponent(target.hash.slice(1));
         // Original tokenizer/embedding pages inject their complete tree on load.
         if (!available.includes(fragment)) {
-          await originalPage.goto(pathToFileURL(file).href);
-          assert.equal(await originalPage.locator('[id='+JSON.stringify(fragment)+']').count(),1,ref.url);
+          const qfile=fragment.match(/^q-source-5-file-([a-z0-9_]+)-L(\d+)$/);
+          if(qfile) {
+            const rawFile=path.join(out,'kernels/qkv_full_sources',qfile[1]+'.txt');
+            assert(fs.existsSync(rawFile),ref.url);
+            assert(+qfile[2]<=fs.readFileSync(rawFile,'utf8').split('\n').length,ref.url);
+            assert.equal(ref.target,'_blank');
+          } else {
+            await originalPage.goto(pathToFileURL(file).href);
+            assert.equal(await originalPage.locator('[id='+JSON.stringify(fragment)+']').count(),1,ref.url);
+          }
         }
       }
       if (target.searchParams.has('file')) {
@@ -176,7 +204,7 @@ function luminance(rgb) {
     const header=originalPage.locator('th[scope="col"]:has-text("Explore this stage")');
     assert.equal(await header.locator('a[href="full_call_stack.html"]').count(),1);
 
-    for (const id of ['objects','compiler','runtime','stage-06','stage-14','host-result','s03-q-compile-mgp']) {
+    for (const id of ['objects','compiler','runtime','stage-06','stage-14','host-result','qgpu-gpu-external-memory']) {
       await page.goto(bookURL+'#'+id);
       assert(await page.locator('#'+id).evaluate(node=>{
         for (let p=node;p;p=p.parentElement) if (p.tagName==='DETAILS'&&!p.open) return false;
@@ -197,7 +225,7 @@ function luminance(rgb) {
       await page.screenshot({path:path.join(scratch,'compiler-'+theme+'.png')});
     }
     await page.selectOption('#theme-select','dark');
-    await page.getByRole('button',{name:'Expand all',exact:true}).click();
+    await page.getByRole('button',{name:'Open comments',exact:true}).click();
     assert.equal(await page.locator('main details:not([open])').count(),0);
     for (const width of [1600,1000,390]) {
       await page.setViewportSize({width,height:1000});
@@ -210,7 +238,7 @@ function luminance(rgb) {
       await page.goto(bookURL+'#'+id);
       await page.screenshot({path:path.join(scratch,id+'.png')});
     }
-    await page.getByRole('button',{name:'Collapse all',exact:true}).click();
+    await page.getByRole('button',{name:'Close comments',exact:true}).click();
     assert.equal(await page.locator('main details[open]').count(),0);
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
@@ -218,13 +246,19 @@ function luminance(rgb) {
     const nojs = await browser.newContext({javaScriptEnabled:false});
     const plain = await nojs.newPage();
     await plain.goto(bookURL);
+    assert.equal(await plain.locator('.stack-row.call').count(),inventory.calls.length);
+    assert(await plain.locator('#stage-18').isVisible());
     await plain.locator('#objects>summary').click();
-    assert(await plain.locator('#objects>.content').isVisible());
-    assert((await plain.locator('#objects').textContent()).includes('Graph(name="llama3"'));
+    assert(await plain.locator('#objects>.comment-body').isVisible());
+    assert((await plain.locator('#objects').textContent()).includes('TextGenerationPipeline'));
+    const graphComment=plain.locator('.stack-comment').filter({has:plain.locator('summary').filter({hasText:'Inside Graph'})});
+    await graphComment.locator('summary').first().click();
+    assert((await graphComment.textContent()).includes('_graph_body'));
+    assert.equal(await plain.locator('.stack-row.call').count(),inventory.calls.length);
     await nojs.close();
     assert.deepEqual(errors,[]);
     console.log(`PASS: ${linkCount} links/assets/fragments; ${loaded.size} checked source files; ${excerptCount} exact excerpts.`);
-    console.log('PASS: header link, nested deep links, theme persistence/contrast, desktop/mobile containment and no-JavaScript reading.');
+    console.log('PASS: header link, comment deep links, theme persistence/contrast, desktop/mobile containment and no-JavaScript reading.');
     console.log('Screenshots: '+scratch);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

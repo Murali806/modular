@@ -1,64 +1,79 @@
-# Combined decoder call-stack page
+# One connected Llama decoder call tree
 
 ## Reading contract
 
-- One static HTML page at `link_htmls/llama_2_7b/full_call_stack.html`.
-- Link it inside the architecture ledger's **Explore this stage** header.
-- Keep the complete existing section-00 text, links and highlights for
-  tokenizer, embedding, RMSNorm, QKV, RoPE, KV, attention, softmax and gate product.
-- Namespace copied IDs and repair local/source links. Do not rewrite their
-  prose or remove repeated phase explanations. Reuse the RMSNorm tree at each
-  actual norm site, with a short site-specific weight/shape note.
-- Where an older page has no section 00, retain its source-order walkthrough
-  and add a full connected tree for that architecture row.
-- All 23 rows have their own fragment. Their mathematical numbering does not
-  imply 23 independent kernel launches.
-- Preserve three already-pending section-00 trees (KV, softmax, gate product)
-  in small authoring fragments. This makes regeneration independent of those
-  unrelated stage-guide changes being committed.
+- One static page: `link_htmls/llama_2_7b/full_call_stack.html`, already linked
+  in the architecture table's **Explore this stage** header.
+- One continuously connected tree. No stage grid, separate stage chapters,
+  or repeated full model lifecycles for the architecture rows.
+- The tree is visible by default. Native expandable **Comment** cells hold
+  diagrams, watch tables and supplementary explanations at the matching call.
+- A compact header links the shared setup, graph preparation, compiler,
+  runtime and host-result calls. Source links open separately.
 
-## Added depth
+## Shared structure
 
-0. Objects: pipeline wrapper versus Python Llama3 versus compiled Model; the
-   full layer hierarchy, self binding at child calls, declaration/value/graph
-   dictionaries, GraphSpec, Graph internals, and ownership versus dataflow.
-1. Setup and memory: checkpoint mapping → loader views → named registry →
-   weight declarations → symbolic external references → INIT device storage.
-2. Compilation: RMO → MO → MAP → MOGG → MGP → Mojo/MEF; shapes, accesses,
-   fusion constraints, destination passing, buffer reuse, hoisting and chains.
-3. Runtime: model execute → MEF operands → AsyncValues → host callable →
-   DeviceContext → device entry → completion/readback.
-4. RoPE/KV: coefficient/pair coordinates, cache selectors, page addresses,
-   exact elementwise entry, SIMD/thread mapping and mutable dependencies.
-5. Attention: selected NVIDIA FA2 prefill; QK/online softmax/PV as one tiled
-   computation; visible-token examples, row statistics, corrections, waits,
-   stores and merge. Keep other-target/decode boundaries explicit.
-6. FFN and residuals: gate/up join, SiLU/product, down projection, preserved
-   residual, optional compiler fusion; full-size M/N/K examples and dispatch.
-7. Tail: last-row gather → separate final gamma → untied head → cast → sampler
-   → tracked device-to-host copy → safe NumPy read → response/detokenization.
+1. Package registration and tokenizer/model startup.
+2. Python Llama3 construction: embedding, 32 blocks, attention/MLP/two norms
+   per block, final norm and untied vocabulary head. Show each `self` and
+   Module dictionary at the appropriate constructor/load call.
+3. The same startup owns GraphSpec tracing of the complete decoder.
+   Preserve the detailed embedding, norm, QKV and RoPE graph subtrees;
+   continue through attention, residuals, FFN and logits.
+4. One decoder compilation/INIT path. Graft each retained worked transformation
+   under its owning MO/MAP/MOGG/MGP/JIT pass, with strong highlights for IR
+   rewrites, accessor contracts, destination storage, chains and code emission.
+5. Cache-manager and sampler-model setup: distinct state/compiled graphs owned
+   by the same serving pipeline. The sampler uses the already-explained
+   trace/compile/INIT boundaries with its own inputs and operations.
+6. Request tokenization → staging → worker → decoder engine execution.
+   The MEF executor schedules many ready primitives. Show the common
+   `mgp_generic_execute` mechanism once, then the complete tensor/dependency
+   order across those primitives; do not suggest one host invocation runs all
+   decoder adapters synchronously.
+7. Host launch → device entry → numerical work → device store at each operation.
+   Place the full QKV Sec 06-C / Sec 07–08 GPU pipeline beneath its one enqueue.
+   Keep RoPE and K/V stores together, and QK/softmax/PV inside the same selected
+   attention kernel. Continue into output projection, residuals, FFN and tail.
+8. Sampling graph → generated token buffer → tracked host staging copy →
+   safe NumPy read → response detokenization → next execution with retained KV.
 
-## PDF teaching references
+## Content reuse
 
-Use the GEX Overview's operation/access/call/buffer progression (PDF pp. 9–24)
-and its AsyncValue/MEF/DeviceContext diagrams (pp. 38–55). Use the Framework
-deck's separation of graph values from device buffers and the token-journey
-deck's host/device sequence. Source links remain authoritative for this
-checkout; diagrams are not captured IR, launch traces or measured GPU results.
+- `full_call_stack_tree.py` parses the existing source-linked ASCII subtrees
+  into parent/child nodes, then grafts them into the common lifecycle.
+- `full_call_stack_branches.md` expands the later decoder operations and the
+  RoPE/cache callees. `full_call_stack.md` supplies attached comment content.
+- The QKV GPU subtree and watch diagrams reuse the checked source catalogue
+  from the algorithm page. They remain labelled illustrative A100 geometry.
+- Keep source links and existing pink/sky-blue/red highlights. Rebase IDs;
+  redirect legacy links whose section was merged to their original guide.
+- Keep the existing small snapshots of already-pending KV/softmax/gate guides;
+  do not modify those original guides or their uncommitted edits.
 
-## Visual contract
+## Visual and evidence contract
 
-Pink: graph construction. Violet: compiler rewrites and types. Amber: ownership,
-allocation and transfers. Sky blue: kernel enqueue/function and device work.
-Mint: synchronization/dependencies. Green: stored results and host readback.
-Provide labels as well as colours; readable in dark/light/Codex themes.
+- Pink: symbolic graph operations. Violet: compiler representation changes.
+  Amber: ownership/allocation/transfers. Sky blue: kernel enqueue/device entry.
+  Mint: dependencies/synchronization. Green: stores/host readback.
+- Connector rails continue alongside both closed and expanded comment cells.
+- Dark/light/Codex themes; horizontal containment on narrow screens; complete
+  call tree and usable native comments without JavaScript.
+- GEX pp. 9–24: operation → accessor → typed call → destination buffer.
+  GEX pp. 38–55: AsyncValue, MEF readiness and DeviceContext.
+- Diagrams describe repository source. No measured launch, captured IR or
+  GPU inference claim.
 
 ## Validation
 
-- Exact imported text and original highlight preservation.
-- All architecture stages, sections, source anchors, PDFs and assets resolve.
-- Deep links open their enclosing native details; offline/no-JS readability.
-- Desktop/mobile containment, three themes and screenshot inspection.
-- Focused arithmetic checks for RoPE coordinates, KV pages, online attention,
-  FFN dimensions and host/device byte counts.
-- Preserve unrelated pending files and all original implementation files.
+- Exactly one tree; one root; all calls have valid, acyclic parent paths.
+- All 23 stage anchors occur in decoder/request order within that tree.
+- Compilation is owned by setup; runtime is owned by the request; kernel bodies
+  follow their host enqueues; sampling is separate from decoder execution.
+- Comments stay attached to calls; closing comments leaves the tree visible.
+- Resolve local links/PDFs/source lines; verify source snapshots and excerpts.
+- Check themes/contrast, deep links, desktop/mobile containment and no-JS use.
+- Verify full-size memory arithmetic, tile/warp coordinates, KV addresses and
+  online-softmax correction against the dense calculation.
+- Hash-check all pre-existing pending files and confirm no original
+  implementation directory changes. Commit/push only this correction.
