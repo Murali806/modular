@@ -239,6 +239,7 @@ def render_notes(raw, sources, md):
 
 def build_page(sources=None, md=None):
     from full_call_stack_tree import build_tree, render_tree
+    from full_call_stack_navigation import navigation
     if sources is None:
         sources = load_sources()
     if md is None:
@@ -280,8 +281,8 @@ def build_page(sources=None, md=None):
             '<title>Llama 2 7B · One connected call stack</title><link rel="stylesheet" href="full_call_stack.css">'
             '<script defer src="full_call_stack.js"></script></head><body>'
             '<a class="skip" href="#giant-stack-root">Skip to connected tree</a><header class="toolbar">'
-            '<a href="architecture.html">← Architecture</a><a href="#setup">Setup</a><a href="#graph-prepare">Graph</a>'
-            '<a href="#compiler">Compiler</a><a href="#runtime">Execution</a><a href="#host-result">Host result</a>'
+            '<a href="architecture.html">← Architecture</a>'
+            + navigation(STAGES) +
             '<button type="button" id="open-all">Open comments</button>'
             '<button type="button" id="close-all">Close comments</button><label>Theme <select id="theme-select">'
             '<option value="dark">Dark</option><option value="light">Light</option><option value="codex">Codex</option>'
@@ -293,6 +294,9 @@ def build_page(sources=None, md=None):
             '<p class="reading-note">This is a lifecycle and dependency tree: queue submission, compiler rewriting and GPU work '
             'are labelled at their boundaries. They are not one synchronous CPU stack. '
             'The shared model uses T=512, D=4096, 32 heads ×128 and FFN width11008; launch examples are labelled.</p>'
+            '<p class="reading-note">Lifecycle numbers 00–08 identify when work happens. '
+            'The <b>Model stages 00–22</b> menu jumps to individual operations inside this same tree. '
+            '<a href="#enhancement-decode-watch">Prefill → decode watch table</a> appears at the bottom.</p>'
             + legend + body + '</main></body></html>')
     assert len(page.encode()) < 2 * 1024 * 1024, 'Keep the complete static tree under 2 MiB'
     (OUT / 'full_call_stack.html').write_text(page)

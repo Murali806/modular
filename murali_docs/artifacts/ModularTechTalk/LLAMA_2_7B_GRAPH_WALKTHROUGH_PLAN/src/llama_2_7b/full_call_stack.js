@@ -18,6 +18,7 @@
     document.querySelectorAll('main details').forEach(node => { node.open = false; });
   });
   function reveal() {
+    document.querySelector('.stage-jumps').open = false;
     let id;
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
     const node = document.getElementById(id);
@@ -28,6 +29,29 @@
     requestAnimationFrame(() => node.scrollIntoView({block: 'start'}));
   }
   addEventListener('hashchange', reveal);
+  const toolbar = document.querySelector('.toolbar');
+  function sizeToolbar() {
+    document.documentElement.style.setProperty('--toolbar-height', toolbar.offsetHeight + 'px');
+  }
+  sizeToolbar();
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(sizeToolbar).observe(toolbar);
+  addEventListener('resize', sizeToolbar);
+  document.querySelectorAll('.stage-links a').forEach(link => {
+    link.addEventListener('click', () => {
+      link.closest('details').open = false;
+      requestAnimationFrame(reveal);
+    });
+  });
+  addEventListener('click', event => {
+    if (!event.target.closest('.stage-jumps')) document.querySelector('.stage-jumps').open = false;
+  });
+  addEventListener('keydown', event => {
+    const menu = document.querySelector('.stage-jumps');
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+  });
   reveal();
   addEventListener('beforeprint', () => {
     document.querySelectorAll('main details').forEach(node => {

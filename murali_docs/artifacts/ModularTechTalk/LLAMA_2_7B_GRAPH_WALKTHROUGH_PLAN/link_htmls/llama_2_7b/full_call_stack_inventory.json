@@ -228,14 +228,14 @@
       "parent": "",
       "origin": "",
       "label": "Llama 2 7B \u00b7 one connected lifecycle / call-and-dependency tree",
-      "comments": 2
+      "comments": 4
     },
     {
       "id": "packages",
       "parent": "giant-stack-root",
       "origin": "embedding",
-      "label": "A \u00b7 BUILD / INSTALL: prepare reusable Mojo implementation packages",
-      "comments": 0
+      "label": "00 \u00b7 BUILD / INSTALL \u00b7 prepare reusable Mojo implementation packages",
+      "comments": 1
     },
     {
       "id": "call-0003",
@@ -395,8 +395,8 @@
       "id": "call-0025",
       "parent": "giant-stack-root",
       "origin": "tokenizer",
-      "label": "A \u00b7 STARTUP \u2014 PipelineRegistry.retrieve_factory(pipeline_config)",
-      "comments": 0
+      "label": "01 \u00b7 STARTUP \u00b7 PipelineRegistry.retrieve_factory(pipeline_config)",
+      "comments": 1
     },
     {
       "id": "call-0026",
@@ -507,8 +507,8 @@
       "id": "setup",
       "parent": "call-0025",
       "origin": "embedding",
-      "label": "B \u00b7 PYTHON STARTUP: TextGenerationPipeline.__init__(...)",
-      "comments": 1
+      "label": "01.1 \u00b7 STARTUP \u00b7 TextGenerationPipeline.__init__(...)",
+      "comments": 2
     },
     {
       "id": "call-0042",
@@ -2131,8 +2131,8 @@
       "id": "graph-prepare",
       "parent": "call-0272",
       "origin": "embedding",
-      "label": "B1 \u00b7 TRACE: spec.trace()",
-      "comments": 0
+      "label": "02 \u00b7 TRACE \u00b7 spec.trace()",
+      "comments": 1
     },
     {
       "id": "call-0274",
@@ -3412,8 +3412,8 @@
       "id": "compiler",
       "parent": "call-0272",
       "origin": "embedding",
-      "label": "C \u00b7 COMPILE: session.compile_reusing_mefs(traced_graph)",
-      "comments": 2
+      "label": "03 \u00b7 COMPILE \u00b7 session.compile_reusing_mefs(traced_graph)",
+      "comments": 3
     },
     {
       "id": "call-0457",
@@ -5022,8 +5022,8 @@
       "id": "model-init",
       "parent": "call-0272",
       "origin": "embedding",
-      "label": "D \u00b7 INITIALIZE: session.init_all(compiled, weights_registry=weights)",
-      "comments": 0
+      "label": "04 \u00b7 INIT \u00b7 session.init_all(compiled, weights_registry=weights)",
+      "comments": 1
     },
     {
       "id": "call-0687",
@@ -5477,8 +5477,8 @@
       "id": "stage-00",
       "parent": "giant-stack-root",
       "origin": "tokenizer",
-      "label": "B \u00b7 REQUEST \u2014 API coroutine: await TokenGeneratorPipeline.next_token_chunk(request)",
-      "comments": 1
+      "label": "05 \u00b7 REQUEST \u00b7 API coroutine: await TokenGeneratorPipeline.next_token_chunk(request)",
+      "comments": 2
     },
     {
       "id": "call-0752",
@@ -5498,8 +5498,8 @@
       "id": "call-0754",
       "parent": "call-0753",
       "origin": "tokenizer",
-      "label": "B1 \u00b7 prompt is text \u2192 await encode(text, add_special_tokens=True)",
-      "comments": 0
+      "label": "05.1 \u00b7 INPUT \u00b7 prompt is text \u2192 await encode(text, add_special_tokens=True)",
+      "comments": 1
     },
     {
       "id": "call-0755",
@@ -5561,8 +5561,8 @@
       "id": "call-0763",
       "parent": "call-0753",
       "origin": "tokenizer",
-      "label": "B2 \u00b7 prompt is a list of IDs \u2192 encode(existing_IDs)",
-      "comments": 0
+      "label": "05.2 \u00b7 INPUT \u00b7 prompt is a list of IDs \u2192 encode(existing_IDs)",
+      "comments": 1
     },
     {
       "id": "call-0764",
@@ -5582,8 +5582,8 @@
       "id": "call-0766",
       "parent": "call-0753",
       "origin": "tokenizer",
-      "label": "B3 \u00b7 messages list \u2192 render chat, then encode the rendered string",
-      "comments": 0
+      "label": "05.3 \u00b7 INPUT \u00b7 messages list \u2192 render chat, then encode the rendered string",
+      "comments": 1
     },
     {
       "id": "call-0767",
@@ -5722,8 +5722,8 @@
       "id": "call-0786",
       "parent": "stage-00",
       "origin": "tokenizer",
-      "label": "C \u00b7 BEFORE SUBMISSION \u2014 resume next_token_chunk with the new context",
-      "comments": 0
+      "label": "05.4 \u00b7 REQUEST \u00b7 resume next_token_chunk with the new context",
+      "comments": 1
     },
     {
       "id": "call-0787",
@@ -5764,8 +5764,8 @@
       "id": "call-0792",
       "parent": "stage-00",
       "origin": "tokenizer",
-      "label": "D \u00b7 LATER, MODEL WORKER \u2014 TextGenerationScheduler.run_iteration()",
-      "comments": 0
+      "label": "06 \u00b7 EXECUTE \u00b7 TextGenerationScheduler.run_iteration()",
+      "comments": 1
     },
     {
       "id": "call-0793",
@@ -5890,8 +5890,8 @@
       "id": "runtime",
       "parent": "call-0809",
       "origin": "embedding",
-      "label": "LlamaModelBase.execute(model_inputs)",
-      "comments": 1
+      "label": "06.1 \u00b7 EXECUTE \u00b7 LlamaModelBase.execute(model_inputs)",
+      "comments": 2
     },
     {
       "id": "call-0811",
@@ -6122,7 +6122,7 @@
       "parent": "decoder-layer-7",
       "origin": "rmsnorm",
       "label": "Standalone norm ancestry: ReduceRMSNorm.execute[...](output, input, gamma, ctx) [02] [reductions.mojo]",
-      "comments": 1
+      "comments": 2
     },
     {
       "id": "call-0844",
@@ -6465,7 +6465,7 @@
       "parent": "call-0890",
       "origin": "q_projection",
       "label": "GPU specialization \u2192 _matmul_gpu \u2192 _matmul_gpu_impl",
-      "comments": 0
+      "comments": 1
     },
     {
       "id": "call-0893",
@@ -7011,7 +7011,7 @@
       "parent": "decoder-layer-7",
       "origin": "heads_rope",
       "label": "runtime reaches Struct_rope_split_store_ragged_paged.execute(output, qkv, offsets, freqs, KV leaves, layer_idx, ctx)",
-      "comments": 1
+      "comments": 2
     },
     {
       "id": "call-0971",
@@ -7326,7 +7326,7 @@
       "parent": "decoder-layer-7",
       "origin": "qk",
       "label": "Struct_mha_ragged_paged_scalar_args.execute \u2197",
-      "comments": 0
+      "comments": 1
     },
     {
       "id": "call-1016",
@@ -7865,7 +7865,7 @@
       "parent": "decoder-layer-7",
       "origin": "",
       "label": "Joined gate/up \u00b7 MatmulGPU.execute(J,A,Wgu,ctx) \u2197",
-      "comments": 1
+      "comments": 2
     },
     {
       "id": "call-1093",
@@ -8299,7 +8299,7 @@
       "parent": "call-1139",
       "origin": "",
       "label": "Vocabulary head \u00b7 MatmulGPU.execute(L,N,Whead,ctx) followed by the graph's FP32 cast \u2197",
-      "comments": 1
+      "comments": 2
     },
     {
       "id": "call-1155",
@@ -8466,8 +8466,8 @@
       "id": "host-result",
       "parent": "call-0796",
       "origin": "tokenizer",
-      "label": "Copy generated IDs from sampler storage into a host-visible staging buffer",
-      "comments": 1
+      "label": "07 \u00b7 HOST RESULT \u00b7 copy generated IDs into a host-visible staging buffer",
+      "comments": 2
     },
     {
       "id": "call-1179",
@@ -8529,8 +8529,8 @@
       "id": "call-1187",
       "parent": "stage-00",
       "origin": "tokenizer",
-      "label": "E \u00b7 WORKER \u2192 API HANDOFF \u2014 scheduler publishes responses to its output queue",
-      "comments": 0
+      "label": "07.1 \u00b7 HOST RESULT \u00b7 scheduler publishes responses to its output queue",
+      "comments": 1
     },
     {
       "id": "call-1188",
@@ -8620,15 +8620,15 @@
       "id": "call-1200",
       "parent": "stage-00",
       "origin": "tokenizer",
-      "label": "F \u00b7 NEXT MODEL STEP \u2014 use the sampled ID as numerical input if generation continues",
-      "comments": 1
+      "label": "08 \u00b7 NEXT STEP \u00b7 use the sampled ID as numerical input if generation continues",
+      "comments": 2
     },
     {
       "id": "reuse",
       "parent": "giant-stack-root",
       "origin": "embedding",
-      "label": "F \u00b7 REUSE / LIFETIME                                  [resource summary across calls]",
-      "comments": 0
+      "label": "RESOURCE REFERENCE \u00b7 reuse and lifetime across calls",
+      "comments": 1
     },
     {
       "id": "call-1202",
@@ -8846,6 +8846,13 @@
       "origin": "q_projection",
       "label": "prefill T=512 \u2192 next one-request decode T=1; same W, new X and C",
       "comments": 0
+    },
+    {
+      "id": "enhancement-decode-cycle",
+      "parent": "giant-stack-root",
+      "origin": "",
+      "label": "Enhancement \u00b7 one request through prefill and two decode steps",
+      "comments": 1
     }
   ]
 }

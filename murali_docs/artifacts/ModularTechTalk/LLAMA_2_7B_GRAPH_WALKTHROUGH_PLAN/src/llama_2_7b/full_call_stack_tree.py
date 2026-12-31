@@ -589,6 +589,8 @@ The cache manager supplies mutable state shared with each decoder invocation.
     comment(root, 'Source PDFs · GEX transformations and AsyncRT diagrams', rendered['references'], 'references')
     from full_call_stack_lifecycle import expand_lifecycle
     expand_lifecycle(root, sources, md)
+    from full_call_stack_navigation import enhance_reading
+    enhance_reading(root, sources, md)
     return root
 
 
