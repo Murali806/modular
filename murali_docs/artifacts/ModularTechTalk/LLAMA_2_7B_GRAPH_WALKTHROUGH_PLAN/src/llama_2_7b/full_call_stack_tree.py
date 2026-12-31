@@ -587,6 +587,8 @@ The cache manager supplies mutable state shared with each decoder invocation.
     root.children.append(reuse)
     comment(root, 'How to read the tree · lifecycle, asynchronous edges and highlight colours', rendered['intro'])
     comment(root, 'Source PDFs · GEX transformations and AsyncRT diagrams', rendered['references'], 'references')
+    from full_call_stack_lifecycle import expand_lifecycle
+    expand_lifecycle(root, sources, md)
     return root
 
 

@@ -44,12 +44,38 @@
   into parent/child nodes, then grafts them into the common lifecycle.
 - `full_call_stack_branches.md` expands the later decoder operations and the
   RoPE/cache callees. `full_call_stack.md` supplies attached comment content.
+- `full_call_stack_lifecycle.md` and its grafting helper expand the same later
+  operations at every lifecycle boundary. They keep the existing stage IDs and
+  comments while extending construction, tracing, compiler passes and runtime.
+- Source markers can use `declaration >> needle` to link repeated callback
+  names inside the intended adapter, rather than another occurrence in the file.
 - The QKV GPU subtree and watch diagrams reuse the checked source catalogue
   from the algorithm page. They remain labelled illustrative A100 geometry.
 - Keep source links and existing pink/sky-blue/red highlights. Rebase IDs;
   redirect legacy links whose section was merged to their original guide.
 - Keep the existing small snapshots of already-pending KV/softmax/gate guides;
   do not modify those original guides or their uncommitted edits.
+
+## Complete parameter and operation coverage
+
+- Startup: all nine learned tensors per block, both independent norm objects,
+  attention output projection, gate/down/up constructor order, final norm and
+  untied vocabulary head. Show mapped Buffer ownership and the full-name
+  registry, including the separate checkpoint-stacking and graph-joining choices.
+- Graph preparation: RoPE coefficient construction, WO placement, post-attention
+  gamma registration/transfer, joined gate/up matmul and split, SiLU/multiply,
+  down projection and retained residual, last-row gather, final norm/head/cast.
+- Compilation: attach these operators to each shared MO, MAP, MOGG, MGP,
+  emission/JIT and MEF pass. Explain accessor contracts, possible fusion,
+  invariant parameter preparation, destination storage, chains and last uses.
+- INIT: follow every missing parameter through registry lookup, device
+  allocation/copy and retained resources. Distinguish full learned matrices,
+  request activations and the per-block shared staging allocation.
+- Execution: expand both norms, gate/up GEMM, matching SiLU/up elements, down
+  GEMM, residual, gather, final norm, conditional GEMV/head path and FP32 cast.
+  Keep the sampler's trace/compile/INIT separate from the decoder's graph.
+- Preserve all earlier detailed subtrees and coloured connector levels. Add
+  weight-name, compiler-pass, enqueue, synchronization and store highlights.
 
 ## Visual and evidence contract
 

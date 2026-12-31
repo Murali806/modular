@@ -94,10 +94,10 @@ def plaintext(text):
 
 
 PATTERNS = {
-    'launch': r'\b(?:ctx|context|dev_ctx)\.enqueue_function(?:\[[^\]\n]+\])?|\b(?:_GridStrideKernel|multistage_gemm_kernel(?:_epilogue_fn|_compute_fn)?|multistage_gemm_split_k_kernel|TopKTopPSamplingFromProbKernel|mha|mha_single_batch|TensorCore\.mma)\b',
+    'launch': r'\b(?:ctx|context|dev_ctx)\.enqueue_function(?:\[[^\]\n]+\])?|\b(?:_GridStrideKernel|_WarpKernel|_BlockKernel|multistage_gemm_kernel(?:_epilogue_fn|_compute_fn)?|multistage_gemm_split_k_kernel|gemv_split_k(?:_epilogue_fn|_compute_fn)?|TopKTopPSamplingFromProbKernel|mha|mha_single_batch|TensorCore\.mma)\b',
     'sync': r'\b(?:async_copy_commit_group|async_copy_wait_group|async_copy_wait_all|barrier|andThenSync|andThenAsync|AsyncValue|synchronize|resolveIndirect)\b|graph\.device_chains\[device\]',
-    'memory': r'\b(?:mo\.constant_external|memory-mapped|memory mapped|mmap|state_dict|weights_registry|_weight_values|Wstack|WStack|external_memory|stack_allocation|createOutputStorage|batch_inplace_copy|inplace_copy_from|enqueue_create_buffer|enqueue_copy|Usage\.STAGING|device-to-host|host-to-device|device storage|dynamic shared)\b|CPU→GPU|Device→host',
-    'compiler': r'\b(?:RMO|MO|MAP|MOGG|MGP|MEF|LegalizeRMOOps|MOToMAP|MAPToMOGG|MOGGToMGP|EmitMojo|JitCompileKernels|DynamicMemoryPlanning|ExecInvariantCodeMotion|ConformCallOperands|OutlineRoutines|ConcatInPlace|SimpleBufferReuse|LoopInvariantViewMotion|AllocateAccumulatingBuffers|FuseKernels|MarkStableTensors)\b|rmo\.matmul|mo\.matmul|rewriter\.replaceAllUsesWith',
+    'memory': r'\b(?:mo\.constant_external|memory-mapped|memory mapped|mmap|state_dict|weights_registry|_weight_values|Wstack|WStack|gamma_pre|gamma_ffn|gamma_final|Wgate|Wup|Wdown|Wgu|Wjoined|Whead|external_memory|stack_allocation|createOutputStorage|batch_inplace_copy|inplace_copy_from|enqueue_create_buffer|enqueue_copy|Usage\.STAGING|device-to-host|host-to-device|device storage|dynamic shared)\b|\b(?:layers\.\d+\.(?:input_layernorm|post_attention_layernorm|self_attn\.(?:q_proj|k_proj|v_proj|o_proj)|mlp\.(?:gate_proj|up_proj|down_proj))|norm|lm_head)\.weight\b|CPU→GPU|Device→host',
+    'compiler': r'\b(?:RMO|MO|MAP|MOGG|MGP|MEF|LegalizeRMOOps|MOToMAP|MAPToMOGG|MOGGToMGP|EmitMojo|JitCompileKernels|DynamicMemoryPlanning|ExecInvariantCodeMotion|ConformCallOperands|OutlineRoutines|ConcatInPlace|SimpleBufferReuse|LoopInvariantViewMotion|AllocateAccumulatingBuffers|FuseKernels|MarkStableTensors|LegalizeRowwiseKernels|HoistParameterExpressions|PatternFusion|RemoveUnusedOps|RaiseBackContiguousViews|OutlineStructuredKernelBodies|MergeIdenticalFuncs|ConstantFold|convertMGPToMEF|translateMLIRToMEF)\b|rmo\.matmul|mo\.matmul|rewriter\.replaceAllUsesWith',
     'graph': r'symbolic tensors are prepared for compilation|Graph\.add_weight|Graph\.current\._add_op(?:_generated)?|ops\.transfer_to|ops\.concat|TensorValue|TensorType',
     'result': r'generated_tokens_host|generated_tokens_device|generated_tokens_np|to_numpy|copy_sram_to_dram|output_fn',
 }
@@ -205,12 +205,24 @@ def imported_sources(sources, md):
 
 
 def render_notes(raw, sources, md):
-    """Source tokens: [[alias|literal source needle|reader-facing label]]."""
+    """Source tokens: [[alias|needle|label]], optionally scope >> needle."""
     held = {}
 
     def link(match):
         alias, needle, label = match.groups()
-        ref = resolve(sources, alias, html.unescape(needle))
+        needle = html.unescape(needle)
+        scope, separator, scoped_needle = needle.partition(' >> ')
+        if separator:
+            # Repeated callback names must link inside their owning adapter.
+            first = resolve(sources, alias, scope)['line']
+            lines = sources[alias]['text'].splitlines()
+            found = next((i + 1 for i in range(first - 1, len(lines))
+                          if scoped_needle in lines[i]), None)
+            if found is None:
+                raise ValueError(f'Missing scoped source anchor {alias}: {needle!r}')
+            ref = {'line': found}
+        else:
+            ref = resolve(sources, alias, needle)
         key = f'FULLSTACKREFERENCE{len(held)}END'
         held[key] = (f'<a class="source" href="sources.html?file={alias}&amp;line={ref["line"]}" '
                      f'target="_blank" rel="noopener" title="{html.escape(sources[alias]["path"])}:{ref["line"]}">'

@@ -42,6 +42,14 @@ function arithmetic() {
   assert.equal(32000*4096*2/mib, 250);
   assert.equal(11008*4096*2/mib, 86);
   assert.equal(22016*4096*2/mib, 172);
+  assert.equal(32*2+1, 65); // Two block gammas, plus the final model gamma.
+  assert.equal(32*(4+3+2)+3, 291); // Attention/FFN/norms, then embedding/norm/head.
+  assert.equal(4096*2, 8192);
+  assert.equal(512*4096*2/mib, 4);
+  assert.equal(512*22016*2/mib, 21.5);
+  assert.equal(512*11008*2/mib, 10.75);
+  assert.equal(32000*2/1024, 62.5);
+  assert.equal(32000*4/1024, 125);
   assert.equal(4*(128*32+128*32)*2, 65536);
   assert.equal(Math.ceil(512/128)*Math.ceil(22016/128), 688);
   assert.equal(11008/128, 86);
@@ -155,6 +163,72 @@ function luminance(rgb) {
     assert(mainText.includes('mo.constant_external'));
     assert(mainText.includes('generated_tokens_host.inplace_copy_from'));
     console.log('PASS: one connected tree; parent relationships, shared lifecycle, all 23 stages in order, inline comments and retained highlights.');
+
+    // The missing operations must be present at each lifecycle boundary,
+    // rather than only in an independent runtime appendix or diagram.
+    for (const [ancestor, keys] of [
+      ['setup', ['mapped-weights','rope-construction','startup-o-proj','mlp-construction',
+        'block-norm-construction','block-attributes','head-construction','final-norm-construction',
+        'registry-complete','graph-spec-complete','mlp-config','sampler-lifecycle']],
+      ['graph-prepare', ['trace-frequencies','trace-output-projection','trace-post-norm','trace-ffn','trace-tail']],
+      ['compiler', ['compile-mo','compile-map','compile-map-fusion','compile-mogg',
+        'compile-mogg-legalize','compile-mgp','compile-mgp-plan','compile-emission','compile-code','compile-mef']],
+      ['model-init', ['init-all-weights']],
+      ['runtime', ['execute-fused-norm','execute-logits-cast']],
+    ]) {
+      for (const key of keys) assert(descendant('lifecycle-'+key,ancestor),`${key} belongs under ${ancestor}`);
+    }
+    for (const [key, owner] of [
+      ['compile-map','MOToMAP: lowerOp'], ['compile-map-fusion','buildMapPipeline'],
+      ['compile-mogg','MAPToMOGG →'], ['compile-mogg-legalize','buildMoggPipeline'],
+      ['compile-mgp','MOGGToMGP'], ['compile-mgp-plan','buildMgpPipeline'],
+    ]) {
+      const node=byID.get('lifecycle-'+key);
+      assert(byID.get(node.parent).text.startsWith(owner),`${key}: wrong compiler pass owner`);
+    }
+    const rows = await page.locator('.stack-row.call,.stack-row.annotation').evaluateAll(nodes=>nodes.map(n=>({
+      owner:n.id||n.dataset.parent, text:n.querySelector('.stack-text').textContent,
+    })));
+    const branchText = id=>rows.filter(r=>descendant(r.owner,id)).map(r=>r.text).join('\n');
+    for (const name of ['layers.7.input_layernorm.weight','layers.7.post_attention_layernorm.weight',
+      'layers.7.self_attn.o_proj.weight','layers.7.mlp.gate_proj.weight',
+      'layers.7.mlp.up_proj.weight','layers.7.mlp.down_proj.weight','norm.weight','lm_head.weight']) {
+      assert(branchText('lifecycle-registry-complete').includes(name),`Missing registered weight: ${name}`);
+    }
+    for (const [id, words] of [
+      ['lifecycle-trace-ffn',['Graph.add_weight','mo.constant_external','ops.concat','ops.matmul',
+        'ops.split','ops.silu','self.down_proj','retained h']],
+      ['lifecycle-trace-tail',['norm.weight','lm_head.weight','ops.cast','Graph.output']],
+      ['lifecycle-init-all-weights',['enqueue_create_buffer','enqueue_copy','mapped payload','retain']],
+      ['stage-13',['gamma_ffn','_lambda_load','_lambda_store','enqueue_function','inv_rms']],
+      ['stage-14',['grid(172,4,1)','688','enqueue_function','external_memory','async_copy_wait_group','TensorCore.mma']],
+      ['stage-17',['grid(32,4,1)','344 chunks','Wdown']],
+      ['stage-18',['earlier attention residual','next layer']],
+      ['stage-19',['row 511','device-side gather']],
+      ['stage-20',['norm.weight','one normalized row']],
+      ['stage-21',['M=1,N=32000,K=4096','_gemv_gpu_dispatch_impl','gemv_split_k','enqueue_function']],
+    ]) {
+      for (const word of words) assert(branchText(id).includes(word),`${id}: missing ${word}`);
+    }
+    const memoryMarks = new Set(await page.locator('.hl-memory').allTextContents());
+    for (const name of ['gamma_ffn','gamma_final','Wgate','Wup','Wdown','Wgu','Whead',
+      'layers.7.post_attention_layernorm.weight','norm.weight','lm_head.weight'])
+      assert(memoryMarks.has(name),`Unhighlighted weight: ${name}`);
+    const scopedLinks = await page.locator('a.source').evaluateAll(nodes=>nodes.map(n=>({
+      text:n.textContent, url:n.getAttribute('href'),
+    })));
+    for (const [label, alias, scope, needle] of [
+      ['input_fn(coords) → input._lambda_load(coords)', 'reg_reductions','struct ReduceRMSNorm:', 'def input_fn['],
+      ['output_fn(coords,val) → output._lambda_store(coords,val)', 'reg_reductions','struct ReduceRMSNorm:', 'def output_fn['],
+      ['norm=create_norm() → construct the FINAL RMSNorm', 'llama','super().__init__(', 'norm=create_norm(),'],
+      ['_gemv_split_k_dispatch chooses', 'llama_gemv','def _gemv_gpu_dispatch_impl[','def _gemv_split_k_dispatch['],
+    ]) {
+      const link=scopedLinks.find(l=>l.text.startsWith(label)); assert(link,label);
+      const lines=source(alias).split('\n'), first=lines.findIndex(l=>l.includes(scope));
+      const line=lines.findIndex((l,i)=>i>=first&&l.includes(needle))+1;
+      assert.equal(+new URL(link.url,bookURL).searchParams.get('line'),line,label);
+    }
+    console.log('PASS: complete weight ownership, per-phase FFN/RoPE/norm/head coverage, launch/sync highlights and scoped callback links.');
     const refs = await page.locator('a[href],link[href],script[src]').evaluateAll(nodes=>nodes.map(n=>({
       url:n.getAttribute('href')||n.getAttribute('src'),target:n.getAttribute('target'),
     })));
@@ -222,6 +296,16 @@ function luminance(rgb) {
         const x=luminance(c.fg),y=luminance(c.bg),ratio=(Math.max(x,y)+.05)/(Math.min(x,y)+.05);
         assert(ratio>=4.5,`${theme} ${c.cls} contrast ${ratio}`);
       }
+      const rails=await page.locator('.rails path,.joint').evaluateAll(nodes=>nodes.map(n=>({
+        level:n.style.getPropertyValue('--level'),
+        colour:n.matches('path')?getComputedStyle(n).stroke:getComputedStyle(n,'::before').borderLeftColor,
+      })));
+      const byLevel=new Map();
+      for (const rail of rails) {
+        if (byLevel.has(rail.level)) assert.equal(byLevel.get(rail.level),rail.colour,`${theme} level ${rail.level}`);
+        else byLevel.set(rail.level,rail.colour);
+      }
+      assert.equal(new Set(byLevel.values()).size,byLevel.size,`${theme}: connector levels need distinct colours`);
       await page.screenshot({path:path.join(scratch,'compiler-'+theme+'.png')});
     }
     await page.selectOption('#theme-select','dark');
@@ -234,7 +318,10 @@ function luminance(rgb) {
     await page.goto(bookURL+'#objects');
     await page.screenshot({path:path.join(scratch,'objects-mobile.png')});
     await page.setViewportSize({width:1600,height:1000});
-    for (const id of ['objects','stage-03','stage-06','stage-08','stage-14','host-result']) {
+    for (const id of ['objects','lifecycle-mlp-construction','lifecycle-block-norm-construction',
+      'lifecycle-trace-ffn','lifecycle-compile-map','lifecycle-compile-map-fusion',
+      'lifecycle-compile-mogg-legalize','lifecycle-compile-mgp-plan','lifecycle-init-all-weights',
+      'stage-03','stage-06','stage-08','stage-13','stage-14','stage-21','host-result']) {
       await page.goto(bookURL+'#'+id);
       await page.screenshot({path:path.join(scratch,id+'.png')});
     }
