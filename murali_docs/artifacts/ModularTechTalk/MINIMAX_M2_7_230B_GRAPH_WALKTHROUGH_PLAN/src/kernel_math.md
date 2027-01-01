@@ -132,10 +132,10 @@ GRAPH FORWARD · Python records these operations for compiled execution
 │     │     │  Owned token → local row; unowned token → safe local row 0.
 │     │     ├─ [[l_graph_gather|def gather(|ops.gather]]({SHAPE:embedding_shard}, {SHAPE:indices}, axis=0)
 │     │     │  Select a complete 3072-channel row for each token.
-│     │     └─ result *= cast(unsqueeze({SHAPE:input_mask}, -1), result.dtype)
+│     │     └─ {SHAPE:result} *= cast(unsqueeze({SHAPE:input_mask}, -1), {SHAPE:result}.dtype)
 │     │        Return this rank's partial[512,3072]; unowned rows are zero.
-│     └─ self.allreduce(outputs, signal_buffers)
-│        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum(outputs, signal_buffers)
+│     └─ self.allreduce({SHAPE:outputs}, signal_buffers)
+│        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum({SHAPE:outputs}, signal_buffers)
 │           Sum matching coordinates across ranks.
 │           Return a complete H[512,3072] on each GPU.
 └─ if self.dp_attention:
@@ -173,7 +173,7 @@ indices_fn[1](Coord(5))
 returns: safe_local_ids[5] = 25011 − 25008 = 3
 ```
 
-**`output_fn` writes the gathered values.** Its capture list, `{var output}`, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by `input_fn`. `rebind` gives the vector the type expected by the store without a numerical conversion. `output._lambda_store` forwards the coordinate and vector to `output.out_fusion.store`. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. [[gather_adapter|@2068|output_fn definition]] · [[l_gather_tensor_access|def _lambda_store[|compiled store dispatch]] · [[gather_gpu|output_fn[simd_width, element_alignment](coords, data)|wrapper passes the original output coordinate]]
+**`output_fn` writes the gathered values.** Its capture list, {SHAPE:`{var output}`}, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by `input_fn`. `rebind` gives the vector the type expected by the store without a numerical conversion. {SHAPE:`output._lambda_store`} forwards the coordinate and vector to `output.out_fusion.store`. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. [[gather_adapter|@2068|output_fn definition]] · [[l_gather_tensor_access|def _lambda_store[|compiled store dispatch]] · [[gather_gpu|output_fn[simd_width, element_alignment](coords, data)|wrapper passes the original output coordinate]]
 
 ```text
 output_fn[8,8](Coord(5,96), values)
@@ -195,14 +195,14 @@ In the Python source, `safe_local_ids` is the guide's name for {SHAPE:`indices`}
 GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
 {SHAPE:embedding_shard} [25008,3072]    →   {SHAPE:input}                       → input_fn  {SHAPE:{var input}}
 {SHAPE:safe_local_ids} [512]            →   {SHAPE:indices}                     → indices_fn {SHAPE:{var indices}}
-gather result [512,3072]        →   output destination          → output_fn {var output}
+gather result [512,3072]        →   {SHAPE:output} destination          → output_fn {SHAPE:{var output}}
 
 HOST · follow the values passed at each call
-[[gather_adapter|struct Gather:|Gather.execute]](output, {SHAPE:input}, {SHAPE:indices}, ctx)
+[[gather_adapter|struct Gather:|Gather.execute]]({SHAPE:output}, {SHAPE:input}, {SHAPE:indices}, ctx)
 ├─ input_fn      captures {SHAPE:input}   → calls {SHAPE:input}._lambda_load(coords)
 ├─ indices_fn    captures {SHAPE:indices} → calls {SHAPE:indices}._fused_load(coords)
-├─ output_fn     captures output  → calls output._lambda_store(coords, val)
-└─ gather(Axis(0, {SHAPE:input}.rank), {SHAPE:input}.shape(), {SHAPE:indices}.shape(), output.shape(),
+├─ output_fn     captures {SHAPE:output}  → calls {SHAPE:output}._lambda_store(coords, val)
+└─ gather(Axis(0, {SHAPE:input}.rank), {SHAPE:input}.shape(), {SHAPE:indices}.shape(), {SHAPE:output}.shape(),
           input_fn=input_fn, indices_fn=indices_fn, output_fn=output_fn, context=ctx)
    └─ {HOST:_gather_impl}(axis, input_shape, indices_shape, output_shape, ..., context)
       ├─ validate shapes and skip empty input
@@ -225,7 +225,7 @@ k : _GridStrideKernel
    ├─ axis = 0 and input, index and output shapes
    ├─ input_fn   → captured {SHAPE:input} accessor    → {SHAPE:embedding_shard}
    ├─ indices_fn → captured index accessor    → {SHAPE:safe_local_ids}
-   └─ output_fn  → captured output accessor   → gather destination
+   └─ output_fn  → captured {SHAPE:output} accessor   → gather destination
 ```
 
 {SHAPE:`{var input}`} and {SHAPE:`{var indices}`} copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, `DeviceContext.enqueue_function` uses `FuncType.__call__` as the entry and passes `func` by its host layout using `host_args=(func,)`. There the name `func` refers to `k` itself. Inside the GPU entry, `self` is that kernel argument, and `self.func` is the inner gather closure. SOURCE · [[gather_gpu|def gather_elementwise_fn[|closure capture list]], [[elementwise_gpu|var k = _GridStrideKernel|constructor and enqueue]], [[device_mojo|FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,|register-passable launch overload]], [[device_mojo|host_args=(func,),|single kernel argument]].

@@ -83,11 +83,12 @@ EMBEDDING_SNIPPETS = {
    ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
  ],
  'embedding-accessors': [
-   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute', ('{var input}',)),
+   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute',
+    ('{var input}', '{var output}', 'output')),
  ],
  'embedding-call-path': [
    ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks',
-    ('{var input}', '{var indices}', 'input', 'indices')),
+    ('{var input}', '{var indices}', '{var output}', 'input', 'indices', 'output')),
    ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),
    ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch'),
    ('elementwise_host', 'def _elementwise_impl[', 77, 'CPU, plugin and standard GPU branches'),
