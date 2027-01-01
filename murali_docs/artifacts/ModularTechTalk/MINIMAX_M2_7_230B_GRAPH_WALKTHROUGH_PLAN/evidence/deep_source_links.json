@@ -28606,5 +28606,107 @@
     "path": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
     "needle": "def mha_sm100_dispatch",
     "line": 365
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "var k = _GridStrideKernel",
+    "line": 547
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "struct _GridStrideKernel[",
+    "line": 392
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "# Broadcast indices to all devices.",
+    "line": 215
+  },
+  {
+    "alias": "gather_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
+    "needle": "struct Gather:",
+    "line": 2039
+  },
+  {
+    "alias": "elementwise_host",
+    "path": "max/mojo/max/algorithm/functional.mojo",
+    "needle": "def _elementwise_impl[",
+    "line": 238
+  },
+  {
+    "alias": "gather_gpu",
+    "path": "max/kernels/src/nn/gather_scatter.mojo",
+    "needle": "    _gather_impl[",
+    "line": 537
+  },
+  {
+    "alias": "cuda_targets",
+    "path": "max/mojo/max/_plugin/cuda/targets.mojo",
+    "needle": "comptime NvidiaBlackwellFamily",
+    "line": 185
+  },
+  {
+    "alias": "cuda_targets",
+    "path": "max/mojo/max/_plugin/cuda/targets.mojo",
+    "needle": "comptime _b100_target",
+    "line": 561
+  },
+  {
+    "alias": "cuda_targets",
+    "path": "max/mojo/max/_plugin/cuda/targets.mojo",
+    "needle": "comptime B200",
+    "line": 596
+  },
+  {
+    "alias": "simd_info",
+    "path": "Mojo/stdlib/std/sys/info.mojo",
+    "needle": "def simd_width_of[",
+    "line": 1727
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "comptime default_block_size =",
+    "line": 870
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "var num_blocks: Int = clamp",
+    "line": 537
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "comptime _USE_CLC_WORK_STEALING",
+    "line": 57
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "comptime if _USE_CLC_WORK_STEALING and",
+    "line": 901
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "def _start_indices_of_nth_element[",
+    "line": 102
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "embedding_shard = self.weight",
+    "line": 235
+  },
+  {
+    "alias": "grid_controls",
+    "path": "max/mojo/max/gpu/primitives/grid_controls.mojo",
+    "needle": "struct PDL[",
+    "line": 203
   }
 ]

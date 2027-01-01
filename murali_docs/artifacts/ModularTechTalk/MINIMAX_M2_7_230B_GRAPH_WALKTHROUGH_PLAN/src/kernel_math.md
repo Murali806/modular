@@ -20,6 +20,11 @@ Kernel code is a normal Mojo function or callable kernel object. `ctx.enqueue_fu
 SOURCE links open the complete file at the cited line, with syntax highlighting. Excerpts below are exact local source ranges, not reconstructed pseudocode. Mathematical diagrams use ideal arithmetic unless finite-precision behavior is explicitly discussed. No GPU execution was performed for this guide.
 
 @@ embedding-math | 01 · Embedding gather, vocabulary sharding and DP split
+{HOST:_gather_impl is the host-side gather routine for this GPU path.} It prepares the callback and asks `elementwise` to launch it. The default GPU path enqueues the callable object `k`; its GPU entry is {GPU:_GridStrideKernel.__call__}. Inside that entry, each thread invokes `gather_elementwise_fn`, which calls `gather_elementwise_fn_wrapper` to select the embedding row and load/store its assigned channels.
+
+SOURCE · [[gather_gpu|def _gather_impl|host routine]], [[elementwise_gpu|var k = _GridStrideKernel|kernel object and enqueue]], [[elementwise_gpu|struct _GridStrideKernel[|GPU entry and fields]]. The walkthrough below derives the launch for the page's B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.
+
+### embedding-shards | 01.1 · Review the vocabulary ranges and the order of work
 Each integer token ID selects one row from the embedding table. A gather reads `H[t,d] = E[token_id[t],d]` for channels 0 through 3,071.
 
 Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.
@@ -60,20 +65,255 @@ H[t,d] = Σ_r partial_r[t,d]
 
 For token ID 25,011, GPU 2 (rank 1) reads local row `25,011 − 25,008 = 3`. The other GPUs use local row 0 as a safe index, then zero the vector they read before the collective sum.
 
-GPU work can be indexed over the output rectangle. For a row-major table, adjacent output channels read adjacent weight values. SIMD loads group neighboring channels; threads cover the rest of the row and other token rows. The generic gather callback maps destination coordinates to source coordinates. It does not privately allocate another whole embedding table per thread.
+{SHAPE:Each GPU gathers all 512 token rows before the DP split.} A vocabulary shard splits the table's rows; it keeps all 3,072 channels. The embedding outputs are summed across ranks first. MiniMax then splits the replicated hidden states into the page's eight local batches of 64 tokens.
 
 ```text
-thread/callback watches output(t=5,d=100…107)
-    ID[5]=25011; rank1 owns it
-    read E_rank1[3,100…107]
-    write partial_rank1[5,100…107]
+512 token IDs ── broadcast ──┬─ GPU 1: E_0[25008,3072] → partial_0[512,3072]
+                            ├─ GPU 2: E_1[25008,3072] → partial_1[512,3072]
+                            │    ...
+                            └─ GPU 8: E_7[25008,3072] → partial_7[512,3072]
+                                                        │
+                                    allreduce SUM ──────┘
+                                         │
+                           H[512,3072] replicated on every GPU
+                                         │
+                           DP split → each GPU keeps [64,3072]
 
-allreduce SUM partial outputs across 8 ranks
-then split complete requests:
-    global[512,3072] →8 local[64,3072] tensors
+For token row t=5, ID[5]=25011:
+  rank 1: valid=1, local_id=3 → E_1[3,:]
+  all other ranks: valid=0, local_id=0 → E_r[0,:] × 0
+  allreduce: H[5,:] = E_1[3,:]
 ```
 
-The embedding table is a long-lived model resource. Output hidden states are invocation activations. Collectives use peer synchronization; a block-local barrier cannot synchronize all eight GPUs. Source: [[embedding|class VocabParallelEmbedding|Python object]], [[gather_adapter|struct Gather|registered gather]], [[gather_gpu|def _gather_impl|coordinate mapping]], [[allreduce_gpu||collective implementation]].
+SOURCE · [[embedding|class VocabParallelEmbedding|Python object]], [[embedding|def _per_device_call|safe index, gather and output mask]], [[block|h = self.embed_tokens(tokens, signal_buffers)|embedding before the DP split]]. The ranges in the previous Q&A are correct when `r=0…7`; the inclusive last row is 200,063.
+
+### embedding-call-path | 01.2 · Host call stack → enqueued object → GPU callback
+The graph supplies a prepared output tensor, the local embedding shard and token-index operands to `Gather.execute`. Its three Mojo callbacks describe how to read a token ID, read embedding values and write output values. The callback bodies become part of GPU code; they are not Python calls made from GPU threads.
+
+```text
+GRAPH PREPARATION · Python records the operation
+VocabParallelEmbedding._per_device_call(...)
+└─ ops.gather(embedding_shard, safe_local_ids, axis=0)
+
+EXECUTION ON HOST · compiled Mojo adapter and launch helpers
+Gather.execute(output, input, indices, ctx)
+├─ input_fn       → input._lambda_load(coords)
+├─ indices_fn     → indices._fused_load(coords)
+├─ output_fn      → output._lambda_store(coords, val)
+└─ gather(..., input_fn, indices_fn, output_fn, context=ctx)
+   └─ {HOST:_gather_impl}(...)
+      ├─ validate shapes; return early for empty input
+      ├─ create gather_elementwise_fn capturing shapes and accessors
+      └─ elementwise[simd_width=target_simd_width, target=target](
+             gather_elementwise_fn, Coord(output_shape), context)
+         └─ _elementwise_impl → standard GPU branch
+            └─ _elementwise_impl_gpu → choose block size / grid-stride path
+               └─ _elementwise_impl_gpu_grid_stride
+                  ├─ k = _GridStrideKernel(func, shape, counts, ...)
+                  │     k.func = gather_elementwise_fn
+                  └─ {GPU:ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)}
+                     │
+                     ▼
+EXECUTION ON GPU · each launched thread enters the same specialised entry
+{GPU:_GridStrideKernel.__call__()}
+├─ compute tid, stride, packed group idx
+├─ _start_indices_of_nth_element(idx × width, shape) → (t,d)
+└─ self.func[width,alignment](Coord(t,d))
+   └─ gather_elementwise_fn[width,alignment](idx=(t,d))
+      └─ gather_elementwise_fn_wrapper(..., coords=(t,d))
+         ├─ indices_fn[1]((t)) → safe_local_ids[t]
+         ├─ replace the gather-axis coordinate with that local ID
+         ├─ input_fn[width,alignment]((local_id,d)) → embedding values
+         └─ output_fn[width,alignment]((t,d), values) → output store
+```
+
+`k` carries the shape, group counts and captured callback. The callback in turn retains operand views and accessors. The compiler specialises and can inline these helper calls into the entry. There is no separate kernel launch for every `gather_elementwise_fn` call.
+
+For this gather, `input_shape=[25008,3072]`, `indices_shape=[512]`, `output_shape=[512,3072]` and `axis=0`. The last input axis is 1, so `_gather_impl` takes its vector-width branch. Gathering along the last axis would select width 1 instead.
+
+SOURCE · [[gather_adapter|struct Gather:|correct registered Gather adapter]], [[gather_gpu|def _gather_impl|callback and axis branch]], [[elementwise_host|def _elementwise_impl[|CPU / plugin / standard GPU dispatcher]], [[elementwise_gpu|def _elementwise_impl_gpu[|GPU configuration]]. The adapter link deliberately selects `Gather`, not the separate `GatherND` class.
+
+### embedding-launch | 01.3 · Derive the grid and block from the B200 source defaults
+Fix these inputs for the calculation: a B200 target record, BF16 embedding values, 512 token rows, 3,072 channels, the standard GPU backend, `USE_CLC_WORK_STEALING=False`, and no launch-define overrides. The BF16 choice matters because `_gather_impl` obtains its SIMD width from the dtype and target.
+
+```text
+SOURCE SETTINGS
+target SIMD bit width      = 128 bits
+BF16 value width           = 16 bits
+{SHAPE:callback width W           = 128 / 16 = 8 values per thread}
+
+B200 default block size    = 128 threads       [explicit B200 branch]
+NVIDIA warp size           = 32 threads
+warps per block            = 128 / 32 = 4
+source B200 SM count        = 148
+thread capacity per SM     = 2048
+MOJO_ELEMENTWISE_NUM_WAVES  = 32               [grid-cap setting]
+
+OUTPUT COVERAGE · on ONE GPU
+values                     = 512 × 3072 = 1,572,864
+packed callback groups     = 1,572,864 / 8 = 196,608
+blocks needed for coverage = ceil(196,608 / 128) = 1,536
+
+source grid cap            = 148 × floor(2048 / 128) × 32
+                           = 75,776 blocks
+num_blocks                 = clamp(1536, 1, 75776) = 1536
+
+{GPU:grid_dim  = (1536, 1, 1)}
+{GPU:block_dim = ( 128, 1, 1)}
+launched threads           = 1536 × 128 = 196,608
+launched warps             = 1536 × 4   = 6,144
+```
+
+The grid is one-dimensional even though the output tensor is two-dimensional. The GPU entry converts a flat group index back into `(token row, channel)`. The grid's 1,536 blocks cover the output; the SMs schedule those blocks as resources allow. These are logical launch counts, not a measurement of simultaneous residency.
+
+The two occurrences of 32 above have different jobs: `warp_size=32` is the number of threads in a warp; `NUM_WAVES=32` is a configurable multiplier used to cap the grid. Neither is the SIMD width, which is 8 here.
+
+`MOJO_ELEMENTWISE_ELEMS_PER_THREAD` defaults to 4 on NVIDIA. It unrolls the grid-stride loop; the launcher explicitly does not divide the block count by 4. In this example, each thread has only one in-range group. The exact bounds check is shown in 01.5.
+
+SOURCE · [[cuda_targets|comptime NvidiaBlackwellFamily|warp size and thread capacity]], [[cuda_targets|comptime _b100_target|SIMD target width shared by B200]], [[cuda_targets|comptime B200|B200 target record]], [[simd_info|def simd_width_of[|dtype-to-width formula]], [[elementwise_gpu|comptime default_block_size =|explicit B200 block size]], [[elementwise_gpu|var num_blocks: Int = clamp|grid formula]].
+
+If the dtype, output shape, target or compile-time launch defines change, repeat this calculation. Enabling the optional CLC path can select `_ClcKernel.__call__` instead; this walkthrough follows the source's default `False` setting. SOURCE · [[elementwise_gpu|comptime _USE_CLC_WORK_STEALING|default flag]], [[elementwise_gpu|comptime if _USE_CLC_WORK_STEALING and|alternative dispatch guard]].
+
+### embedding-grid | 01.4 · Zoom from the grid into one block, warp and thread
+One output row contains `3072 / 8 = 384` callback groups. One block has 128 threads, so three blocks cover a row. Each block stores `128 × 8 = 1024` values.
+
+```text
+ONE GPU · output [512 token rows, 3072 channels]
+                          channels
+                  0…1023       1024…2047      2048…3071
+token row 0      [block  0]     [block  1]     [block  2]
+token row 1      [block  3]     [block  4]     [block  5]
+   ...
+token row 5      [block 15]     [block 16]     [block 17]
+   ...
+token row 511    [block1533]    [block1534]    [block1535]
+
+Block 15 · token row 5, channels 0…1023
+┌───────────┬───────────────┬─────────────────┬────────────────┐
+│ Warp     │ thread_idx.x  │ Output channels │ Values / warp  │
+├───────────┼───────────────┼─────────────────┼────────────────┤
+│ 0        │   0…31        │   0…255         │ 32 × 8 = 256   │
+│ 1        │  32…63        │ 256…511         │ 32 × 8 = 256   │
+│ 2        │  64…95        │ 512…767         │ 32 × 8 = 256   │
+│ 3        │  96…127       │ 768…1023        │ 32 × 8 = 256   │
+└───────────┴───────────────┴─────────────────┴────────────────┘
+
+Zoom into warp 0:
+  thread  0 / lane  0 → channels   0…7
+  thread  1 / lane  1 → channels   8…15
+  thread 12 / lane 12 → channels  96…103
+  thread 31 / lane 31 → channels 248…255
+```
+
+{SHAPE:SIMD width 8 means eight values inside one thread. A warp contains 32 such threads.} The warp issues instructions for its lanes, and each lane uses its own coordinate and register values. Adjacent lanes address adjacent groups of embedding channels, which suits coalesced memory access.
+
+There is no warp-tile dot product here. Each thread copies its own eight embedding values to eight output coordinates; these threads do not add their channels together. For token 25,011, all three blocks for row 5 read different portions of the same local embedding row 3 on rank 1. The later allreduce sums rank contributions to each matching output coordinate.
+
+The earlier illustrative `100…107` range has been replaced by {SHAPE:96…103}: the actual width-8 groups in this aligned row start at multiples of 8. SOURCE · [[elementwise_gpu|def _start_indices_of_nth_element[|row-major coordinate conversion]], [[elementwise_gpu|var tid = thread_idx.x + Self.block_size * block_idx.x|GPU thread index and stride]].
+
+### embedding-thread | 01.5 · Follow block 15, thread 12 line by line
+Watch GPU 2, whose code rank is 1. Set `ID[5]=25011`. Rank 1 owns this ID, so the safe local index for token row 5 is 3 and the output mask is 1.
+
+```text
+1 · GPU IDs
+    block_idx.x=15        thread_idx.x=12
+    warp=12//32=0         lane=12%32=12
+
+2 · _GridStrideKernel.__call__ computes its group index
+    tid    = 12 + 128 × 15 = 1932
+    stride = 128 × 1536    = 196608
+    base_idx=1932, e=0 → idx=1932
+
+3 · _start_indices_of_nth_element converts the flat value offset
+    flat = idx × simd_width = 1932 × 8 = 15456
+    t    = 15456 // 3072 = 5
+    d    = 15456 %  3072 = 96
+    {GPU:self.func[8,8](Coord(5,96))}
+
+4 · gather_elementwise_fn passes the coordinates to its wrapper
+    coords=(5,96), axis=0
+    indices_shape=[512], input_shape=[25008,3072]
+    output_shape=[512,3072]
+
+5 · gather_elementwise_fn_wrapper locates the source row
+    indices_index=(5)
+    data_index = indices_fn[1]((5)) = 3
+    normalized_coords=3             [valid nonnegative index]
+    data_indices=(3,96)             [replace axis 0; retain channel 96]
+
+6 · load eight BF16 values into this thread
+    {MEM:input_fn[8,8]((3,96))}
+      → input._lambda_load[width=8,element_alignment=8]((3,96))
+      → E_1[3,96], E_1[3,97], …, E_1[3,103]
+
+7 · store eight values at the original output coordinates
+    {MEM:output_fn[8,8]((5,96), data)}
+      → output._lambda_store[width=8,element_alignment=8](...)
+      → output[5,96], output[5,97], …, output[5,103]
+```
+
+The wrapper's `comptime for` loops build coordinate components. With rank-1 indices and a rank-2 input, `skip_factor=0`: it takes output coordinate 0 to find the token ID, replaces that coordinate with the ID, and keeps output coordinate 1 as the channel. It also normalises negative indices and checks bounds; our safe index 3 remains unchanged. The registered callback overload selects `has_prefetch=False`.
+
+Here `width=8` is eight BF16 values. `element_alignment=8` is an alignment promise in elements, corresponding to 16 bytes for BF16. The row length 3,072 is divisible by 8, so the GPU entry selects its aligned SIMD branch and has no scalar tail.
+
+```text
+The four unrolled e cases for THIS thread:
+ e=0 → idx=  1932 → below 196608 → do the eight-value gather
+ e=1 → idx=198540 → out of range → skip
+ e=2 → idx=395148 → out of range → skip
+ e=3 → idx=591756 → out of range → skip
+
+The next base_idx would be 1932 + 4×196608 = 788364: loop finished.
+Each launched thread therefore invokes the width-8 callback once here.
+
+For contiguous BF16 buffers, measured from their respective logical bases:
+ source element offset = 3×3072 + 96 =  9312 → byte offset 18624
+ output element offset = 5×3072 + 96 = 15456 → byte offset 30912
+ Each operation covers eight values / 16 bytes.
+```
+
+The values are learned weights, so their numerical contents are left as `E_1[3,96…103]`. On a rank that does not own ID 25,011, the same output coordinates use safe local row 0 and the rank's output mask makes the contribution zero.
+
+SOURCE · [[elementwise_gpu|struct _GridStrideKernel[|complete GPU entry]], [[elementwise_gpu|def _start_indices_of_nth_element[|flat-to-row/column mapping]], [[gather_gpu|def gather_elementwise_fn_wrapper[|index mapping, load and store]], [[gather_adapter|struct Gather:|accessor definitions]].
+
+### embedding-memory | 01.6 · Buffers, fusion and synchronisation
+The Python expression `self.weight[start:end].to(device)` records placement of the vocabulary shard. Compiled preparation and runtime buffer management supply device storage before gather reads it. {MEM:The gather entry reads the existing shard and writes the supplied output view}; it does not allocate another embedding table for each thread or request shared staging for a matrix tile.
+
+```text
+GPU global memory                One thread's registers        GPU global memory
+E_1[25008,3072] ── input_fn ─────→ eight BF16 values ── output_fn ──→ H_part[512,3072]
+                                  thread's own (t,d), ID
+
+For thread 12 in block 15:
+E_1[3,96…103] ───────────────────────────────────────────────────→ H_part[5,96…103]
+
+Logical BF16 output size on one GPU:
+512 × 3072 × 2 bytes = 3,145,728 bytes = 3 MiB
+The output stays on the GPU for masking, allreduce and later decoder work.
+```
+
+`input_fn`, `indices_fn` and `output_fn` are accessor callbacks. For plain buffers they load and store the coordinates shown above. Their fused tensor types also allow the compiler to include surrounding operations in an accessor. The safe-index calculation and output mask must still have the Python formula's meaning; proving whether they became separate buffers/kernels or fused expressions requires inspection of the compiled graph. The output store here is a device-memory write, not a device-to-host copy.
+
+```text
+ORDER ON ONE GPU · default grid-stride entry
+predecessor operations make shard / ID operands ready
+                      │
+                      ▼
+{SYNC:with PDL():}  wait for predecessor grids on entry
+    threads independently gather and store their coordinates
+                each thread writes disjoint output values
+    release dependent grids on exit
+                      │
+                      ▼
+masked rank contributions ready
+                      │
+                      ▼
+allreduce across the eight GPUs → replicated H → DP split
+```
+
+This entry has no `barrier()`, warp reduction or shared-memory handoff between gather threads. The selected `_GridStrideKernel` uses `PDL` for ordering with other kernels. Cross-GPU allreduce uses its own peer synchronisation protocol; a block barrier could only coordinate threads of one block.
+
+SOURCE · [[embedding|embedding_shard = self.weight|shard placement]], [[gather_adapter|struct Gather:|fused input/output accessors]], [[grid_controls|struct PDL[|predecessor wait and dependent release]], [[allreduce_gpu||collective implementation]]. The source snippets in these cells are exact local code, with links to the complete files. No GPU execution or occupancy measurement was performed.
 
 @@ norm-math | 02 · Pre-attention, pre-MoE and final RMSNorm
 The same operation family appears at three3072-channel sites: before attention, before MoE and after the last decoder block. Each site has its own gamma Weight. They do not share learned gamma just because they share code.

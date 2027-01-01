@@ -472,5 +472,29 @@
     "lines": 902,
     "sha256": "3876f6286d2616cc070c18bafe7aa650238f3f7e18cada38c28b56e4d58143a7",
     "revision": "6effe9dbc502b0d4d83b214c72fe2ed549c1a2d7"
+  },
+  "elementwise_host": {
+    "path": "max/mojo/max/algorithm/functional.mojo",
+    "lines": 486,
+    "sha256": "8dc1eef96964774488926da356bd9180f20c4c41db08b50b9238d874d074218b",
+    "revision": "c93b1bf29a639c06a9e547dd6fe41c22575b29a2"
+  },
+  "cuda_targets": {
+    "path": "max/mojo/max/_plugin/cuda/targets.mojo",
+    "lines": 957,
+    "sha256": "068cc0363adade340cacdb3252e574f737e362de0a325b623948485a3941bb3f",
+    "revision": "c93b1bf29a639c06a9e547dd6fe41c22575b29a2"
+  },
+  "simd_info": {
+    "path": "Mojo/stdlib/std/sys/info.mojo",
+    "lines": 1872,
+    "sha256": "d007e3f21db040b4c83db15fd85838db11b9b4006953202fe2dfeb847a00b3ca",
+    "revision": "c93b1bf29a639c06a9e547dd6fe41c22575b29a2"
+  },
+  "grid_controls": {
+    "path": "max/mojo/max/gpu/primitives/grid_controls.mojo",
+    "lines": 243,
+    "sha256": "a5d510d57ac7ac4f1de6516f9340f5754ec30da3e9812ccf051f42c9a04c56ea",
+    "revision": "c93b1bf29a639c06a9e547dd6fe41c22575b29a2"
   }
 }

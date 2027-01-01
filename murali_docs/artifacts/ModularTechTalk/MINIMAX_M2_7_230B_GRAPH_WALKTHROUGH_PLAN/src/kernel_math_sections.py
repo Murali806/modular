@@ -22,7 +22,8 @@ def code_color(text):
 
 def excerpt(alias, needle, length, title):
     lines = (ROOT/FILES[alias]).read_text().splitlines()
-    start = next(i for i,l in enumerate(lines) if needle in l)
+    exact = re.fullmatch(r'@(\d+)', needle)
+    start = int(exact[1]) - 1 if exact else next(i for i,l in enumerate(lines) if needle in l)
     text = '\n'.join(f'{i+1:5}  {line}' if line else f'{i+1:5}'
                      for i,line in enumerate(lines[start:start+length], start))
     return ('<details class="comment"><summary>Source excerpt · '+html.escape(title)+'</summary><div><p>'+
@@ -41,7 +42,6 @@ def animation(title, boxes, frames):
 
 SNIPPETS = {
  'kernel-contract': [('device_mojo','def enqueue_function',24,'host launch API')],
- 'embedding-math': [('embedding','def _per_device_call',38,'vocabulary interval, safe index and gather'),('gather_gpu','def _gather_impl',30,'gather body contract')],
  'norm-math': [('rms_body','var ssq = row.reduce',49,'reduction, normalization, gamma and cast order')],
  'quant-math': [('quant_gpu','comptime group_size = num_cols',16,'derive group/thread dimensions'),('quant_gpu','var kernel = _QuantizeFp8Kernel',43,'selected kernel and row-bounded grid')],
  'qkv-math': [('attention','def wqkv',16,'join Q/K/V declarations'),('qkv_kernel','var scratch_buffer = context.enqueue_create_buffer',21,'allocate selected FP8 GEMM scratch'),('quant_gpu','def value_epilogue_wrapper',24,'SM100 matmul followed by mapped epilogue')],
@@ -64,8 +64,79 @@ SNIPPETS = {
 }
 
 
+EMBEDDING_SNIPPETS = {
+ 'embedding-shards': [
+   ('embedding', 'def _per_device_call', 34, 'shard, safe local index, gather and mask'),
+   ('embedding', '# Broadcast indices to all devices.', 10, 'broadcast IDs, gather on every rank, then allreduce'),
+   ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
+ ],
+ 'embedding-call-path': [
+   ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks'),
+   ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),
+   ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch'),
+   ('elementwise_host', 'def _elementwise_impl[', 77, 'CPU, plugin and standard GPU branches'),
+ ],
+ 'embedding-launch': [
+   ('cuda_targets', 'comptime NvidiaBlackwellFamily', 8, 'warp size and resident thread capacity'),
+   ('cuda_targets', 'comptime _b100_target', 17, '128-bit SIMD target used by B200'),
+   ('cuda_targets', 'comptime B200', 18, 'source B200 record with 148 SMs'),
+   ('simd_info', 'def simd_width_of[', 16, 'SIMD width equals target bits divided by value bits'),
+   ('elementwise_gpu', 'comptime registers_per_thread = 255', 30, 'B200 block size and NVIDIA loop-unroll defaults'),
+   ('elementwise_gpu', '@527', 42, 'grid calculation, kernel construction and ctx.enqueue_function'),
+ ],
+ 'embedding-grid': [
+   ('elementwise_gpu', 'def _start_indices_of_nth_element[', 28, 'flat element offset to output coordinates'),
+ ],
+ 'embedding-thread': [
+   ('elementwise_gpu', 'struct _GridStrideKernel[', 87, 'complete callable GPU entry, including bounds and tail handling'),
+   ('gather_gpu', 'var indices_index = DynamicCoord[.int64, indices_shape.size]()', 62, 'token ID lookup, input coordinates, SIMD load and output store'),
+ ],
+ 'embedding-memory': [
+   ('grid_controls', 'struct PDL[', 41, 'wait for predecessor grids and release dependents'),
+ ],
+}
+
+
+def embedding_body(raw, stepper):
+    """Keep the gather walkthrough and its exact source beside each topic."""
+    parts = re.split(r'^### ', raw, flags=re.M)
+    body = prose(parts[0])
+    for part in parts[1:]:
+        head, content = part.split('\n', 1)
+        ident, title = head.split(' | ', 1)
+        detail = prose(content)
+        if ident == 'embedding-thread':
+            detail += stepper
+        for args in EMBEDDING_SNIPPETS.get(ident, []):
+            detail += excerpt(*args)
+        body += (f'<details class="comment" id="{html.escape(ident)}">'
+                 f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
+    return body
+
+
 def animations():
     out={}
+    out['embedding-math']=animation(
+      'Watch · GPU 2 / block 15 / thread 12',
+      ['GPU IDs', 'group index', '(t,d)', 'local ID', 'input view', '8 values', 'output store', 'bounds / done'],
+      [
+        dict(title='All threads enter _GridStrideKernel.__call__; follow one thread',active=[0],
+             watch='block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\nOutput domain=[512,3072]. Source shard=E_1[25008,3072].'),
+        dict(title='Compute this thread’s packed callback group',active=[1],done=[0],
+             watch='tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\nbase_idx=1932; e=0; idx=base_idx+e*stride=1932'),
+        dict(title='Convert the flat value offset to token row and channel',active=[2],done=[0,1],
+             watch='flat = idx * 8 = 15456\nt = 15456 // 3072 = 5; d = 15456 % 3072 = 96\nself.func[8,8](Coord(5,96)) → gather_elementwise_fn'),
+        dict(title='Read the safe local token ID',active=[3],done=[0,1,2],
+             watch='coords=(5,96); axis=0 → indices_index=(5)\nID[5]=25011; rank 1 starts at 25008; valid=1\nindices_fn[1]((5)) → local ID 25011-25008=3'),
+        dict(title='Build the source coordinate while keeping the output coordinate',active=[4],done=[0,1,2,3],
+             watch='data_indices=(3,96); output coords stay (5,96)\n0 <= 3 < 25008: the safe row is in range.\nSource element offset=3*3072+96=9312.'),
+        dict(title='Load eight embedding values into this thread',active=[5],done=[0,1,2,3,4],
+             watch='input_fn[8,8]((3,96)) → input._lambda_load(...)\ndata = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum.'),
+        dict(title='Store those eight values at eight different output channels',active=[6],done=[0,1,2,3,4,5],
+             watch='output_fn[8,8]((5,96), data) → output._lambda_store(...)\noutput[5,96…103] receives the eight values; this rank’s mask=1.\nOutput byte offset=(5*3072+96)*2=30912.'),
+        dict(title='The remaining unrolled groups are outside this output',active=[7],done=[0,1,2,3,4,5,6],
+             watch='e=1 → idx=198540; e=2 → 395148; e=3 → 591756\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel.'),
+      ])
     out['norm-math']=animation('Watch · one3072-channel RMSNorm row', [f'channels {512*i}…{512*(i+1)-1}' for i in range(6)], [
       dict(title='Load six512-value regions of the same row',active=list(range(6)),watch='Illustrative values in region g are all g+1. Gamma=1.\nThe tensor still has shape[64,3072]; we watch token5 only.'),
       *[dict(title=f'Region{i}: add512×{i+1}² to the row sum',active=[i],done=list(range(i)),watch=f'partial={512*(i+1)**2}\nrunning sum after region{i}={512*sum(j*j for j in range(1,i+2))}') for i in range(6)],
@@ -102,8 +173,11 @@ def build():
     anim=animations();sections=[]
     for part in re.split(r'^@@ ',(HERE/'kernel_math.md').read_text(),flags=re.M)[1:]:
         head,raw=part.split('\n',1);ident,title=head.split(' | ',1)
-        body=prose(raw)
-        if ident in anim:body+=anim[ident]
+        if ident == 'embedding-math':
+            body=embedding_body(raw, anim[ident])
+        else:
+            body=prose(raw)
+            if ident in anim:body+=anim[ident]
         for args in SNIPPETS.get(ident,[]):body+=excerpt(*args)
         sections.append((ident,title,body))
     return sections
