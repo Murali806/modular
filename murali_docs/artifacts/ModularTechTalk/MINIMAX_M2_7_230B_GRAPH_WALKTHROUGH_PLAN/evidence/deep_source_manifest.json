@@ -514,5 +514,11 @@
     "lines": 349,
     "sha256": "db0009993cd58a6a3ba6cf5eeab4a12df7955646e581643978a813563a307b32",
     "revision": "e81c42994d9c5aae63e53c81756bc6ed4e61b08a"
+  },
+  "l_gather_tensor_access": {
+    "path": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
+    "lines": 2775,
+    "sha256": "1deced8b89befece6d1db2349be4155d890032582aed0cbb61e0fc5464e006d0",
+    "revision": "0677de46f640ca99e5e3c9c28cd31c18270b9a56"
   }
 }

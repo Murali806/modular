@@ -28738,5 +28738,35 @@
     "path": "max/python/max/nn/comm/allreduce.py",
     "needle": "def __call__",
     "line": 69
+  },
+  {
+    "alias": "l_graph_gather",
+    "path": "max/python/max/graph/ops/gather.py",
+    "needle": "rmo.MoGatherOp,",
+    "line": 77
+  },
+  {
+    "alias": "device_mojo",
+    "path": "max/mojo/max/gpu/host/_legacy/device_context.mojo",
+    "needle": "FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,",
+    "line": 5202
+  },
+  {
+    "alias": "device_mojo",
+    "path": "max/mojo/max/gpu/host/_legacy/device_context.mojo",
+    "needle": "host_args=(func,),",
+    "line": 5283
+  },
+  {
+    "alias": "l_gather_tensor_access",
+    "path": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
+    "needle": "def _lambda_load[",
+    "line": 1753
+  },
+  {
+    "alias": "l_gather_tensor_access",
+    "path": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
+    "needle": "def _fused_load[",
+    "line": 1724
   }
 ]

@@ -169,40 +169,51 @@ For token row t=5, ID[5]=25011:
    └─ <a class="source" href="deep_sources.html?file=dp&amp;line=121#L121" target="_blank" rel="noopener" title="max/python/max/nn/data_parallelism/split_batch.py · L121">split_batch_replicated ↗</a>(devices, h, offsets, ..., data_parallel_splits)
       ├─ derive each rank&#x27;s token slice from request boundaries
       ├─ slice its already-replicated H and rebase its row offsets
-      └─ our eight equal requests → H_local[64,3072] on each GPU</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Host call stack → enqueued object → GPU callback</summary><div><p>The graph supplies a prepared output tensor, the local embedding shard and token-index operands to <code>Gather.execute</code>. Its three Mojo callbacks describe how to read a token ID, read embedding values and write output values. The callback bodies become part of GPU code; they are not Python calls made from GPU threads.</p><pre class="diagram text"><code>GRAPH PREPARATION · Python records the operation
-VocabParallelEmbedding._per_device_call(...)
-└─ ops.gather(embedding_shard, safe_local_ids, axis=0)
+      └─ our eight equal requests → H_local[64,3072] on each GPU</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Host call stack → enqueued object → GPU callback</summary><div><p><mark class="hl-gpu">The host enqueues k.</mark> Inside <code>k</code>, the <code>func</code> field holds <code>gather_elementwise_fn</code>. That closure holds <code>input_fn</code> and <code>indices_fn</code>, which carry the accessors for <code>embedding_shard</code> and <code>safe_local_ids</code>. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.</p><p>In the Python source, <code>safe_local_ids</code> is the guide&#x27;s name for <code>indices</code> after subtracting <code>vocab_start_index</code> and applying <code>input_mask</code>. At trace time, both it and <code>embedding_shard</code> are symbolic tensors. <code>ops.gather</code> records them as the named <code>input</code> and <code>indices</code> operands of <code>rmo.MoGatherOp</code>, with <code>axis=0</code>. The adapter registered for <code>mo.gather</code> receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · <a class="source" href="deep_sources.html?file=embedding&amp;line=252#L252" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L252">embedding call site ↗</a>, <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=77#L77" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L77">named graph operands ↗</a>, <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">registered Mojo adapter ↗</a>.</p><pre class="diagram text"><code>GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
+embedding_shard [25008,3072]    →   input                       → input_fn  {var input}
+safe_local_ids [512]            →   indices                     → indices_fn {var indices}
+gather result [512,3072]        →   output destination          → output_fn {var output}
 
-EXECUTION ON HOST · compiled Mojo adapter and launch helpers
-Gather.execute(output, input, indices, ctx)
-├─ input_fn       → input._lambda_load(coords)
-├─ indices_fn     → indices._fused_load(coords)
-├─ output_fn      → output._lambda_store(coords, val)
-└─ gather(..., input_fn, indices_fn, output_fn, context=ctx)
-   └─ <mark class="hl-host">_gather_impl</mark>(...)
-      ├─ validate shapes; return early for empty input
-      ├─ create gather_elementwise_fn capturing shapes and accessors
-      └─ elementwise[simd_width=target_simd_width, target=target](
-             gather_elementwise_fn, Coord(output_shape), context)
-         └─ _elementwise_impl → standard GPU branch
-            └─ _elementwise_impl_gpu → choose block size / grid-stride path
-               └─ _elementwise_impl_gpu_grid_stride
-                  ├─ k = _GridStrideKernel(func, shape, counts, ...)
-                  │     k.func = gather_elementwise_fn
+HOST · follow the values passed at each call
+<a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Gather.execute ↗</a>(output, input, indices, ctx)
+├─ input_fn      captures input   → calls input._lambda_load(coords)
+├─ indices_fn    captures indices → calls indices._fused_load(coords)
+├─ output_fn     captures output  → calls output._lambda_store(coords, val)
+└─ gather(Axis(0, input.rank), input.shape(), indices.shape(), output.shape(),
+          input_fn=input_fn, indices_fn=indices_fn, output_fn=output_fn, context=ctx)
+   └─ <mark class="hl-host">_gather_impl</mark>(axis, input_shape, indices_shape, output_shape, ..., context)
+      ├─ validate shapes and skip empty input
+      ├─ create gather_elementwise_fn(idx) with a capture list
+      │  {var axis, var input_shape, var indices_shape, var output_shape,
+      │   var input_fn, var indices_fn, var output_fn, ...}
+      └─ elementwise(gather_elementwise_fn, Coord(output_shape), context)
+         └─ _elementwise_impl(func, shape, context)  ← func = gather_elementwise_fn
+            └─ _elementwise_impl_gpu(func, shape=shape, ctx=...)
+               └─ _elementwise_impl_gpu_grid_stride(func=func, shape=..., ctx=ctx)
+                  ├─ k = _GridStrideKernel(func, shape, packed counts, ...)
+                  │      k.func = func
                   └─ <mark class="hl-gpu">ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)</mark>
-                     │
-                     ▼
-EXECUTION ON GPU · each launched thread enters the same specialised entry
-<mark class="hl-gpu">_GridStrideKernel.__call__()</mark>
-├─ compute tid, stride, packed group idx
-├─ _start_indices_of_nth_element(idx × width, shape) → (t,d)
-└─ self.func[width,alignment](Coord(t,d))
-   └─ gather_elementwise_fn[width,alignment](idx=(t,d))
-      └─ gather_elementwise_fn_wrapper(..., coords=(t,d))
-         ├─ indices_fn[1]((t)) → safe_local_ids[t]
-         ├─ replace the gather-axis coordinate with that local ID
-         ├─ input_fn[width,alignment]((local_id,d)) → embedding values
-         └─ output_fn[width,alignment]((t,d), values) → output store</code></pre><p><code>k</code> carries the shape, group counts and captured callback. The callback in turn retains operand views and accessors. The compiler specialises and can inline these helper calls into the entry. There is no separate kernel launch for every <code>gather_elementwise_fn</code> call.</p><p>For this gather, <code>input_shape=[25008,3072]</code>, <code>indices_shape=[512]</code>, <code>output_shape=[512,3072]</code> and <code>axis=0</code>. The last input axis is 1, so <code>_gather_impl</code> takes its vector-width branch. Gathering along the last axis would select width 1 instead.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">correct registered Gather adapter ↗</a>, <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">callback and axis branch ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_host&amp;line=238#L238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo · L238">CPU / plugin / standard GPU dispatcher ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=828#L828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L828">GPU configuration ↗</a>. The adapter link deliberately selects <code>Gather</code>, not the separate <code>GatherND</code> class.</p><details class="comment"><summary>Source excerpt · Gather.execute and its three accessor callbacks</summary><div><p><a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Open the complete source ↗</a> · L2039–2104</p><pre class="diagram"><code> 2039  <span class="tok-key">struct</span> Gather:
+                     └─ launch overload passes host_args=(k,) to the GPU
+
+WHAT THE SINGLE KERNEL ARGUMENT CARRIES · source-level view
+k : _GridStrideKernel
+├─ shape = [512,3072] and packed/tail counts for assigning thread work
+└─ func = gather_elementwise_fn
+   ├─ axis = 0 and input, index and output shapes
+   ├─ input_fn   → captured input accessor    → embedding_shard
+   ├─ indices_fn → captured index accessor    → safe_local_ids
+   └─ output_fn  → captured output accessor   → gather destination</code></pre><p><code>{var input}</code> and <code>{var indices}</code> copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, <code>DeviceContext.enqueue_function</code> uses <code>FuncType.__call__</code> as the entry and passes <code>func</code> by its host layout using <code>host_args=(func,)</code>. There the name <code>func</code> refers to <code>k</code> itself. Inside the GPU entry, <code>self</code> is that kernel argument, and <code>self.func</code> is the inner gather closure. SOURCE · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=886#L886" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L886">closure capture list ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">constructor and enqueue ↗</a>, <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5202#L5202" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5202">register-passable launch overload ↗</a>, <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">single kernel argument ↗</a>.</p><p>The accessor is how the thread gets the logical value. For <code>input_fn</code>, <code>_lambda_load</code> invokes the load functor for the shard. For <code>indices_fn</code>, <code>_fused_load</code> reads a buffer when the safe IDs were materialized, or invokes the compiled input functor if there is input fusion. Both routes return the same safe local ID. A compiler dump would show which route this particular graph uses. SOURCE · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1753#L1753" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1753">load functor dispatch ↗</a>, <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1724#L1724" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1724">fused or direct index read ↗</a>.</p><pre class="diagram text"><code>GPU · same rank 1 / block 15 / thread 12 example as 01.5
+<a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">_GridStrideKernel.__call__ ↗</a>(self=k)
+├─ derive output coordinate from thread ID and grid stride → (t,d) = (5,96)
+└─ self.func[8,8](Coord(5,96))
+   └─ gather_elementwise_fn[8,8](idx=Coord(5,96))
+      └─ <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=600#L600" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L600">gather_elementwise_fn_wrapper ↗</a>(..., coords=(5,96))
+         ├─ indices_fn[1](Coord(5)) → safe_local_ids[5] = 3
+         │  Rank 1 owns global token 25011. Its shard starts at 25008.
+         ├─ use that row and retain channel 96 → input coordinate (3,96)
+         ├─ input_fn[8,8](Coord(3,96)) → embedding_shard[3,96:104]
+         │  Read eight BF16 channels 96 through 103.
+         └─ output_fn[8,8](Coord(5,96), values) → destination row 5, channels 96–103</code></pre><p>For this gather, <code>input_shape=[25008,3072]</code>, <code>indices_shape=[512]</code>, <code>output_shape=[512,3072]</code> and <code>axis=0</code>. The last input axis is 1, so <code>_gather_impl</code> takes its vector-width branch. Gathering along the last axis would select width 1 instead.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">correct registered Gather adapter ↗</a>, <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">callback and axis branch ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_host&amp;line=238#L238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo · L238">CPU / plugin / standard GPU dispatcher ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=828#L828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L828">GPU configuration ↗</a>. The adapter link deliberately selects <code>Gather</code>, not the separate <code>GatherND</code> class.</p><details class="comment"><summary>Source excerpt · Gather.execute and its three accessor callbacks</summary><div><p><a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Open the complete source ↗</a> · L2039–2104</p><pre class="diagram"><code> 2039  <span class="tok-key">struct</span> Gather:
  2040      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Registers the `mo.gather` graph op with the graph compiler.&quot;</span><span class="tok-string">&quot;&quot;</span>
  2041
  2042      @staticmethod

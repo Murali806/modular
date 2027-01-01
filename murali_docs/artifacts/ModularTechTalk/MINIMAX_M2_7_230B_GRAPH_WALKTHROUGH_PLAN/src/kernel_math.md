@@ -146,46 +146,65 @@ GRAPH FORWARD · Python records these operations for compiled execution
 ```
 
 ### embedding-call-path | 01.2 · Host call stack → enqueued object → GPU callback
-The graph supplies a prepared output tensor, the local embedding shard and token-index operands to `Gather.execute`. Its three Mojo callbacks describe how to read a token ID, read embedding values and write output values. The callback bodies become part of GPU code; they are not Python calls made from GPU threads.
+{GPU:The host enqueues k.} Inside `k`, the `func` field holds `gather_elementwise_fn`. That closure holds `input_fn` and `indices_fn`, which carry the accessors for `embedding_shard` and `safe_local_ids`. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.
+
+In the Python source, `safe_local_ids` is the guide's name for `indices` after subtracting `vocab_start_index` and applying `input_mask`. At trace time, both it and `embedding_shard` are symbolic tensors. `ops.gather` records them as the named `input` and `indices` operands of `rmo.MoGatherOp`, with `axis=0`. The adapter registered for `mo.gather` receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · [[embedding|result = ops.gather(embedding_shard, indices, axis=0)|embedding call site]], [[l_graph_gather|rmo.MoGatherOp,|named graph operands]], [[gather_adapter|struct Gather:|registered Mojo adapter]].
 
 ```text
-GRAPH PREPARATION · Python records the operation
-VocabParallelEmbedding._per_device_call(...)
-└─ ops.gather(embedding_shard, safe_local_ids, axis=0)
+GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
+embedding_shard [25008,3072]    →   input                       → input_fn  {var input}
+safe_local_ids [512]            →   indices                     → indices_fn {var indices}
+gather result [512,3072]        →   output destination          → output_fn {var output}
 
-EXECUTION ON HOST · compiled Mojo adapter and launch helpers
-Gather.execute(output, input, indices, ctx)
-├─ input_fn       → input._lambda_load(coords)
-├─ indices_fn     → indices._fused_load(coords)
-├─ output_fn      → output._lambda_store(coords, val)
-└─ gather(..., input_fn, indices_fn, output_fn, context=ctx)
-   └─ {HOST:_gather_impl}(...)
-      ├─ validate shapes; return early for empty input
-      ├─ create gather_elementwise_fn capturing shapes and accessors
-      └─ elementwise[simd_width=target_simd_width, target=target](
-             gather_elementwise_fn, Coord(output_shape), context)
-         └─ _elementwise_impl → standard GPU branch
-            └─ _elementwise_impl_gpu → choose block size / grid-stride path
-               └─ _elementwise_impl_gpu_grid_stride
-                  ├─ k = _GridStrideKernel(func, shape, counts, ...)
-                  │     k.func = gather_elementwise_fn
+HOST · follow the values passed at each call
+[[gather_adapter|struct Gather:|Gather.execute]](output, input, indices, ctx)
+├─ input_fn      captures input   → calls input._lambda_load(coords)
+├─ indices_fn    captures indices → calls indices._fused_load(coords)
+├─ output_fn     captures output  → calls output._lambda_store(coords, val)
+└─ gather(Axis(0, input.rank), input.shape(), indices.shape(), output.shape(),
+          input_fn=input_fn, indices_fn=indices_fn, output_fn=output_fn, context=ctx)
+   └─ {HOST:_gather_impl}(axis, input_shape, indices_shape, output_shape, ..., context)
+      ├─ validate shapes and skip empty input
+      ├─ create gather_elementwise_fn(idx) with a capture list
+      │  {var axis, var input_shape, var indices_shape, var output_shape,
+      │   var input_fn, var indices_fn, var output_fn, ...}
+      └─ elementwise(gather_elementwise_fn, Coord(output_shape), context)
+         └─ _elementwise_impl(func, shape, context)  ← func = gather_elementwise_fn
+            └─ _elementwise_impl_gpu(func, shape=shape, ctx=...)
+               └─ _elementwise_impl_gpu_grid_stride(func=func, shape=..., ctx=ctx)
+                  ├─ k = _GridStrideKernel(func, shape, packed counts, ...)
+                  │      k.func = func
                   └─ {GPU:ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)}
-                     │
-                     ▼
-EXECUTION ON GPU · each launched thread enters the same specialised entry
-{GPU:_GridStrideKernel.__call__()}
-├─ compute tid, stride, packed group idx
-├─ _start_indices_of_nth_element(idx × width, shape) → (t,d)
-└─ self.func[width,alignment](Coord(t,d))
-   └─ gather_elementwise_fn[width,alignment](idx=(t,d))
-      └─ gather_elementwise_fn_wrapper(..., coords=(t,d))
-         ├─ indices_fn[1]((t)) → safe_local_ids[t]
-         ├─ replace the gather-axis coordinate with that local ID
-         ├─ input_fn[width,alignment]((local_id,d)) → embedding values
-         └─ output_fn[width,alignment]((t,d), values) → output store
+                     └─ launch overload passes host_args=(k,) to the GPU
+
+WHAT THE SINGLE KERNEL ARGUMENT CARRIES · source-level view
+k : _GridStrideKernel
+├─ shape = [512,3072] and packed/tail counts for assigning thread work
+└─ func = gather_elementwise_fn
+   ├─ axis = 0 and input, index and output shapes
+   ├─ input_fn   → captured input accessor    → embedding_shard
+   ├─ indices_fn → captured index accessor    → safe_local_ids
+   └─ output_fn  → captured output accessor   → gather destination
 ```
 
-`k` carries the shape, group counts and captured callback. The callback in turn retains operand views and accessors. The compiler specialises and can inline these helper calls into the entry. There is no separate kernel launch for every `gather_elementwise_fn` call.
+`{var input}` and `{var indices}` copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, `DeviceContext.enqueue_function` uses `FuncType.__call__` as the entry and passes `func` by its host layout using `host_args=(func,)`. There the name `func` refers to `k` itself. Inside the GPU entry, `self` is that kernel argument, and `self.func` is the inner gather closure. SOURCE · [[gather_gpu|def gather_elementwise_fn[|closure capture list]], [[elementwise_gpu|var k = _GridStrideKernel|constructor and enqueue]], [[device_mojo|FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,|register-passable launch overload]], [[device_mojo|host_args=(func,),|single kernel argument]].
+
+The accessor is how the thread gets the logical value. For `input_fn`, `_lambda_load` invokes the load functor for the shard. For `indices_fn`, `_fused_load` reads a buffer when the safe IDs were materialized, or invokes the compiled input functor if there is input fusion. Both routes return the same safe local ID. A compiler dump would show which route this particular graph uses. SOURCE · [[l_gather_tensor_access|def _lambda_load[|load functor dispatch]], [[l_gather_tensor_access|def _fused_load[|fused or direct index read]].
+
+```text
+GPU · same rank 1 / block 15 / thread 12 example as 01.5
+[[elementwise_gpu|struct _GridStrideKernel[|_GridStrideKernel.__call__]](self=k)
+├─ derive output coordinate from thread ID and grid stride → (t,d) = (5,96)
+└─ self.func[8,8](Coord(5,96))
+   └─ gather_elementwise_fn[8,8](idx=Coord(5,96))
+      └─ [[gather_gpu|def gather_elementwise_fn_wrapper[|gather_elementwise_fn_wrapper]](..., coords=(5,96))
+         ├─ indices_fn[1](Coord(5)) → safe_local_ids[5] = 3
+         │  Rank 1 owns global token 25011. Its shard starts at 25008.
+         ├─ use that row and retain channel 96 → input coordinate (3,96)
+         ├─ input_fn[8,8](Coord(3,96)) → embedding_shard[3,96:104]
+         │  Read eight BF16 channels 96 through 103.
+         └─ output_fn[8,8](Coord(5,96), values) → destination row 5, channels 96–103
+```
 
 For this gather, `input_shape=[25008,3072]`, `indices_shape=[512]`, `output_shape=[512,3072]` and `axis=0`. The last input axis is 1, so `_gather_impl` takes its vector-width branch. Gathering along the last axis would select width 1 instead.
 
