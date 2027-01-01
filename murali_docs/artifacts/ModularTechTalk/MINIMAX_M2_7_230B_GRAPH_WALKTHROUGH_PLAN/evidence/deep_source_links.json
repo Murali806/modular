@@ -29098,5 +29098,137 @@
     "path": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
     "needle": "struct RMSNormFusedQuantizeDynamicScaledFP8Pattern",
     "line": 2833
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "comptime for chunk in range(Self._NCH):",
+    "line": 1125
+  },
+  {
+    "alias": "rms_monoids",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo",
+    "needle": "var r = Self.Single()",
+    "line": 520
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "# Step 1: Perform warp-level reduction for each reduction.",
+    "line": 80
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "barrier()",
+    "line": 103
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "comptime if broadcast:",
+    "line": 121
+  },
+  {
+    "alias": "l_norm",
+    "path": "max/python/max/nn/norm/rms_norm.py",
+    "needle": "self.weight = Weight(",
+    "line": 64
+  },
+  {
+    "alias": "l_norm",
+    "path": "max/python/max/nn/norm/rms_norm.py",
+    "needle": "def shard(self, devices:",
+    "line": 114
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "var result = normed.cast[dtype]()",
+    "line": 163
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "        def write[",
+    "line": 135
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "struct Row[",
+    "line": 990
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "    def reduce[",
+    "line": 1154
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "def pjoin[",
+    "line": 785
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "    def elementwise[",
+    "line": 1307
+  },
+  {
+    "alias": "rms_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo",
+    "needle": "        def input_fn[",
+    "line": 121
+  },
+  {
+    "alias": "elementwise_gpu",
+    "path": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "needle": "MOJO_ELEMENTWISE_NUM_WAVES",
+    "line": 856
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "    def _participant()",
+    "line": 1133
+  },
+  {
+    "alias": "rms_monoids",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo",
+    "needle": "        r.acc[0] = self.acc.reduce_add()",
+    "line": 521
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "        var state = M()",
+    "line": 1253
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "    if lid == 0:",
+    "line": 97
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "    var shared_mem = unsafe_stack_allocation[",
+    "line": 74
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "                output_fn[width, alignment](idx.coord, result)",
+    "line": 158
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "# Synchronize and broadcast the results to all threads",
+    "line": 128
   }
 ]

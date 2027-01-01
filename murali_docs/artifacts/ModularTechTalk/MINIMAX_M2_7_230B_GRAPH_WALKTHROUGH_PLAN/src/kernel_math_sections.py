@@ -135,42 +135,56 @@ EMBEDDING_SNIPPETS = {
 
 NORM_INPUT_NAMES = (
     '{var input}', 'input', 'input_fn', '_lambda_load', 'x', 'gamma', 'weight',
-    'g_raw', 'gamma_with_offset', '_row_regs',
+    '{var gamma}', 'g_raw', 'gamma_with_offset', '_row_regs', 'InputFn',
+    'FusedInputTensor', 'InputTensor', 'input_shape', 'xs', 'hs',
 )
 NORM_OUTPUT_NAMES = (
     '{var output}', 'output', 'output_fn', 'FusedOutputTensor', '_lambda_store',
-    'result', 'output_param_decls',
+    'result', 'output_param_decls', 'OutputFn', 'normed', 'val', 'norm_xs',
+    'norm_outs', 'norm_last_token',
 )
 NORM_SNIPPETS = {
  'norm-object-tree': [
    ('block', 'create_norm = functools.partial', 7, 'MiniMax RMSNorm factory'),
    ('l_norm', 'def __call__(self, x: TensorValue)', 23, 'cast and place gamma; record the graph op'),
+   ('l_norm', 'def shard(self, devices:', 41, 'one RMSNorm wrapper per weight replica'),
    ('block', 'last_token_per_dev =', 23, 'last-token gather, allgather, final norm and head'),
  ],
  'norm-equation': [
-   ('rms_body', '    def body[', 32, 'row body captures and FP32 square'),
-   ('rms_body', 'var ssq = row.reduce', 48, 'row sum, rsqrt, gamma and the cast order'),
+   ('rms_body', 'var ssq = row.reduce', 7, 'row sum and inverse RMS'),
+   ('rms_body', '        def write[', 34, 'gamma load and the two cast orders'),
  ],
  'norm-call-path': [
    ('l_rms_graph', '    input = TensorValue(input)', 22, 'symbolic input, weight and result'),
-   ('rowwise_gpu', 'struct _BlockKernel[', 38, 'the callable GPU entry and its row loop'),
  ],
  'norm-accessors': [
-   ('rms_adapter', '        # Shape passed via `input.shape_coord()`', 54,
-    'Mojo callbacks and compile-time row width'),
+   ('rms_adapter', 'struct ReduceRMSNorm:', 95,
+    'the complete adapter, callback captures and known-width branch'),
+   ('rms_body', '    def body[', 33, 'body captures, load closure and FP32 square'),
  ],
  'norm-launch': [
    ('rowwise_gpu', '    def dispatch_bs_default() raises', 37, 'SIMD gate and the launch arguments'),
    ('rowwise_gpu', '    # Pick BS adaptively:', 14, 'small, large and default block choices'),
  ],
- 'norm-thread': [
-   ('rowwise', '    comptime _FUSE_BYTE_BUDGET = 256', 11, 'static register-cache eligibility'),
+ 'norm-warp-cap': [
+   ('rowwise_gpu', 'comptime _WARP_TIER_CHUNK_CAP =', 12, 'default, compile-time override and tuning evidence'),
+ ],
+ 'norm-thread-map': [
    ('rowwise', '        comptime if Self._fuse:', 19, 'each thread stages two input chunks'),
  ],
- 'norm-sync': [
-   ('rms_monoids', '@510', 45, 'ReduceSum horizontal fold and parallel sum'),
+ 'norm-gpu-body': [
+   ('rowwise_gpu', 'struct _BlockKernel[', 39, 'the complete callable GPU entry and row loop'),
+ ],
+ 'norm-private-sum': [
+   ('rms_monoids', '@510', 45, 'horizontal fold and FP32 scalar parallel sum'),
+   ('rowwise', '        var state = M()', 17, 'accumulate the cached groups before pjoin'),
+ ],
+ 'norm-block-sum': [
    ('rms_block_sum', '    comptime smem_stride = n_warps + padding', 67,
-    'warp partials, shared memory, broadcast and barriers'),
+    'shared scratch, leader writes, broadcast and three barriers'),
+ ],
+ 'norm-memory': [
+   ('rowwise', '    comptime _FUSE_BYTE_BUDGET = 256', 11, 'private register-cache eligibility'),
  ],
 }
 
@@ -225,25 +239,8 @@ def animations():
         dict(title='The remaining unrolled groups are outside this output',active=[7],done=[0,1,2,3,4,5,6],
              watch='e=1 → {OUTPUT:idx=198540}; e=2 → {OUTPUT:395148}; e=3 → {OUTPUT:591756}\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel.'),
       ])
-    out['norm-math']=animation(
-      'Watch · one 3,072-channel RMSNorm row',
-      ['block → row', 'thread loads', 'private sum', 'warp sums', 'block sum', 'normalize', 'output store'],
-      [
-        dict(title='Block 5 selects row 5',active=[0],
-             watch='block_idx.x=5; grid_dim.x=64; block_dim.x=256\n{SHAPE:input row = 5}; follow thread_idx.x=12, warp 0, lane 12.'),
-        dict(title='Thread 12 loads its two chunks',active=[1],done=[0],
-             watch='stride = 256 × 8 = 2048 channels\n{SHAPE:input[5,96:104]} = eight 1s\n{SHAPE:input[5,2144:2152]} = eight 5s\nThe known-width Row path retains both chunks for the write phase.'),
-        dict(title='Thread 12 adds FP32 squares and folds its private vector',active=[2],done=[0,1],
-             watch='private acc has eight entries: each is 1² + 5² = 26\nstate.reduce() adds the eight entries → 208\n208 is only this thread’s contribution.'),
-        dict(title='The eight warps publish their eight partial sums',active=[3],done=[0,1,2],
-             watch='Each warp combines the sums from its 32 threads.\nLane 0 of each warp publishes to shared memory:\n[6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]\nBarrier 1: wait until all eight warp sums are ready.'),
-        dict(title='Warp 0 combines the eight sums; all threads read the total',active=[4],done=[0,1,2,3],
-             watch='Warp 0 lanes 0…7 read the eight scalars; lanes 8…31 contribute 0.\nWarp 0 lane 0 writes ssq=46592 to shared slot 0.\nBarrier 2: all threads can read ssq. Barrier 3: protect scratch reuse.'),
-        dict(title='Thread 12 scales its cached values using the row statistic',active=[5],done=[0,1,2,3,4],
-             watch=f'ssq/3072 = 15.1666667\ninv_rms = 1/sqrt(ssq/3072 + 1e-6) ≈ {1/math.sqrt(46592/3072+1e-6):.9f}\n{{SHAPE:gamma=1}} in the teaching row; cast x×inv_rms to BF16, then multiply gamma.'),
-        dict(title='Thread 12 writes its two channel groups',active=[6],done=[0,1,2,3,4,5],
-             watch='{OUTPUT:output[5,96:104]} = 0.255859375 per channel in the teaching row\n{OUTPUT:output[5,2144:2152]} = 1.28125 per channel\nOther threads write their own channels. SOURCE-derived example; no GPU measurement.'),
-      ])
+    from norm_watch import build as build_norm_watch
+    out['norm-math'] = build_norm_watch(code_color, NORM_INPUT_NAMES, NORM_OUTPUT_NAMES)
     frames=[]
     for p in [0,1,5,64]:
         a,b=2.0,3.0;c,s=math.cos(p),math.sin(p)
