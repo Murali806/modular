@@ -847,34 +847,494 @@ These transformations may alter load/store functors, intermediates, shared memor
 
 SOURCE · [[l_rms_fusion|struct RMSNormResidualAddPattern|residual-add fusion]] · [[l_rms_fusion|struct RMSNormFusedQuantizeDynamicScaledFP8Pattern|FP8 fusion]] · [[grid_controls|struct PDL[|grid dependency scope]] · [[rowwise_gpu|def dispatch_bs_default()|PDL launch attributes]]
 
-@@ quant-math | 03 · FP8 values, scales and real dot products
-An FP8 value alone is not the reconstructed real number. For a scale convention storing dequantization factors, x≈qx×sx and w≈qw×sw. The checkpoint's block scales and runtime activation scales must match their corresponding coordinates.
+@@ quant-math | 03 · FP8 values, scales and the GPU threads that create them
+Continue from Stage 02 with {SHAPE:X[64,3072], BF16} on one B200. This stage prepares {OUTPUT:qx[64,3072], FP8} and {OUTPUT:x_scales[24,64], FP32} for QKV projection. A scale belongs to one token and one 128-feature group. The next GEMM needs both arrays.
 
-For this block-FP8 case, activation groups contain128 input features per row, and weight scales cover128×128 weight blocks. Matrix weights are stored as[output,input]. The formula below fixes one token t and output feature n.
+SOURCE · The example retains eight configured GPUs, DP attention and EP MoE. The launch below is derived from the standalone default source path. CPU-RUN · The watch uses explicit teaching values in the full-sized tensor. GPU-LAB · It does not report a measured model launch or occupancy.
 
-```text
-k_group b = floor(k/128)
-output-scale group a = floor(n/128)
-
-C[t,n] ≈ Σ_b sx[t,b] × sw[a,b] ×
-                      Σ(k=128b…128b+127) qx[t,k] × qw[n,k]
-```
-
-The scales can change from one 128-feature chunk to the next. Multiplying one global scale at the very end would be incorrect unless all relevant scales were equal. FP32 accumulation reduces summation error but does not undo the rounding used to quantize qx/qw.
-
-Dynamic activation quantization first finds the maximum absolute value in each group, derives a representable scale, divides values by it and converts them to FP8. Zero/small groups require the source's guards. Its exact scale rounding/clamping depends on the configured scale dtype and quantization path.
+### quant-questions | 03.0 · Your Stage 01/02 questions → the reading order here
+The supplied conversation has no timestamps for individual questions. These are the questions gathered from it, with one home for each answer.
 
 ```text
-128 BF16 activation values
-   → max(abs(x)) over the group
-   → scale s suitable for FP8 range
-   → qx=convert_fp8(x/s)
-   → store qx[128] + one scale
+Your question                                      Read here
+Why eight GPUs? Which rows belong to this GPU?       03.1
+Which self owns the weights and their scales?       03.1.1
+What does FP8 actually store? Why two outputs?      03.2
+Follow input all the way to the enqueue operation  03.3
+Explain {var input}, input_fn and _lambda_load      03.3.1
+Who supplies output arguments and their memory?    03.3.2
+Derive grid, block, warp, thread and SIMD sizes      03.4
+What is the cap? Where do its tuning numbers arise? 03.4.1–03.4.2
+What does each thread load, calculate and store?   03.5 + interactive watch
+Where do private values combine? Who waits?        03.6
+Registers, shared memory, global memory, copies     03.7
+How do values/scales enter the real dot product?    03.8
+What fusion can change this path?                  03.9
 ```
 
-For128-value groups the source chooses SIMD16. One group uses 8 lanes, so32-lane warp can process4 groups. Four warps/block give128 threads and 16 row-groups/block. Grid y indexes feature groups. For the expert down input width1536, there are12 groups. Row-bounded launches use device offsets to skip receive-buffer capacity beyond the live rows.
+{SHAPE:Inputs and captured readers are sky blue}. {OUTPUT:Quantized outputs, scales and destinations are teal}. Other highlights identify {GPU:kernel enqueue and entry}, {MEM:storage/movement}, {IR:compiler transformations} and {SYNC:synchronization}. Exact source excerpts are nested cells; source links open the complete file in another tab.
 
-The selected launcher binds `_QuantizeFp8Kernel`; it passes a generated input reader. This reader may calculate SiLU×up before the quantizer sees its input. It is an accessor capability, not an arbitrary Python function called from the GPU. Source: [[quant_gpu|def quantize_dynamic_scaled_fp8|launcher]], [[quant_gpu|struct _QuantizeFp8Kernel|kernel object]], [[strategy|class Fp8Strategy|Python FP8 contract]].
+**Where is Stage 01’s `indices` tensor?** Quantization visits coordinates `(row,col)` directly. It has no gather index tensor or `indices_fn`. Also, this adapter has two plain output views; its stores do not use gather’s `output_fn` callback.
+
+### quant-shapes | 03.1 · Q&A · Which inputs, outputs and scales belong to this GPU?
+**Why 64 rows?** Eight equally sized requests give 512 packed tokens. With the walkthrough’s eight configured devices and DP split, each GPU receives one 64-token request. GPU 2 means rank 1; its local row 5 is packed row 69. The model sets width 3072; the deployment and request lengths set the local row count.
+
+```text
+Packed embedding result [512,3072]
+        │ DP split, then this layer's pre-attention RMSNorm
+        ▼
+GPU 2 / rank 1: {SHAPE:X[64,3072]}
+        │ dynamic quantization, 128 features per group
+        ├─────────► {OUTPUT:qx[64,3072]}      FP8 E4M3FN values
+        └─────────► {OUTPUT:x_scales[24,64]} FP32 dequantization factors
+                       │
+                       └─ {OUTPUT:x_scales[b,t]} serves {SHAPE:X[t,128b:128b+128]}
+
+3072 / 128 = 24 groups per token; 64 × 24 = 1536 scales
+```
+
+**Why is the scale shape `[24,64]` and not `[64,24]`?** The helper declares `[K/group_size, padded_rows]`, and the kernel writes `scales.store((group_idx,row), scale_factor)`. Its row dimension is padded to a 16-byte boundary for the blockwise path: FP32 uses multiples of four rows. Sixty-four already meets that requirement.
+
+**Does one scale cover a whole block of tokens?** No. The activation scale covers **one row × 128 features**. Separately, each checkpoint weight scale covers **128 output rows × 128 input features**. Sharing a CUDA block does not make different token rows share a scale.
+
+SOURCE · [[l_kernels|def _dynamic_scaled_float8_quant_out_types(|group size, scale shape and padding]] · [[quant_config|def blockscaled_fp8(|activation and weight scale contracts]] · [[quant_gpu|scales.store((group_idx, row), scale_factor)|actual scale store]]
+
+#### quant-objects | 03.1.1 · Source-linked objects, weights and graph setup
+```text
+[[block|class MiniMaxM2(|MiniMaxM2]] instance
+└─ layer.self_attn → [[attention|class MiniMaxM2Attention|MiniMaxM2Attention]] instance
+   ├─ {SHAPE:self.q_proj.weight}       [6144,3072], FP8
+   │  {SHAPE:self.q_proj.weight_scale} [  48,  24], FP32
+   ├─ {SHAPE:self.k_proj.weight}       [1024,3072], FP8
+   │  {SHAPE:self.k_proj.weight_scale} [   8,  24], FP32
+   ├─ {SHAPE:self.v_proj.weight}       [1024,3072], FP8
+   │  {SHAPE:self.v_proj.weight_scale} [   8,  24], FP32
+   ├─ [[attention|def wqkv|wqkv property]] → concat Q/K/V output rows
+   │     {SHAPE:Wstack[8192,3072]} → record .to(device)
+   └─ [[attention|def _qkv_weight_scale|_qkv_weight_scale]] → concat corresponding scale rows
+         {SHAPE:weight_scale[64,24]} → placed on the input device by the caller
+
+[[l_linear|def _infer_weight_scale_shape|Linear scale declaration]]:
+    ceil(output_features/128) × ceil(input_features/128)
+[[quant_ops|def quantized_fused_qkv_matmul|quantized_fused_qkv_matmul]]:
+    dynamic block-FP8 branch → compute new {OUTPUT:x_scales} from this step's X
+```
+
+**What does `self` mean at these points?** In the property it is the attention object. Each `q_proj`/`k_proj`/`v_proj` is a Linear object owning its own weight declarations. Later, GPU `self` is the enqueued `_QuantizeFp8Kernel` object carrying input and output views; it is not the Python attention object.
+
+**Are the weight scales recalculated from X?** No. The checkpoint provides weight values and weight scales. This quantizer computes activation scales only. The weight adapter renames `weight_scale_inv` to `weight_scale`; that rename itself performs no reciprocal operation. Use the consuming kernel’s multiplication convention when interpreting the stored scale.
+
+**Does reading `wqkv` copy trained weights per token?** Python creates symbolic concat/placement operations and weight references. Compilation/runtime preparation determines joined device storage and any required weight transfer. The quantization kernel receives X and two output views; it does not receive or load Wstack. Wstack enters Stage 04’s GEMM.
+
+SOURCE · [[weights|MINIMAX_M2_SAFETENSOR_MAP|checkpoint name mapping]] · [[l_linear|self.weight_scale = Weight(|scale declarations]] · [[quant_ops|@861|activation scale dtype follows the weight scale dtype]]
+
+### quant-equation | 03.2 · Q&A · What is the exact calculation for one group?
+Let `t` be a token row and `b` a feature group. Here `b=0…23`. The selected scale type is FP32, output type is E4M3FN, and the Python default `scale_ub` is 1200.0.
+
+```text
+Group input: {SHAPE:X[t,128b : 128b+128]}      128 BF16 numbers
+
+amax = max(abs(X[t,k]))                   k in this group
+{OUTPUT:s} = FP32(min(amax,1200) / 448)       E4M3FN max finite value is 448
+inv_s = guarded_inv_scale(s)             normally 1/s
+
+For each k in the group:
+    scaled = FP32(X[t,k]) × inv_s
+    bounded = clamp(scaled, -448, +448)
+    {OUTPUT:qx[t,k]} = cast_E4M3FN(bounded)
+
+{OUTPUT:x_scales[b,t]} = s
+Reconstructed value ≈ {OUTPUT:qx[t,k]} × {OUTPUT:x_scales[b,t]}
+```
+
+**Is FP8 an integer from 0 to 255?** It is an 8-bit floating-point encoding. It can represent positive and negative values, with fewer significant bits than BF16. `qx=320`, for example, is a representable numeric FP8 value; its encoded byte is not the integer 320.
+
+**What is `scale_ub` bounding?** This implementation first applies `min(amax,scale_ub)`, then divides by 448. Thus 1200 caps the max-absolute statistic used to derive the scale. An input larger than that cap is saturated during conversion. FP32 accumulation in later GEMM cannot recover information removed here.
+
+SOURCE · [[l_kernels|def quantize_dynamic_scaled_float8(|scale_ub=1200.0 default]] · [[l_heads_cast|def compute_dynamic_fp8_scale[|scale formula and reciprocal guard]] · [[l_heads_cast|def fp8_quantize[|multiply, clamp and cast]]
+
+#### quant-numbers | 03.2.1 · Same [64,3072] tensor: one 128-feature group with checkable values
+Use local row 5, group 2: columns 256…383. These are teaching values for the post-norm tensor, not measured model activations and not the six-band input used in Stage 02’s separate watch.
+
+```text
+Eight lanes own consecutive 16-value slices:
+lane within group    0      1     2     3     4     5     6     7
+ordinary X value     1     -2     3    -4     5    -6     7    -7
+columns             256   272   288   304   320   336   352   368
+                    └─ each starting column represents 16 elements ─┘
+
+Two deliberate exceptions in lane 0:
+  X[5,256]=1.0625, X[5,257]=1.09375; its other 14 values are 1.
+
+amax=7 → {OUTPUT:s=7/448=1/64}; inv_s=64
+X=5       → scaled=320 → {OUTPUT:qx=320} → reconstruct 320/64=5
+X=−7      → scaled=−448→ {OUTPUT:qx=−448}→ reconstruct −448/64=−7
+X=1.0625  → scaled=68  → {OUTPUT:qx=64}  → reconstruct 1
+X=1.09375 → scaled=70  → {OUTPUT:qx=72}  → reconstruct 1.125
+```
+
+Around 68, E4M3 has representable neighbours 64 and 72. Nearest-even rounding picks 64 at the midpoint; 70 rounds to 72. This explains why `qx × s` approximates X even with an exact power-of-two scale.
+
+The watch fills every group of the full tensor using this pattern multiplied by `2^((row+group) mod 3 − 1)`. The factor is 0.5, 1 or 2, so different groups really have different scales. For `(row,group)=(5,2)`, the factor is 1.
+
+#### quant-edge-cases | 03.2.2 · Q&A · Zero, tiny and clipped groups
+**All zeros:** `amax=0`, `s=0`. `guarded_inv_scale` returns zero, avoiding `1/0`. Every quantized value is zero; reconstructing with the stored zero scale gives zero.
+
+**Very small finite values:** FP32 division may underflow the scale, or `1/s` may overflow. The helper returns a zero reciprocal when the scale is zero or its reciprocal is non-finite. Those effectively-zero groups quantize to zero. The watch’s “Tiny” case uses BF16-representable values around `2^-130` to expose this guard.
+
+**A clipped group:** With `amax=1792` and `scale_ub=1200`, `s=1200/448`. The largest value would scale to about 669.013; it is clamped to 448. Its reconstruction is about 1200, showing intentional loss at the cap.
+
+**Do we use E8M0 scales here?** The MiniMax blockscaled-FP8 example uses FP32 scales. The alternate `_group_scale` branch for E8M0 has its own lower bound and scale-format conversion; it is a different contract. The default `amax_floor=0` does not modify this FP32 calculation. Likewise, `ENABLE_PER_TENSOR_FP8_QUANTIZE` is a separate optional compile-time override, disabled by default; this walkthrough follows the groupwise path.
+
+SOURCE · [[l_heads_cast|def guarded_inv_scale[|zero and non-finite guard]] · [[quant_gpu|    def _group_scale[|FP32 versus E8M0 branches]] · [[quant_gpu|ENABLE_PER_TENSOR_FP8_QUANTIZE|optional per-tensor override]]
+
+### quant-call-path | 03.3 · One source-linked call tree: Python operands → two GPU outputs
+Read the tree continuously. Nested helpers execute inside the indicated host routine or GPU entry; each helper is not a separate kernel launch.
+
+```text
+SOURCE · A · PYTHON GRAPH TRACE
+[[attention|    def __call__(|MiniMaxM2Attention.__call__]]({SHAPE:x}, ...)
+└─ [[quant_ops|def quantized_fused_qkv_matmul|quantized_fused_qkv_matmul]]
+   ├─ BLOCKSCALED_FP8; dynamic input scales; FP32 weight scales
+   └─ [[l_kernels|def quantize_dynamic_scaled_float8(|quantize_dynamic_scaled_float8]]({SHAPE:input=x}, scale specs, ...)
+      ├─ [[l_kernels|def _dynamic_scaled_float8_quant_out_types(|_dynamic_scaled_float8_quant_out_types]]
+      │  ├─ group_size=128; num_cols=3072; padded_rows=64
+      │  └─ {OUTPUT:out_types=[FP8[64,3072], FP32[24,64]]} on input.device
+      ├─ values=[{SHAPE:input}, constant(1200, FP32, CPU)]
+      ├─ parameters={group_size_or_per_token:128}
+      └─ [[quant_graph_custom|def custom(|ops.custom]]("mo.quantize_dynamic_scaled_float8", ...)
+         ├─ record {IR:mo.custom} with that registered symbol and two result types
+         └─ return {OUTPUT:result[0].tensor, result[1].tensor} → {OUTPUT:qx, x_scales}
+            These are graph values; tracing has not quantized a token.
+
+SOURCE · B · COMPILER / RUNTIME STORAGE
+{IR:MO custom op → MAP opaque kernel call}
+└─ [[l_mo_map|lowerToOpaque(Operation *op|lowerToOpaque]] reads the registered signature
+   ├─ {SHAPE:input: FusedInputTensor} → build its load prologue
+   ├─ {OUTPUT:output, scales: OutputTensor} → two plain writable destination arguments
+   │  No fused output store epilogue is requested by these two plain output types.
+   └─ {IR:MAP → MOGG} · [[l_gather_epilogue_kind|LogicalResult IterOpaqueOp::lowerToMOGG|lowerToMOGG]]
+      └─ {IR:MOGG → MGP} · [[l_gather_mogg_ops|RoutineOp::lowerToAsync|lowerToAsync]]
+         ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]] for {OUTPUT:both results}
+         ├─ allocation/reuse planning + runtime dependencies
+         └─ runtime binds {SHAPE:input}, {OUTPUT:output}, {OUTPUT:scales}, scale_ub, ctx
+
+SOURCE · C · HOST EXECUTION
+[[quant_adapter|struct QuantizeDynamicScaledFloat8:|QuantizeDynamicScaledFloat8.execute]]({OUTPUT:output}, {OUTPUT:scales}, {SHAPE:input}, scale_ub, ctx)
+├─ {SHAPE:input_fn} captures {SHAPE:{var input}}
+│  └─ input._lambda_load[width, element_alignment=alignment]((row,col))
+└─ [[quant_gpu|def quantize_dynamic_scaled_fp8[|quantize_dynamic_scaled_fp8]]
+   ├─ {SHAPE:input_fn}; {OUTPUT:output.to_tile_tensor()}, {OUTPUT:scales.to_tile_tensor()}
+   ├─ group_size=128; simd_width=16; lanes_per_group=8
+   ├─ groups_per_warp=4; warps_per_block=4; num_threads=128; rows_per_block=16
+   ├─ wrap captures {SHAPE:input_fn} and forwards (row,col)
+   ├─ {GPU:kernel = _QuantizeFp8Kernel}(wrap, {OUTPUT:output}, {OUTPUT:scales}, scale_ub, ...)
+   │  Address-space casts make GENERIC pointer views; they copy no matrix bytes.
+   └─ {GPU:ctx.enqueue_function(kernel, grid_dim=(4,24,1), block_dim=128)}
+      ├─ attributes=pdl_launch_attributes(PDLLevel.ON)
+      └─ [[device_mojo|host_args=(func,),|launch packages the callable's state]]
+
+SOURCE · D · GPU ENTRY: EVERY LAUNCHED THREAD STARTS HERE
+[[quant_gpu|    def __call__(self):|_QuantizeFp8Kernel.__call__]]
+├─ _groups_per_warp[128,16]()=4 → select _quantize_warp_groups()
+└─ [[quant_gpu|    def _quantize_warp_groups(self):|_quantize_warp_groups]]
+   ├─ copy small fields/views from self into locals
+   ├─ group_idx=block_idx.y; lane=lane_id(); lane_in_group=lane%8
+   ├─ row_in_block=warp_id()*4 + lane//8
+   ├─ col=group_idx*128 + lane_in_group*16
+   ├─ row_end=self.num_rows=64
+   └─ {SYNC:with PDL()} → predecessor dependency scope
+      └─ for tile in range(block_idx.x*16, row_end, grid_dim.x*16)
+         ├─ row=tile+row_in_block; live=row<row_end
+         ├─ if live: {SHAPE:input_vec=input_fn[16,16](row,col).cast[FP32]()}
+         │  └─ wrap → captured input_fn → {SHAPE:input._lambda_load}
+         ├─ private_max=abs(input_vec).reduce_max()
+         ├─ [[rms_warp_sum|def lane_group_max[|warp.lane_group_max[8]]]
+         │  └─ [[rms_warp_sum|def lane_group_reduce[|shuffle reduction]] at XOR offsets 4,2,1
+         │     Eight lanes of this row/group get the same group_max.
+         ├─ [[quant_gpu|    def _group_scale[|_group_scale]] → compute_dynamic_fp8_scale
+         │  └─ derive {OUTPUT:scale_factor} and its guarded reciprocal
+         └─ if live
+            ├─ if lane_in_group==0:
+            │  {OUTPUT:scales.store((group_idx,row), scale_factor)}
+            └─ {OUTPUT:output.store((row,col), fp8_quantize(input_vec, reciprocal))}
+               └─ multiply → clamp → FP8 cast → 16 consecutive device values
+
+SOURCE · E · NEXT CONSUMER
+Python wires {OUTPUT:qx}, {OUTPUT:x_scales} into the fused QKV matmul op.
+At runtime, its required dependencies order quantization before those loads.
+{SHAPE:Wstack} and {SHAPE:weight_scale} arrive independently as GEMM inputs.
+Continue to Stage 04 for GEMM and Q/K/V destination routing.
+```
+
+**Which function is enqueued?** {GPU:_QuantizeFp8Kernel} is the callable object passed to `ctx.enqueue_function`; {GPU:_QuantizeFp8Kernel.__call__} is its GPU entry. `QuantizeDynamicScaledFloat8.execute` and `quantize_dynamic_scaled_fp8` prepare that launch on the host. The entry’s generated name contains output dtype, scale dtype, group size, SIMD width and thread count, for example the source template `fp8_quantize_…_gs128_w16_t128`.
+
+#### quant-accessors | 03.3.1 · Q&A · How can input_fn read input without an input argument?
+**What is `{var input}`?** It captures the surrounding input accessor by copy in the function value. Calling `input_fn(row,col)` supplies the coordinate; the capture already holds the input view/load functor. It does not copy all `[64,3072]` values into the closure.
+
+```text
+HOST builds this object; GPU receives its callable state:
+{GPU:_QuantizeFp8Kernel}
+├─ {SHAPE:input_fn} field = wrap closure
+│  └─ wrap captures {SHAPE:input_fn} made by the adapter
+│     └─ input_fn captures {SHAPE:input: FusedInputTensor}
+│        └─ pointer/layout + generated load functor
+├─ {OUTPUT:output}: TileTensor view of FP8 destination
+├─ {OUTPUT:scales}: TileTensor view of FP32 scale destination
+├─ scale_ub=1200; amax_floor=0; num_rows=64
+└─ row_limit=None on this ordinary QKV path
+
+GPU call at row=5, col=320:
+  wrap[16,16](5,320)
+    → input_fn[16,16](5,320)
+      → {SHAPE:input._lambda_load[16,16]((5,320))}
+        → generated load: {SHAPE:X[5,320:336]}
+```
+
+**What does `_lambda_load` do?** It converts the coordinate to the accessor’s index form and invokes `input.in_fusion.load`. A simple reader loads the underlying tensor. If an eligible producer is fused, its generated load functor can calculate values there. The GPU does not call a Python function.
+
+**Where are `indices_fn` and `output_fn`?** This algorithm has neither. The row/column calculation replaces a gather lookup, and `output.store`/`scales.store` use plain TileTensor destinations. Treating every adapter as the same three-callback gather pattern would hide this distinction.
+
+**Does `to_tile_tensor` or `.address_space_cast[.GENERIC]()` allocate storage?** They construct views of existing backing memory. The casts change pointer/view types. Width 16 means sixteen BF16 values loaded by one thread; alignment 16 here is in elements, corresponding to 32 input bytes. It does not mean sixteen threads.
+
+SOURCE · [[quant_adapter|struct QuantizeDynamicScaledFloat8:|adapter capture]] · [[quant_gpu|@458|forwarding closure]] · [[l_gather_tensor_access|def _lambda_load[|load accessor]] · [[mojo_closures|## Capture by copy:|capture-by-copy semantics]]
+
+#### quant-destinations | 03.3.2 · Q&A · Python returns two tensors; who supplies Mojo’s output arguments?
+The {OUTPUT:out_types} list declares two results. The compiler uses the registered `execute` signature to map those results to two writable `OutputTensor` arguments. There is no user-created output array in this Python call.
+
+```text
+TRACE       {OUTPUT:%qx, %sx} = mo.custom(%x, %scale_ub)
+                            result types: FP8[64,3072], FP32[24,64]
+COMPILER    materialize {OUTPUT:two destination arguments}; plan storage/reuse
+RUNTIME     bind prepared device buffers to {OUTPUT:output} and {OUTPUT:scales}
+HOST        execute({OUTPUT:output}, {OUTPUT:scales}, input, scale_ub, ctx)
+GPU         write {OUTPUT:qx[row,col:col+16]} and {OUTPUT:sx[group,row]}
+```
+
+**Is this caused by `output_param_decls=[]`?** That field appeared in gather’s generated graph op. This helper uses `ops.custom(..., out_types=[...])`. The essential information is the two result types and registered adapter contract, not an empty list allocating memory.
+
+**Stack or heap?** The two tensor views are small values. The matrix bytes belong to runtime-managed **device-global storage**. `createOutputStorage` and buffer planning may permit reuse; do not assume every invocation calls a fresh allocator. If allocation survives lowering, the runtime allocation primitive supplies device backing memory. GPU stores supply the contents.
+
+**What if there are 65 rows?** For FP32 scales, `padded_rows=ceil(65/4)*4=68`: {OUTPUT:qx[65,3072]}, {OUTPUT:scales[24,68]}. Kernel loops stop at row 65; padding columns 65…67 in the scale tensor are not valid token scales. Padding changes the scale row stride, not the logical token count.
+
+SOURCE · [[quant_graph_custom|def custom(|custom results correspond to out_types]] · [[l_kernels|padding_size = 16 // scales_type.size_in_bytes|scale padding]] · [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|destination storage]] · [[mgp_primitives|def mgp_buffer_alloc(|runtime allocation]] · [[compiler_passes|### SimpleBufferReuse|buffer reuse]]
+
+### quant-launch | 03.4 · Q&A · Derive grid, block, warp, thread and SIMD sizes
+For this QKV input, `num_rows=64`, `num_cols=3072` and `group_size=128`. NVIDIA warp size is 32. The source first tries SIMD 16 when the group size is divisible by 16; this group qualifies.
+
+```text
+simd_width       = 16                     values handled by one thread
+lanes_per_group  = 128 / 16 = 8            cooperating threads for one scale
+groups_per_warp  = 32 / 8 = 4              different rows, same feature group
+warps_per_block  = _SUBWARP_BLOCK_WARPS=4   source tuning constant
+threads/block   = 4 × 32 = 128
+rows/block      = 4 warps × 4 rows/warp = 16
+
+grid_rows       = ceil(64 / 16) = 4
+num_groups      = 3072 / 128 = 24
+{GPU:grid_dim      = (4,24,1)}
+                   │ │ └─ unused third axis
+                   │ └── feature group b=0…23
+                   └──── groups of 16 token rows
+{GPU:block_dim     = (128,1,1)}
+
+blocks          = 4 × 24 = 96
+logical threads = 96 × 128 = 12,288
+value coverage  = 12,288 × 16 = 196,608 = 64 × 3072
+scale stores    = 96 × 16 = 1,536 = 64 × 24
+```
+
+The ordinary launch uses this direct coverage; it does not use Stage 01’s gather `NUM_WAVES`. Thread count is not an instruction to allocate 12,288 physical arithmetic units. Blocks run as the GPU has resources. A warp remains 32 threads even though this algorithm partitions it into four cooperating groups of eight. A 148-SM target does not require 148 blocks: this small input needs 96. For zero input rows, the host returns before enqueueing a kernel.
+
+SOURCE · [[quant_gpu|@443|group/SIMD geometry]] · [[quant_gpu|comptime _SUBWARP_BLOCK_WARPS = 4|four-warps tuning constant]] · [[quant_gpu|def _groups_per_warp[|subgroup eligibility]] · [[quant_gpu|@528|actual launch]]
+
+#### quant-cap | 03.4.1 · Q&A · What is the optional row-bounded grid cap?
+This cap belongs to the expert grouped-quantization route. The allocated receive buffer can be much taller than the rows actually received. `row_offsets[-1]`, produced on the GPU, tells the quantizer the live count. The host launches using capacity; GPU threads read the bound and grid-stride over live rows.
+
+```text
+SOURCE defaults for group_size=128 on B200:
+  blocks_per_sm = 12                     tuning target, not measured occupancy
+  grid_row_cap  = max(1, ceil(148 × 12 / num_groups))
+  grid_rows     = min(ceil(capacity_rows/16), grid_row_cap)
+
+Expert down width=1536 → num_groups=12
+  grid_row_cap  = ceil(148×12/12) = 148
+
+Illustrative capacity=4096, device-published live_rows=37:
+  uncapped rows = ceil(4096/16) = 256
+  {GPU:grid_dim=(148,12,1)}, {GPU:block_dim=(128,1,1)}
+  block x=0 covers rows 0…15
+  block x=1 covers rows 16…31
+  block x=2 covers rows 32…36; its other rows skip loads/stores
+  later block-x tiles have no live row and exit their loop
+
+If more rows are live, each block advances by 148×16=2368 rows.
+Changing the cap changes work distribution; the loop still covers every live row.
+```
+
+The example capacity and live count above are chosen to explain the loop. They are not reported expert-routing measurements. Skipped rows retain previous buffer contents; they are not zero-filled by this operation. Ordinary QKV quantization has `row_bounded=False`, so this cap is not applied to `(4,24,1)`.
+
+SOURCE · [[strategy|    def grouped_quantize(|MoE passes expert row offsets]] · [[quant_adapter|struct QuantizeDynamicScaledFloat8RowBounded:|adapter selects the last prefix-sum entry]] · [[quant_gpu|comptime blocks_per_sm = 12 if groups_per_warp > 0 else 64|row cap formula]] · [[cuda_targets|comptime B200|B200 target record: 148 SMs]]
+
+#### quant-tuning | 03.4.2 · Q&A · Who chose four warps and 12 blocks per SM? Why these constants?
+The checked-in implementation sets `_SUBWARP_BLOCK_WARPS=4`. That gives 16 independent row-groups per block for this SIMD/group size. For row-bounded launches it chooses `blocks_per_sm=12` on this subgroup path, or 64 on the other path. The comment says this provides several rounds of device coverage while reducing empty-block overhead for sparse decode buffers.
+
+These constants are software tuning decisions. The source shown here gives the rule and motivation, but not benchmark evidence that proves four or twelve is optimal for every shape. Twelve is a launch-work target, not a statement that twelve such blocks are resident on each SM. Register use and hardware limits still constrain residency.
+
+**Why SIMD 16?** The selector uses `16` when `group_size%16==0`, else `8` when divisible by eight, else `4`. This is a predefined vector-width rule. Here it leads to eight lanes per group, fitting four independent groups in a warp. The code checks whether that division fits the warp; wider groups follow a block-reduction path.
+
+SOURCE · [[quant_gpu|@444|vector-width rule]] · [[quant_gpu|comptime _SUBWARP_BLOCK_WARPS = 4|block warp constant]] · [[quant_gpu|# Cover the device several times over|cap motivation in source]]
+
+### quant-thread | 03.5 · Watch · Follow a block, one thread and its two stores
+Use the controls to choose any of the 96 blocks and any of its 128 threads. Block x picks 16 rows; block y picks a 128-feature group. Start with block `(0,2)`, thread 44: it reads local row 5, columns 320…335. Select thread 40 to see the rounding examples at columns 256 and 257.
+
+#### quant-thread-map | 03.5.1 · Q&A · Which exact row and columns belong to each thread?
+```text
+block=(0,2): feature group 2, columns 256…383, token rows 0…15
+
+warp 0 / threads   0…31: [lanes 0…7 → row 0] [8…15 → row 1]
+                         [16…23 → row 2] [24…31 → row 3]
+warp 1 / threads  32…63: rows 4,5,6,7 in the same four lane groups
+warp 2 / threads  64…95: rows 8,9,10,11
+warp 3 / threads 96…127: rows 12,13,14,15
+
+Selected thread=44:
+  warp=44//32=1; lane=44%32=12; lane_in_group=12%8=4
+  row_in_block=1×4 + 12//8=5
+  row=block.x×16 + row_in_block=5
+  col=block.y×128 + lane_in_group×16=320
+
+  {SHAPE:input_fn[16,16](5,320)} → {SHAPE:X[5,320:336]}
+  {OUTPUT:output[5,320:336]} receives this thread's 16 FP8 results
+  thread 40 (lane_in_group=0) writes {OUTPUT:scales[2,5]}
+```
+
+One warp works on **four token rows of the same feature group**, not four adjacent feature groups in one row. All four warps share the block’s `group_idx`, but they have different rows. This quantizer’s “group” is a scale group; it is not a GEMM block tile or warp tile.
+
+SOURCE · [[quant_gpu|var group_idx = block_idx.y|mapping starts here]] · [[quant_gpu|var row_in_block = warp_id()|row within block]]
+
+#### quant-body-order | 03.5.2 · Read the GPU helper in source order
+```text
+1. Get views from self              Small pointer/layout values; no matrix copy.
+2. Decode block/warp/lane IDs        Select this row and 16-feature slice.
+3. Find row_end                     num_rows; optional device live count.
+4. Enter PDL scope                  Required predecessor-grid ordering.
+5. Loop over row tiles              Advance by grid_dim.x × rows_per_block.
+6. Load if live                     16 BF16 values; cast to FP32 registers.
+7. abs(...).reduce_max()             One private maximum over those 16.
+8. lane_group_max[8](...)            Combine eight maxima for this row/group.
+9. _group_scale(...)                Same scale and reciprocal in all eight lanes.
+10. Leader writes scales[group,row] One scalar writer per group.
+11. Quantize and output.store       Every live lane writes its own 16 values.
+12. Next row tile; leave PDL scope   Downstream work observes required ordering.
+```
+
+There is no persistent `acc` dot-product variable here. The reduction is a maximum used to choose a scale. The GEMM’s FP32 sum of products belongs to Stage 04.
+
+### quant-sync | 03.6 · Q&A · Where do the private maxima combine? How are threads synchronized?
+Each thread first reduces its own 16 values to one FP32 maximum. Then eight neighbouring lanes exchange maxima. Their combined maximum is broadcast to all eight participating lanes.
+
+```text
+ONE ROW / ONE FEATURE GROUP · subgroup lanes 0…7
+Initial private maxima: [1.09375, 2, 3, 4, 5, 6, 7, 7]
+
+XOR offset 4: compare lane i with lane i^4
+                        [5, 6, 7, 7, 5, 6, 7, 7]
+XOR offset 2: compare lane i with lane i^2
+                        [7, 7, 7, 7, 7, 7, 7, 7]
+XOR offset 1: compare lane i with lane i^1
+                        [7, 7, 7, 7, 7, 7, 7, 7]
+
+Every lane now derives {OUTPUT:s=1/64}.
+Only subgroup lane 0 writes {OUTPUT:scales[group,row]}.
+All eight lanes write disjoint {OUTPUT:16-value output slices}.
+```
+
+**Does the warp mix all four rows?** XOR offsets 4, 2 and 1 change only the low three lane bits. Lanes 0…7 stay together; 8…15, 16…23 and 24…31 form three more independent groups. Each group reduces its own row. Maxima from other rows or other feature groups are not added.
+
+**Where is `barrier()` or shared memory?** The selected eight-lane branch exchanges register values through warp shuffles. It needs no block shared scratch or explicit block-wide `barrier()`. The wider-group fallback contains `block.max`; that is a separate branch. A source file containing both implementations does not mean both execute.
+
+**Why do inactive rows still participate?** At a partial final row tile, inactive lanes load zeros but still execute the shuffle sequence. Their row-groups store nothing. Keeping warp lanes convergent is required by the shuffle contract. For 64 rows and 16 rows/block, every launched row-group is live.
+
+**Does the scale writer need to wait before other lanes use its scale?** Each lane already calculated the same scale locally after the reduction. It uses that private reciprocal to quantize; it does not reload the leader’s global store. The later GEMM reads the published scale after the required kernel dependencies.
+
+SOURCE · [[rms_warp_sum|def lane_group_max[|subgroup max]] · [[rms_warp_sum|def _lane_group_broadcast_reduce[|dispatch: eight lanes take the shuffle path]] · [[rms_warp_sum|comptime for i in reversed(range(limit))|XOR offset loop]] · [[quant_gpu|Rows past the bound still run the shuffles|inactive-row rule]]
+
+### quant-memory | 03.7 · Q&A · Registers, global buffers, host copies and completion
+```text
+OWNER / SPACE                   CONTENTS FOR THIS EXAMPLE
+Runtime / device global         {SHAPE:X}: 64×3072×2 = 393,216 bytes = 384 KiB
+Runtime / device global         {OUTPUT:qx}: 64×3072×1 = 196,608 bytes = 192 KiB
+Runtime / device global         {OUTPUT:scales}: 24×64×4 = 6,144 bytes = 6 KiB
+
+One GPU thread / private state  input_vec[16] in FP32, private/group maximum,
+                                scale, reciprocal, row/column and predicates
+One block / shared memory       no shared scratch in this selected subgroup branch
+Host callable / small views     input reader + two destination views + scalar fields
+
+Separate GEMM input             {SHAPE:Wstack[8192,3072]} FP8 = 24 MiB
+Separate GEMM input             {SHAPE:weight_scale[64,24]} FP32 = 6 KiB
+```
+
+The FP32 vector contains 64 logical bytes per thread. Actual register allocation is a compiler result; do not turn that payload size into a measured register count. `var` alone does not mean a heap allocation or a separate device buffer per thread.
+
+**Is there a host-to-device copy in this quantization launch?** Its X is already on the GPU. The output buffers are on that GPU. `scale_ub` starts as a CPU scalar operand and reaches the adapter as a Float32 launch field; this is not a transfer of the activation matrix. Earlier weight preparation may have transferred checkpoint buffers. This kernel stores its results to device-global memory for the next kernel; it does not copy them to the host.
+
+**Does enqueue wait for completion?** Host submission can return before stores finish. Runtime/stream dependencies and the PDL launch contract order the consumer. `with PDL()` waits for required predecessor-grid work and releases dependents on exit. It is distinct from subgroup shuffles and from a host synchronization call. The host obtains matrix bytes only if a later explicit readback requests them.
+
+SOURCE · [[quant_gpu|struct _QuantizeFp8Kernel[|carried views and scalars]] · [[quant_gpu|    def _quantize_warp_groups(self):|private registers and global stores]] · [[grid_controls|struct PDL[|grid dependency scope]] · [[quant_gpu|@532|launch attributes]]
+
+### quant-dot-product | 03.8 · Q&A · How do these two outputs produce the QKV answer?
+The next operation logically computes `X × Wstack.T`. Its stored weights have shape `[8192,3072]`; the transposed interpretation for multiplication is `[3072,8192]`. For token t and output channel n, use the following coordinate-matched factors.
+
+```text
+b = floor(k/128)      activation feature group, 0…23
+a = floor(n/128)      weight output-row group, 0…63
+
+X[t,k] ≈ {OUTPUT:qx[t,k]} × {OUTPUT:x_scales[b,t]}
+Wstack[n,k] ≈ {SHAPE:qw[n,k]} × {SHAPE:weight_scale[a,b]}
+
+C[t,n] ≈ Σ(b=0…23) {OUTPUT:x_scales[b,t]} × {SHAPE:weight_scale[a,b]} ×
+                      Σ(k=128b…128b+127) {OUTPUT:qx[t,k]} × {SHAPE:qw[n,k]}
+
+Follow C[5,1671]: a=1671//128=13
+  b=0  uses {OUTPUT:x_scales[0,5]}  × {SHAPE:weight_scale[13,0]};  k=0…127
+  b=1  uses {OUTPUT:x_scales[1,5]}  × {SHAPE:weight_scale[13,1]};  k=128…255
+  b=2  uses {OUTPUT:x_scales[2,5]}  × {SHAPE:weight_scale[13,2]};  k=256…383
+  ...
+  b=23 uses {OUTPUT:x_scales[23,5]} × {SHAPE:weight_scale[13,23]}; k=2944…3071
+```
+
+The formula may be written mathematically as `sx[t,b]`; the actual runtime activation-scale layout here is `x_scales[b,t]`. Keeping those two conventions explicit prevents a transposed scale lookup.
+
+**One numeric product:** At `(t,k)=(5,320)`, the watch has `qx=320` and `x_scale=1/64`. Choose a teaching checkpoint value `qw=8`, `weight_scale=1/8`; its reconstructed weight is 1. This term contributes `(320×8)×(1/64)×(1/8)=5`. The other 3071 terms have their own coordinates; the GEMM adds them into C[5,1671].
+
+**Why not multiply one scale at the very end?** Different 128-feature groups can have different activation and weight scales. They belong inside the sum over groups. Only when those factors are equal can a common factor be pulled outside.
+
+**SIMT or tensor cores?** This quantizer uses per-thread SIMD loads/conversion and warp reductions. It does not call a matrix-multiply instruction. Stage 04’s selected SM100 GEMM consumes these buffers and uses its own tiled compute path. The “128” here describes scale coverage; it does not choose that GEMM’s block tile.
+
+SOURCE · [[quant_ops|def quantized_fused_qkv_matmul|Python passes values and scales into fused QKV]] · [[qkv_kernel|def _matmul_blockwise_scaled_fp8_common[|blockwise-scaled consumer]] · [[quant_gpu|def blockwise_scaled_fp8_with_epilogue[|dispatch to scaled GEMM and its epilogue]]
+
+### quant-fusion | 03.9 · Q&A · Can RMSNorm or SiLU be fused with this stage?
+**Does Stage 02’s general RMSNorm+FP8 fusion note guarantee fusion here?** No. The checked-in `RMSNormFusedQuantizeDynamicScaledFP8Pattern` requires tokenwise quantization (`group_size==-1` or the full row width), a sole use of the norm result, and `multiply_before_cast=True`. This example has `group_size=128`, width 3072, and the ordinary norm’s cast order. That particular rewrite does not match it.
+
+```text
+This standalone route:
+  Stage 02 RMSNorm → {SHAPE:materialized BF16 X}
+                  → {GPU:_QuantizeFp8Kernel}
+                  → {OUTPUT:FP8 qx + FP32 scales} → Stage 04 GEMM
+
+Separate explicit API:
+  rms_norm_quantize_dynamic_scaled_float8(input,gamma,...)
+      → a registered fused operation for groupwise scaling
+      → its own kernel and launch, if that API is used
+```
+
+An available fused API is not proof that MiniMax’s shown QKV caller invokes it. Likewise, a later MoE quantizer’s `FusedInputTensor` can carry eligible pointwise work such as SiLU×up in its load functor. That capability can remove a materialized intermediate; inspect compiled IR to establish the actual fusion for a run.
+
+**Does fusion change the meaning of the output scale?** It still must match the values actually quantized. Fusion changes where the input calculation and stores occur. If it selects another kernel, derive that kernel’s grid and synchronization separately rather than carrying `(4,24,1)` into it.
+
+SOURCE · [[l_rms_fusion|struct RMSNormFusedQuantizeDynamicScaledFP8Pattern|exact compiler guards]] · [[l_kernels|def rms_norm_quantize_dynamic_scaled_float8(|explicit groupwise fused API]] · [[quant_adapter|struct QuantizeDynamicScaledFloat8:|fused input contract]] · [[strategy|activated = _gated_activation_ops|MoE activation producer]]
 
 @@ qkv-math | 04 · Q/K/V projection: one joined algebra, several implementation duties
 The attention input is X[64,3072]. Query output width is6144, key width1024 and value width1024. The larger Q width is intentional:48 query heads require48×128 channels even though the residual width is3072.

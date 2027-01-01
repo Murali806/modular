@@ -29230,5 +29230,365 @@
     "path": "max/mojo/max/gpu/primitives/block.mojo",
     "needle": "# Synchronize and broadcast the results to all threads",
     "line": 128
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "comptime limit = log2_floor(num_lanes)",
+    "line": 669
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "comptime fp8_max = max_finite[out_dtype]()",
+    "line": 78
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "var result = values * scale_recip",
+    "line": 132
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def _dynamic_scaled_float8_quant_out_types(",
+    "line": 9926
+  },
+  {
+    "alias": "quant_config",
+    "path": "max/python/max/nn/quant_config.py",
+    "needle": "def blockscaled_fp8(",
+    "line": 333
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "class MiniMaxM2",
+    "line": 140
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "def _qkv_weight_scale",
+    "line": 149
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "def _infer_weight_scale_shape",
+    "line": 217
+  },
+  {
+    "alias": "l_linear",
+    "path": "max/python/max/nn/linear.py",
+    "needle": "self.weight_scale = Weight(",
+    "line": 199
+  },
+  {
+    "alias": "quant_ops",
+    "path": "max/python/max/nn/quant_ops.py",
+    "needle": "scales_type=weight_scale.dtype,",
+    "line": 515
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "    def wqkv",
+    "line": 143
+  },
+  {
+    "alias": "quant_config",
+    "path": "max/python/max/nn/quant_config.py",
+    "needle": "    def blockscaled_fp8(",
+    "line": 333
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "    a_scales_dim1 = input.shape[0]",
+    "line": 9958
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def quantize_dynamic_scaled_float8(",
+    "line": 9828
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "def compute_dynamic_fp8_scale[",
+    "line": 52
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "def fp8_quantize[",
+    "line": 96
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "def guarded_inv_scale[",
+    "line": 24
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    def _group_scale[",
+    "line": 603
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "ENABLE_PER_TENSOR_FP8_QUANTIZE",
+    "line": 472
+  },
+  {
+    "alias": "l_heads_cast",
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "needle": "    var result = values * scale_recip",
+    "line": 132
+  },
+  {
+    "alias": "attention",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "needle": "    def __call__(",
+    "line": 291
+  },
+  {
+    "alias": "quant_graph_custom",
+    "path": "max/python/max/graph/ops/custom.py",
+    "needle": "def custom(",
+    "line": 69
+  },
+  {
+    "alias": "quant_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "needle": "struct QuantizeDynamicScaledFloat8:",
+    "line": 1732
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    def __call__(self):",
+    "line": 711
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    def _quantize_warp_groups(self):",
+    "line": 628
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "def lane_group_max[",
+    "line": 922
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "def lane_group_reduce[",
+    "line": 619
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    ](row: Int, col: Int) {var input_fn}",
+    "line": 294
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    # TODO: MOCO-4295",
+    "line": 290
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "struct _QuantizeFp8Kernel[",
+    "line": 556
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "padding_size = 16 // scales_type.size_in_bytes",
+    "line": 9967
+  },
+  {
+    "alias": "l_mo_map",
+    "path": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
+    "needle": "  // Body block args shadow the non-chain inputs then the non-chain outputs.",
+    "line": 179
+  },
+  {
+    "alias": "l_mo_map",
+    "path": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
+    "needle": "  SmallVector<Value> callOutputs;",
+    "line": 213
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "    values: list[Value[Any]] = [",
+    "line": 3308
+  },
+  {
+    "alias": "quant_graph_custom",
+    "path": "max/python/max/graph/ops/custom.py",
+    "needle": "    results, custom_op = graph._add_op_get_op_with_results(",
+    "line": 109
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "comptime _SUBWARP_BLOCK_WARPS = 4",
+    "line": 537
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "def _groups_per_warp[",
+    "line": 540
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "            ctx.enqueue_function(",
+    "line": 323
+  },
+  {
+    "alias": "strategy",
+    "path": "max/python/max/nn/moe/quant_strategy.py",
+    "needle": "    def grouped_quantize(",
+    "line": 92
+  },
+  {
+    "alias": "quant_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "needle": "struct QuantizeDynamicScaledFloat8RowBounded:",
+    "line": 1781
+  },
+  {
+    "alias": "quant_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "needle": "        # `row_offsets` is the grouped-matmul prefix sum",
+    "line": 1822
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "comptime simd_width = 16",
+    "line": 278
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "# Cover the device several times over",
+    "line": 512
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    comptime group_size = num_cols",
+    "line": 277
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "            var kernel = _QuantizeFp8Kernel",
+    "line": 364
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "var row_in_block = warp_id()",
+    "line": 660
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "        var group_idx = block_idx.y",
+    "line": 657
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "    @__name(",
+    "line": 708
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "comptime for i in reversed(range(limit))",
+    "line": 671
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "Rows past the bound still run the shuffles",
+    "line": 634
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "    comptime limit = log2_floor(num_lanes)",
+    "line": 669
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "    return lane_group_reduce[shuffle_xor,",
+    "line": 765
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "attributes=pdl_launch_attributes(pdl_level)",
+    "line": 327
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "def rms_norm_quantize_dynamic_scaled_float8(",
+    "line": 9987
+  },
+  {
+    "alias": "l_rms_fusion",
+    "path": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
+    "needle": "    if (auto groupSizeIntAttr = dyn_cast<IntegerAttr>(groupSizeAttr))",
+    "line": 2876
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "# TODO: MOCO-4295",
+    "line": 458
+  },
+  {
+    "alias": "l_kernels",
+    "path": "max/python/max/nn/kernels.py",
+    "needle": "values: list[Value[Any]] = [",
+    "line": 9890
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "class MiniMaxM2(",
+    "line": 421
+  },
+  {
+    "alias": "quant_ops",
+    "path": "max/python/max/nn/quant_ops.py",
+    "needle": "scales_type=weight_scale.dtype,",
+    "line": 861
+  },
+  {
+    "alias": "quant_gpu",
+    "path": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "needle": "attributes=pdl_launch_attributes(pdl_level),",
+    "line": 532
   }
 ]

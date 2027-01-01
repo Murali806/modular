@@ -37,6 +37,8 @@ FILES.update({
     'allreduce_layer': 'max/python/max/nn/comm/allreduce.py',
     'dp': 'max/python/max/nn/data_parallelism/split_batch.py',
     'quant_ops': 'max/python/max/nn/quant_ops.py',
+    'quant_config': 'max/python/max/nn/quant_config.py',
+    'quant_graph_custom': 'max/python/max/graph/ops/custom.py',
     'tma_state': 'max/kernels/src/layout/tma_async.mojo',
     'ep_config': 'max/python/max/nn/comm/ep/ep_config.py',
     'ep_init': 'max/python/max/nn/comm/ep/ep_init.py',

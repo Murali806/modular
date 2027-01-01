@@ -610,5 +610,29 @@ window.DEEP_SOURCE_MANIFEST = {
     "lines": 5085,
     "sha256": "ff56cfb2af8ca8dcaaadd7ee912e0b3bfa2a96ba885d6b39377c3b313aaa4f1e",
     "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "l_heads_cast": {
+    "path": "max/kernels/src/internal_utils/fp8_utils.mojo",
+    "lines": 185,
+    "sha256": "75d5de7a13751f31a3d15c59edc0abbdac9736948310528d661cd28021c343d4",
+    "revision": "f307894a6012bfb17a781b7a13390cf70ee75260"
+  },
+  "quant_config": {
+    "path": "max/python/max/nn/quant_config.py",
+    "lines": 780,
+    "sha256": "aa4269807656f18da3ea2dcba32885a93d779882b3dee96f865409583b82de79",
+    "revision": "f307894a6012bfb17a781b7a13390cf70ee75260"
+  },
+  "quant_graph_custom": {
+    "path": "max/python/max/graph/ops/custom.py",
+    "lines": 211,
+    "sha256": "fe92b0f35a5b839fe6807be4e9982cc191a59b667af6700cca795c2817f0ca7c",
+    "revision": "f307894a6012bfb17a781b7a13390cf70ee75260"
+  },
+  "quant_adapter": {
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/quantization.mojo",
+    "lines": 1840,
+    "sha256": "a8b0fbfc63ab6dcded44a7c0de3d347c9f81cc5a88655b5b3cf3ea8bc95bcd48",
+    "revision": "f307894a6012bfb17a781b7a13390cf70ee75260"
   }
 };

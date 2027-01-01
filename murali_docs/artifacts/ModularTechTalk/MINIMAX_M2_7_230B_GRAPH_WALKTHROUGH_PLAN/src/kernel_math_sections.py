@@ -56,7 +56,6 @@ def animation(title, boxes, frames):
 
 SNIPPETS = {
  'kernel-contract': [('device_mojo','def enqueue_function',24,'host launch API')],
- 'quant-math': [('quant_gpu','comptime group_size = num_cols',16,'derive group/thread dimensions'),('quant_gpu','var kernel = _QuantizeFp8Kernel',43,'selected kernel and row-bounded grid')],
  'qkv-math': [('attention','def wqkv',16,'join Q/K/V declarations'),('qkv_kernel','var scratch_buffer = context.enqueue_create_buffer',21,'allocate selected FP8 GEMM scratch'),('quant_gpu','def value_epilogue_wrapper',24,'SM100 matmul followed by mapped epilogue')],
  'qk-norm': [('attention','def _apply_q_rms_norm',21,'full Q-projection reduction'),('norm_cache','def key_cache_input_fn',39,'load a logical row through paged cache'),('norm_cache','def key_cache_output_fn',39,'write normalized K back')],
  'partial-rope': [('rope','rotary_dim = int',19,'MiniMax frequency exponent'),('qk_rope','comptime has_nope_prefix',7,'selected prefix branch'),('qk_rope','def rope_fn',31,'token/request/position watch'),('qk_rope','if is_q_proj:',39,'Q and K helper calls')],
@@ -189,6 +188,82 @@ NORM_SNIPPETS = {
 }
 
 
+QUANT_INPUT_NAMES = (
+    '{var input}', '{var input_fn}', 'input', 'input_fn', '_lambda_load',
+    'FusedInputTensor', 'InputFnType', 'input_vec', 'wrap', 'x', 'wqkv',
+    'weight_scale', 'input_scale_spec', 'weight_scale_spec',
+)
+QUANT_OUTPUT_NAMES = (
+    'output', 'scaled_output', 'scales', 'qx', 'x_scales', 'out_types', 'result',
+    'OutputTensor', 'scale_factor', 'scale_factor_recip', 'scales_type',
+    'out_type', 'output_type', 'output_layout',
+)
+QUANT_SNIPPETS = {
+ 'quant-shapes': [
+   ('l_kernels', '    a_scales_dim1 = input.shape[0]', 28,
+    'group-first scales, row padding and both result shapes'),
+ ],
+ 'quant-objects': [
+   ('attention', '    def wqkv', 25, 'joined weight rows and corresponding scale rows'),
+   ('quant_config', '    def blockscaled_fp8(', 49, 'FP32 scales and the two block-size specifications'),
+ ],
+ 'quant-equation': [
+   ('l_heads_cast', 'def compute_dynamic_fp8_scale[', 42, 'derive scale and guarded reciprocal'),
+   ('l_heads_cast', '    var result = values * scale_recip', 16, 'saturate and cast the scaled values'),
+ ],
+ 'quant-edge-cases': [
+   ('l_heads_cast', 'def guarded_inv_scale[', 32, 'zero/non-finite reciprocal protection'),
+   ('quant_gpu', '    def _group_scale[', 31, 'FP32 scale path versus E8M0'),
+ ],
+ 'quant-call-path': [
+   ('l_kernels', '@9890', 39, 'custom op inputs, parameters and two symbolic results'),
+   ('quant_graph_custom', '    results, custom_op = graph._add_op_get_op_with_results(', 4,
+    'this graph operation starts in MO'),
+ ],
+ 'quant-accessors': [
+   ('quant_adapter', 'struct QuantizeDynamicScaledFloat8:', 48, 'complete ordinary adapter and captured reader'),
+   ('quant_gpu', '@458', 8, 'wrap captures the reader function value'),
+   ('quant_gpu', 'struct _QuantizeFp8Kernel[', 52, 'kernel fields hold views and scalar state'),
+ ],
+ 'quant-destinations': [
+   ('l_mo_map', '  // Body block args shadow the non-chain inputs then the non-chain outputs.', 22,
+    'compiler turns tensor results into writable block arguments', (), ('outs', 'resultType')),
+   ('l_mo_map', '  SmallVector<Value> callOutputs;', 14,
+    'plain output arguments versus fused store epilogues', (), ('out', 'callOutputs')),
+ ],
+ 'quant-launch': [
+   ('quant_gpu', '@443', 16, 'derive SIMD width, warp count and rows per block'),
+   ('quant_gpu', '@494', 43, 'kernel state, coverage grid, optional cap and enqueue'),
+ ],
+ 'quant-cap': [
+   ('strategy', '    def grouped_quantize(', 29, 'MoE grouped quantization passes the prefix sum'),
+   ('quant_adapter', '        # `row_offsets` is the grouped-matmul prefix sum', 24,
+    'take the last device count and request the bounded specialization'),
+ ],
+ 'quant-tuning': [
+   ('quant_gpu', 'comptime _SUBWARP_BLOCK_WARPS = 4', 17, 'four-warps constant and subgroup eligibility'),
+ ],
+ 'quant-thread-map': [
+   ('quant_gpu', '        var group_idx = block_idx.y', 6, 'exact warp/lane/row/column expressions'),
+ ],
+ 'quant-body-order': [
+   ('quant_gpu', '    def _quantize_warp_groups(self):', 79, 'complete selected GPU helper in source order'),
+   ('quant_gpu', '    @__name(', 11, 'entry symbol and branch selection'),
+ ],
+ 'quant-sync': [
+   ('rms_warp_sum', '    comptime limit = log2_floor(num_lanes)', 7, 'three butterfly rounds for eight lanes'),
+   ('rms_warp_sum', '    return lane_group_reduce[shuffle_xor,', 3, 'the subgroup shuffle fallback'),
+ ],
+ 'quant-dot-product': [
+   ('quant_ops', '@857', 24, 'quantization outputs wired to QKV inputs'),
+ ],
+ 'quant-fusion': [
+   ('l_rms_fusion', '    if (auto groupSizeIntAttr = dyn_cast<IntegerAttr>(groupSizeAttr))', 22,
+    'this compiler pattern requires tokenwise scales and multiply_before_cast'),
+ ],
+}
+
+
 def lesson_cells(raw, stepper, stepper_id, snippets, input_names, output_names):
     """Render source-linked comments and a watch animation beside their topics."""
     def render(content, level):
@@ -241,6 +316,8 @@ def animations():
       ])
     from norm_watch import build as build_norm_watch
     out['norm-math'] = build_norm_watch(code_color, NORM_INPUT_NAMES, NORM_OUTPUT_NAMES)
+    from quant_watch import build as build_quant_watch
+    out['quant-math'] = build_quant_watch(code_color, QUANT_INPUT_NAMES, QUANT_OUTPUT_NAMES)
     frames=[]
     for p in [0,1,5,64]:
         a,b=2.0,3.0;c,s=math.cos(p),math.sin(p)
@@ -279,6 +356,9 @@ def build():
         elif ident == 'norm-math':
             body=lesson_cells(raw, anim[ident], 'norm-thread', NORM_SNIPPETS,
                               NORM_INPUT_NAMES, NORM_OUTPUT_NAMES)
+        elif ident == 'quant-math':
+            body=lesson_cells(raw, anim[ident], 'quant-thread', QUANT_SNIPPETS,
+                              QUANT_INPUT_NAMES, QUANT_OUTPUT_NAMES)
         else:
             body=prose(raw)
             if ident in anim:body+=anim[ident]
