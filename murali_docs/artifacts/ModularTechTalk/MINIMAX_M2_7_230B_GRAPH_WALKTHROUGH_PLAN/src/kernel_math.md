@@ -192,15 +192,51 @@ COVERAGE
 {OUTPUT:Packed groups}        = 1,572,864 / 8 = 196,608
 Blocks for coverage  = ceil(196,608 / 128) = 1,536
 Grid cap            = 148 × floor(2048 / 128) × NUM_WAVES(32) = 75,776
+```
+<!-- nested-comments -->
+```text
 Selected blocks      = clamp(1,536, 1, 75,776) = 1,536
 
 {GPU:grid_dim  = (1536, 1, 1)}   → 196,608 logical threads
 {GPU:block_dim = ( 128, 1, 1)}   → 6,144 logical warps across the grid
 ```
 
-`NUM_WAVES=32` is the grid-cap multiplier; warp size 32 is a hardware property. The NVIDIA default `ELEMS_PER_THREAD=4` unrolls the grid-stride loop. It does not enter the coverage division. Only one group per thread is in range here (01.5). If CLC is enabled, dispatch can use `_ClcKernel.__call__` instead. These launch counts do not measure occupancy.
+The NVIDIA default `ELEMS_PER_THREAD=4` unrolls the grid-stride loop. It does not enter the coverage division. Only one group per thread is in range here (01.5). If CLC is enabled, dispatch can use `_ClcKernel.__call__` instead. These launch counts do not measure occupancy.
 
 SOURCE · [[cuda_targets|comptime B200|B200 target]] · [[simd_info|def simd_width_of[|SIMD formula]] · [[elementwise_gpu|comptime default_block_size =|default block size]] · [[elementwise_gpu|var num_blocks: Int = clamp|grid formula]] · [[elementwise_gpu|comptime if _USE_CLC_WORK_STEALING and|CLC dispatch]]
+
+#### embedding-grid-cap | 01.3.1 · Q&A · What is the grid cap?
+The **grid cap** is the most blocks this MAX launcher will put in one launch. Our gather needs only **1,536 blocks**, so the cap of **75,776** does not change the launch.
+
+```text
+One SM:  2048 thread slots ÷ 128 threads per block = 16 blocks
+One GPU: 148 SMs × 16 blocks                       = 2,368 blocks
+Cap:     2,368 × NUM_WAVES (32)                    = 75,776 blocks
+
+Actual launch: min(1,536 needed, 75,776 cap)        = 1,536 blocks
+```
+
+The **16 blocks per SM** is an estimate based on thread slots alone. Register use and other resource limits can reduce how many blocks are resident at once.
+
+**What if one-pass coverage needs 100,000 blocks?** The launcher starts 75,776 blocks. Each thread handles its first group, then jumps ahead by `block_dim.x × grid_dim.x` groups to pick up more work if any remains. This **grid-stride loop** covers all groups even when the launch is capped.
+
+SOURCE · [[elementwise_gpu|var num_blocks: Int = clamp(|apply the cap]] · [[elementwise_gpu|var tid = thread_idx.x + Self.block_size * block_idx.x|thread index and grid-stride loop]]
+
+#### embedding-num-waves | 01.3.2 · Q&A · What does NUM_WAVES=32 mean?
+{GPU:`NUM_WAVES=32`} tells MAX to allow up to 32 times the number of blocks it estimates can fit on the GPU at once. For this B200 example, **one estimated wave** is 2,368 blocks across the 148 SMs. Change only `NUM_WAVES`:
+
+```text
+NUM_WAVES    Grid cap    Blocks launched for our gather
+        1       2,368                             1,536
+        2       4,736                             1,536
+       32      75,776                             1,536
+```
+
+**Why allow more blocks than can run at once?** For a large workload, more blocks can be ready to run as earlier ones finish. With a smaller cap, the launcher starts fewer blocks and their threads process more groups through the grid-stride loop. Either way, the kernel covers the same work.
+
+**32 is the compile-time default.** It sets the launch ceiling; the GPU does not execute 32 synchronized rounds. The value is independent of the 32 threads in a warp. For our gather, even `NUM_WAVES=1` is enough, so changing it to 32 leaves the launch unchanged.
+
+SOURCE · [[elementwise_gpu|comptime num_waves = get_defined_int["MOJO_ELEMENTWISE_NUM_WAVES", 32]()|NUM_WAVES compile-time setting]]
 
 ### embedding-grid | 01.4 · Q&A · What does one block, warp or lane cover?
 **How does a 1D grid cover a 2D tensor?** Each block covers {OUTPUT:`128 × 8 = 1024`} contiguous values here. Since `3072 / 1024 = 3`, three consecutive blocks cover each token row.

@@ -138,7 +138,9 @@ def embedding_body(raw, stepper):
     """Keep the gather walkthrough and its exact source beside each topic."""
     def render(content, level):
         parts = re.split(rf'^{"#" * level} ', content, flags=re.M)
-        body = prose(parts[0])
+        # A parent can place its nested comments before the rest of its prose.
+        before, _, after = parts[0].partition('\n<!-- nested-comments -->\n')
+        body = prose(before)
         for part in parts[1:]:
             head, child = part.split('\n', 1)
             ident, title = head.split(' | ', 1)
@@ -154,7 +156,7 @@ def embedding_body(raw, stepper):
                 )
             body += (f'<details class="comment" id="{html.escape(ident)}">'
                      f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
-        return body
+        return body + prose(after)
 
     return render(raw, 3)
 
