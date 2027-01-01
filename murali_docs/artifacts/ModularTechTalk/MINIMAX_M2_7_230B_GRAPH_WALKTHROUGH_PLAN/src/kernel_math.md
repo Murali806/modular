@@ -20,19 +20,45 @@ Kernel code is a normal Mojo function or callable kernel object. `ctx.enqueue_fu
 SOURCE links open the complete file at the cited line, with syntax highlighting. Excerpts below are exact local source ranges, not reconstructed pseudocode. Mathematical diagrams use ideal arithmetic unless finite-precision behavior is explicitly discussed. No GPU execution was performed for this guide.
 
 @@ embedding-math | 01 · Embedding gather, vocabulary sharding and DP split
-Input IDs are integers. Embedding is row selection: H[t,d]=E[token_id[t],d], for d=0…3071. This stage has no reduction over 3072 and no matrix multiplication.
+Each integer token ID selects one row from the embedding table. A gather reads `H[t,d] = E[token_id[t],d]` for channels 0 through 3,071.
+
+Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.
 
 ```text
-E[200064,3072] → vocabulary rows split into 8 ranges
+GPU 1 (rank 0) → token IDs 0, 1
+GPU 2 (rank 1) → token IDs 2, 3
+GPU 3 (rank 2) → token IDs 4, 5
+GPU 4 (rank 3) → token IDs 6, 7
 
-GPU r has rows [25008r,25008(r+1))
+Token ID 2 → GPU 2 reads local row 2 − 2 = 0
+             The other GPUs contribute zero for this token.
+             Allreduce sums the contributions, so every GPU gets E[2].
+```
+
+MiniMax uses the same rule. Its table has 200,064 rows and 3,072 columns. Dividing the rows across eight GPUs gives 25,008 rows per GPU.
+
+```text
+GPU   Code rank   First token ID   Last token ID (inclusive)
+ 1        0               0                     25,007
+ 2        1          25,008                     50,015
+ 3        2          50,016                     75,023
+ 4        3          75,024                    100,031
+ 5        4         100,032                    125,039
+ 6        5         125,040                    150,047
+ 7        6         150,048                    175,055
+ 8        7         175,056                    200,063
+```
+
+The code uses `r = 0…7`. It starts rank `r` at `25,008 × r` and stops just before `25,008 × (r + 1)`. For the last GPU, `25,008 × 7 = 175,056` is the start and `25,008 × 8 = 200,064` is the exclusive end. The last valid ID is 200,063.
+
+```text
 valid[t] = (start_r ≤ id[t] < end_r)
 local_id[t] = (id[t]−start_r) × valid[t]
 partial_r[t,d] = E_r[local_id[t],d] × valid[t]
 H[t,d] = Σ_r partial_r[t,d]
 ```
 
-For ID25011, rank1 reads local row3. Every other rank masks that token to zero. The collective sum returns the real vector on every rank. Its safe index and output mask are both needed: masking only after an out-of-range gather would not prevent an invalid read.
+For token ID 25,011, GPU 2 (rank 1) reads local row `25,011 − 25,008 = 3`. The other GPUs use local row 0 as a safe index, then zero the vector they read before the collective sum.
 
 GPU work can be indexed over the output rectangle. For a row-major table, adjacent output channels read adjacent weight values. SIMD loads group neighboring channels; threads cover the rest of the row and other token rows. The generic gather callback maps destination coordinates to source coordinates. It does not privately allocate another whole embedding table per thread.
 

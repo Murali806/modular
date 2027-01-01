@@ -41,13 +41,25 @@ symbolic handle              pointer+layout+shape          actual bytes</code></
  2669              args: Arguments to pass to the function.
  2670              grid_dim: Dimensions of the compute grid, made up of thread blocks.
  2671              block_dim: Dimensions of each thread block <span class="tok-key">in</span> the grid.
- 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p>Input IDs are integers. Embedding is row selection: H[t,d]=E[token_id[t],d], for d=0…3071. This stage has no reduction over 3072 and no matrix multiplication.</p><pre class="diagram text"><code>E[200064,3072] → vocabulary rows split into 8 ranges
+ 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p>Each integer token ID selects one row from the embedding table. A gather reads <code>H[t,d] = E[token_id[t],d]</code> for channels 0 through 3,071.</p><p>Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.</p><pre class="diagram text"><code>GPU 1 (rank 0) → token IDs 0, 1
+GPU 2 (rank 1) → token IDs 2, 3
+GPU 3 (rank 2) → token IDs 4, 5
+GPU 4 (rank 3) → token IDs 6, 7
 
-GPU r has rows [25008r,25008(r+1))
-valid[t] = (start_r ≤ id[t] &lt; end_r)
+Token ID 2 → GPU 2 reads local row 2 − 2 = 0
+             The other GPUs contribute zero for this token.
+             Allreduce sums the contributions, so every GPU gets E[2].</code></pre><p>MiniMax uses the same rule. Its table has 200,064 rows and 3,072 columns. Dividing the rows across eight GPUs gives 25,008 rows per GPU.</p><pre class="diagram text"><code>GPU   Code rank   First token ID   Last token ID (inclusive)
+ 1        0               0                     25,007
+ 2        1          25,008                     50,015
+ 3        2          50,016                     75,023
+ 4        3          75,024                    100,031
+ 5        4         100,032                    125,039
+ 6        5         125,040                    150,047
+ 7        6         150,048                    175,055
+ 8        7         175,056                    200,063</code></pre><p>The code uses <code>r = 0…7</code>. It starts rank <code>r</code> at <code>25,008 × r</code> and stops just before <code>25,008 × (r + 1)</code>. For the last GPU, <code>25,008 × 7 = 175,056</code> is the start and <code>25,008 × 8 = 200,064</code> is the exclusive end. The last valid ID is 200,063.</p><pre class="diagram text"><code>valid[t] = (start_r ≤ id[t] &lt; end_r)
 local_id[t] = (id[t]−start_r) × valid[t]
 partial_r[t,d] = E_r[local_id[t],d] × valid[t]
-H[t,d] = Σ_r partial_r[t,d]</code></pre><p>For ID25011, rank1 reads local row3. Every other rank masks that token to zero. The collective sum returns the real vector on every rank. Its safe index and output mask are both needed: masking only after an out-of-range gather would not prevent an invalid read.</p><p>GPU work can be indexed over the output rectangle. For a row-major table, adjacent output channels read adjacent weight values. SIMD loads group neighboring channels; threads cover the rest of the row and other token rows. The generic gather callback maps destination coordinates to source coordinates. It does not privately allocate another whole embedding table per thread.</p><pre class="diagram text"><code>thread/callback watches output(t=5,d=100…107)
+H[t,d] = Σ_r partial_r[t,d]</code></pre><p>For token ID 25,011, GPU 2 (rank 1) reads local row <code>25,011 − 25,008 = 3</code>. The other GPUs use local row 0 as a safe index, then zero the vector they read before the collective sum.</p><p>GPU work can be indexed over the output rectangle. For a row-major table, adjacent output channels read adjacent weight values. SIMD loads group neighboring channels; threads cover the rest of the row and other token rows. The generic gather callback maps destination coordinates to source coordinates. It does not privately allocate another whole embedding table per thread.</p><pre class="diagram text"><code>thread/callback watches output(t=5,d=100…107)
     ID[5]=25011; rank1 owns it
     read E_rank1[3,100…107]
     write partial_rank1[5,100…107]
