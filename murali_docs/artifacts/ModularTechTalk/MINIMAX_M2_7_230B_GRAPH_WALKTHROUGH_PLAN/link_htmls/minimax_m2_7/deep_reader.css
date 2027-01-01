@@ -20,16 +20,23 @@
 
 /* Match the Llama full call stack without changing the math/kernel reader. */
 .call-tree{font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
-.call-tree .call{font-size:inherit}
-.call-tree>li>.call{font-size:14px}
-.call-tree>li>ul>li>.call{font-size:inherit}
+.call-tree .call{font-size:inherit;padding:1px 0 1px 3px}
+.call-tree>li>.call{font-size:14px;margin-bottom:8px}
+.call-tree>li>ul>li>.call{font-size:inherit;padding-top:1px;border-bottom:0;margin-bottom:0}
 .call-tree .call code,.call-tree .call .source{font:inherit}
-.call-tree .comment{font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
-.call-tree .comment p{font-size:inherit}
+.call-tree .comment{font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;margin-bottom:7px}
+.call-tree .comment p{font-size:inherit;margin:8px 0}
 .call-tree .comment h3{font-size:15px}
 .call-tree .comment table{font-size:12px}
 .call-tree .comment code{font-size:12px;line-height:1.5}
 .call-tree .comment .source{font:inherit}
 .call-tree .diagram{font-size:12px;line-height:1.65}
 .call-tree .diagram code{font:inherit}
+/* Three characters per level, with joints aligned to the compact first line. */
+.call-tree ul{margin-left:.5ch}
+.call-tree li{padding-left:calc(2.5ch - 2px)}
+.call-tree>li{padding-left:0}
+.call-tree li::before{top:.9em;width:calc(1.7ch - 2px)}
+.call-tree li:last-child::after{height:calc(.9em + 1px)}
 @media(max-width:650px){.call-tree{font-size:11px}}
+@media(max-width:520px){.call-tree ul{margin-left:3px}.call-tree li{padding-left:7px}.call-tree>li{padding-left:0}.call-tree li::before{width:4px}}
