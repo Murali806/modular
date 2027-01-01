@@ -496,5 +496,23 @@ window.DEEP_SOURCE_MANIFEST = {
     "lines": 243,
     "sha256": "a5d510d57ac7ac4f1de6516f9340f5754ec30da3e9812ccf051f42c9a04c56ea",
     "revision": "c93b1bf29a639c06a9e547dd6fe41c22575b29a2"
+  },
+  "broadcast_graph": {
+    "path": "max/python/max/graph/ops/broadcast.py",
+    "lines": 105,
+    "sha256": "72a014b10a74234db5538753ece926f60952349c846d85792b19e2796f824be8",
+    "revision": "e81c42994d9c5aae63e53c81756bc6ed4e61b08a"
+  },
+  "l_graph_gather": {
+    "path": "max/python/max/graph/ops/gather.py",
+    "lines": 196,
+    "sha256": "9e9eba6e75f4cf9b48f1f23db4893a50df4e16e832b28e50e2062ab1d8b6ec56",
+    "revision": "e81c42994d9c5aae63e53c81756bc6ed4e61b08a"
+  },
+  "allreduce_layer": {
+    "path": "max/python/max/nn/comm/allreduce.py",
+    "lines": 349,
+    "sha256": "db0009993cd58a6a3ba6cf5eeab4a12df7955646e581643978a813563a307b32",
+    "revision": "e81c42994d9c5aae63e53c81756bc6ed4e61b08a"
   }
 };

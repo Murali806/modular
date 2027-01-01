@@ -25,6 +25,53 @@ SOURCE links open the complete file at the cited line, with syntax highlighting.
 SOURCE · [[gather_gpu|def _gather_impl|host routine]], [[elementwise_gpu|var k = _GridStrideKernel|kernel object and enqueue]], [[elementwise_gpu|struct _GridStrideKernel[|GPU entry and fields]]. The walkthrough below derives the launch for the page's B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.
 
 ### embedding-shards | 01.1 · Review the vocabulary ranges and the order of work
+SOURCE · Function map for this section. `VocabParallelEmbedding.__init__` sets the shard size; `_per_device_call` builds each rank's vocabulary lookup; `VocabParallelEmbedding.__call__` orders broadcast, per-rank work and allreduce. `MiniMaxM2.__call__` then requests the DP split. Click any function name below to open its complete source in a new tab.
+
+```text
+SETUP · construct the Python objects
+[[block|@424|MiniMaxM2.__init__]](config)
+└─ self.embed_tokens = VocabParallelEmbedding(
+       vocab_size=200064, hidden_dim=3072, dtype, devices=config.devices)
+   └─ [[embedding|@160|VocabParallelEmbedding.__init__]](...)
+      ├─ num_devices = len(devices)                       → 8 in our example
+      ├─ shard_size = ceil(vocab_size / num_devices)       → 25008
+      ├─ self.weight = Weight(shape=[200064,3072], ...)    → table declaration
+      └─ self.allreduce = Allreduce(num_accelerators=8)
+```
+
+```text
+GRAPH FORWARD · Python records these operations for compiled execution
+[[block|@537|MiniMaxM2.__call__]](tokens, ..., signal_buffers, data_parallel_splits, ...)
+├─ h = self.embed_tokens(tokens, signal_buffers)
+│  └─ [[embedding|@200|VocabParallelEmbedding.__call__]](indices, signal_buffers)
+│     ├─ [[broadcast_graph|def distributed_broadcast(|ops.distributed_broadcast]](indices, signal_buffers)
+│     │  Record the same 512 token IDs on each GPU.
+│     ├─ for device_idx in range(num_devices):
+│     │  └─ [[embedding|def _per_device_call|VocabParallelEmbedding._per_device_call]](indices_on_this_gpu, device_idx)
+│     │     ├─ start = shard_size × device_idx
+│     │     ├─ end = min(shard_size × (device_idx+1), vocab_size)
+│     │     ├─ embedding_shard = weight[start:end].to(device)
+│     │     │  Record placement of this rank's vocabulary rows.
+│     │     ├─ input_mask = (start ≤ indices < end)
+│     │     ├─ indices = (indices − start) × input_mask
+│     │     │  Owned token → local row; unowned token → safe local row 0.
+│     │     ├─ [[l_graph_gather|def gather(|ops.gather]](embedding_shard, indices, axis=0)
+│     │     │  Select a complete 3072-channel row for each token.
+│     │     └─ result *= cast(unsqueeze(input_mask, -1), result.dtype)
+│     │        Return this rank's partial[512,3072]; unowned rows are zero.
+│     └─ self.allreduce(outputs, signal_buffers)
+│        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum(outputs, signal_buffers)
+│           Sum matching coordinates across ranks.
+│           Return a complete H[512,3072] on each GPU.
+└─ if self.dp_attention:
+   └─ [[dp|def split_batch_replicated(|split_batch_replicated]](devices, h, offsets, ..., data_parallel_splits)
+      ├─ derive each rank's token slice from request boundaries
+      ├─ slice its already-replicated H and rebase its row offsets
+      └─ our eight equal requests → H_local[64,3072] on each GPU
+```
+
+`ops.gather` records the graph operation; its GPU implementation is traced in 01.2. `split_batch_replicated` uses the supplied request split and row offsets. The 64 rows per rank come from this example's eight 64-token requests, rather than being a fixed size inside the helper.
+
 Each integer token ID selects one row from the embedding table. A gather reads `H[t,d] = E[token_id[t],d]` for channels 0 through 3,071.
 
 Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.

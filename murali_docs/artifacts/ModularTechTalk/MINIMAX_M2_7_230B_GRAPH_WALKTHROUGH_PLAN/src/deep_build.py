@@ -33,6 +33,8 @@ FILES.update(literal_mapping(HERE / 'build.py', 'FILES'))
 FILES.update({
     'batch_mm': 'max/python/max/pipelines/architectures/minimax_m2/batch_processor.py',
     'embedding': 'max/python/max/nn/embedding.py',
+    'broadcast_graph': 'max/python/max/graph/ops/broadcast.py',
+    'allreduce_layer': 'max/python/max/nn/comm/allreduce.py',
     'dp': 'max/python/max/nn/data_parallelism/split_batch.py',
     'quant_ops': 'max/python/max/nn/quant_ops.py',
     'tma_state': 'max/kernels/src/layout/tma_async.mojo',

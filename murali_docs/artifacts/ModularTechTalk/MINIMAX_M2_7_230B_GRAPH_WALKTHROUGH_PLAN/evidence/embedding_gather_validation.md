@@ -59,3 +59,17 @@ Existing offline source snapshots were checked against the original files and
 left unchanged. Four additional source snapshots and their manifest/link
 entries make the new explanations available in the offline source explorer.
 Unrelated architecture and Llama changes were excluded from this update.
+
+## Follow-up: functions for section 01.1
+
+SOURCE · checkout `e81c42994d`. Added a function map for model/embedding
+construction, ID broadcast, per-rank range/mask/gather, allreduce and the
+subsequent DP split. The existing section content was preserved byte for byte
+after removing the newly inserted map. Added offline snapshots for the Python
+broadcast, gather and Allreduce helpers; existing snapshots were unchanged.
+
+CPU-RUN · the same Playwright/Chromium command above opened all nine function
+links and verified that each target selects a function definition. An actual
+click opened the source viewer in a new tab. All 23 main cells remain collapsed
+by default; 1440- and 390-pixel viewports have no page overflow or JavaScript
+errors. This validates the reader and its links, without running the model.

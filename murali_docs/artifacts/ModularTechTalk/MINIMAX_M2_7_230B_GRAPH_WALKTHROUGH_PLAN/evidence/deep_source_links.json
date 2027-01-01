@@ -28714,5 +28714,29 @@
     "path": "max/python/max/nn/embedding.py",
     "needle": "self.num_devices = len(self.devices)",
     "line": 186
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "def __init__(",
+    "line": 160
+  },
+  {
+    "alias": "broadcast_graph",
+    "path": "max/python/max/graph/ops/broadcast.py",
+    "needle": "def distributed_broadcast(",
+    "line": 28
+  },
+  {
+    "alias": "l_graph_gather",
+    "path": "max/python/max/graph/ops/gather.py",
+    "needle": "def gather(",
+    "line": 24
+  },
+  {
+    "alias": "allreduce_layer",
+    "path": "max/python/max/nn/comm/allreduce.py",
+    "needle": "def __call__",
+    "line": 69
   }
 ]
