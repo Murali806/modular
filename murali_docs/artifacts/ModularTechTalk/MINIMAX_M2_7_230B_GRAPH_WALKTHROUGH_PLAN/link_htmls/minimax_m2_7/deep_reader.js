@@ -18,9 +18,27 @@
   document.querySelector('#find-next').addEventListener('click',next);input.addEventListener('keydown',e=>{if(e.key==='Enter')next();});
   window.addEventListener('hashchange',()=>reveal(decodeURIComponent(location.hash.slice(1))));
   if(location.hash) requestAnimationFrame(()=>reveal(decodeURIComponent(location.hash.slice(1))));
+  function renderWatch(target, watch) {
+    const parts = watch.split(/\{OUTPUT:([^{}]+)\}/g);
+    target.replaceChildren(...parts.map((text, index) => {
+      if (index % 2 === 0) return text;
+      const mark = document.createElement('mark');
+      mark.className = 'hl-output';
+      mark.textContent = text;
+      return mark;
+    }));
+  }
   document.querySelectorAll('[data-animation]').forEach(el=>{
     const frames=JSON.parse(el.querySelector('script[type="application/json"]').textContent);let frame=0,timer=null;
-    const update=()=>{const f=frames[frame];el.querySelector('.anim-stage').textContent=`${frame+1}/${frames.length} · ${f.title}`;el.querySelector('.anim-watch').textContent=f.watch;el.querySelectorAll('.anim-box').forEach((b,i)=>{b.classList.toggle('active',(f.active||[]).includes(i));b.classList.toggle('done',(f.done||[]).includes(i));});};
+    const update = () => {
+      const current = frames[frame];
+      el.querySelector('.anim-stage').textContent = `${frame + 1}/${frames.length} · ${current.title}`;
+      renderWatch(el.querySelector('.anim-watch'), current.watch);
+      el.querySelectorAll('.anim-box').forEach((box, index) => {
+        box.classList.toggle('active', (current.active || []).includes(index));
+        box.classList.toggle('done', (current.done || []).includes(index));
+      });
+    };
     const stop=()=>{clearInterval(timer);timer=null;el.querySelector('[data-play]').textContent='Play';};
     el.querySelector('[data-next]').onclick=()=>{stop();frame=(frame+1)%frames.length;update();};
     el.querySelector('[data-prev]').onclick=()=>{stop();frame=(frame+frames.length-1)%frames.length;update();};

@@ -24,11 +24,13 @@ SOURCE links open the complete file at the cited line, with syntax highlighting.
 
 SOURCE · [[gather_gpu|def _gather_impl|host routine]], [[elementwise_gpu|var k = _GridStrideKernel|kernel object and enqueue]], [[elementwise_gpu|struct _GridStrideKernel[|GPU entry and fields]]. The walkthrough below derives the launch for the page's B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.
 
+{OUTPUT:OUTPUT} marks the result, destination, shape and coordinates as they move through the graph, compiler and kernel.
+
 ### embedding-shards | 01.1 · Review the vocabulary ranges and the order of work
 #### embedding-shards-explanation | 01.1.1 · Vocabulary ranges and order of work
 `ops.gather` records the graph operation; its GPU implementation is traced in 01.2. `split_batch_replicated` uses the supplied request split and row offsets. The 64 rows per rank come from this example's eight 64-token requests, rather than being a fixed size inside the helper.
 
-Each integer token ID selects one row from the embedding table. A gather reads `H[t,d] = E[token_id[t],d]` for channels 0 through 3,071.
+Each integer token ID selects one row from the embedding table. A gather reads {OUTPUT:`H[t,d]`} `= E[token_id[t],d]` for channels 0 through 3,071.
 
 Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.
 
@@ -71,8 +73,8 @@ The code uses `r = 0…7`. It starts rank `r` at `25,008 × r` and stops just be
 ```text
 valid[t] = (start_r ≤ id[t] < end_r)
 local_id[t] = (id[t]−start_r) × valid[t]
-partial_r[t,d] = E_r[local_id[t],d] × valid[t]
-H[t,d] = Σ_r partial_r[t,d]
+{OUTPUT:partial_r[t,d]} = E_r[local_id[t],d] × valid[t]
+{OUTPUT:H[t,d]} = Σ_r {OUTPUT:partial_r[t,d]}
 ```
 
 For token ID 25,011, GPU 2 (rank 1) reads local row `25,011 − 25,008 = 3`. The other GPUs use local row 0 as a safe index, then zero the vector they read before the collective sum.
@@ -80,21 +82,21 @@ For token ID 25,011, GPU 2 (rank 1) reads local row `25,011 − 25,008 = 3`. The
 {SHAPE:Each GPU gathers all 512 token rows before the DP split.} A vocabulary shard splits the table's rows; it keeps all 3,072 channels. The embedding outputs are summed across ranks first. MiniMax then splits the replicated hidden states into the page's eight local batches of 64 tokens.
 
 ```text
-512 token IDs ── broadcast ──┬─ GPU 1: E_0[25008,3072] → partial_0[512,3072]
-                            ├─ GPU 2: E_1[25008,3072] → partial_1[512,3072]
+512 token IDs ── broadcast ──┬─ GPU 1: E_0[25008,3072] → {OUTPUT:partial_0[512,3072]}
+                            ├─ GPU 2: E_1[25008,3072] → {OUTPUT:partial_1[512,3072]}
                             │    ...
-                            └─ GPU 8: E_7[25008,3072] → partial_7[512,3072]
+                            └─ GPU 8: E_7[25008,3072] → {OUTPUT:partial_7[512,3072]}
                                                         │
                                     allreduce SUM ──────┘
                                          │
-                           H[512,3072] replicated on every GPU
+                           {OUTPUT:H[512,3072]} replicated on every GPU
                                          │
-                           DP split → each GPU keeps [64,3072]
+                           DP split → each GPU keeps {OUTPUT:[64,3072]}
 
 For token row t=5, ID[5]=25011:
   rank 1: valid=1, local_id=3 → E_1[3,:]
   all other ranks: valid=0, local_id=0 → E_r[0,:] × 0
-  allreduce: H[5,:] = E_1[3,:]
+  allreduce: {OUTPUT:H[5,:]} = E_1[3,:]
 ```
 
 SOURCE · [[embedding|class VocabParallelEmbedding|Python object]], [[embedding|def _per_device_call|safe index, gather and output mask]], [[block|h = self.embed_tokens(tokens, signal_buffers)|embedding before the DP split]]. The ranges in the previous Q&A are correct when `r=0…7`; the inclusive last row is 200,063.
@@ -117,7 +119,7 @@ SETUP · construct the Python objects
 ```text
 GRAPH FORWARD · Python records these operations for compiled execution
 [[block|@537|MiniMaxM2.__call__]](tokens, ..., signal_buffers, data_parallel_splits, ...)
-├─ h = self.embed_tokens(tokens, signal_buffers)
+├─ {OUTPUT:h} = self.embed_tokens(tokens, signal_buffers)
 │  └─ [[embedding|@200|VocabParallelEmbedding.__call__]]({SHAPE:indices}, signal_buffers)
 │     ├─ [[broadcast_graph|def distributed_broadcast(|ops.distributed_broadcast]]({SHAPE:indices}, signal_buffers)
 │     │  Record the same 512 token IDs on each GPU.
@@ -132,17 +134,17 @@ GRAPH FORWARD · Python records these operations for compiled execution
 │     │     │  Owned token → local row; unowned token → safe local row 0.
 │     │     ├─ [[l_graph_gather|def gather(|ops.gather]]({SHAPE:embedding_shard}, {SHAPE:indices}, axis=0)
 │     │     │  Select a complete 3072-channel row for each token.
-│     │     └─ {SHAPE:result} *= cast(unsqueeze({SHAPE:input_mask}, -1), {SHAPE:result}.dtype)
-│     │        Return this rank's partial[512,3072]; unowned rows are zero.
-│     └─ self.allreduce({SHAPE:outputs}, signal_buffers)
-│        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum({SHAPE:outputs}, signal_buffers)
+│     │     └─ {OUTPUT:result} *= cast(unsqueeze({SHAPE:input_mask}, -1), {OUTPUT:result}.dtype)
+│     │        Return this rank's {OUTPUT:partial[512,3072]}; unowned rows are zero.
+│     └─ self.allreduce({OUTPUT:outputs}, signal_buffers)
+│        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum({OUTPUT:outputs}, signal_buffers)
 │           Sum matching coordinates across ranks.
-│           Return a complete H[512,3072] on each GPU.
+│           Return a complete {OUTPUT:H[512,3072]} on each GPU.
 └─ if self.dp_attention:
-   └─ [[dp|def split_batch_replicated(|split_batch_replicated]](devices, h, offsets, ..., data_parallel_splits)
+   └─ [[dp|def split_batch_replicated(|split_batch_replicated]](devices, {OUTPUT:h}, offsets, ..., data_parallel_splits)
       ├─ derive each rank's token slice from request boundaries
-      ├─ slice its already-replicated H and rebase its row offsets
-      └─ our eight equal requests → H_local[64,3072] on each GPU
+      ├─ slice its already-replicated {OUTPUT:H} and rebase its row offsets
+      └─ our eight equal requests → {OUTPUT:H_local[64,3072]} on each GPU
 ```
 
 ### embedding-accessors | 01.1a · Gather input, index and output callbacks
@@ -173,18 +175,18 @@ indices_fn[1](Coord(5))
 returns: safe_local_ids[5] = 25011 − 25008 = 3
 ```
 
-**`output_fn` writes the gathered values.** Its capture list, {SHAPE:`{var output}`}, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by `input_fn`. `rebind` gives the vector the type expected by the store without a numerical conversion. {SHAPE:`output._lambda_store`} forwards the coordinate and vector to `output.out_fusion.store`. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. [[gather_adapter|@2068|output_fn definition]] · [[l_gather_tensor_access|def _lambda_store[|compiled store dispatch]] · [[gather_gpu|output_fn[simd_width, element_alignment](coords, data)|wrapper passes the original output coordinate]]
+**{OUTPUT:`output_fn`} writes the gathered values.** Its capture list, {OUTPUT:`{var output}`}, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by `input_fn`. `rebind` gives the vector the type expected by the store without a numerical conversion. {OUTPUT:`output._lambda_store`} forwards the coordinate and vector to {OUTPUT:`output.out_fusion.store`}. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. [[gather_adapter|@2068|output_fn definition]] · [[l_gather_tensor_access|def _lambda_store[|compiled store dispatch]] · [[gather_gpu|output_fn[simd_width, element_alignment](coords, data)|wrapper passes the original output coordinate]]
 
 ```text
-output_fn[8,8](Coord(5,96), values)
+{OUTPUT:output_fn}[8,8]({OUTPUT:Coord(5,96)}, {OUTPUT:values})
                ├─ supplied: output row 5, starting channel 96
                ├─ supplied: eight BF16 values read from embedding row 3
                └─ captured: accessor for the gather destination
 
-effect: store to output row 5, channels 96–103
+effect: store to {OUTPUT:output row 5, channels 96–103}
 ```
 
-The GPU calls the three in this order: `indices_fn` finds row `3`, `input_fn` reads `(3,96)`, and `output_fn` writes to `(5,96)`. In 01.2, follow how those three closures reach the GPU through the enqueued object.
+The GPU calls the three in this order: `indices_fn` finds row `3`, `input_fn` reads `(3,96)`, and {OUTPUT:`output_fn`} writes to {OUTPUT:`(5,96)`}. In 01.2, follow how those three closures reach the GPU through the enqueued object.
 
 ### embedding-call-path | 01.2 · Host call stack → enqueued object → GPU callback
 {GPU:The host enqueues k.} Inside `k`, the `func` field holds `gather_elementwise_fn`. That closure holds `input_fn` and `indices_fn`, which carry the accessors for `embedding_shard` and `safe_local_ids`. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.
@@ -195,20 +197,20 @@ In the Python source, `safe_local_ids` is the guide's name for {SHAPE:`indices`}
 TRACE · create a symbolic tensor result
 [[l_graph_gather|def gather(|ops.gather]](embedding_shard, safe_local_ids, axis=0)
 └─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
-   ├─ {SHAPE:result=TensorType(input.dtype, output_shape, input.device)}
-   │  Declares one result with dtype BF16, shape [512,3072] and this rank's GPU.
-   ├─ {IR:output_param_decls=ParamDeclArrayAttr([])}
+   ├─ {OUTPUT:result}=TensorType(input.dtype, {OUTPUT:output_shape}, input.device)
+   │  Declares one result with dtype BF16, {OUTPUT:shape [512,3072]} and this rank's GPU.
+   ├─ {OUTPUT:output_param_decls}=ParamDeclArrayAttr([])
    │  No new symbolic output dimensions to declare. The result still exists.
-   └─ [0].tensor → y, the symbolic result used by the next graph operation
+   └─ {OUTPUT:[0].tensor} → {OUTPUT:y}, the symbolic result used by the next graph operation
 
 COMPILE · generate the destination and bind it to Gather.execute
 [[gather_rmo_types|void MOGatherOp::inferMOTypesImpl|RMO → MO · preserve the result type]]
 └─ [[l_mo_map|lowerToOpaque(Operation *op|MO → MAP · lowerToOpaque]]
-   ├─ add an output block argument for the tensor result
-   └─ buildStoreEpilogue(out) → default store at the supplied output coordinate
-      └─ include that store accessor in the call's outputs
+   ├─ add an {OUTPUT:output block argument} for the tensor result
+   └─ buildStoreEpilogue({OUTPUT:out}) → default store at the supplied output coordinate
+      └─ include that store accessor in the call's {OUTPUT:outputs}
          └─ [[l_gather_epilogue_kind|LogicalResult IterOpaqueOp::lowerToMOGG|MAP → MOGG · lowerToMOGG]]
-            ├─ add a destination pointer argument and build its writable tensor view
+            ├─ add a {OUTPUT:destination pointer} argument and build its writable tensor view
             ├─ [[l_gather_mogg_ops|Bind the functor onto the store target|Bind the store functor to a FusedOutputTensor]]
             └─ [[l_gather_mogg_ops|RoutineOp::lowerToAsync|MOGG → MGP · lowerToAsync]]
                ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]] → plan backing bytes from the tensor result
@@ -216,68 +218,68 @@ COMPILE · generate the destination and bind it to Gather.execute
                └─ supply the buffer as a writable output operand to the compiled routine
 
 EXECUTE · resolve the storage before the adapter enqueues the GPU kernel
-runtime backing buffer → destination pointer and layout → {SHAPE:output: FusedOutputTensor}
-└─ Gather.execute(output, input, indices, ctx)
-   └─ output_fn captures that accessor → GPU thread stores through it
+{OUTPUT:runtime backing buffer} → {OUTPUT:destination pointer and layout} → {OUTPUT:output: FusedOutputTensor}
+└─ Gather.execute({OUTPUT:output}, input, indices, ctx)
+   └─ {OUTPUT:output_fn} captures that accessor → GPU thread stores through it
 ```
 
-**Yes. The compiler turns the graph result into a destination argument for `Gather.execute`.** It gets the destination’s dtype, shape, and device from {SHAPE:`result=TensorType(...)`}. {IR:`output_param_decls=[]`} is an empty list of extra symbolic parameter declarations. It does not control whether the tensor result exists or gets storage. The gather op has one tensor result, and `[0].tensor` returns its symbolic handle. [[l_graph_gather|@74|Python gather]] · [[gather_rmo_types|void MOGatherOp::inferMOTypesImpl|Gather result type inference]]
+**Yes. The compiler turns the graph result into a destination argument for `Gather.execute`.** It gets the destination’s dtype, shape, and device from {OUTPUT:`result=TensorType(...)`}. {OUTPUT:`output_param_decls=[]`} is an empty list of extra symbolic parameter declarations. It does not control whether the tensor result exists or gets storage. The gather op has one tensor result, and {OUTPUT:`[0].tensor`} returns its symbolic handle. [[l_graph_gather|@74|Python gather]] · [[gather_rmo_types|void MOGatherOp::inferMOTypesImpl|Gather result type inference]]
 
 The two calls express the same work at different levels:
 
 ```text
 Python graph trace:
-    y = gather(input, indices, axis=0)
-    y is symbolic. No output bytes are allocated here.
+    {OUTPUT:y} = gather(input, indices, axis=0)
+    {OUTPUT:y} is symbolic. No output bytes are allocated here.
 
 Compiled execution, when the result needs storage:
-    destination = runtime buffer for y
-    output = writable accessor for destination
-    Gather.execute(output, input, indices, ctx)
-    GPU threads write their assigned values through output_fn.
+    {OUTPUT:destination} = runtime buffer for {OUTPUT:y}
+    {OUTPUT:output} = writable accessor for {OUTPUT:destination}
+    Gather.execute({OUTPUT:output}, input, indices, ctx)
+    GPU threads write their assigned values through {OUTPUT:output_fn}.
 ```
 
-The bridge is **destination passing**. `MOToMAP` creates an output block argument from the op’s tensor result and wraps it in a store callback. `MAPToMOGG` gives that output a pointer argument and rebuilds the writable tensor view from the pointer and result type. That is where the explicit `output` in the Mojo call comes from. [[l_mo_map|@179|Creation of the output argument]] · [[l_gather_epilogue_kind|@1016|Creation of the writable tensor view]]
+The bridge is **destination passing**. `MOToMAP` creates an output block argument from the op’s tensor result and wraps it in a store callback. `MAPToMOGG` gives that output a pointer argument and rebuilds the writable tensor view from the pointer and result type. That is where the explicit {OUTPUT:`output`} in the Mojo call comes from. [[l_mo_map|@179|Creation of the output argument]] · [[l_gather_epilogue_kind|@1016|Creation of the writable tensor view]]
 
-**Is it stack or heap?** `output: FusedOutputTensor` is the small accessor that gets passed and captured. The actual values live in a **runtime-managed buffer**. On the GPU, its backing storage is device global memory. If the MiniMax example’s `[512, 3072]` BF16 result is materialized separately, that is {MEM:`512 × 3072 × 2 = 3 MiB`} per rank. The compiler can emit a buffer allocation outside the gather launch, and memory planning can reuse storage. If the output mask is fused into the store, the gather can write directly to the masked result’s buffer. Either way, `output_fn` writes through the destination it was given. [[l_gather_lowering_state|@871|Output storage lowering]] · [[compiler_passes|### SimpleBufferReuse|Buffer reuse]] · [[gather_adapter|@2068|Mojo output store]]
+**Is it stack or heap?** {OUTPUT:`output: FusedOutputTensor`} is the small accessor that gets passed and captured. The actual values live in a **runtime-managed buffer**. On the GPU, its backing storage is device global memory. If the MiniMax example’s {OUTPUT:`[512, 3072]`} BF16 result is materialized separately, that is {OUTPUT:`512 × 3072 × 2 = 3 MiB`} per rank. The compiler can emit a buffer allocation outside the gather launch, and memory planning can reuse storage. If the output mask is fused into the store, the gather can write directly to the masked result’s buffer. Either way, {OUTPUT:`output_fn`} writes through the destination it was given. [[l_gather_lowering_state|@871|Output storage lowering]] · [[compiler_passes|### SimpleBufferReuse|Buffer reuse]] · [[gather_adapter|@2068|Mojo output store]]
 
-When the allocation remains as `mgp.buffer.alloc`, its runtime primitive requests `enqueue_create_buffer[.int8](byte_size)` on the target `DeviceContext`. The byte format here is for requesting storage. The tensor view still describes BF16 values. [[mgp_primitives|def mgp_buffer_alloc(|Runtime allocation primitive]]
+When the allocation remains as `mgp.buffer.alloc`, its runtime primitive requests {OUTPUT:`enqueue_create_buffer[.int8](byte_size)`} on the target `DeviceContext`. The byte format here is for requesting storage. The tensor view still describes BF16 values. [[mgp_primitives|def mgp_buffer_alloc(|Runtime allocation primitive]]
 
 ```text
 GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
 {SHAPE:embedding_shard} [25008,3072]    →   {SHAPE:input}                       → input_fn  {SHAPE:{var input}}
 {SHAPE:safe_local_ids} [512]            →   {SHAPE:indices}                     → indices_fn {SHAPE:{var indices}}
-gather result [512,3072]        →   {SHAPE:output} destination          → output_fn {SHAPE:{var output}}
+{OUTPUT:gather result [512,3072]}        →   {OUTPUT:output} destination          → {OUTPUT:output_fn} {OUTPUT:{var output}}
 
 HOST · follow the values passed at each call
-[[gather_adapter|struct Gather:|Gather.execute]]({SHAPE:output}, {SHAPE:input}, {SHAPE:indices}, ctx)
+[[gather_adapter|struct Gather:|Gather.execute]]({OUTPUT:output}, {SHAPE:input}, {SHAPE:indices}, ctx)
 ├─ input_fn      captures {SHAPE:input}   → calls {SHAPE:input}._lambda_load(coords)
 ├─ indices_fn    captures {SHAPE:indices} → calls {SHAPE:indices}._fused_load(coords)
-├─ output_fn     captures {SHAPE:output}  → calls {SHAPE:output}._lambda_store(coords, val)
-└─ gather(Axis(0, {SHAPE:input}.rank), {SHAPE:input}.shape(), {SHAPE:indices}.shape(), {SHAPE:output}.shape(),
-          input_fn=input_fn, indices_fn=indices_fn, output_fn=output_fn, context=ctx)
-   └─ {HOST:_gather_impl}(axis, input_shape, indices_shape, output_shape, ..., context)
+├─ {OUTPUT:output_fn}     captures {OUTPUT:output}  → calls {OUTPUT:output._lambda_store(coords, val)}
+└─ gather(Axis(0, {SHAPE:input}.rank), {SHAPE:input}.shape(), {SHAPE:indices}.shape(), {OUTPUT:output.shape()},
+          input_fn=input_fn, indices_fn=indices_fn, {OUTPUT:output_fn=output_fn}, context=ctx)
+   └─ {HOST:_gather_impl}(axis, input_shape, indices_shape, {OUTPUT:output_shape}, ..., context)
       ├─ validate shapes and skip empty input
-      ├─ create gather_elementwise_fn(idx) with a capture list
-      │  {var axis, var input_shape, var indices_shape, var output_shape,
-      │   var input_fn, var indices_fn, var output_fn, ...}
-      └─ elementwise(gather_elementwise_fn, Coord(output_shape), context)
-         └─ _elementwise_impl(func, shape, context)  ← func = gather_elementwise_fn
-            └─ _elementwise_impl_gpu(func, shape=shape, ctx=...)
-               └─ _elementwise_impl_gpu_grid_stride(func=func, shape=..., ctx=ctx)
-                  ├─ k = _GridStrideKernel(func, shape, packed counts, ...)
+      ├─ create gather_elementwise_fn({OUTPUT:idx}) with a capture list
+      │  {var axis, var input_shape, var indices_shape, {OUTPUT:var output_shape},
+      │   var input_fn, var indices_fn, {OUTPUT:var output_fn}, ...}
+      └─ elementwise(gather_elementwise_fn, {OUTPUT:Coord(output_shape)}, context)
+         └─ _elementwise_impl(func, {OUTPUT:shape}, context)  ← func = gather_elementwise_fn
+            └─ _elementwise_impl_gpu(func, {OUTPUT:shape=shape}, ctx=...)
+               └─ _elementwise_impl_gpu_grid_stride(func=func, {OUTPUT:shape=...}, ctx=ctx)
+                  ├─ k = _GridStrideKernel(func, {OUTPUT:shape, packed counts}, ...)
                   │      k.func = func
                   └─ {GPU:ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)}
                      └─ launch overload passes host_args=(k,) to the GPU
 
 WHAT THE SINGLE KERNEL ARGUMENT CARRIES · source-level view
 k : _GridStrideKernel
-├─ shape = [512,3072] and packed/tail counts for assigning thread work
+├─ {OUTPUT:shape = [512,3072]} and {OUTPUT:packed/tail counts} for assigning thread work
 └─ func = gather_elementwise_fn
    ├─ axis = 0 and input, index and output shapes
    ├─ input_fn   → captured {SHAPE:input} accessor    → {SHAPE:embedding_shard}
    ├─ indices_fn → captured index accessor    → {SHAPE:safe_local_ids}
-   └─ output_fn  → captured {SHAPE:output} accessor   → gather destination
+   └─ {OUTPUT:output_fn}  → captured {OUTPUT:output} accessor   → {OUTPUT:gather destination}
 ```
 
 {SHAPE:`{var input}`} and {SHAPE:`{var indices}`} copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, `DeviceContext.enqueue_function` uses `FuncType.__call__` as the entry and passes `func` by its host layout using `host_args=(func,)`. There the name `func` refers to `k` itself. Inside the GPU entry, `self` is that kernel argument, and `self.func` is the inner gather closure. SOURCE · [[gather_gpu|def gather_elementwise_fn[|closure capture list]], [[elementwise_gpu|var k = _GridStrideKernel|constructor and enqueue]], [[device_mojo|FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,|register-passable launch overload]], [[device_mojo|host_args=(func,),|single kernel argument]].
@@ -287,19 +289,19 @@ The accessor is how the thread gets the logical value. For `input_fn`, `_lambda_
 ```text
 GPU · same rank 1 / block 15 / thread 12 example as 01.5
 [[elementwise_gpu|struct _GridStrideKernel[|_GridStrideKernel.__call__]](self=k)
-├─ derive output coordinate from thread ID and grid stride → (t,d) = (5,96)
-└─ self.func[8,8](Coord(5,96))
-   └─ gather_elementwise_fn[8,8](idx=Coord(5,96))
-      └─ [[gather_gpu|def gather_elementwise_fn_wrapper[|gather_elementwise_fn_wrapper]](..., coords=(5,96))
+├─ derive output coordinate from thread ID and grid stride → {OUTPUT:(t,d) = (5,96)}
+└─ self.func[8,8]({OUTPUT:Coord(5,96)})
+   └─ gather_elementwise_fn[8,8]({OUTPUT:idx=Coord(5,96)})
+      └─ [[gather_gpu|def gather_elementwise_fn_wrapper[|gather_elementwise_fn_wrapper]](..., {OUTPUT:coords=(5,96)})
          ├─ indices_fn[1](Coord(5)) → safe_local_ids[5] = 3
          │  Rank 1 owns global token 25011. Its shard starts at 25008.
          ├─ use that row and retain channel 96 → input coordinate (3,96)
          ├─ input_fn[8,8](Coord(3,96)) → embedding_shard[3,96:104]
          │  Read eight BF16 channels 96 through 103.
-         └─ output_fn[8,8](Coord(5,96), values) → destination row 5, channels 96–103
+         └─ {OUTPUT:output_fn}[8,8]({OUTPUT:Coord(5,96)}, {OUTPUT:values}) → {OUTPUT:destination row 5, channels 96–103}
 ```
 
-For this gather, `input_shape=[25008,3072]`, `indices_shape=[512]`, `output_shape=[512,3072]` and `axis=0`. The last input axis is 1, so `_gather_impl` takes its vector-width branch. Gathering along the last axis would select width 1 instead.
+For this gather, `input_shape=[25008,3072]`, `indices_shape=[512]`, {OUTPUT:`output_shape=[512,3072]`} and `axis=0`. The last input axis is 1, so `_gather_impl` takes its vector-width branch. Gathering along the last axis would select width 1 instead.
 
 SOURCE · [[gather_adapter|struct Gather:|correct registered Gather adapter]], [[gather_gpu|def _gather_impl|callback and axis branch]], [[elementwise_host|def _elementwise_impl[|CPU / plugin / standard GPU dispatcher]], [[elementwise_gpu|def _elementwise_impl_gpu[|GPU configuration]]. The adapter link deliberately selects `Gather`, not the separate `GatherND` class.
 
@@ -320,8 +322,8 @@ thread capacity per SM     = 2048
 MOJO_ELEMENTWISE_NUM_WAVES  = 32               [grid-cap setting]
 
 OUTPUT COVERAGE · on ONE GPU
-values                     = 512 × 3072 = 1,572,864
-packed callback groups     = 1,572,864 / 8 = 196,608
+{OUTPUT:values                     = 512 × 3072 = 1,572,864}
+{OUTPUT:packed callback groups     = 1,572,864 / 8 = 196,608}
 blocks needed for coverage = ceil(196,608 / 128) = 1,536
 
 source grid cap            = 148 × floor(2048 / 128) × 32
@@ -334,7 +336,7 @@ launched threads           = 1536 × 128 = 196,608
 launched warps             = 1536 × 4   = 6,144
 ```
 
-The grid is one-dimensional even though the output tensor is two-dimensional. The GPU entry converts a flat group index back into `(token row, channel)`. The grid's 1,536 blocks cover the output; the SMs schedule those blocks as resources allow. These are logical launch counts, not a measurement of simultaneous residency.
+The grid is one-dimensional even though the output tensor is two-dimensional. The GPU entry converts a flat group index back into {OUTPUT:`(token row, channel)`}. The grid's 1,536 blocks cover the output; the SMs schedule those blocks as resources allow. These are logical launch counts, not a measurement of simultaneous residency.
 
 The two occurrences of 32 above have different jobs: `warp_size=32` is the number of threads in a warp; `NUM_WAVES=32` is a configurable multiplier used to cap the grid. Neither is the SIMD width, which is 8 here.
 
@@ -345,12 +347,12 @@ SOURCE · [[cuda_targets|comptime NvidiaBlackwellFamily|warp size and thread cap
 If the dtype, output shape, target or compile-time launch defines change, repeat this calculation. Enabling the optional CLC path can select `_ClcKernel.__call__` instead; this walkthrough follows the source's default `False` setting. SOURCE · [[elementwise_gpu|comptime _USE_CLC_WORK_STEALING|default flag]], [[elementwise_gpu|comptime if _USE_CLC_WORK_STEALING and|alternative dispatch guard]].
 
 ### embedding-grid | 01.4 · Zoom from the grid into one block, warp and thread
-One output row contains `3072 / 8 = 384` callback groups. One block has 128 threads, so three blocks cover a row. Each block stores `128 × 8 = 1024` values.
+One output row contains {OUTPUT:`3072 / 8 = 384`} callback groups. One block has 128 threads, so three blocks cover a row. Each block stores {OUTPUT:`128 × 8 = 1024`} values.
 
 ```text
-ONE GPU · output [512 token rows, 3072 channels]
+ONE GPU · {OUTPUT:output [512 token rows, 3072 channels]}
                           channels
-                  0…1023       1024…2047      2048…3071
+                  {OUTPUT:0…1023}       {OUTPUT:1024…2047}      {OUTPUT:2048…3071}
 token row 0      [block  0]     [block  1]     [block  2]
 token row 1      [block  3]     [block  4]     [block  5]
    ...
@@ -360,26 +362,26 @@ token row 511    [block1533]    [block1534]    [block1535]
 
 Block 15 · token row 5, channels 0…1023
 ┌───────────┬───────────────┬─────────────────┬────────────────┐
-│ Warp     │ thread_idx.x  │ Output channels │ Values / warp  │
+│ Warp     │ thread_idx.x  │ {OUTPUT:Output channels} │ {OUTPUT:Values / warp}  │
 ├───────────┼───────────────┼─────────────────┼────────────────┤
-│ 0        │   0…31        │   0…255         │ 32 × 8 = 256   │
-│ 1        │  32…63        │ 256…511         │ 32 × 8 = 256   │
-│ 2        │  64…95        │ 512…767         │ 32 × 8 = 256   │
-│ 3        │  96…127       │ 768…1023        │ 32 × 8 = 256   │
+│ 0        │   0…31        │   {OUTPUT:0…255}         │ {OUTPUT:32 × 8 = 256}   │
+│ 1        │  32…63        │ {OUTPUT:256…511}         │ {OUTPUT:32 × 8 = 256}   │
+│ 2        │  64…95        │ {OUTPUT:512…767}         │ {OUTPUT:32 × 8 = 256}   │
+│ 3        │  96…127       │ {OUTPUT:768…1023}        │ {OUTPUT:32 × 8 = 256}   │
 └───────────┴───────────────┴─────────────────┴────────────────┘
 
 Zoom into warp 0:
-  thread  0 / lane  0 → channels   0…7
-  thread  1 / lane  1 → channels   8…15
-  thread 12 / lane 12 → channels  96…103
-  thread 31 / lane 31 → channels 248…255
+  thread  0 / lane  0 → channels   {OUTPUT:0…7}
+  thread  1 / lane  1 → channels   {OUTPUT:8…15}
+  thread 12 / lane 12 → channels  {OUTPUT:96…103}
+  thread 31 / lane 31 → channels {OUTPUT:248…255}
 ```
 
 {SHAPE:SIMD width 8 means eight values inside one thread. A warp contains 32 such threads.} The warp issues instructions for its lanes, and each lane uses its own coordinate and register values. Adjacent lanes address adjacent groups of embedding channels, which suits coalesced memory access.
 
 There is no warp-tile dot product here. Each thread copies its own eight embedding values to eight output coordinates; these threads do not add their channels together. For token 25,011, all three blocks for row 5 read different portions of the same local embedding row 3 on rank 1. The later allreduce sums rank contributions to each matching output coordinate.
 
-The earlier illustrative `100…107` range has been replaced by {SHAPE:96…103}: the actual width-8 groups in this aligned row start at multiples of 8. SOURCE · [[elementwise_gpu|def _start_indices_of_nth_element[|row-major coordinate conversion]], [[elementwise_gpu|var tid = thread_idx.x + Self.block_size * block_idx.x|GPU thread index and stride]].
+The earlier illustrative `100…107` range has been replaced by {OUTPUT:96…103}: the actual width-8 groups in this aligned row start at multiples of 8. SOURCE · [[elementwise_gpu|def _start_indices_of_nth_element[|row-major coordinate conversion]], [[elementwise_gpu|var tid = thread_idx.x + Self.block_size * block_idx.x|GPU thread index and stride]].
 
 ### embedding-thread | 01.5 · Follow block 15, thread 12 line by line
 Watch GPU 2, whose code rank is 1. Set `ID[5]=25011`. Rank 1 owns this ID, so the safe local index for token row 5 is 3 and the output mask is 1.
@@ -392,18 +394,18 @@ Watch GPU 2, whose code rank is 1. Set `ID[5]=25011`. Rank 1 owns this ID, so th
 2 · _GridStrideKernel.__call__ computes its group index
     tid    = 12 + 128 × 15 = 1932
     stride = 128 × 1536    = 196608
-    base_idx=1932, e=0 → idx=1932
+    {OUTPUT:base_idx=1932}, e=0 → {OUTPUT:idx=1932}
 
 3 · _start_indices_of_nth_element converts the flat value offset
-    flat = idx × simd_width = 1932 × 8 = 15456
-    t    = 15456 // 3072 = 5
-    d    = 15456 %  3072 = 96
-    {GPU:self.func[8,8](Coord(5,96))}
+    {OUTPUT:flat} = {OUTPUT:idx} × simd_width = 1932 × 8 = {OUTPUT:15456}
+    {OUTPUT:t}    = 15456 // 3072 = {OUTPUT:5}
+    {OUTPUT:d}    = 15456 %  3072 = {OUTPUT:96}
+    {GPU:self.func[8,8]}({OUTPUT:Coord(5,96)})
 
 4 · gather_elementwise_fn passes the coordinates to its wrapper
-    coords=(5,96), axis=0
+    {OUTPUT:coords=(5,96)}, axis=0
     indices_shape=[512], input_shape=[25008,3072]
-    output_shape=[512,3072]
+    {OUTPUT:output_shape=[512,3072]}
 
 5 · gather_elementwise_fn_wrapper locates the source row
     indices_index=(5)
@@ -417,9 +419,9 @@ Watch GPU 2, whose code rank is 1. Set `ID[5]=25011`. Rank 1 owns this ID, so th
       → E_1[3,96], E_1[3,97], …, E_1[3,103]
 
 7 · store eight values at the original output coordinates
-    {MEM:output_fn[8,8]((5,96), data)}
-      → output._lambda_store[width=8,element_alignment=8](...)
-      → output[5,96], output[5,97], …, output[5,103]
+    {OUTPUT:output_fn[8,8]((5,96), data)}
+      → {OUTPUT:output._lambda_store}[width=8,element_alignment=8](...)
+      → {OUTPUT:output[5,96]}, {OUTPUT:output[5,97]}, …, {OUTPUT:output[5,103]}
 ```
 
 The wrapper's `comptime for` loops build coordinate components. With rank-1 indices and a rank-2 input, `skip_factor=0`: it takes output coordinate 0 to find the token ID, replaces that coordinate with the ID, and keeps output coordinate 1 as the channel. It also normalises negative indices and checks bounds; our safe index 3 remains unchanged. The registered callback overload selects `has_prefetch=False`.
@@ -428,17 +430,17 @@ Here `width=8` is eight BF16 values. `element_alignment=8` is an alignment promi
 
 ```text
 The four unrolled e cases for THIS thread:
- e=0 → idx=  1932 → below 196608 → do the eight-value gather
- e=1 → idx=198540 → out of range → skip
- e=2 → idx=395148 → out of range → skip
- e=3 → idx=591756 → out of range → skip
+ e=0 → {OUTPUT:idx=  1932} → below 196608 → do the eight-value gather
+ e=1 → {OUTPUT:idx=198540} → out of range → skip
+ e=2 → {OUTPUT:idx=395148} → out of range → skip
+ e=3 → {OUTPUT:idx=591756} → out of range → skip
 
-The next base_idx would be 1932 + 4×196608 = 788364: loop finished.
+The next {OUTPUT:base_idx} would be 1932 + 4×196608 = 788364: loop finished.
 Each launched thread therefore invokes the width-8 callback once here.
 
 For contiguous BF16 buffers, measured from their respective logical bases:
  source element offset = 3×3072 + 96 =  9312 → byte offset 18624
- output element offset = 5×3072 + 96 = 15456 → byte offset 30912
+ {OUTPUT:output element offset = 5×3072 + 96 = 15456 → byte offset 30912}
  Each operation covers eight values / 16 bytes.
 ```
 
@@ -451,18 +453,18 @@ The Python expression `self.weight[start:end].to(device)` records placement of t
 
 ```text
 GPU global memory                One thread's registers        GPU global memory
-E_1[25008,3072] ── input_fn ─────→ eight BF16 values ── output_fn ──→ H_part[512,3072]
-                                  thread's own (t,d), ID
+E_1[25008,3072] ── input_fn ─────→ {OUTPUT:eight BF16 values} ── {OUTPUT:output_fn} ──→ {OUTPUT:H_part[512,3072]}
+                                  thread's own {OUTPUT:(t,d)}, ID
 
 For thread 12 in block 15:
-E_1[3,96…103] ───────────────────────────────────────────────────→ H_part[5,96…103]
+E_1[3,96…103] ───────────────────────────────────────────────────→ {OUTPUT:H_part[5,96…103]}
 
 Logical BF16 output size on one GPU:
-512 × 3072 × 2 bytes = 3,145,728 bytes = 3 MiB
+{OUTPUT:512 × 3072 × 2 bytes = 3,145,728 bytes = 3 MiB}
 The output stays on the GPU for masking, allreduce and later decoder work.
 ```
 
-`input_fn`, `indices_fn` and `output_fn` are accessor callbacks. For plain buffers they load and store the coordinates shown above. Their fused tensor types also allow the compiler to include surrounding operations in an accessor. The safe-index calculation and output mask must still have the Python formula's meaning; proving whether they became separate buffers/kernels or fused expressions requires inspection of the compiled graph. The output store here is a device-memory write, not a device-to-host copy.
+`input_fn`, `indices_fn` and {OUTPUT:`output_fn`} are accessor callbacks. For plain buffers they load and store the coordinates shown above. Their fused tensor types also allow the compiler to include surrounding operations in an accessor. The safe-index calculation and output mask must still have the Python formula's meaning; proving whether they became separate buffers/kernels or fused expressions requires inspection of the compiled graph. The output store here is a device-memory write, not a device-to-host copy.
 
 ```text
 ORDER ON ONE GPU · default grid-stride entry
@@ -478,7 +480,7 @@ predecessor operations make shard / ID operands ready
 masked rank contributions ready
                       │
                       ▼
-allreduce across the eight GPUs → replicated H → DP split
+allreduce across the eight GPUs → {OUTPUT:replicated H} → DP split
 ```
 
 This entry has no `barrier()`, warp reduction or shared-memory handoff between gather threads. The selected `_GridStrideKernel` uses `PDL` for ordering with other kernels. Cross-GPU allreduce uses its own peer synchronisation protocol; a block barrier could only coordinate threads of one block.

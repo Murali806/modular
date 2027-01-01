@@ -104,7 +104,7 @@ def inline(raw):
         return f'@@LINK{len(values)-1}@@'
     raw = re.sub(r'\[\[([^\n]*?)\]\](?!\])', take, raw)
     raw = html.escape(raw)
-    raw = re.sub(r'\{(MEM|GPU|SYNC|IR|SHAPE|HOST):((?:[^{}]|\{[^{}]*\})+)\}',
+    raw = re.sub(r'\{(MEM|GPU|SYNC|IR|SHAPE|HOST|OUTPUT):((?:[^{}]|\{[^{}]*\})+)\}',
                  lambda m: f'<mark class="hl-{m[1].lower()}">{m[2]}</mark>', raw)
 
     def format_span(match):

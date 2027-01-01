@@ -6,17 +6,19 @@ import re
 from deep_build import HERE, ROOT, FILES, prose, source
 
 
-def code_color(text, highlights=()):
+def code_color(text, highlights=(), output_highlights=()):
     chunks = re.split(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|\#.*?$|//.*?$)', text, flags=re.M)
     keywords = r'\b(?:def|class|struct|comptime|var|return|if|else|elif|for|in|while|with|from|import|raises|case|match)\b'
     highlight_patterns = [
         rf'\b{re.escape(token)}\b' if token.isidentifier() else re.escape(token)
-        for token in highlights
+        for token in (*output_highlights, *highlights)
     ]
     tokens = '|'.join([*highlight_patterns, keywords])
 
     def format_token(match):
         token = match.group()
+        if token in output_highlights:
+            return f'<mark class="hl-output">{token}</mark>'
         if token in highlights:
             return f'<mark class="hl-shape">{token}</mark>'
         return f'<span class="tok-key">{token}</span>'
@@ -32,7 +34,7 @@ def code_color(text, highlights=()):
     return ''.join(out)
 
 
-def excerpt(alias, needle, length, title, highlights=()):
+def excerpt(alias, needle, length, title, highlights=(), output_highlights=()):
     lines = (ROOT/FILES[alias]).read_text().splitlines()
     exact = re.fullmatch(r'@(\d+)', needle)
     start = int(exact[1]) - 1 if exact else next(i for i,l in enumerate(lines) if needle in l)
@@ -40,7 +42,7 @@ def excerpt(alias, needle, length, title, highlights=()):
                      for i,line in enumerate(lines[start:start+length], start))
     return ('<details class="comment"><summary>Source excerpt · '+html.escape(title)+'</summary><div><p>'+
             source(alias,needle,'Open the complete source')+f' · L{start+1}–{min(start+length,len(lines))}</p>'+
-            '<pre class="diagram"><code>'+code_color(text, highlights)+'</code></pre></div></details>')
+            '<pre class="diagram"><code>'+code_color(text, highlights, output_highlights)+'</code></pre></div></details>')
 
 
 def animation(title, boxes, frames):
@@ -76,22 +78,30 @@ SNIPPETS = {
 }
 
 
+EMBEDDING_OUTPUT_NAMES = (
+    '{var output}', 'output', 'output_fn', 'output_shape', 'output_rank',
+    'FusedOutputTensor', 'OutputFnType', '_lambda_store', 'result', 'outputs',
+)
+GRID_OUTPUT_DOMAIN = ('shape', 'num_packed_elems', 'unpacked_tail_length', 'packed_region_length')
+
 EMBEDDING_SNIPPETS = {
  'embedding-shards-explanation': [
    ('embedding', 'def _per_device_call', 34, 'shard, safe local index, gather and mask'),
    ('embedding', '# Broadcast indices to all devices.', 10, 'broadcast IDs, gather on every rank, then allreduce'),
-   ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
+   ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding', (), ('h',)),
  ],
  'embedding-accessors': [
    ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute',
-    ('{var input}', '{var output}', 'output')),
+    ('{var input}',), ('val',)),
  ],
  'embedding-call-path': [
    ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks',
-    ('{var input}', '{var indices}', '{var output}', 'input', 'indices', 'output')),
+    ('{var input}', '{var indices}', 'input', 'indices'), ('val',)),
    ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),
-   ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch'),
-   ('elementwise_host', 'def _elementwise_impl[', 77, 'CPU, plugin and standard GPU branches'),
+   ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch',
+    (), ('idx',)),
+   ('elementwise_host', 'def _elementwise_impl[', 77, 'CPU, plugin and standard GPU branches',
+    (), ('shape', 'coords')),
  ],
  'embedding-launch': [
    ('cuda_targets', 'comptime NvidiaBlackwellFamily', 8, 'warp size and resident thread capacity'),
@@ -99,14 +109,18 @@ EMBEDDING_SNIPPETS = {
    ('cuda_targets', 'comptime B200', 18, 'source B200 record with 148 SMs'),
    ('simd_info', 'def simd_width_of[', 16, 'SIMD width equals target bits divided by value bits'),
    ('elementwise_gpu', 'comptime registers_per_thread = 255', 30, 'B200 block size and NVIDIA loop-unroll defaults'),
-   ('elementwise_gpu', '@527', 42, 'grid calculation, kernel construction and ctx.enqueue_function'),
+   ('elementwise_gpu', '@527', 42, 'grid calculation, kernel construction and ctx.enqueue_function',
+    (), (*GRID_OUTPUT_DOMAIN, 'length')),
  ],
  'embedding-grid': [
-   ('elementwise_gpu', 'def _start_indices_of_nth_element[', 28, 'flat element offset to output coordinates'),
+   ('elementwise_gpu', 'def _start_indices_of_nth_element[', 28, 'flat element offset to output coordinates',
+    (), ('n', 'shape', 'res')),
  ],
  'embedding-thread': [
-   ('elementwise_gpu', 'struct _GridStrideKernel[', 87, 'complete callable GPU entry, including bounds and tail handling'),
-   ('gather_gpu', 'var indices_index = DynamicCoord[.int64, indices_shape.size]()', 62, 'token ID lookup, input coordinates, SIMD load and output store'),
+   ('elementwise_gpu', 'struct _GridStrideKernel[', 87, 'complete callable GPU entry, including bounds and tail handling',
+    (), (*GRID_OUTPUT_DOMAIN, 'idx', 'base_idx', 'start_indices', 'si')),
+   ('gather_gpu', 'var indices_index = DynamicCoord[.int64, indices_shape.size]()', 62, 'token ID lookup, input coordinates, SIMD load and output store',
+    (), ('coords', 'data')),
  ],
  'embedding-memory': [
    ('grid_controls', 'struct PDL[', 41, 'wait for predecessor grids and release dependents'),
@@ -125,8 +139,13 @@ def embedding_body(raw, stepper):
             detail = render(child, level + 1)
             if ident == 'embedding-thread':
                 detail += stepper
-            for args in EMBEDDING_SNIPPETS.get(ident, []):
-                detail += excerpt(*args)
+            for alias, needle, length, label, *styles in EMBEDDING_SNIPPETS.get(ident, []):
+                highlights = styles[0] if styles else ()
+                output_highlights = styles[1] if len(styles) > 1 else ()
+                detail += excerpt(
+                    alias, needle, length, label, highlights,
+                    (*EMBEDDING_OUTPUT_NAMES, *output_highlights),
+                )
             body += (f'<details class="comment" id="{html.escape(ident)}">'
                      f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
         return body
@@ -141,21 +160,21 @@ def animations():
       ['GPU IDs', 'group index', '(t,d)', 'local ID', 'input view', '8 values', 'output store', 'bounds / done'],
       [
         dict(title='All threads enter _GridStrideKernel.__call__; follow one thread',active=[0],
-             watch='block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\nOutput domain=[512,3072]. Source shard=E_1[25008,3072].'),
+             watch='block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\n{OUTPUT:Output domain=[512,3072]}. Source shard=E_1[25008,3072].'),
         dict(title='Compute this thread’s packed callback group',active=[1],done=[0],
-             watch='tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\nbase_idx=1932; e=0; idx=base_idx+e*stride=1932'),
+             watch='tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\n{OUTPUT:base_idx=1932}; e=0; {OUTPUT:idx}=base_idx+e*stride=1932'),
         dict(title='Convert the flat value offset to token row and channel',active=[2],done=[0,1],
-             watch='flat = idx * 8 = 15456\nt = 15456 // 3072 = 5; d = 15456 % 3072 = 96\nself.func[8,8](Coord(5,96)) → gather_elementwise_fn'),
+             watch='{OUTPUT:flat = idx * 8 = 15456}\n{OUTPUT:t = 15456 // 3072 = 5}; {OUTPUT:d = 15456 % 3072 = 96}\nself.func[8,8]({OUTPUT:Coord(5,96)}) → gather_elementwise_fn'),
         dict(title='Read the safe local token ID',active=[3],done=[0,1,2],
-             watch='coords=(5,96); axis=0 → indices_index=(5)\nID[5]=25011; rank 1 starts at 25008; valid=1\nindices_fn[1]((5)) → local ID 25011-25008=3'),
+             watch='{OUTPUT:coords=(5,96)}; axis=0 → indices_index=(5)\nID[5]=25011; rank 1 starts at 25008; valid=1\nindices_fn[1]((5)) → local ID 25011-25008=3'),
         dict(title='Build the source coordinate while keeping the output coordinate',active=[4],done=[0,1,2,3],
-             watch='data_indices=(3,96); output coords stay (5,96)\n0 <= 3 < 25008: the safe row is in range.\nSource element offset=3*3072+96=9312.'),
+             watch='data_indices=(3,96); {OUTPUT:output coords stay (5,96)}\n0 <= 3 < 25008: the safe row is in range.\nSource element offset=3*3072+96=9312.'),
         dict(title='Load eight embedding values into this thread',active=[5],done=[0,1,2,3,4],
-             watch='input_fn[8,8]((3,96)) → input._lambda_load(...)\ndata = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum.'),
+             watch='input_fn[8,8]((3,96)) → input._lambda_load(...)\n{OUTPUT:data} = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum.'),
         dict(title='Store those eight values at eight different output channels',active=[6],done=[0,1,2,3,4,5],
-             watch='output_fn[8,8]((5,96), data) → output._lambda_store(...)\noutput[5,96…103] receives the eight values; this rank’s mask=1.\nOutput byte offset=(5*3072+96)*2=30912.'),
+             watch='{OUTPUT:output_fn[8,8]((5,96), data)} → {OUTPUT:output._lambda_store(...)}\n{OUTPUT:output[5,96…103]} receives the eight values; this rank’s mask=1.\n{OUTPUT:Output byte offset=(5*3072+96)*2=30912}.'),
         dict(title='The remaining unrolled groups are outside this output',active=[7],done=[0,1,2,3,4,5,6],
-             watch='e=1 → idx=198540; e=2 → 395148; e=3 → 591756\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel.'),
+             watch='e=1 → {OUTPUT:idx=198540}; e=2 → {OUTPUT:395148}; e=3 → {OUTPUT:591756}\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel.'),
       ])
     out['norm-math']=animation('Watch · one3072-channel RMSNorm row', [f'channels {512*i}…{512*(i+1)-1}' for i in range(6)], [
       dict(title='Load six512-value regions of the same row',active=list(range(6)),watch='Illustrative values in region g are all g+1. Gamma=1.\nThe tensor still has shape[64,3072]; we watch token5 only.'),
