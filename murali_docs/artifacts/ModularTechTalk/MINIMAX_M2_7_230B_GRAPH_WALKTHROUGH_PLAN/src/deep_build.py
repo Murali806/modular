@@ -240,7 +240,9 @@ def main():
         sections = build()
         page = header('All blocks · mathematics and GPU implementation', [(i,t) for i,t,_ in sections])
         for ident, title, body in sections:
-            page += f'<section class="math-section" id="{ident}"><h2>{html.escape(title)}</h2>{body}</section>'
+            page += (f'<details class="math-section" id="{ident}">'
+                     f'<summary><h2>{html.escape(title)}</h2></summary>'
+                     f'{body}</details>')
         (OUT / 'kernel_math_py_mojo.html').write_text(page+footer())
     for name in ['deep_reader.css', 'deep_reader.js', 'deep_sources.html', 'deep_sources.js']:
         shutil.copy2(HERE/name, OUT/name)
