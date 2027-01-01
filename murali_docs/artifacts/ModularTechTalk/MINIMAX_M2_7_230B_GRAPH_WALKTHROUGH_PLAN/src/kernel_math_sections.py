@@ -6,8 +6,21 @@ import re
 from deep_build import HERE, ROOT, FILES, prose, source
 
 
-def code_color(text):
+def code_color(text, highlights=()):
     chunks = re.split(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|\#.*?$|//.*?$)', text, flags=re.M)
+    keywords = r'\b(?:def|class|struct|comptime|var|return|if|else|elif|for|in|while|with|from|import|raises|case|match)\b'
+    highlight_patterns = [
+        rf'\b{re.escape(token)}\b' if token.isidentifier() else re.escape(token)
+        for token in highlights
+    ]
+    tokens = '|'.join([*highlight_patterns, keywords])
+
+    def format_token(match):
+        token = match.group()
+        if token in highlights:
+            return f'<mark class="hl-shape">{token}</mark>'
+        return f'<span class="tok-key">{token}</span>'
+
     out = []
     for i, chunk in enumerate(chunks):
         safe = html.escape(chunk)
@@ -15,12 +28,11 @@ def code_color(text):
             cls = 'tok-comment' if chunk.startswith(('#', '//')) else 'tok-string'
             out.append(f'<span class="{cls}">{safe}</span>')
         else:
-            out.append(re.sub(r'\b(def|class|struct|comptime|var|return|if|else|elif|for|in|while|with|from|import|raises|case|match)\b',
-                              r'<span class="tok-key">\1</span>', safe))
+            out.append(re.sub(tokens, format_token, safe))
     return ''.join(out)
 
 
-def excerpt(alias, needle, length, title):
+def excerpt(alias, needle, length, title, highlights=()):
     lines = (ROOT/FILES[alias]).read_text().splitlines()
     exact = re.fullmatch(r'@(\d+)', needle)
     start = int(exact[1]) - 1 if exact else next(i for i,l in enumerate(lines) if needle in l)
@@ -28,7 +40,7 @@ def excerpt(alias, needle, length, title):
                      for i,line in enumerate(lines[start:start+length], start))
     return ('<details class="comment"><summary>Source excerpt · '+html.escape(title)+'</summary><div><p>'+
             source(alias,needle,'Open the complete source')+f' · L{start+1}–{min(start+length,len(lines))}</p>'+
-            '<pre class="diagram"><code>'+code_color(text)+'</code></pre></div></details>')
+            '<pre class="diagram"><code>'+code_color(text, highlights)+'</code></pre></div></details>')
 
 
 def animation(title, boxes, frames):
@@ -71,10 +83,11 @@ EMBEDDING_SNIPPETS = {
    ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
  ],
  'embedding-accessors': [
-   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute'),
+   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute', ('{var input}',)),
  ],
  'embedding-call-path': [
-   ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks'),
+   ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks',
+    ('{var input}', '{var indices}', 'input', 'indices')),
    ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),
    ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch'),
    ('elementwise_host', 'def _elementwise_impl[', 77, 'CPU, plugin and standard GPU branches'),

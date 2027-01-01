@@ -118,21 +118,21 @@ SETUP · construct the Python objects
 GRAPH FORWARD · Python records these operations for compiled execution
 [[block|@537|MiniMaxM2.__call__]](tokens, ..., signal_buffers, data_parallel_splits, ...)
 ├─ h = self.embed_tokens(tokens, signal_buffers)
-│  └─ [[embedding|@200|VocabParallelEmbedding.__call__]](indices, signal_buffers)
-│     ├─ [[broadcast_graph|def distributed_broadcast(|ops.distributed_broadcast]](indices, signal_buffers)
+│  └─ [[embedding|@200|VocabParallelEmbedding.__call__]]({SHAPE:indices}, signal_buffers)
+│     ├─ [[broadcast_graph|def distributed_broadcast(|ops.distributed_broadcast]]({SHAPE:indices}, signal_buffers)
 │     │  Record the same 512 token IDs on each GPU.
 │     ├─ for device_idx in range(num_devices):
-│     │  └─ [[embedding|def _per_device_call|VocabParallelEmbedding._per_device_call]](indices_on_this_gpu, device_idx)
+│     │  └─ [[embedding|def _per_device_call|VocabParallelEmbedding._per_device_call]]({SHAPE:indices_on_this_gpu}, device_idx)
 │     │     ├─ start = shard_size × device_idx
 │     │     ├─ end = min(shard_size × (device_idx+1), vocab_size)
-│     │     ├─ embedding_shard = weight[start:end].to(device)
+│     │     ├─ {SHAPE:embedding_shard} = weight[start:end].to(device)
 │     │     │  Record placement of this rank's vocabulary rows.
-│     │     ├─ input_mask = (start ≤ indices < end)
-│     │     ├─ indices = (indices − start) × input_mask
+│     │     ├─ {SHAPE:input_mask} = (start ≤ {SHAPE:indices} < end)
+│     │     ├─ {SHAPE:indices} = ({SHAPE:indices} − start) × {SHAPE:input_mask}
 │     │     │  Owned token → local row; unowned token → safe local row 0.
-│     │     ├─ [[l_graph_gather|def gather(|ops.gather]](embedding_shard, indices, axis=0)
+│     │     ├─ [[l_graph_gather|def gather(|ops.gather]]({SHAPE:embedding_shard}, {SHAPE:indices}, axis=0)
 │     │     │  Select a complete 3072-channel row for each token.
-│     │     └─ result *= cast(unsqueeze(input_mask, -1), result.dtype)
+│     │     └─ result *= cast(unsqueeze({SHAPE:input_mask}, -1), result.dtype)
 │     │        Return this rank's partial[512,3072]; unowned rows are zero.
 │     └─ self.allreduce(outputs, signal_buffers)
 │        └─ [[allreduce_layer|def __call__|Allreduce.__call__]] → ops.allreduce.sum(outputs, signal_buffers)
@@ -146,7 +146,7 @@ GRAPH FORWARD · Python records these operations for compiled execution
 ```
 
 ### embedding-accessors | 01.1a · Gather input, index and output callbacks
-`{var input}` means **“store a copy of the outer `input` value inside `input_fn`.”** That outer `input` is the `FusedInputTensor` argument of `Gather.execute`. `input_fn` is a *closure*: it carries the captured accessor with it, so the caller only needs to supply `coords`. The accessor is copied; the embedding matrix stays in GPU memory. [[mojo_closures|## Capture by copy:|Mojo capture rules]] · [[gather_adapter|@2043|Gather.execute]]
+{SHAPE:`{var input}`} means **“store a copy of the outer `input` value inside `input_fn`.”** That outer `input` is the `FusedInputTensor` argument of `Gather.execute`. `input_fn` is a *closure*: it carries the captured accessor with it, so the caller only needs to supply `coords`. The accessor is copied; the embedding matrix stays in GPU memory. [[mojo_closures|## Capture by copy:|Mojo capture rules]] · [[gather_adapter|@2043|Gather.execute]]
 
 `input._lambda_load(...)` uses that captured accessor to **get the values at the supplied coordinate**. It converts `Coord` to an index list and calls `input.in_fusion.load(...)`. That load function knows how to produce the values for this input. `width` specifies how many values to return, and `element_alignment` specifies alignment in elements. [[l_gather_tensor_access|def _lambda_load[|_lambda_load implementation]]
 
@@ -189,20 +189,20 @@ The GPU calls the three in this order: `indices_fn` finds row `3`, `input_fn` re
 ### embedding-call-path | 01.2 · Host call stack → enqueued object → GPU callback
 {GPU:The host enqueues k.} Inside `k`, the `func` field holds `gather_elementwise_fn`. That closure holds `input_fn` and `indices_fn`, which carry the accessors for `embedding_shard` and `safe_local_ids`. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.
 
-In the Python source, `safe_local_ids` is the guide's name for `indices` after subtracting `vocab_start_index` and applying `input_mask`. At trace time, both it and `embedding_shard` are symbolic tensors. `ops.gather` records them as the named `input` and `indices` operands of `rmo.MoGatherOp`, with `axis=0`. The adapter registered for `mo.gather` receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · [[embedding|result = ops.gather(embedding_shard, indices, axis=0)|embedding call site]], [[l_graph_gather|rmo.MoGatherOp,|named graph operands]], [[gather_adapter|struct Gather:|registered Mojo adapter]].
+In the Python source, `safe_local_ids` is the guide's name for {SHAPE:`indices`} after subtracting `vocab_start_index` and applying `input_mask`. At trace time, both it and `embedding_shard` are symbolic tensors. `ops.gather` records them as the named {SHAPE:`input`} and {SHAPE:`indices`} operands of `rmo.MoGatherOp`, with `axis=0`. The adapter registered for `mo.gather` receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · [[embedding|result = ops.gather(embedding_shard, indices, axis=0)|embedding call site]], [[l_graph_gather|rmo.MoGatherOp,|named graph operands]], [[gather_adapter|struct Gather:|registered Mojo adapter]].
 
 ```text
 GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
-embedding_shard [25008,3072]    →   input                       → input_fn  {var input}
-safe_local_ids [512]            →   indices                     → indices_fn {var indices}
+{SHAPE:embedding_shard} [25008,3072]    →   {SHAPE:input}                       → input_fn  {SHAPE:{var input}}
+{SHAPE:safe_local_ids} [512]            →   {SHAPE:indices}                     → indices_fn {SHAPE:{var indices}}
 gather result [512,3072]        →   output destination          → output_fn {var output}
 
 HOST · follow the values passed at each call
-[[gather_adapter|struct Gather:|Gather.execute]](output, input, indices, ctx)
-├─ input_fn      captures input   → calls input._lambda_load(coords)
-├─ indices_fn    captures indices → calls indices._fused_load(coords)
+[[gather_adapter|struct Gather:|Gather.execute]](output, {SHAPE:input}, {SHAPE:indices}, ctx)
+├─ input_fn      captures {SHAPE:input}   → calls {SHAPE:input}._lambda_load(coords)
+├─ indices_fn    captures {SHAPE:indices} → calls {SHAPE:indices}._fused_load(coords)
 ├─ output_fn     captures output  → calls output._lambda_store(coords, val)
-└─ gather(Axis(0, input.rank), input.shape(), indices.shape(), output.shape(),
+└─ gather(Axis(0, {SHAPE:input}.rank), {SHAPE:input}.shape(), {SHAPE:indices}.shape(), output.shape(),
           input_fn=input_fn, indices_fn=indices_fn, output_fn=output_fn, context=ctx)
    └─ {HOST:_gather_impl}(axis, input_shape, indices_shape, output_shape, ..., context)
       ├─ validate shapes and skip empty input
@@ -223,12 +223,12 @@ k : _GridStrideKernel
 ├─ shape = [512,3072] and packed/tail counts for assigning thread work
 └─ func = gather_elementwise_fn
    ├─ axis = 0 and input, index and output shapes
-   ├─ input_fn   → captured input accessor    → embedding_shard
-   ├─ indices_fn → captured index accessor    → safe_local_ids
+   ├─ input_fn   → captured {SHAPE:input} accessor    → {SHAPE:embedding_shard}
+   ├─ indices_fn → captured index accessor    → {SHAPE:safe_local_ids}
    └─ output_fn  → captured output accessor   → gather destination
 ```
 
-`{var input}` and `{var indices}` copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, `DeviceContext.enqueue_function` uses `FuncType.__call__` as the entry and passes `func` by its host layout using `host_args=(func,)`. There the name `func` refers to `k` itself. Inside the GPU entry, `self` is that kernel argument, and `self.func` is the inner gather closure. SOURCE · [[gather_gpu|def gather_elementwise_fn[|closure capture list]], [[elementwise_gpu|var k = _GridStrideKernel|constructor and enqueue]], [[device_mojo|FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,|register-passable launch overload]], [[device_mojo|host_args=(func,),|single kernel argument]].
+{SHAPE:`{var input}`} and {SHAPE:`{var indices}`} copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, `DeviceContext.enqueue_function` uses `FuncType.__call__` as the entry and passes `func` by its host layout using `host_args=(func,)`. There the name `func` refers to `k` itself. Inside the GPU entry, `self` is that kernel argument, and `self.func` is the inner gather closure. SOURCE · [[gather_gpu|def gather_elementwise_fn[|closure capture list]], [[elementwise_gpu|var k = _GridStrideKernel|constructor and enqueue]], [[device_mojo|FuncType: ImplicitlyCopyable & RegisterPassable & def() -> None,|register-passable launch overload]], [[device_mojo|host_args=(func,),|single kernel argument]].
 
 The accessor is how the thread gets the logical value. For `input_fn`, `_lambda_load` invokes the load functor for the shard. For `indices_fn`, `_fused_load` reads a buffer when the safe IDs were materialized, or invokes the compiled input functor if there is input fusion. Both routes return the same safe local ID. A compiler dump would show which route this particular graph uses. SOURCE · [[l_gather_tensor_access|def _lambda_load[|load functor dispatch]], [[l_gather_tensor_access|def _fused_load[|fused or direct index read]].
 
