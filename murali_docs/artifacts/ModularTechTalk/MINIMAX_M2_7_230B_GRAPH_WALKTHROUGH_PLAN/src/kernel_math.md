@@ -238,6 +238,19 @@ NUM_WAVES    Grid cap    Blocks launched for our gather
 
 SOURCE · [[elementwise_gpu|comptime num_waves = get_defined_int["MOJO_ELEMENTWISE_NUM_WAVES", 32]()|NUM_WAVES compile-time setting]]
 
+#### embedding-num-waves-default | 01.3.3 · Q&A · Where is NUM_WAVES=32 set, and why 32?
+**Modular’s kernel authors chose `32` as the default.** MAX does not calculate it from the B200’s SM count, warp size, or tensor shape. [[elementwise_gpu|comptime num_waves = get_defined_int["MOJO_ELEMENTWISE_NUM_WAVES", 32]()|_elementwise_impl_gpu]] resolves it at compile time:
+
+```mojo
+comptime num_waves = get_defined_int["MOJO_ELEMENTWISE_NUM_WAVES", {GPU:32}]()
+```
+
+If the build provides `MOJO_ELEMENTWISE_NUM_WAVES`, Mojo uses that value. Otherwise it uses `32`. The launcher then multiplies it by the estimated number of blocks the GPU can hold at once.
+
+**Why exactly 32?** Git history shows that it was originally hard-coded. Commit `97c6857984` (*Tune GPU elementwise short-row dispatch*) made it configurable while keeping the same default. That commit discusses B200 short-row tuning, but it does not show a comparison of wave counts or explain why 32 was originally picked. The source explains **why the cap exists**: a large launch can offer enough blocks to keep the SMs busy, while the grid-stride loop handles extra work. The exact multiplier is a tuning choice.
+
+For our gather, even `NUM_WAVES=1` caps the grid at **2,368 blocks**, above the **1,536** needed. Both `1` and `32` launch the same grid here, so this example cannot tell us which value performs better for larger workloads.
+
 ### embedding-grid | 01.4 · Q&A · What does one block, warp or lane cover?
 **How does a 1D grid cover a 2D tensor?** Each block covers {OUTPUT:`128 × 8 = 1024`} contiguous values here. Since `3072 / 1024 = 3`, three consecutive blocks cover each token row.
 
