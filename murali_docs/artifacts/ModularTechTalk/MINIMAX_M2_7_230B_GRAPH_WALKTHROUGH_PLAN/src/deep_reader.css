@@ -17,3 +17,19 @@
 
 .comment{min-width:0;overflow-wrap:anywhere}.call-tree li{min-width:0}.diagram{max-width:100%}
 @media(max-width:520px){.call-tree ul{margin-left:3px}.call-tree li{padding-left:7px}.call-tree li::before{width:4px}.comment>div{padding:2px 7px 9px}.call-tree>li>ul>li>.call{font-size:15px}}
+
+/* Match the Llama full call stack without changing the math/kernel reader. */
+.call-tree{font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+.call-tree .call{font-size:inherit}
+.call-tree>li>.call{font-size:14px}
+.call-tree>li>ul>li>.call{font-size:inherit}
+.call-tree .call code,.call-tree .call .source{font:inherit}
+.call-tree .comment{font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+.call-tree .comment p{font-size:inherit}
+.call-tree .comment h3{font-size:15px}
+.call-tree .comment table{font-size:12px}
+.call-tree .comment code{font-size:12px;line-height:1.5}
+.call-tree .comment .source{font:inherit}
+.call-tree .diagram{font-size:12px;line-height:1.65}
+.call-tree .diagram code{font:inherit}
+@media(max-width:650px){.call-tree{font-size:11px}}
