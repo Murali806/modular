@@ -41,42 +41,7 @@ symbolic handle              pointer+layout+shape          actual bytes</code></
  2669              args: Arguments to pass to the function.
  2670              grid_dim: Dimensions of the compute grid, made up of thread blocks.
  2671              block_dim: Dimensions of each thread block <span class="tok-key">in</span> the grid.
- 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p><mark class="hl-host">_gather_impl is the host-side gather routine for this GPU path.</mark> It prepares the callback and asks <code>elementwise</code> to launch it. The default GPU path enqueues the callable object <code>k</code>; its GPU entry is <mark class="hl-gpu">_GridStrideKernel.__call__</mark>. Inside that entry, each thread invokes <code>gather_elementwise_fn</code>, which calls <code>gather_elementwise_fn_wrapper</code> to select the embedding row and load/store its assigned channels.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">host routine ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">kernel object and enqueue ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">GPU entry and fields ↗</a>. The walkthrough below derives the launch for the page&#x27;s B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.</p><details class="comment" id="embedding-shards"><summary>01.1 · Review the vocabulary ranges and the order of work</summary><div><p>SOURCE · Function map for this section. <code>VocabParallelEmbedding.__init__</code> sets the shard size; <code>_per_device_call</code> builds each rank&#x27;s vocabulary lookup; <code>VocabParallelEmbedding.__call__</code> orders broadcast, per-rank work and allreduce. <code>MiniMaxM2.__call__</code> then requests the DP split. Click any function name below to open its complete source in a new tab.</p><pre class="diagram text"><code>SETUP · construct the Python objects
-<a class="source" href="deep_sources.html?file=block&amp;line=424#L424" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L424">MiniMaxM2.__init__ ↗</a>(config)
-└─ self.embed_tokens = VocabParallelEmbedding(
-       vocab_size=200064, hidden_dim=3072, dtype, devices=config.devices)
-   └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=160#L160" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L160">VocabParallelEmbedding.__init__ ↗</a>(...)
-      ├─ num_devices = len(devices)                       → 8 in our example
-      ├─ shard_size = ceil(vocab_size / num_devices)       → 25008
-      ├─ self.weight = Weight(shape=[200064,3072], ...)    → table declaration
-      └─ self.allreduce = Allreduce(num_accelerators=8)</code></pre><pre class="diagram text"><code>GRAPH FORWARD · Python records these operations for compiled execution
-<a class="source" href="deep_sources.html?file=block&amp;line=537#L537" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L537">MiniMaxM2.__call__ ↗</a>(tokens, ..., signal_buffers, data_parallel_splits, ...)
-├─ h = self.embed_tokens(tokens, signal_buffers)
-│  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=200#L200" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L200">VocabParallelEmbedding.__call__ ↗</a>(indices, signal_buffers)
-│     ├─ <a class="source" href="deep_sources.html?file=broadcast_graph&amp;line=28#L28" target="_blank" rel="noopener" title="max/python/max/graph/ops/broadcast.py · L28">ops.distributed_broadcast ↗</a>(indices, signal_buffers)
-│     │  Record the same 512 token IDs on each GPU.
-│     ├─ for device_idx in range(num_devices):
-│     │  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">VocabParallelEmbedding._per_device_call ↗</a>(indices_on_this_gpu, device_idx)
-│     │     ├─ start = shard_size × device_idx
-│     │     ├─ end = min(shard_size × (device_idx+1), vocab_size)
-│     │     ├─ embedding_shard = weight[start:end].to(device)
-│     │     │  Record placement of this rank&#x27;s vocabulary rows.
-│     │     ├─ input_mask = (start ≤ indices &lt; end)
-│     │     ├─ indices = (indices − start) × input_mask
-│     │     │  Owned token → local row; unowned token → safe local row 0.
-│     │     ├─ <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(embedding_shard, indices, axis=0)
-│     │     │  Select a complete 3072-channel row for each token.
-│     │     └─ result *= cast(unsqueeze(input_mask, -1), result.dtype)
-│     │        Return this rank&#x27;s partial[512,3072]; unowned rows are zero.
-│     └─ self.allreduce(outputs, signal_buffers)
-│        └─ <a class="source" href="deep_sources.html?file=allreduce_layer&amp;line=69#L69" target="_blank" rel="noopener" title="max/python/max/nn/comm/allreduce.py · L69">Allreduce.__call__ ↗</a> → ops.allreduce.sum(outputs, signal_buffers)
-│           Sum matching coordinates across ranks.
-│           Return a complete H[512,3072] on each GPU.
-└─ if self.dp_attention:
-   └─ <a class="source" href="deep_sources.html?file=dp&amp;line=121#L121" target="_blank" rel="noopener" title="max/python/max/nn/data_parallelism/split_batch.py · L121">split_batch_replicated ↗</a>(devices, h, offsets, ..., data_parallel_splits)
-      ├─ derive each rank&#x27;s token slice from request boundaries
-      ├─ slice its already-replicated H and rebase its row offsets
-      └─ our eight equal requests → H_local[64,3072] on each GPU</code></pre><p><code>ops.gather</code> records the graph operation; its GPU implementation is traced in 01.2. <code>split_batch_replicated</code> uses the supplied request split and row offsets. The 64 rows per rank come from this example&#x27;s eight 64-token requests, rather than being a fixed size inside the helper.</p><p>Each integer token ID selects one row from the embedding table. A gather reads <code>H[t,d] = E[token_id[t],d]</code> for channels 0 through 3,071.</p><p>Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.</p><pre class="diagram text"><code>GPU 1 (rank 0) → token IDs 0, 1
+ 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p><mark class="hl-host">_gather_impl is the host-side gather routine for this GPU path.</mark> It prepares the callback and asks <code>elementwise</code> to launch it. The default GPU path enqueues the callable object <code>k</code>; its GPU entry is <mark class="hl-gpu">_GridStrideKernel.__call__</mark>. Inside that entry, each thread invokes <code>gather_elementwise_fn</code>, which calls <code>gather_elementwise_fn_wrapper</code> to select the embedding row and load/store its assigned channels.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">host routine ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">kernel object and enqueue ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">GPU entry and fields ↗</a>. The walkthrough below derives the launch for the page&#x27;s B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.</p><details class="comment" id="embedding-shards"><summary>01.1 · Review the vocabulary ranges and the order of work</summary><div><details class="comment" id="embedding-shards-explanation"><summary>01.1.1 · Vocabulary ranges and order of work</summary><div><p><code>ops.gather</code> records the graph operation; its GPU implementation is traced in 01.2. <code>split_batch_replicated</code> uses the supplied request split and row offsets. The 64 rows per rank come from this example&#x27;s eight 64-token requests, rather than being a fixed size inside the helper.</p><p>Each integer token ID selects one row from the embedding table. A gather reads <code>H[t,d] = E[token_id[t],d]</code> for channels 0 through 3,071.</p><p>Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.</p><pre class="diagram text"><code>GPU 1 (rank 0) → token IDs 0, 1
 GPU 2 (rank 1) → token IDs 2, 3
 GPU 3 (rank 2) → token IDs 4, 5
 GPU 4 (rank 3) → token IDs 6, 7
@@ -169,7 +134,42 @@ For token row t=5, ID[5]=25011:
   576                  self.devices,
   577                  h,
   578                  input_row_offsets_list,
-  579                  host_input_row_offsets.cast(DType.int64),</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Host call stack → enqueued object → GPU callback</summary><div><p>The graph supplies a prepared output tensor, the local embedding shard and token-index operands to <code>Gather.execute</code>. Its three Mojo callbacks describe how to read a token ID, read embedding values and write output values. The callback bodies become part of GPU code; they are not Python calls made from GPU threads.</p><pre class="diagram text"><code>GRAPH PREPARATION · Python records the operation
+  579                  host_input_row_offsets.cast(DType.int64),</code></pre></div></details></div></details><details class="comment" id="embedding-shards-functions"><summary>01.1.2 · Source-linked function map</summary><div><p>SOURCE · Function map for this section. <code>VocabParallelEmbedding.__init__</code> sets the shard size; <code>_per_device_call</code> builds each rank&#x27;s vocabulary lookup; <code>VocabParallelEmbedding.__call__</code> orders broadcast, per-rank work and allreduce. <code>MiniMaxM2.__call__</code> then requests the DP split. Click any function name below to open its complete source in a new tab.</p><pre class="diagram text"><code>SETUP · construct the Python objects
+<a class="source" href="deep_sources.html?file=block&amp;line=424#L424" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L424">MiniMaxM2.__init__ ↗</a>(config)
+└─ self.embed_tokens = VocabParallelEmbedding(
+       vocab_size=200064, hidden_dim=3072, dtype, devices=config.devices)
+   └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=160#L160" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L160">VocabParallelEmbedding.__init__ ↗</a>(...)
+      ├─ num_devices = len(devices)                       → 8 in our example
+      ├─ shard_size = ceil(vocab_size / num_devices)       → 25008
+      ├─ self.weight = Weight(shape=[200064,3072], ...)    → table declaration
+      └─ self.allreduce = Allreduce(num_accelerators=8)</code></pre><pre class="diagram text"><code>GRAPH FORWARD · Python records these operations for compiled execution
+<a class="source" href="deep_sources.html?file=block&amp;line=537#L537" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L537">MiniMaxM2.__call__ ↗</a>(tokens, ..., signal_buffers, data_parallel_splits, ...)
+├─ h = self.embed_tokens(tokens, signal_buffers)
+│  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=200#L200" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L200">VocabParallelEmbedding.__call__ ↗</a>(indices, signal_buffers)
+│     ├─ <a class="source" href="deep_sources.html?file=broadcast_graph&amp;line=28#L28" target="_blank" rel="noopener" title="max/python/max/graph/ops/broadcast.py · L28">ops.distributed_broadcast ↗</a>(indices, signal_buffers)
+│     │  Record the same 512 token IDs on each GPU.
+│     ├─ for device_idx in range(num_devices):
+│     │  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">VocabParallelEmbedding._per_device_call ↗</a>(indices_on_this_gpu, device_idx)
+│     │     ├─ start = shard_size × device_idx
+│     │     ├─ end = min(shard_size × (device_idx+1), vocab_size)
+│     │     ├─ embedding_shard = weight[start:end].to(device)
+│     │     │  Record placement of this rank&#x27;s vocabulary rows.
+│     │     ├─ input_mask = (start ≤ indices &lt; end)
+│     │     ├─ indices = (indices − start) × input_mask
+│     │     │  Owned token → local row; unowned token → safe local row 0.
+│     │     ├─ <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(embedding_shard, indices, axis=0)
+│     │     │  Select a complete 3072-channel row for each token.
+│     │     └─ result *= cast(unsqueeze(input_mask, -1), result.dtype)
+│     │        Return this rank&#x27;s partial[512,3072]; unowned rows are zero.
+│     └─ self.allreduce(outputs, signal_buffers)
+│        └─ <a class="source" href="deep_sources.html?file=allreduce_layer&amp;line=69#L69" target="_blank" rel="noopener" title="max/python/max/nn/comm/allreduce.py · L69">Allreduce.__call__ ↗</a> → ops.allreduce.sum(outputs, signal_buffers)
+│           Sum matching coordinates across ranks.
+│           Return a complete H[512,3072] on each GPU.
+└─ if self.dp_attention:
+   └─ <a class="source" href="deep_sources.html?file=dp&amp;line=121#L121" target="_blank" rel="noopener" title="max/python/max/nn/data_parallelism/split_batch.py · L121">split_batch_replicated ↗</a>(devices, h, offsets, ..., data_parallel_splits)
+      ├─ derive each rank&#x27;s token slice from request boundaries
+      ├─ slice its already-replicated H and rebase its row offsets
+      └─ our eight equal requests → H_local[64,3072] on each GPU</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Host call stack → enqueued object → GPU callback</summary><div><p>The graph supplies a prepared output tensor, the local embedding shard and token-index operands to <code>Gather.execute</code>. Its three Mojo callbacks describe how to read a token ID, read embedding values and write output values. The callback bodies become part of GPU code; they are not Python calls made from GPU threads.</p><pre class="diagram text"><code>GRAPH PREPARATION · Python records the operation
 VocabParallelEmbedding._per_device_call(...)
 └─ ops.gather(embedding_shard, safe_local_ids, axis=0)
 

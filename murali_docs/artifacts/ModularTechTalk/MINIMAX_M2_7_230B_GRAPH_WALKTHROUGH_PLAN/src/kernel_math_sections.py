@@ -65,7 +65,7 @@ SNIPPETS = {
 
 
 EMBEDDING_SNIPPETS = {
- 'embedding-shards': [
+ 'embedding-shards-explanation': [
    ('embedding', 'def _per_device_call', 34, 'shard, safe local index, gather and mask'),
    ('embedding', '# Broadcast indices to all devices.', 10, 'broadcast IDs, gather on every rank, then allreduce'),
    ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
@@ -99,19 +99,22 @@ EMBEDDING_SNIPPETS = {
 
 def embedding_body(raw, stepper):
     """Keep the gather walkthrough and its exact source beside each topic."""
-    parts = re.split(r'^### ', raw, flags=re.M)
-    body = prose(parts[0])
-    for part in parts[1:]:
-        head, content = part.split('\n', 1)
-        ident, title = head.split(' | ', 1)
-        detail = prose(content)
-        if ident == 'embedding-thread':
-            detail += stepper
-        for args in EMBEDDING_SNIPPETS.get(ident, []):
-            detail += excerpt(*args)
-        body += (f'<details class="comment" id="{html.escape(ident)}">'
-                 f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
-    return body
+    def render(content, level):
+        parts = re.split(rf'^{"#" * level} ', content, flags=re.M)
+        body = prose(parts[0])
+        for part in parts[1:]:
+            head, child = part.split('\n', 1)
+            ident, title = head.split(' | ', 1)
+            detail = render(child, level + 1)
+            if ident == 'embedding-thread':
+                detail += stepper
+            for args in EMBEDDING_SNIPPETS.get(ident, []):
+                detail += excerpt(*args)
+            body += (f'<details class="comment" id="{html.escape(ident)}">'
+                     f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
+        return body
+
+    return render(raw, 3)
 
 
 def animations():
