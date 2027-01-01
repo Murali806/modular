@@ -28786,5 +28786,77 @@
     "path": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
     "needle": "@inline(.always)",
     "line": 2053
+  },
+  {
+    "alias": "gather_rmo_types",
+    "path": "GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp",
+    "needle": "void MOGatherOp::inferMOTypesImpl",
+    "line": 641
+  },
+  {
+    "alias": "l_mo_map",
+    "path": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
+    "needle": "lowerToOpaque(Operation *op",
+    "line": 135
+  },
+  {
+    "alias": "l_gather_epilogue_kind",
+    "path": "GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp",
+    "needle": "LogicalResult IterOpaqueOp::lowerToMOGG",
+    "line": 907
+  },
+  {
+    "alias": "l_gather_mogg_ops",
+    "path": "GraphCompiler/lib/MOGGDialect/MOGGOps.cpp",
+    "needle": "Bind the functor onto the store target",
+    "line": 3728
+  },
+  {
+    "alias": "l_gather_mogg_ops",
+    "path": "GraphCompiler/lib/MOGGDialect/MOGGOps.cpp",
+    "needle": "RoutineOp::lowerToAsync",
+    "line": 728
+  },
+  {
+    "alias": "l_gather_lowering_state",
+    "path": "GraphCompiler/lib/Interfaces/LoweringState.cpp",
+    "needle": "MOOpLoweringState::createOutputStorage(Value inChain)",
+    "line": 767
+  },
+  {
+    "alias": "l_graph_gather",
+    "path": "max/python/max/graph/ops/gather.py",
+    "needle": "output_shape = [*shape[:axis], *indices.shape, *shape[axis + 1 :]]",
+    "line": 74
+  },
+  {
+    "alias": "l_mo_map",
+    "path": "GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp",
+    "needle": "// Body block args shadow the non-chain inputs then the non-chain outputs.",
+    "line": 179
+  },
+  {
+    "alias": "l_gather_epilogue_kind",
+    "path": "GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp",
+    "needle": "Block &opaqueBody = getBody().front();",
+    "line": 1016
+  },
+  {
+    "alias": "l_gather_lowering_state",
+    "path": "GraphCompiler/lib/Interfaces/LoweringState.cpp",
+    "needle": "FailureOr<BufferizedTensor> MOOpLoweringState::createBuffer(",
+    "line": 871
+  },
+  {
+    "alias": "compiler_passes",
+    "path": "GraphCompiler/docs/Passes.md",
+    "needle": "### SimpleBufferReuse",
+    "line": 961
+  },
+  {
+    "alias": "mgp_primitives",
+    "path": "max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo",
+    "needle": "def mgp_buffer_alloc(",
+    "line": 745
   }
 ]

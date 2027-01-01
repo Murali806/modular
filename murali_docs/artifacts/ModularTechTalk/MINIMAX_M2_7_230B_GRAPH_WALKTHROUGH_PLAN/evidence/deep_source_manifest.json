@@ -526,5 +526,41 @@
     "lines": 463,
     "sha256": "b0b2122f1f8798c9bfe66fc5f962c62a25bcc4c0b0fa4e262fecdbd700af336a",
     "revision": "d4eb363c7bc282ea7f80d11999e8e2a482d6c130"
+  },
+  "gather_rmo_types": {
+    "path": "GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp",
+    "lines": 1221,
+    "sha256": "ce12c076a0e80bb08999ad1464508b74397d3d0a691ee431fadf327199288631",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "l_gather_epilogue_kind": {
+    "path": "GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp",
+    "lines": 1043,
+    "sha256": "80413ce3616955003fe18ddeddb50272c70b77dbb6409427091b9f819874201e",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "l_gather_mogg_ops": {
+    "path": "GraphCompiler/lib/MOGGDialect/MOGGOps.cpp",
+    "lines": 6123,
+    "sha256": "7cea83de9bba9aa3ce2bab8e5ddfe3162c11ea986853b8248a37ce97e82bfc83",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "l_gather_lowering_state": {
+    "path": "GraphCompiler/lib/Interfaces/LoweringState.cpp",
+    "lines": 918,
+    "sha256": "688cf957db2a02d1820d6f195c9812f2615e4013943efab494b973cf34326d9b",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "compiler_passes": {
+    "path": "GraphCompiler/docs/Passes.md",
+    "lines": 1891,
+    "sha256": "71298bbc442d83849b9306dbcb0e489f482dfc576ff0b259407deed30db992a2",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "mgp_primitives": {
+    "path": "max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo",
+    "lines": 3004,
+    "sha256": "49ee77cabae3a87504ca4a061f4015ba7a81dc23e09be48833a923460bdc72d6",
+    "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
   }
 }

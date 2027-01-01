@@ -192,6 +192,58 @@ The GPU calls the three in this order: `indices_fn` finds row `3`, `input_fn` re
 In the Python source, `safe_local_ids` is the guide's name for {SHAPE:`indices`} after subtracting `vocab_start_index` and applying `input_mask`. At trace time, both it and `embedding_shard` are symbolic tensors. `ops.gather` records them as the named {SHAPE:`input`} and {SHAPE:`indices`} operands of `rmo.MoGatherOp`, with `axis=0`. The adapter registered for `mo.gather` receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · [[embedding|result = ops.gather(embedding_shard, indices, axis=0)|embedding call site]], [[l_graph_gather|rmo.MoGatherOp,|named graph operands]], [[gather_adapter|struct Gather:|registered Mojo adapter]].
 
 ```text
+TRACE · create a symbolic tensor result
+[[l_graph_gather|def gather(|ops.gather]](embedding_shard, safe_local_ids, axis=0)
+└─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+   ├─ {SHAPE:result=TensorType(input.dtype, output_shape, input.device)}
+   │  Declares one result with dtype BF16, shape [512,3072] and this rank's GPU.
+   ├─ {IR:output_param_decls=ParamDeclArrayAttr([])}
+   │  No new symbolic output dimensions to declare. The result still exists.
+   └─ [0].tensor → y, the symbolic result used by the next graph operation
+
+COMPILE · generate the destination and bind it to Gather.execute
+[[gather_rmo_types|void MOGatherOp::inferMOTypesImpl|RMO → MO · preserve the result type]]
+└─ [[l_mo_map|lowerToOpaque(Operation *op|MO → MAP · lowerToOpaque]]
+   ├─ add an output block argument for the tensor result
+   └─ buildStoreEpilogue(out) → default store at the supplied output coordinate
+      └─ include that store accessor in the call's outputs
+         └─ [[l_gather_epilogue_kind|LogicalResult IterOpaqueOp::lowerToMOGG|MAP → MOGG · lowerToMOGG]]
+            ├─ add a destination pointer argument and build its writable tensor view
+            ├─ [[l_gather_mogg_ops|Bind the functor onto the store target|Bind the store functor to a FusedOutputTensor]]
+            └─ [[l_gather_mogg_ops|RoutineOp::lowerToAsync|MOGG → MGP · lowerToAsync]]
+               ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]] → plan backing bytes from the tensor result
+               ├─ {MEM:mgp.buffer.alloc} or a memory plan that reuses/slices storage
+               └─ supply the buffer as a writable output operand to the compiled routine
+
+EXECUTE · resolve the storage before the adapter enqueues the GPU kernel
+runtime backing buffer → destination pointer and layout → {SHAPE:output: FusedOutputTensor}
+└─ Gather.execute(output, input, indices, ctx)
+   └─ output_fn captures that accessor → GPU thread stores through it
+```
+
+**Yes. The compiler turns the graph result into a destination argument for `Gather.execute`.** It gets the destination’s dtype, shape, and device from {SHAPE:`result=TensorType(...)`}. {IR:`output_param_decls=[]`} is an empty list of extra symbolic parameter declarations. It does not control whether the tensor result exists or gets storage. The gather op has one tensor result, and `[0].tensor` returns its symbolic handle. [[l_graph_gather|@74|Python gather]] · [[gather_rmo_types|void MOGatherOp::inferMOTypesImpl|Gather result type inference]]
+
+The two calls express the same work at different levels:
+
+```text
+Python graph trace:
+    y = gather(input, indices, axis=0)
+    y is symbolic. No output bytes are allocated here.
+
+Compiled execution, when the result needs storage:
+    destination = runtime buffer for y
+    output = writable accessor for destination
+    Gather.execute(output, input, indices, ctx)
+    GPU threads write their assigned values through output_fn.
+```
+
+The bridge is **destination passing**. `MOToMAP` creates an output block argument from the op’s tensor result and wraps it in a store callback. `MAPToMOGG` gives that output a pointer argument and rebuilds the writable tensor view from the pointer and result type. That is where the explicit `output` in the Mojo call comes from. [[l_mo_map|@179|Creation of the output argument]] · [[l_gather_epilogue_kind|@1016|Creation of the writable tensor view]]
+
+**Is it stack or heap?** `output: FusedOutputTensor` is the small accessor that gets passed and captured. The actual values live in a **runtime-managed buffer**. On the GPU, its backing storage is device global memory. If the MiniMax example’s `[512, 3072]` BF16 result is materialized separately, that is {MEM:`512 × 3072 × 2 = 3 MiB`} per rank. The compiler can emit a buffer allocation outside the gather launch, and memory planning can reuse storage. If the output mask is fused into the store, the gather can write directly to the masked result’s buffer. Either way, `output_fn` writes through the destination it was given. [[l_gather_lowering_state|@871|Output storage lowering]] · [[compiler_passes|### SimpleBufferReuse|Buffer reuse]] · [[gather_adapter|@2068|Mojo output store]]
+
+When the allocation remains as `mgp.buffer.alloc`, its runtime primitive requests `enqueue_create_buffer[.int8](byte_size)` on the target `DeviceContext`. The byte format here is for requesting storage. The tensor view still describes BF16 values. [[mgp_primitives|def mgp_buffer_alloc(|Runtime allocation primitive]]
+
+```text
 GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
 {SHAPE:embedding_shard} [25008,3072]    →   {SHAPE:input}                       → input_fn  {SHAPE:{var input}}
 {SHAPE:safe_local_ids} [512]            →   {SHAPE:indices}                     → indices_fn {SHAPE:{var indices}}
