@@ -56,7 +56,6 @@ def animation(title, boxes, frames):
 
 SNIPPETS = {
  'kernel-contract': [('device_mojo','def enqueue_function',24,'host launch API')],
- 'norm-math': [('rms_body','var ssq = row.reduce',49,'reduction, normalization, gamma and cast order')],
  'quant-math': [('quant_gpu','comptime group_size = num_cols',16,'derive group/thread dimensions'),('quant_gpu','var kernel = _QuantizeFp8Kernel',43,'selected kernel and row-bounded grid')],
  'qkv-math': [('attention','def wqkv',16,'join Q/K/V declarations'),('qkv_kernel','var scratch_buffer = context.enqueue_create_buffer',21,'allocate selected FP8 GEMM scratch'),('quant_gpu','def value_epilogue_wrapper',24,'SM100 matmul followed by mapped epilogue')],
  'qk-norm': [('attention','def _apply_q_rms_norm',21,'full Q-projection reduction'),('norm_cache','def key_cache_input_fn',39,'load a logical row through paged cache'),('norm_cache','def key_cache_output_fn',39,'write normalized K back')],
@@ -134,8 +133,50 @@ EMBEDDING_SNIPPETS = {
 }
 
 
-def embedding_body(raw, stepper):
-    """Keep the gather walkthrough and its exact source beside each topic."""
+NORM_INPUT_NAMES = (
+    '{var input}', 'input', 'input_fn', '_lambda_load', 'x', 'gamma', 'weight',
+    'g_raw', 'gamma_with_offset', '_row_regs',
+)
+NORM_OUTPUT_NAMES = (
+    '{var output}', 'output', 'output_fn', 'FusedOutputTensor', '_lambda_store',
+    'result', 'output_param_decls',
+)
+NORM_SNIPPETS = {
+ 'norm-object-tree': [
+   ('block', 'create_norm = functools.partial', 7, 'MiniMax RMSNorm factory'),
+   ('l_norm', 'def __call__(self, x: TensorValue)', 23, 'cast and place gamma; record the graph op'),
+   ('block', 'last_token_per_dev =', 23, 'last-token gather, allgather, final norm and head'),
+ ],
+ 'norm-equation': [
+   ('rms_body', '    def body[', 32, 'row body captures and FP32 square'),
+   ('rms_body', 'var ssq = row.reduce', 48, 'row sum, rsqrt, gamma and the cast order'),
+ ],
+ 'norm-call-path': [
+   ('l_rms_graph', '    input = TensorValue(input)', 22, 'symbolic input, weight and result'),
+   ('rowwise_gpu', 'struct _BlockKernel[', 38, 'the callable GPU entry and its row loop'),
+ ],
+ 'norm-accessors': [
+   ('rms_adapter', '        # Shape passed via `input.shape_coord()`', 54,
+    'Mojo callbacks and compile-time row width'),
+ ],
+ 'norm-launch': [
+   ('rowwise_gpu', '    def dispatch_bs_default() raises', 37, 'SIMD gate and the launch arguments'),
+   ('rowwise_gpu', '    # Pick BS adaptively:', 14, 'small, large and default block choices'),
+ ],
+ 'norm-thread': [
+   ('rowwise', '    comptime _FUSE_BYTE_BUDGET = 256', 11, 'static register-cache eligibility'),
+   ('rowwise', '        comptime if Self._fuse:', 19, 'each thread stages two input chunks'),
+ ],
+ 'norm-sync': [
+   ('rms_monoids', '@510', 45, 'ReduceSum horizontal fold and parallel sum'),
+   ('rms_block_sum', '    comptime smem_stride = n_warps + padding', 67,
+    'warp partials, shared memory, broadcast and barriers'),
+ ],
+}
+
+
+def lesson_cells(raw, stepper, stepper_id, snippets, input_names, output_names):
+    """Render source-linked comments and a watch animation beside their topics."""
     def render(content, level):
         parts = re.split(rf'^{"#" * level} ', content, flags=re.M)
         # A parent can place its nested comments before the rest of its prose.
@@ -145,14 +186,14 @@ def embedding_body(raw, stepper):
             head, child = part.split('\n', 1)
             ident, title = head.split(' | ', 1)
             detail = render(child, level + 1)
-            if ident == 'embedding-thread':
+            if ident == stepper_id:
                 detail += stepper
-            for alias, needle, length, label, *styles in EMBEDDING_SNIPPETS.get(ident, []):
+            for alias, needle, length, label, *styles in snippets.get(ident, []):
                 highlights = styles[0] if styles else ()
                 output_highlights = styles[1] if len(styles) > 1 else ()
                 detail += excerpt(
-                    alias, needle, length, label, (*EMBEDDING_INPUT_NAMES, *highlights),
-                    (*EMBEDDING_OUTPUT_NAMES, *output_highlights),
+                    alias, needle, length, label, (*input_names, *highlights),
+                    (*output_names, *output_highlights),
                 )
             body += (f'<details class="comment" id="{html.escape(ident)}">'
                      f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
@@ -184,10 +225,25 @@ def animations():
         dict(title='The remaining unrolled groups are outside this output',active=[7],done=[0,1,2,3,4,5,6],
              watch='e=1 → {OUTPUT:idx=198540}; e=2 → {OUTPUT:395148}; e=3 → {OUTPUT:591756}\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel.'),
       ])
-    out['norm-math']=animation('Watch · one3072-channel RMSNorm row', [f'channels {512*i}…{512*(i+1)-1}' for i in range(6)], [
-      dict(title='Load six512-value regions of the same row',active=list(range(6)),watch='Illustrative values in region g are all g+1. Gamma=1.\nThe tensor still has shape[64,3072]; we watch token5 only.'),
-      *[dict(title=f'Region{i}: add512×{i+1}² to the row sum',active=[i],done=list(range(i)),watch=f'partial={512*(i+1)**2}\nrunning sum after region{i}={512*sum(j*j for j in range(1,i+2))}') for i in range(6)],
-      dict(title='Reduce → reciprocal RMS → scale every coordinate',active=list(range(6)),watch=f'sum_sq=46592; mean_sq=46592/3072=15.1666666667\ninv_rms=1/sqrt(mean_sq+1e-6)={1/math.sqrt(46592/3072+1e-6):.9f}\nThese regions illustrate partial sums; actual lane mapping follows rowwise dispatch.')])
+    out['norm-math']=animation(
+      'Watch · one 3,072-channel RMSNorm row',
+      ['block → row', 'thread loads', 'private sum', 'warp sums', 'block sum', 'normalize', 'output store'],
+      [
+        dict(title='Block 5 selects row 5',active=[0],
+             watch='block_idx.x=5; grid_dim.x=64; block_dim.x=256\n{SHAPE:input row = 5}; follow thread_idx.x=12, warp 0, lane 12.'),
+        dict(title='Thread 12 loads its two chunks',active=[1],done=[0],
+             watch='stride = 256 × 8 = 2048 channels\n{SHAPE:input[5,96:104]} = eight 1s\n{SHAPE:input[5,2144:2152]} = eight 5s\nThe known-width Row path retains both chunks for the write phase.'),
+        dict(title='Thread 12 adds FP32 squares and folds its private vector',active=[2],done=[0,1],
+             watch='private acc has eight entries: each is 1² + 5² = 26\nstate.reduce() adds the eight entries → 208\n208 is only this thread’s contribution.'),
+        dict(title='The eight warps publish their eight partial sums',active=[3],done=[0,1,2],
+             watch='Each warp combines the sums from its 32 threads.\nLane 0 of each warp publishes to shared memory:\n[6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]\nBarrier 1: wait until all eight warp sums are ready.'),
+        dict(title='Warp 0 combines the eight sums; all threads read the total',active=[4],done=[0,1,2,3],
+             watch='Warp 0 lanes 0…7 read the eight scalars; lanes 8…31 contribute 0.\nWarp 0 lane 0 writes ssq=46592 to shared slot 0.\nBarrier 2: all threads can read ssq. Barrier 3: protect scratch reuse.'),
+        dict(title='Thread 12 scales its cached values using the row statistic',active=[5],done=[0,1,2,3,4],
+             watch=f'ssq/3072 = 15.1666667\ninv_rms = 1/sqrt(ssq/3072 + 1e-6) ≈ {1/math.sqrt(46592/3072+1e-6):.9f}\n{{SHAPE:gamma=1}} in the teaching row; cast x×inv_rms to BF16, then multiply gamma.'),
+        dict(title='Thread 12 writes its two channel groups',active=[6],done=[0,1,2,3,4,5],
+             watch='{OUTPUT:output[5,96:104]} = 0.255859375 per channel in the teaching row\n{OUTPUT:output[5,2144:2152]} = 1.28125 per channel\nOther threads write their own channels. SOURCE-derived example; no GPU measurement.'),
+      ])
     frames=[]
     for p in [0,1,5,64]:
         a,b=2.0,3.0;c,s=math.cos(p),math.sin(p)
@@ -221,7 +277,11 @@ def build():
     for part in re.split(r'^@@ ',(HERE/'kernel_math.md').read_text(),flags=re.M)[1:]:
         head,raw=part.split('\n',1);ident,title=head.split(' | ',1)
         if ident == 'embedding-math':
-            body=embedding_body(raw, anim[ident])
+            body=lesson_cells(raw, anim[ident], 'embedding-thread', EMBEDDING_SNIPPETS,
+                              EMBEDDING_INPUT_NAMES, EMBEDDING_OUTPUT_NAMES)
+        elif ident == 'norm-math':
+            body=lesson_cells(raw, anim[ident], 'norm-thread', NORM_SNIPPETS,
+                              NORM_INPUT_NAMES, NORM_OUTPUT_NAMES)
         else:
             body=prose(raw)
             if ident in anim:body+=anim[ident]

@@ -28864,5 +28864,239 @@
     "path": "max/python/max/graph/ops/gather.py",
     "needle": "    input, indices = TensorValue(input), TensorValue(indices)",
     "line": 66
+  },
+  {
+    "alias": "model",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "needle": "def graph_specs(",
+    "line": 206
+  },
+  {
+    "alias": "l_norm",
+    "path": "max/python/max/nn/norm/rms_norm.py",
+    "needle": "class RMSNorm(",
+    "line": 32
+  },
+  {
+    "alias": "l_norm",
+    "path": "max/python/max/nn/norm/rms_norm.py",
+    "needle": "def shard(",
+    "line": 114
+  },
+  {
+    "alias": "block",
+    "path": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "needle": "norm_xs = forward_sharded_layers",
+    "line": 285
+  },
+  {
+    "alias": "l_transformer",
+    "path": "max/python/max/nn/transformer/transformer.py",
+    "needle": "def forward_sharded_layers(",
+    "line": 43
+  },
+  {
+    "alias": "l_norm",
+    "path": "max/python/max/nn/norm/rms_norm.py",
+    "needle": "def __call__(self, x: TensorValue)",
+    "line": 72
+  },
+  {
+    "alias": "l_weights_safetensors",
+    "path": "max/python/max/graph/weights/load_safetensors.py",
+    "needle": "def _load_tensor",
+    "line": 191
+  },
+  {
+    "alias": "l_graph_weight",
+    "path": "max/python/max/graph/weight.py",
+    "needle": "def replicate_sharding_strategy",
+    "line": 92
+  },
+  {
+    "alias": "l_graph_weight",
+    "path": "max/python/max/graph/weight.py",
+    "needle": "def _mlir_value(self)",
+    "line": 854
+  },
+  {
+    "alias": "l_graph",
+    "path": "max/python/max/graph/graph.py",
+    "needle": "mo.constant_external,",
+    "line": 1673
+  },
+  {
+    "alias": "l_rms_numerics",
+    "path": "Mojo/stdlib/std/utils/numerics.mojo",
+    "needle": "def get_accum_type[",
+    "line": 906
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "    def body[",
+    "line": 85
+  },
+  {
+    "alias": "l_q_mo_ops",
+    "path": "GraphCompiler/include/GraphCompiler/MODialect/MOOps.td",
+    "needle": "def MO_ReduceRMSNormOp :",
+    "line": 2233
+  },
+  {
+    "alias": "rms_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo",
+    "needle": "struct ReduceRMSNorm:",
+    "line": 743
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "def launch[",
+    "line": 633
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "struct _BlockKernel[",
+    "line": 1117
+  },
+  {
+    "alias": "rms_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo",
+    "needle": "        # Shape passed via `input.shape_coord()`",
+    "line": 782
+  },
+  {
+    "alias": "l_rms_graph",
+    "path": "max/python/max/graph/ops/rms_norm.py",
+    "needle": "    input = TensorValue(input)",
+    "line": 132
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _SM_OVERPROVISION = 32",
+    "line": 85
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _WARP_TIER_CHUNK_CAP =",
+    "line": 212
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "def pick_simd_width[",
+    "line": 275
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "# Normalize-shaped: output keeps",
+    "line": 717
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Pick BS adaptively:",
+    "line": 2080
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "def dispatch_bs_default()",
+    "line": 2008
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "    def dispatch_bs_default() raises",
+    "line": 2008
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "    # Pick BS adaptively:",
+    "line": 2080
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "var pos = participant * Self._W + chunk * Self._PSTRIDE",
+    "line": 1126
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "var state = M()",
+    "line": 1253
+  },
+  {
+    "alias": "rms_monoids",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo",
+    "needle": "struct ReduceSum[",
+    "line": 424
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "    comptime _FUSE_BYTE_BUDGET = 256",
+    "line": 1050
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "        comptime if Self._fuse:",
+    "line": 1120
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "comptime _FUSE_BYTE_BUDGET =",
+    "line": 1050
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "def sum[dtype: DType](self, val: Scalar[dtype])",
+    "line": 307
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "def _block_reduce_with_padding[",
+    "line": 50
+  },
+  {
+    "alias": "rms_warp_sum",
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "needle": "def _lane_group_broadcast_reduce[",
+    "line": 732
+  },
+  {
+    "alias": "rms_monoids",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo",
+    "needle": "def reduce(self) -> Self.Single:",
+    "line": 510
+  },
+  {
+    "alias": "rms_block_sum",
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "needle": "    comptime smem_stride = n_warps + padding",
+    "line": 72
+  },
+  {
+    "alias": "l_rms_fusion",
+    "path": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
+    "needle": "struct RMSNormResidualAddPattern",
+    "line": 2784
+  },
+  {
+    "alias": "l_rms_fusion",
+    "path": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
+    "needle": "struct RMSNormFusedQuantizeDynamicScaledFP8Pattern",
+    "line": 2833
   }
 ]

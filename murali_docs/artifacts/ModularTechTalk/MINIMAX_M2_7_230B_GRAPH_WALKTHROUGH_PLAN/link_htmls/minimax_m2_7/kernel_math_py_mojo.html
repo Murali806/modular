@@ -858,18 +858,133 @@ predecessor operations make the shard and ID operands ready
   240      <span class="tok-key">def</span> __exit__(self):
   241          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Release the grids that depend on this one.&quot;</span><span class="tok-string">&quot;&quot;</span>
   242          <span class="tok-key">comptime</span> <span class="tok-key">if</span> not Self.overlap_at_beginning:
-  243              launch_dependent_grids()</code></pre></div></details></div></details></details><details class="math-section" id="norm-math"><summary><h2>02 · Pre-attention, pre-MoE and final RMSNorm</h2></summary><p>The same operation family appears at three3072-channel sites: before attention, before MoE and after the last decoder block. Each site has its own gamma Weight. They do not share learned gamma just because they share code.</p><pre class="diagram text"><code>For one token t and row width D=3072:
-    ssq[t]     = Σ(d=0…3071) x[t,d]²
-    inv_rms[t] = 1 / sqrt(ssq[t]/3072 +1e−6)
-    y[t,d]     = x[t,d] × inv_rms[t] × gamma[d]</code></pre><p>The reduction stage visits all channels of one row. Each thread/lane computes partial sums from the values assigned to it. A reduction combines those sums into the row statistic. Output work uses that statistic for every channel. Different rows have different statistics and can be processed independently.</p><pre class="diagram text"><code>same row
-  lanes load channel groups → squares in accumulation dtype
-  lane partial sums → warp / row reduction → inv_rms
-  lanes revisit/reuse row tiles → multiply gamma → store Y
+  243              launch_dependent_grids()</code></pre></div></details></div></details></details><details class="math-section" id="norm-math"><summary><h2>02 · Pre-attention, pre-MoE and final RMSNorm</h2></summary><p>A rank receives token rows with all <strong>3,072 channels</strong> per row. RMSNorm computes <strong>one scale per row</strong>, then writes the same number of channels back. Follow rank 1 (GPU 2) and its local token row 5, using the eight-GPU DP-attention example from Stage 01. <mark class="hl-shape">input</mark> and <mark class="hl-shape">gamma</mark> are sky blue; <mark class="hl-output">output</mark> is teal.</p><pre class="diagram text"><code><mark class="hl-shape">X[64,3072]</mark> ── square and sum across each row ──→ one inv_rms per row
+               └── original values × inv_rms × <mark class="hl-shape">gamma[3072]</mark> ──→ <mark class="hl-output">Y[64,3072]</mark></code></pre><p>SOURCE · The GPU walkthrough below derives the <strong>standalone BF16</strong> path on B200. The actual compiled graph can fuse a norm with neighboring operations; Section 02.7 shows what to check.</p><details class="comment" id="norm-sites"><summary>02.1 · Q&amp;A · Where are the three norms, and who owns gamma?</summary><div><p><strong>What comes into each norm?</strong> The two norms in each decoder block see 64 rows per rank in this example. The final norm sees the eight last-token rows after allgather, one per request. These are examples of row counts; the model does not hard-code them.</p><pre class="diagram text"><code>Site               Input on GPU 2                     Output goes to
+Pre-attention      <mark class="hl-shape">x = hidden state[64,3072]</mark>         <mark class="hl-output">normalized x</mark> → attention/QKV
+Pre-MoE            <mark class="hl-shape">h = x + attention_out[64,3072]</mark>   <mark class="hl-output">normalized h</mark> → router and experts
+Final              <mark class="hl-shape">last tokens[8,3072]</mark>              <mark class="hl-output">normalized last tokens</mark> → lm_head
 
-rowwise.Row stores the access pattern and optional cached tiles
-row.reduce performs the reduction
-row.elementwise performs normalized scaling and output callback
-rowwise.launch chooses the GPU traversal</code></pre><p>For BF16 input the accumulation is wider. With <code>multiply_before_cast=False</code>, the source casts the normalized value before multiplying gamma in the input dtype. WithTrue, multiplication is in the accumulation dtype before the cast. Both implement the same real-number equation, but can differ after rounding. The MiniMax3072-wide norm factory explicitly setsFalse.</p><p>Final norm operates on8 last-token vectors per rank after their allgather. The two norms within a block operate on64 token rows per rank in our prefill. Source: <a class="source" href="deep_sources.html?file=block&amp;line=474#L474" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L474">factory ↗</a>, <a class="source" href="deep_sources.html?file=rms_body&amp;line=47#L47" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L47">Mojo algorithm ↗</a>, <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1">GPU row launch machinery ↗</a>.</p><div class="animation" data-animation><h3>Watch · one3072-channel RMSNorm row</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">channels 0…511</div><div class="anim-box">channels 512…1023</div><div class="anim-box">channels 1024…1535</div><div class="anim-box">channels 1536…2047</div><div class="anim-box">channels 2048…2559</div><div class="anim-box">channels 2560…3071</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Load six512-value regions of the same row", "active": [0, 1, 2, 3, 4, 5], "watch": "Illustrative values in region g are all g+1. Gamma=1.\nThe tensor still has shape[64,3072]; we watch token5 only."}, {"title": "Region0: add512\u00d71\u00b2 to the row sum", "active": [0], "done": [], "watch": "partial=512\nrunning sum after region0=512"}, {"title": "Region1: add512\u00d72\u00b2 to the row sum", "active": [1], "done": [0], "watch": "partial=2048\nrunning sum after region1=2560"}, {"title": "Region2: add512\u00d73\u00b2 to the row sum", "active": [2], "done": [0, 1], "watch": "partial=4608\nrunning sum after region2=7168"}, {"title": "Region3: add512\u00d74\u00b2 to the row sum", "active": [3], "done": [0, 1, 2], "watch": "partial=8192\nrunning sum after region3=15360"}, {"title": "Region4: add512\u00d75\u00b2 to the row sum", "active": [4], "done": [0, 1, 2, 3], "watch": "partial=12800\nrunning sum after region4=28160"}, {"title": "Region5: add512\u00d76\u00b2 to the row sum", "active": [5], "done": [0, 1, 2, 3, 4], "watch": "partial=18432\nrunning sum after region5=46592"}, {"title": "Reduce \u2192 reciprocal RMS \u2192 scale every coordinate", "active": [0, 1, 2, 3, 4, 5], "watch": "sum_sq=46592; mean_sq=46592/3072=15.1666666667\ninv_rms=1/sqrt(mean_sq+1e-6)=0.256776287\nThese regions illustrate partial sums; actual lane mapping follows rowwise dispatch."}]</script></div><details class="comment"><summary>Source excerpt · reduction, normalization, gamma and cast order</summary><div><p><a class="source" href="deep_sources.html?file=rms_body&amp;line=120#L120" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L120">Open the complete source ↗</a> · L120–168</p><pre class="diagram"><code>  120          <span class="tok-key">var</span> ssq = row.reduce[ReduceSum[accum, params.simd_width]](
+Decoder layer i uses:
+  layers.i.input_layernorm.weight             → separate learned <mark class="hl-shape">gamma[3072]</mark>
+  layers.i.post_attention_layernorm.weight    → separate learned <mark class="hl-shape">gamma[3072]</mark>
+After the decoder loop:
+  norm.weight                                 → separate learned <mark class="hl-shape">gamma[3072]</mark></code></pre><p><strong>Why is the weight not split like the embedding table?</strong> Every local token row still has all 3,072 channels, so each rank needs all 3,072 scale values for that site. Each per-device <code>RMSNorm</code> points back to the same named host weight for that site. Each site and decoder layer has its own learned weight. The Q/K projection norms are a separate operation covered later.</p><details class="comment" id="norm-object-tree"><summary>02.1.1 · Source-linked setup and graph call tree</summary><div><pre class="diagram text"><code>SOURCE · SETUP
+<a class="source" href="deep_sources.html?file=model&amp;line=206#L206" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/model.py · L206">MiniMaxM2Model.graph_specs ↗</a>
+├─ MiniMaxM2(config)
+│  ├─ <a class="source" href="deep_sources.html?file=block&amp;line=474#L474" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L474">create_norm ↗</a> = RMSNorm factory
+│  │  dim=3072; eps=1e-6 here; weight_offset=0; multiply_before_cast=False
+│  ├─ each decoder block → <a class="source" href="deep_sources.html?file=block&amp;line=227#L227" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L227">input_layernorm and post_attention_layernorm ↗</a>
+│  └─ model tail         → <a class="source" href="deep_sources.html?file=block&amp;line=507#L507" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L507">self.norm ↗</a>
+│     Each creation: <a class="source" href="deep_sources.html?file=l_norm&amp;line=32#L32" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L32">RMSNorm ↗</a> → self.weight = Weight(..., [3072], CPU)
+│     Each site: ShardingStrategy.replicate → <a class="source" href="deep_sources.html?file=l_norm&amp;line=114#L114" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L114">RMSNorm.shard ↗</a> → one wrapper per device
+└─ load_state_dict → GraphSpec(..., weights=nn_model.state_dict())
+
+SOURCE · GRAPH FORWARD (DP attention + EP MoE)
+<a class="source" href="deep_sources.html?file=block&amp;line=285#L285" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L285">MiniMaxM2TransformerBlock.__call__ ↗</a>
+├─ norm_xs = forward_sharded_layers(input_layernorm_shards, xs)
+├─ attention → _post_attention: h = x + attention_out
+├─ norm_outs = forward_sharded_layers(post_attention_layernorm_shards, hs) → MoE
+└─ post-MoE residual → next block
+<a class="source" href="deep_sources.html?file=block&amp;line=612#L612" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L612">MiniMaxM2.__call__ tail ↗</a>
+└─ gather last row of each local request → allgather
+   └─ forward_sharded_layers(norm_shards, last_token_distributed) → lm_head
+
+Each <a class="source" href="deep_sources.html?file=l_transformer&amp;line=43#L43" target="_blank" rel="noopener" title="max/python/max/nn/transformer/transformer.py · L43">forward_sharded_layers ↗</a> → layer(x) on the corresponding rank
+└─ <a class="source" href="deep_sources.html?file=l_norm&amp;line=72#L72" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L72">RMSNorm.__call__ ↗</a>: validate last dim, cast/place weight, record ops.rms_norm</code></pre><p>The last row of a request is selected using <mark class="hl-shape"><code>input_row_offsets[1:] - 1</code></mark>. That gather is upstream. RMSNorm itself takes a dense activation and a weight vector; there is no index tensor in its argument list.</p><details class="comment"><summary>Source excerpt · MiniMax RMSNorm factory</summary><div><p><a class="source" href="deep_sources.html?file=block&amp;line=474#L474" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L474">Open the complete source ↗</a> · L474–480</p><pre class="diagram"><code>  474          create_norm = functools.partial(
+  475              RMSNorm,
+  476              config.hidden_size,
+  477              dtype=config.norm_dtype or DType.float32,
+  478              eps=config.rms_norm_eps or 1e-6,
+  479              multiply_before_cast=False,
+  480          )</code></pre></div></details><details class="comment"><summary>Source excerpt · cast and place gamma; record the graph op</summary><div><p><a class="source" href="deep_sources.html?file=l_norm&amp;line=72#L72" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L72">Open the complete source ↗</a> · L72–94</p><pre class="diagram"><code>   72      <span class="tok-key">def</span> __call__(self, <mark class="hl-shape">x</mark>: TensorValue) -&gt; TensorValue:
+   73          <span class="tok-comment"># Validate that weight dimension matches input&#x27;s last dimension if</span>
+   74          <span class="tok-comment"># statically known.</span>
+   75          input_last_dim = <mark class="hl-shape">x</mark>.shape[-1]
+   76          weight_dim = self.<mark class="hl-shape">weight</mark>.shape[0]
+   77
+   78          <span class="tok-key">if</span> input_last_dim != weight_dim:
+   79              raise ValueError(
+   80                  f<span class="tok-string">&quot;RMSNorm weight dimension ({weight_dim}) must match the input&#x27;s &quot;</span>
+   81                  f<span class="tok-string">&quot;last dimension ({input_last_dim})&quot;</span>
+   82              )
+   83
+   84          <mark class="hl-shape">weight</mark>: TensorValue = self.<mark class="hl-shape">weight</mark>.cast(<mark class="hl-shape">x</mark>.dtype)
+   85          <span class="tok-key">if</span> <mark class="hl-shape">x</mark>.device:
+   86              <mark class="hl-shape">weight</mark> = <mark class="hl-shape">weight</mark>.to(<mark class="hl-shape">x</mark>.device)
+   87          <span class="tok-key">return</span> ops.rms_norm(
+   88              <mark class="hl-shape">x</mark>,
+   89              <mark class="hl-shape">weight</mark>,
+   90              self.eps,
+   91              weight_offset=self.weight_offset,
+   92              multiply_before_cast=self.multiply_before_cast,
+   93          )
+   94</code></pre></div></details><details class="comment"><summary>Source excerpt · last-token gather, allgather, final norm and head</summary><div><p><a class="source" href="deep_sources.html?file=block&amp;line=612#L612" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L612">Open the complete source ↗</a> · L612–634</p><pre class="diagram"><code>  612          last_token_per_dev = [
+  613              ops.gather(h[i], input_row_offsets_list[i][1:] - 1, axis=0)
+  614              <span class="tok-key">for</span> i <span class="tok-key">in</span> range(len(self.devices))
+  615          ]
+  616          <span class="tok-key">if</span> self.dp_attention:
+  617              <span class="tok-comment"># DP attention: allgather last tokens from each DP rank so every</span>
+  618              <span class="tok-comment"># device sees the full batch before lm_head.</span>
+  619              last_token_distributed = ops.allgather(
+  620                  last_token_per_dev, signal_buffers
+  621              )
+  622              norm_last_token = forward_sharded_layers(
+  623                  self.norm_shards, last_token_distributed
+  624              )
+  625          <span class="tok-key">else</span>:
+  626              <span class="tok-comment"># TP / single-GPU: every device already holds the full batch, so</span>
+  627              <span class="tok-comment"># each holds all last tokens — no allgather needed.</span>
+  628              norm_last_token = forward_sharded_layers(
+  629                  self.norm_shards, last_token_per_dev
+  630              )
+  631          last_logits = ops.cast(
+  632              self.lm_head(norm_last_token, signal_buffers)[0],
+  633              DType.float32,
+  634          )</code></pre></div></details></div></details><details class="comment" id="norm-weight-storage"><summary>02.1.2 · Q&amp;A · How does the checkpoint weight reach the GPU?</summary><div><pre class="diagram text"><code>safetensors checkpoint → named host buffer / WeightData
+     → GraphSpec weights registry supplies the learned values by name
+     → self.weight on each norm is the Python declaration / per-device replica
+     → <mark class="hl-ir">mo.constant_external</mark> names the host value in the graph
+     → <mark class="hl-mem">prepared GPU replica</mark> → <mark class="hl-shape">weight</mark> operand
+     → <mark class="hl-shape">gamma: InputTensor</mark> → <mark class="hl-shape">gamma.to_tile_tensor()</mark> → per-channel GPU load</code></pre><p><code>Weight._mlir_value</code> resolves a replica through its host declaration, applies the replicate strategy, and records placement with <code>.to(device)</code>. Tracing adds an external reference and describes the move. The prepared weight storage is supplied before the norm reads it; the norm kernel neither opens a checkpoint file nor copies gamma from the CPU per token. <code>RMSNorm.__call__</code> casts gamma to <mark class="hl-shape"><code>x.dtype</code></mark>, so the dtype used in the kernel follows the activation even when the configured weight dtype differs.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=l_weights_safetensors&amp;line=191#L191" target="_blank" rel="noopener" title="max/python/max/graph/weights/load_safetensors.py · L191">checkpoint lookup ↗</a> · <a class="source" href="deep_sources.html?file=l_graph_weight&amp;line=92#L92" target="_blank" rel="noopener" title="max/python/max/graph/weight.py · L92">full weight on each rank ↗</a> · <a class="source" href="deep_sources.html?file=l_graph_weight&amp;line=854#L854" target="_blank" rel="noopener" title="max/python/max/graph/weight.py · L854">replica placement ↗</a> · <a class="source" href="deep_sources.html?file=l_graph&amp;line=1673#L1673" target="_blank" rel="noopener" title="max/python/max/graph/graph.py · L1673">external graph reference ↗</a></p></div></details></div></details><details class="comment" id="norm-equation"><summary>02.2 · Q&amp;A · What is calculated for one 3,072-channel row?</summary><div><p><strong>What is shared by all output channels?</strong> Only the inverse RMS scalar. Gamma still varies by channel. There is no mean subtraction. Different token rows do not contribute to each other.</p><pre class="diagram text"><code><mark class="hl-shape">x[t,d]</mark>, <mark class="hl-shape">gamma[d]</mark>      for d = 0…3071
+ssq[t]     = Σ x[t,d]²           one sum for all 3072 channels
+mean_sq[t] = ssq[t] / 3072
+inv_rms[t] = 1 / sqrt(mean_sq[t] + 1e−6)
+<mark class="hl-output">y[t,d]</mark>     = BF16(BF16(FP32(x[t,d]) × inv_rms[t]) × gamma[d])</code></pre><p><strong>Where is the cast?</strong> In the BF16 example, the kernel squares and accumulates in FP32, then uses FP32 for <code>rsqrt</code> and the normalized value. MiniMax’s factory sets <code>multiply_before_cast=False</code>: round the normalized value to BF16 <strong>before</strong> multiplying by BF16 gamma. With <code>True</code>, gamma multiplication happens in the accumulator type before the final cast, so the rounded results can differ. The default <code>weight_offset=0</code> leaves gamma unchanged.</p><p><strong>Can we see the same full-size row with easy numbers?</strong> For arithmetic only, let row 5 contain six consecutive groups of 512 channels filled with values 1, 2, 3, 4, 5, 6. Set gamma to 1 for all channels. These are sample values; the GPU still uses the real 3,072-wide layout.</p><pre class="diagram text"><code>Channels     0…511   512…1023   1024…1535   1536…2047   2048…2559   2560…3071
+<mark class="hl-shape">x</mark>                 1          2           3           4           5           6
+Sum of x²      512       2048        4608        8192       12800       18432
+
+ssq = 46,592    mean_sq = 15.1666667    inv_rms ≈ 0.2567763</code></pre><p>SOURCE · <a class="source" href="deep_sources.html?file=rms_body&amp;line=120#L120" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L120">sum → rsqrt → scale ↗</a> · <a class="source" href="deep_sources.html?file=l_rms_numerics&amp;line=906#L906" target="_blank" rel="noopener" title="Mojo/stdlib/std/utils/numerics.mojo · L906">BF16 accumulation dtype ↗</a></p><details class="comment"><summary>Source excerpt · row body captures and FP32 square</summary><div><p><a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">Open the complete source ↗</a> · L85–116</p><pre class="diagram"><code>   85      <span class="tok-key">def</span> body[
+   86          params: rowwise.ContextParams
+   87      ](row_coords: Coord, mut ctx_p: rowwise.Context[params]) {
+   88          <span class="tok-key">var</span> axis_size,
+   89          <span class="tok-key">var</span> <mark class="hl-shape">gamma</mark>,
+   90          <span class="tok-key">var</span> axis_size_accum,
+   91          <span class="tok-key">var</span> <mark class="hl-shape">input_fn</mark>,
+   92          <span class="tok-key">var</span> <mark class="hl-output">output_fn</mark>,
+   93      }:
+   94          <span class="tok-key">comptime</span> row_rank = row_coords.rank
+   95
+   96          <span class="tok-comment"># Load: fuses the caller&#x27;s input closure into the row&#x27;s primary load.</span>
+   97          @inline(.always)
+   98          <span class="tok-key">def</span> load[
+   99              width: Int, alignment: Int
+  100          ](idx: RowCoord[row_rank]) {<span class="tok-key">var</span> <mark class="hl-shape">input_fn</mark>} -&gt; SIMD[dtype, width]:
+  101              <span class="tok-key">return</span> <mark class="hl-shape">input_fn</mark>[width, alignment](idx.coord)
+  102
+  103          <span class="tok-key">var</span> row = rowwise.Row[
+  104              params, accum, dtype, reduce_dim, row_rank, is_cached=True
+  105          ](row_coords, axis_size, ctx_p, load)
+  106
+  107          <span class="tok-comment"># Reduce: sum of squares -&gt; inv_rms.</span>
+  108          @inline(.always)
+  109          <span class="tok-key">def</span> square[
+  110              width: Int
+  111          ](tile: SIMD[dtype, width], idx: RowCoord[row_rank]) {} -&gt; SIMD[
+  112              accum, width
+  113          ]:
+  114              <span class="tok-key">var</span> tile_accum = tile.cast[accum]()
+  115              <span class="tok-key">return</span> tile_accum * tile_accum
+  116</code></pre></div></details><details class="comment"><summary>Source excerpt · row sum, rsqrt, gamma and the cast order</summary><div><p><a class="source" href="deep_sources.html?file=rms_body&amp;line=120#L120" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L120">Open the complete source ↗</a> · L120–167</p><pre class="diagram"><code>  120          <span class="tok-key">var</span> ssq = row.reduce[ReduceSum[accum, params.simd_width]](
   121              square, load
   122          ).acc
   123          <span class="tok-key">var</span> inv_rms = rsqrt(
@@ -887,15 +1002,15 @@ rowwise.launch chooses the GPU traversal</code></pre><p>For BF16 input the accum
   135          <span class="tok-key">def</span> write[
   136              width: Int
   137          ](tile: SIMD[dtype, width], idx: RowCoord[row_rank]) {
-  138              <span class="tok-key">var</span> gamma,
+  138              <span class="tok-key">var</span> <mark class="hl-shape">gamma</mark>,
   139              <span class="tok-key">var</span> inv_rms,
-  140              <span class="tok-key">var</span> output_fn,
+  140              <span class="tok-key">var</span> <mark class="hl-output">output_fn</mark>,
   141              <span class="tok-key">var</span> ctx_p,
   142          }:
   143              <span class="tok-key">comptime</span> alignment = ctx_p.element_alignment[dtype, width]()
   144              <span class="tok-key">var</span> col = Int(idx.coord[reduce_dim])
-  145              <span class="tok-key">var</span> g_raw = strided_load[width, g_stride, alignment=alignment](
-  146                  gamma.ptr_at_offset(Coord(col))
+  145              <span class="tok-key">var</span> <mark class="hl-shape">g_raw</mark> = strided_load[width, g_stride, alignment=alignment](
+  146                  <mark class="hl-shape">gamma</mark>.ptr_at_offset(Coord(col))
   147              )
   148              <span class="tok-key">var</span> normed = tile.cast[accum]() * inv_rms.slice[width]()
   149
@@ -903,21 +1018,391 @@ rowwise.launch chooses the GPU traversal</code></pre><p>For BF16 input the accum
   151              <span class="tok-comment"># `accum` then casts; False casts the normed value first, then</span>
   152              <span class="tok-comment"># multiplies gamma in the input dtype.</span>
   153              <span class="tok-key">comptime</span> <span class="tok-key">if</span> multiply_before_cast:
-  154                  <span class="tok-key">var</span> gamma_with_offset = g_raw.cast[accum]() + <span class="tok-key">comptime</span> (
+  154                  <span class="tok-key">var</span> <mark class="hl-shape">gamma_with_offset</mark> = <mark class="hl-shape">g_raw</mark>.cast[accum]() + <span class="tok-key">comptime</span> (
   155                      weight_offset.cast[accum]()
   156                  )
-  157                  <span class="tok-key">var</span> result = (normed * gamma_with_offset).cast[dtype]()
-  158                  output_fn[width, alignment](idx.coord, result)
+  157                  <span class="tok-key">var</span> <mark class="hl-output">result</mark> = (normed * <mark class="hl-shape">gamma_with_offset</mark>).cast[dtype]()
+  158                  <mark class="hl-output">output_fn</mark>[width, alignment](idx.coord, <mark class="hl-output">result</mark>)
   159              <span class="tok-key">else</span>:
-  160                  <span class="tok-key">var</span> gamma_with_offset = g_raw + <span class="tok-key">comptime</span> (
+  160                  <span class="tok-key">var</span> <mark class="hl-shape">gamma_with_offset</mark> = <mark class="hl-shape">g_raw</mark> + <span class="tok-key">comptime</span> (
   161                      weight_offset.cast[dtype]()
   162                  )
-  163                  <span class="tok-key">var</span> result = normed.cast[dtype]() * gamma_with_offset
-  164                  output_fn[width, alignment](idx.coord, result)
+  163                  <span class="tok-key">var</span> <mark class="hl-output">result</mark> = normed.cast[dtype]() * <mark class="hl-shape">gamma_with_offset</mark>
+  164                  <mark class="hl-output">output_fn</mark>[width, alignment](idx.coord, <mark class="hl-output">result</mark>)
   165
   166          <span class="tok-comment"># `gamma`/`inv_rms`/`output_fn` ride into `elementwise`.</span>
-  167          row.elementwise(write, load)
-  168</code></pre></div></details></details><details class="math-section" id="quant-math"><summary><h2>03 · FP8 values, scales and real dot products</h2></summary><p>An FP8 value alone is not the reconstructed real number. For a scale convention storing dequantization factors, x≈qx×sx and w≈qw×sw. The checkpoint&#x27;s block scales and runtime activation scales must match their corresponding coordinates.</p><p>For this block-FP8 case, activation groups contain128 input features per row, and weight scales cover128×128 weight blocks. Matrix weights are stored as[output,input]. The formula below fixes one token t and output feature n.</p><pre class="diagram text"><code>k_group b = floor(k/128)
+  167          row.elementwise(write, load)</code></pre></div></details></div></details><details class="comment" id="norm-call-path"><summary>02.3 · Source-linked call tree: Python tensor → GPU store</summary><div><pre class="diagram text"><code>SOURCE · TRACE → COMPILER → HOST → GPU
+<a class="source" href="deep_sources.html?file=l_norm&amp;line=72#L72" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L72">RMSNorm.__call__ ↗</a>(<mark class="hl-shape">x</mark>) → <a class="source" href="deep_sources.html?file=l_rms_graph&amp;line=57#L57" target="_blank" rel="noopener" title="max/python/max/graph/ops/rms_norm.py · L57">ops.rms_norm ↗</a>(<mark class="hl-shape">input=x</mark>, <mark class="hl-shape">weight</mark>, ...)
+└─ Graph.current._add_op_generated(<mark class="hl-ir">mo.ReduceRmsNormOp</mark>, ...)
+   ├─ <mark class="hl-shape">input</mark> and <mark class="hl-shape">weight</mark> are tensor operands
+   ├─ epsilon=1e−6, weight_offset=0, multiply_before_cast=False are attributes
+   ├─ <mark class="hl-output">result=TensorType(dtype=input.dtype, shape=input.shape, device=input.device)</mark>
+   ├─ <mark class="hl-output">output_param_decls=[]</mark>; return symbolic <mark class="hl-output">[0].tensor</mark>
+   └─ <a class="source" href="deep_sources.html?file=l_q_mo_ops&amp;line=2233#L2233" target="_blank" rel="noopener" title="GraphCompiler/include/GraphCompiler/MODialect/MOOps.td · L2233">mo.reduce.rms_norm ↗</a> → <mark class="hl-ir">MO → MAP</mark> · <a class="source" href="deep_sources.html?file=l_mo_map&amp;line=135#L135" target="_blank" rel="noopener" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp · L135">lowerToOpaque ↗</a>
+      ├─ wrap <mark class="hl-shape">input</mark> in a load prologue; keep <mark class="hl-shape">weight</mark> as a plain input
+      ├─ add a <mark class="hl-output">destination block argument</mark> and a store epilogue
+      └─ <mark class="hl-ir">MAP → MOGG</mark> · <a class="source" href="deep_sources.html?file=l_gather_epilogue_kind&amp;line=907#L907" target="_blank" rel="noopener" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp · L907">lowerToMOGG ↗</a>
+         ├─ bind <mark class="hl-shape">input: FusedInputTensor</mark>, <mark class="hl-shape">gamma: InputTensor</mark>, <mark class="hl-output">output: FusedOutputTensor</mark>
+         └─ <mark class="hl-ir">MOGG → MGP</mark> · <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=728#L728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L728">lowerToAsync ↗</a>
+            ├─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">createOutputStorage ↗</a> → runtime backing bytes
+            └─ HOST · <a class="source" href="deep_sources.html?file=rms_adapter&amp;line=743#L743" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo · L743">ReduceRMSNorm.execute ↗</a>(<mark class="hl-output">output</mark>, <mark class="hl-shape">input</mark>, <mark class="hl-shape">gamma</mark>, ctx)
+               ├─ capture <mark class="hl-shape">input</mark> in <mark class="hl-shape">input_fn</mark> and <mark class="hl-output">output</mark> in <mark class="hl-output">output_fn</mark>
+               ├─ preserve the known inner width with ComptimeInt[3072]
+               └─ <a class="source" href="deep_sources.html?file=rms_body&amp;line=47#L47" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L47">rms_norm ↗</a>(callbacks, shape, axis_size, <mark class="hl-shape">gamma.to_tile_tensor()</mark>, ctx)
+                  ├─ choose accumulator dtype / SIMD width
+                  ├─ body captures callbacks, <mark class="hl-shape">gamma</mark>, axis_size and its FP32 value
+                  └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=633#L633" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L633">rowwise.launch ↗</a>(body, shape, ctx), axis=1, num_phases=2
+                     └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1393#L1393" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1393">GPU launch ↗</a> → <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1477#L1477" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1477">tier selector ↗</a>
+                        └─ dispatch_bs_default → <mark class="hl-gpu">ctx.enqueue_function(_BlockKernel(...), grid_dim, block_dim)</mark>
+                           └─ <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">register-passable launch carries the callable ↗</a>
+                              └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1117#L1117" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1117">_BlockKernel.__call__ ↗</a>(self=kernel) · GPU ENTRY
+                                 ├─ row_idx = block_idx.x (first iteration)
+                                 └─ self.body(row_coords, ctx)
+                                    ├─ Row stages this thread’s input chunks
+                                    ├─ row.reduce(square, load) → pjoin → block.sum → inv_rms
+                                    └─ row.elementwise(write, load) → <mark class="hl-output">output_fn</mark> → store channels</code></pre><p><strong>Is <code>rms_norm</code> the enqueued GPU function?</strong> The outer Mojo <code>rms_norm</code> runs on the host and builds a callable row body. The host enqueues an instance of <mark class="hl-gpu"><code>_BlockKernel</code></mark>. Its <mark class="hl-gpu"><code>__call__</code></mark> is the GPU entry. The row body, <code>square</code>, and <code>write</code> run inside that entry, as do the load and store callbacks. Two phases here means reduce then normalize/store <strong>inside one kernel launch</strong>.</p><details class="comment" id="norm-accessors"><summary>02.3.1 · Q&amp;A · How do input, gamma and output reach each GPU thread?</summary><div><pre class="diagram text"><code>Graph operand          Adapter argument                State carried to GPU
+<mark class="hl-shape">input=x</mark>                <mark class="hl-shape">input: FusedInputTensor</mark>         <mark class="hl-shape">input_fn</mark> captures <mark class="hl-shape">{var input}</mark>
+<mark class="hl-shape">weight</mark>                 <mark class="hl-shape">gamma: InputTensor</mark>              row body captures the <mark class="hl-shape">gamma</mark> TileTensor view
+<mark class="hl-output">result</mark>                 <mark class="hl-output">output: FusedOutputTensor</mark>        <mark class="hl-output">output_fn</mark> captures <mark class="hl-output">{var output}</mark>
+
+callable kernel → self.body → captured callbacks and gamma view</code></pre><p>The capture lists copy the accessors, not the backing tensors. A thread calls <mark class="hl-shape"><code>input_fn[8,8](Coord(5,96))</code></mark>; the coordinate says where, while the captured <mark class="hl-shape"><code>input</code></mark> says which values and how to load them. The two 8s mean eight values and an alignment of eight elements (16 bytes for BF16). <mark class="hl-shape"><code>input._lambda_load</code></mark> invokes its load functor. Gamma is a plain tensor view: the writer loads <mark class="hl-shape"><code>gamma[96:104]</code></mark> by channel, with no token index on gamma. <mark class="hl-output"><code>output_fn</code></mark> receives the original coordinate and the computed vector. It calls <mark class="hl-output"><code>output._lambda_store</code></mark>, which uses the compiled store functor. The <code>rebind</code> in that wrapper adapts the SIMD type without doing another numeric cast.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=rms_adapter&amp;line=743#L743" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo · L743">adapter and captures ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1753#L1753" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1753">load functor ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1928#L1928" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1928">store functor ↗</a></p><details class="comment"><summary>Source excerpt · Mojo callbacks and compile-time row width</summary><div><p><a class="source" href="deep_sources.html?file=rms_adapter&amp;line=782#L782" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo · L782">Open the complete source ↗</a> · L782–835</p><pre class="diagram"><code>  782          <span class="tok-comment"># Shape passed via `input.shape_coord()` to preserve statically-known</span>
+  783          <span class="tok-comment"># dims in the `Coord` type.</span>
+  784          @inline(.always)
+  785          <span class="tok-key">def</span> <mark class="hl-shape">input_fn</mark>[
+  786              width: Int, alignment: Int
+  787          ](coords: Coord) <mark class="hl-shape">{var input}</mark> -&gt; SIMD[dtype, width]:
+  788              <span class="tok-key">return</span> <mark class="hl-shape">input</mark>.<mark class="hl-shape">_lambda_load</mark>[width=width, element_alignment=alignment](
+  789                  coords
+  790              )
+  791
+  792          @inline(.always)
+  793          <span class="tok-key">def</span> <mark class="hl-output">output_fn</mark>[
+  794              width: SIMDLength, alignment: Int
+  795          ](coords: Coord, val: SIMD[dtype, width]) <mark class="hl-output">{var output}</mark>:
+  796              <mark class="hl-output">output</mark>.<mark class="hl-output">_lambda_store</mark>[width=width, element_alignment=alignment](
+  797                  coords,
+  798                  rebind[SIMD[<mark class="hl-output">output</mark>.dtype, width]](val),
+  799              )
+  800
+  801          <span class="tok-comment"># Pass the static row width when known so the Row register-caches the</span>
+  802          <span class="tok-comment"># input strip (`_fuse`), avoiding a second global read of the input in</span>
+  803          <span class="tok-comment"># the map phase; a dynamic width falls back to streaming.</span>
+  804          <span class="tok-key">comptime</span> rms_cols = Int(<mark class="hl-shape">input</mark>.static_spec.shape_tuple[rank - 1])
+  805
+  806          <span class="tok-key">comptime</span> <span class="tok-key">if</span> rms_cols != UNKNOWN_VALUE:
+  807              rms_norm[
+  808                  dtype,
+  809                  rank,
+  810                  target=target,
+  811                  epsilon=epsilon,
+  812                  weight_offset=weight_offset,
+  813                  multiply_before_cast=multiply_before_cast,
+  814              ](
+  815                  <mark class="hl-shape">input_fn</mark>,
+  816                  <mark class="hl-output">output_fn</mark>,
+  817                  <mark class="hl-shape">input</mark>.shape_coord(),
+  818                  ComptimeInt[rms_cols](),
+  819                  <mark class="hl-shape">gamma</mark>.to_tile_tensor[.int64](),
+  820                  ctx,
+  821              )
+  822          <span class="tok-key">else</span>:
+  823              rms_norm[
+  824                  dtype,
+  825                  rank,
+  826                  target=target,
+  827                  epsilon=epsilon,
+  828                  weight_offset=weight_offset,
+  829                  multiply_before_cast=multiply_before_cast,
+  830              ](
+  831                  <mark class="hl-shape">input_fn</mark>,
+  832                  <mark class="hl-output">output_fn</mark>,
+  833                  <mark class="hl-shape">input</mark>.shape_coord(),
+  834                  Int(<mark class="hl-shape">input</mark>.shape()[rank - 1]),
+  835                  <mark class="hl-shape">gamma</mark>.to_tile_tensor[.int64](),</code></pre></div></details></div></details><details class="comment" id="norm-destination"><summary>02.3.2 · Q&amp;A · Where does the output argument come from?</summary><div><p>As in Stage 01, Python returns a symbolic tensor. Its <mark class="hl-output"><code>result=TensorType(...)</code></mark> describes the destination; <mark class="hl-output"><code>output_param_decls=[]</code></mark> declares no additional symbolic output dimensions and allocates nothing. The compiler lowers the result to a <strong>writable destination argument</strong>, and the runtime supplies the backing GPU buffer. <mark class="hl-output"><code>FusedOutputTensor</code></mark> is a view plus a store accessor; it is not a per-thread array.</p><pre class="diagram text"><code>Logical bytes if materialized separately (BF16, one GPU):
+  per-layer norm     <mark class="hl-output">64 × 3072 × 2 = 393,216 bytes = 384 KiB</mark>
+  final norm          <mark class="hl-output">8 × 3072 × 2 =  49,152 bytes =  48 KiB</mark></code></pre><p>The memory plan can allocate or reuse backing storage. If an <code>mgp.buffer.alloc</code> remains, the runtime requests raw bytes on the target device; the tensor view still describes BF16. Writes go to device global memory and feed later GPU operations without a host copy at this stage.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=compiler_passes&amp;line=961#L961" target="_blank" rel="noopener" title="GraphCompiler/docs/Passes.md · L961">buffer reuse ↗</a> · <a class="source" href="deep_sources.html?file=mgp_primitives&amp;line=745#L745" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo · L745">runtime allocation ↗</a></p></div></details><details class="comment"><summary>Source excerpt · symbolic input, weight and result</summary><div><p><a class="source" href="deep_sources.html?file=l_rms_graph&amp;line=132#L132" target="_blank" rel="noopener" title="max/python/max/graph/ops/rms_norm.py · L132">Open the complete source ↗</a> · L132–153</p><pre class="diagram"><code>  132      <mark class="hl-shape">input</mark> = TensorValue(<mark class="hl-shape">input</mark>)
+  133      <mark class="hl-shape">weight</mark> = TensorValue(<mark class="hl-shape">weight</mark>)
+  134
+  135      <span class="tok-key">if</span> <mark class="hl-shape">input</mark>.shape[-1:] != <mark class="hl-shape">weight</mark>.shape:
+  136          raise ValueError(
+  137              f<span class="tok-string">&quot;RMSNorm: Could not apply weight shape {weight.shape} to input&quot;</span>
+  138              f<span class="tok-string">&quot; shape {input.shape}, weight shape must match the final input&quot;</span>
+  139              <span class="tok-string">&quot; dimension.&quot;</span>
+  140          )
+  141
+  142      <span class="tok-key">return</span> Graph.current._add_op_generated(
+  143          mo.ReduceRmsNormOp,
+  144          <mark class="hl-output">result</mark>=TensorType(
+  145              dtype=<mark class="hl-shape">input</mark>.dtype, shape=<mark class="hl-shape">input</mark>.shape, device=<mark class="hl-shape">input</mark>.device
+  146          ),
+  147          <mark class="hl-shape">input</mark>=<mark class="hl-shape">input</mark>,
+  148          <mark class="hl-shape">weight</mark>=<mark class="hl-shape">weight</mark>,
+  149          epsilon=_float32_attr(epsilon),
+  150          weight_offset=_float32_attr(weight_offset),
+  151          multiply_before_cast=builtin.BoolAttr(multiply_before_cast),
+  152          <mark class="hl-output">output_param_decls</mark>=kgen.ParamDeclArrayAttr([]),
+  153      )[0].tensor</code></pre></div></details><details class="comment"><summary>Source excerpt · the callable GPU entry and its row loop</summary><div><p><a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1117#L1117" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1117">Open the complete source ↗</a> · L1117–1154</p><pre class="diagram"><code> 1117  <span class="tok-key">struct</span> _BlockKernel[
+ 1118      rank: Int, params: ContextParams, Body: RowBody, wide: Bool = False
+ 1119  ](ImplicitlyCopyable, RegisterPassable, <span class="tok-key">def</span>() -&gt; None):
+ 1120      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Block-per-row kernel: one block per row, grid-strided over rows.&quot;</span><span class="tok-string">&quot;&quot;</span>
+ 1121
+ 1122      <span class="tok-key">var</span> body: Self.Body
+ 1123      <span class="tok-key">var</span> shape: DynamicCoord[.int64, Self.rank]
+ 1124      <span class="tok-key">var</span> rows: _RowIndexer[Self.rank, Self.params.axis, Self.wide]
+ 1125
+ 1126      @inline(.always)
+ 1127      <span class="tok-key">def</span> __init__(
+ 1128          out self,
+ 1129          body: Self.Body,
+ 1130          shape: DynamicCoord[.int64, Self.rank],
+ 1131      ):
+ 1132          <span class="tok-comment"># `body` borrowed + copied (not consumed) so the launch&#x27;s dispatch</span>
+ 1133          <span class="tok-comment"># closures can construct the kernel without moving out of a</span>
+ 1134          <span class="tok-comment"># copy-captured value.</span>
+ 1135          self.body = body
+ 1136          self.shape = shape
+ 1137          self.rows = _RowIndexer[Self.rank, Self.params.axis, Self.wide](shape)
+ 1138
+ 1139      @__name(
+ 1140          t<span class="tok-string">&quot;{Self.params.name}_block_t{Self.params._tier.value}_r{Self.rank}_ax{Self.params.axis}_w{Self.params.simd_width}_bs{Self.params.BLOCK_SIZE}{_wide_tag[Self.wide]}&quot;</span>,
+ 1141      )
+ 1142      @__llvm_metadata(
+ 1143          MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](
+ 1144              Int32(Self.params.BLOCK_SIZE)
+ 1145          )
+ 1146      )
+ 1147      <span class="tok-key">def</span> __call__(self):
+ 1148          <span class="tok-key">var</span> num_rows = _num_outputs_excluding_axis[Self.params.axis](self.shape)
+ 1149
+ 1150          <span class="tok-key">with</span> PDL():
+ 1151              <span class="tok-key">var</span> ctx = Context[Self.params].empty()
+ 1152              <span class="tok-key">for</span> row_idx <span class="tok-key">in</span> range(block_idx.<mark class="hl-shape">x</mark>, num_rows, grid_dim.<mark class="hl-shape">x</mark>):
+ 1153                  <span class="tok-key">var</span> row_coords = self.rows.coords(self.shape, row_idx)
+ 1154                  self.body[Self.params](row_coords, ctx)</code></pre></div></details></div></details><details class="comment" id="norm-launch"><summary>02.4 · Q&amp;A · Why one block per row? How are grid and block chosen?</summary><div><p><strong>Step 1 — Select the SIMD width and tier.</strong> With the B200 target’s 128-bit SIMD width, BF16 gives width 8 and FP32 gives width 4. The chooser takes the larger width. The FP32 sum state costs <code>8 × 4 = 32</code> bytes per thread, under its separate 64-byte budget. The width divides 3,072 exactly.</p><pre class="diagram text"><code>Normalize across axis 1 of [64,3072]; one row is 3072 BF16 = 6 KiB.
+
+Pointwise split-K: needs a much wider row (at least 224 KiB), so skip.
+Warp-per-row:      one chunk = 32 threads × 8 = 256 values.
+                   3072 / 256 = 12 chunks &gt; warp_cap(8), so skip.
+Block-per-row:     64 rows &lt; 148 SMs, so the small-block paths do not apply.
+                   3072 &lt; 1024 × 8, so the 1,024-thread path does not apply.
+                   select default BLOCK_SIZE = 256.
+SIMD on this tier: 3072 is divisible by 8 and ≥ 256 × 8 = 2048.
+                   expensive-body hint allows SIMD from one iteration.</code></pre><p><strong>Step 2 — Launch over rows.</strong> The host’s rowwise block tier launches one block per row up to its own cap.</p><pre class="diagram text"><code>Grid cap = 148 SMs × _SM_OVERPROVISION(32) = 4,736 blocks</code></pre><details class="comment" id="norm-grid-cap"><summary>02.4.1 · Q&amp;A · Why is the grid cap 4,736 here?</summary><div><p><code>_SM_OVERPROVISION=32</code> is a constant declared in the rowwise GPU source. The rowwise block tier uses <code>min(num_rows, sm_count × 32)</code>. It caps the total grid, not how many blocks can reside on an SM. Stage 01 gather instead uses the separate compile-time <code>MOJO_ELEMENTWISE_NUM_WAVES</code> knob <strong>and</strong> multiplies by the thread-slot estimate of blocks per SM. Changing Stage 01’s knob does not change this rowwise constant.</p><p>If there were 5,000 rows on this same block path, the first 4,736 rows would be assigned once across the grid. Blocks 0–263 would then pick up rows 4,736–4,999 with <code>row_idx += grid_dim.x</code>. For 64 or 8 rows, the cap has no effect. The rowwise source declares the multiplier without a benchmark rationale for the exact number 32. SOURCE · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L85">rowwise cap constant ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1152#L1152" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1152">row grid stride ↗</a></p></div></details><details class="comment" id="norm-warp-cap"><summary>02.4.2 · Q&amp;A · Where does warp_cap=8 come from?</summary><div><p><code>warp_cap</code> is a compile-time define with default 8. It limits <strong>how many chunks one warp handles within one row</strong>, rather than how many blocks launch. The source documents a B200 crossover sweep: letting one warp handle several chunks can avoid the cross-warp cost of a whole block per row, but long rows give each warp too much serial work, especially in work with several phases. For this BF16 path, the cutoff is <code>32 × 8 × 8 = 2048</code> channels; 3,072 needs 12 chunks and uses a block. SOURCE · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=212#L212" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L212">default, override and tuning notes ↗</a></p></div></details><pre class="diagram text"><code>Site                 Coverage    <mark class="hl-gpu">grid_dim</mark>      <mark class="hl-gpu">block_dim</mark>       Warps per block
+Pre-attn / pre-MoE       64       (64,1,1)       (256,1,1)             8
+Final                     8       ( 8,1,1)       (256,1,1)             8
+
+For 64 rows: min(64, 4736) = 64 blocks → 16,384 launched threads.
+For  8 rows: min( 8, 4736) =  8 blocks →  2,048 launched threads.</code></pre><p>All of these are logical launch counts per GPU, not occupancy measurements. With eight final rows, the row-count gate for pointwise split-K can pass, but the 6 KiB row still fails the byte gate. The ordinary split-K tier for reductions that emit one value per row is disabled for this shape-preserving operation.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=rowwise&amp;line=275#L275" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L275">SIMD selector ↗</a> · <a class="source" href="deep_sources.html?file=rowwise&amp;line=717#L717" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L717">normalize-shaped defaults ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2080#L2080" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2080">block-size rules ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">actual enqueue ↗</a></p><details class="comment"><summary>Source excerpt · SIMD gate and the launch arguments</summary><div><p><a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">Open the complete source ↗</a> · L2008–2044</p><pre class="diagram"><code> 2008      <span class="tok-key">def</span> dispatch_bs_default() <span class="tok-key">raises</span> {
+ 2009          <span class="tok-key">var</span> shape_il, <span class="tok-key">var</span> num_blocks, <span class="tok-key">var</span> body, imm
+ 2010      }:
+ 2011          <span class="tok-comment"># Default block tier: BS = launched BLOCK_SIZE, multi-pass via</span>
+ 2012          <span class="tok-comment"># grid stride. Under-utilization gate (#104) drops to sw=1 when</span>
+ 2013          <span class="tok-comment"># `row_size &lt; BLOCK_SIZE * simd` so all threads stay busy with</span>
+ 2014          <span class="tok-comment"># scalar grid-stride loads rather than 1/N of them doing SIMD.</span>
+ 2015          <span class="tok-key">var</span> iters_full = ceildiv(row_size, BLOCK_SIZE * effective_simd)
+ 2016          <span class="tok-key">var</span> enough_work_for_simd = row_size &gt;= BLOCK_SIZE * effective_simd
+ 2017          <span class="tok-key">var</span> use_simd_full = (
+ 2018              effective_simd &gt; 1
+ 2019              and row_size % effective_simd == 0
+ 2020              and enough_work_for_simd
+ 2021              and (
+ 2022                  iters_full &gt;= simd_iters_under_sat
+ 2023                  or (num_rows &gt;= sm_count and iters_full &gt;= simd_iters_sat)
+ 2024              )
+ 2025          )
+ 2026
+ 2027          <span class="tok-key">def</span> dispatch[use_simd: Bool]() <span class="tok-key">raises</span> {imm}:
+ 2028              <span class="tok-key">comptime</span> sw = effective_simd <span class="tok-key">if</span> use_simd <span class="tok-key">else</span> 1
+ 2029              <span class="tok-key">comptime</span> block_params = ContextParams(
+ 2030                  axis=axis,
+ 2031                  emit_tile_width=1,
+ 2032                  BLOCK_SIZE=BLOCK_SIZE,
+ 2033                  simd_width=sw,
+ 2034                  target=<span class="tok-string">&quot;gpu&quot;</span>,
+ 2035                  name=name,
+ 2036              )
+ 2037              ctx.enqueue_function(
+ 2038                  _BlockKernel[rank, block_params, Body](body, shape_dc),
+ 2039                  grid_dim=num_blocks,
+ 2040                  block_dim=BLOCK_SIZE,
+ 2041                  attributes=pdl_launch_attributes(_PDL_LEVEL),
+ 2042              )
+ 2043
+ 2044          unswitch(use_simd_full, dispatch)</code></pre></div></details><details class="comment"><summary>Source excerpt · small, large and default block choices</summary><div><p><a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2080#L2080" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2080">Open the complete source ↗</a> · L2080–2093</p><pre class="diagram"><code> 2080      <span class="tok-comment"># Pick BS adaptively:</span>
+ 2081      <span class="tok-comment"># - many rows + small row → shrink BS for one-pass coverage, more</span>
+ 2082      <span class="tok-comment">#   blocks resident per SM (`dispatch_bs_one_pass[64 / 128]`).</span>
+ 2083      <span class="tok-comment"># - few rows + big row → grow BS so each row&#x27;s lone block fills</span>
+ 2084      <span class="tok-comment">#   its SM (`dispatch_bs_large[1024]`).</span>
+ 2085      <span class="tok-comment"># - otherwise → launched `BLOCK_SIZE` with multi-pass grid stride.</span>
+ 2086      <span class="tok-key">if</span> rows_saturate_gpu and row_size &lt;= 64 * effective_simd:
+ 2087          dispatch_bs_one_pass[64]()
+ 2088      <span class="tok-key">elif</span> rows_saturate_gpu and row_size &lt;= 128 * effective_simd:
+ 2089          dispatch_bs_one_pass[128]()
+ 2090      <span class="tok-key">elif</span> not rows_saturate_gpu and row_size &gt;= 1024 * effective_simd:
+ 2091          dispatch_bs_large[1024]()
+ 2092      <span class="tok-key">else</span>:
+ 2093          dispatch_bs_default()</code></pre></div></details></div></details><details class="comment" id="norm-thread"><summary>02.5 · Watch · GPU 2, block 5, thread 12</summary><div><p><strong>Which channels does a thread own?</strong> Block 5 owns token row 5. A thread works on eight adjacent channels at a time. Its start column is <code>thread_idx.x × 8 + chunk × 2048</code>.</p><pre class="diagram text"><code>                 chunk 0: channels 0…2047    chunk 1: channels 2048…3071
+Warp 0           0…255                       2048…2303
+Warp 1           256…511                     2304…2559
+Warp 2           512…767                     2560…2815
+Warp 3           768…1023                    2816…3071
+Warp 4           1024…1279                    —  starting column out of range
+Warp 5           1280…1535                    —
+Warp 6           1536…1791                    —
+Warp 7           1792…2047                    —
+
+Thread 12 (warp 0, lane 12):
+  chunk 0 → <mark class="hl-shape">input[5,96:104]</mark>       (8 values, all 1 in the teaching row)
+  chunk 1 → <mark class="hl-shape">input[5,2144:2152]</mark>   (8 values, all 5)
+  FP32 accumulator vector: [1² + 5²] repeated 8 times → horizontal sum = 208
+  store the same channel groups in <mark class="hl-output">output[5,:]</mark> after the row reduction</code></pre><p>The second chunk uses only threads 0–127. Threads 128–255 skip its out-of-range loads and stores, but still participate in the reduction and the barriers. The six 512-channel bands explain the sample values; the kernel traverses <strong>two</strong> 2,048-channel steps, with the second step only partly filled. There is no partial-width SIMD group for a 3,072-channel row.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=rowwise&amp;line=1126#L1126" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1126">register-cache indexing ↗</a> · <a class="source" href="deep_sources.html?file=rowwise&amp;line=1253#L1253" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1253">the per-thread reduction state ↗</a> · <a class="source" href="deep_sources.html?file=rms_monoids&amp;line=424#L424" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo · L424">ReduceSum, horizontal fold and parallel sum ↗</a></p><div class="animation" data-animation><h3>Watch · one 3,072-channel RMSNorm row</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">block → row</div><div class="anim-box">thread loads</div><div class="anim-box">private sum</div><div class="anim-box">warp sums</div><div class="anim-box">block sum</div><div class="anim-box">normalize</div><div class="anim-box">output store</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "Block 5 selects row 5", "active": [0], "watch": "block_idx.x=5; grid_dim.x=64; block_dim.x=256\n{SHAPE:input row = 5}; follow thread_idx.x=12, warp 0, lane 12."}, {"title": "Thread 12 loads its two chunks", "active": [1], "done": [0], "watch": "stride = 256 \u00d7 8 = 2048 channels\n{SHAPE:input[5,96:104]} = eight 1s\n{SHAPE:input[5,2144:2152]} = eight 5s\nThe known-width Row path retains both chunks for the write phase."}, {"title": "Thread 12 adds FP32 squares and folds its private vector", "active": [2], "done": [0, 1], "watch": "private acc has eight entries: each is 1\u00b2 + 5\u00b2 = 26\nstate.reduce() adds the eight entries \u2192 208\n208 is only this thread\u2019s contribution."}, {"title": "The eight warps publish their eight partial sums", "active": [3], "done": [0, 1, 2], "watch": "Each warp combines the sums from its 32 threads.\nLane 0 of each warp publishes to shared memory:\n[6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]\nBarrier 1: wait until all eight warp sums are ready."}, {"title": "Warp 0 combines the eight sums; all threads read the total", "active": [4], "done": [0, 1, 2, 3], "watch": "Warp 0 lanes 0\u20267 read the eight scalars; lanes 8\u202631 contribute 0.\nWarp 0 lane 0 writes ssq=46592 to shared slot 0.\nBarrier 2: all threads can read ssq. Barrier 3: protect scratch reuse."}, {"title": "Thread 12 scales its cached values using the row statistic", "active": [5], "done": [0, 1, 2, 3, 4], "watch": "ssq/3072 = 15.1666667\ninv_rms = 1/sqrt(ssq/3072 + 1e-6) \u2248 0.256776287\n{SHAPE:gamma=1} in the teaching row; cast x\u00d7inv_rms to BF16, then multiply gamma."}, {"title": "Thread 12 writes its two channel groups", "active": [6], "done": [0, 1, 2, 3, 4, 5], "watch": "{OUTPUT:output[5,96:104]} = 0.255859375 per channel in the teaching row\n{OUTPUT:output[5,2144:2152]} = 1.28125 per channel\nOther threads write their own channels. SOURCE-derived example; no GPU measurement."}]</script></div><details class="comment"><summary>Source excerpt · static register-cache eligibility</summary><div><p><a class="source" href="deep_sources.html?file=rowwise&amp;line=1050#L1050" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1050">Open the complete source ↗</a> · L1050–1060</p><pre class="diagram"><code> 1050      <span class="tok-key">comptime</span> _FUSE_BYTE_BUDGET = 256
+ 1051      <span class="tok-key">comptime</span> _fuse = (
+ 1052          Self.is_cached
+ 1053          and not is_cpu[Self.params.target]()
+ 1054          and Self.params._tier != ReduceTier.Splitk
+ 1055          and Self.axis == Self.rank - 1
+ 1056          and Self._cols &gt; 0
+ 1057          and Self._cols % Self._W == 0
+ 1058          and Self._chunks * size_of[SIMD[Self.dtype, Self._W]]()
+ 1059          &lt;= Self._FUSE_BYTE_BUDGET
+ 1060      )</code></pre></div></details><details class="comment"><summary>Source excerpt · each thread stages two input chunks</summary><div><p><a class="source" href="deep_sources.html?file=rowwise&amp;line=1120#L1120" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1120">Open the complete source ↗</a> · L1120–1138</p><pre class="diagram"><code> 1120          <span class="tok-key">comptime</span> <span class="tok-key">if</span> Self._fuse:
+ 1121              <span class="tok-key">var</span> participant = Self._participant()
+ 1122              <span class="tok-key">var</span> base = self.row_coord
+ 1123              <span class="tok-key">comptime</span> al = ctx.element_alignment[Self.dtype, Self._W]()
+ 1124
+ 1125              <span class="tok-key">comptime</span> <span class="tok-key">for</span> chunk <span class="tok-key">in</span> range(Self._NCH):
+ 1126                  <span class="tok-key">var</span> pos = participant * Self._W + chunk * Self._PSTRIDE
+ 1127                  <span class="tok-key">if</span> pos &lt; Self._cols:
+ 1128                      <span class="tok-key">var</span> idx = base.at_axis[Self.axis](pos)
+ 1129                      self.<mark class="hl-shape">_row_regs</mark>[chunk] = <mark class="hl-shape">input_fn</mark>[Self._W, al](idx)
+ 1130
+ 1131      @staticmethod
+ 1132      @inline(.always)
+ 1133      <span class="tok-key">def</span> _participant() -&gt; Int:
+ 1134          <span class="tok-comment"># Row-local participant index (comptime-resolved): lane within the</span>
+ 1135          <span class="tok-comment"># warp (warp tier) or thread within the block (block tier).</span>
+ 1136          <span class="tok-key">comptime</span> <span class="tok-key">if</span> Self.params._tier == ReduceTier.Warp:
+ 1137              <span class="tok-key">return</span> Int(lane_id())
+ 1138          <span class="tok-key">else</span>:</code></pre></div></details></div></details><details class="comment" id="norm-sync"><summary>02.6 · Q&amp;A · Who adds the partial sums, and when can threads write?</summary><div><p><strong>How do the 256 private sums become one row sum?</strong> <code>Row.reduce</code> squares FP32 chunks and adds them into each thread’s private SIMD accumulator. <code>pjoin</code> calls <code>state.reduce()</code> for the horizontal add, then <code>ReduceSum.join_parallel → BlockReducer.sum → block.sum[broadcast=True]</code>. This FP32 path uses the block sum primitive’s scalar path.</p><pre class="diagram text"><code>SOURCE · ONE BLOCK; no cross-block reduction
+256 thread sums → warp.sum in each of 8 warps (FP32 shuffle and add)
+                → lane 0 of each warp writes one scalar into shared memory
+                  [6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]
+                → <mark class="hl-sync">barrier 1</mark>: all eight values published
+                → warp 0: lanes 0…7 load those sums; other lanes use zero
+                → warp 0 sums; its lane 0 writes ssq=46,592 to shared slot 0
+                → <mark class="hl-sync">barrier 2</mark>: result ready for all threads
+                → all 256 threads read ssq; <mark class="hl-sync">barrier 3</mark> protects scratch reuse
+                → each thread computes inv_rms and stores its own <mark class="hl-output">output</mark> channels</code></pre><p>On the NVIDIA FP32 route, the warp shuffle combines lanes at XOR offsets 16, 8, 4, 2 and 1. Each thread gets the shared sum before normalizing its local values; threads never sum or overwrite each other’s output elements. A different block does the same computation for a different token row. The cross-GPU allgather before the final norm supplies rows and is separate from this block reduction.</p><p><strong>How much storage does that take?</strong> With a known width of 3,072, <code>Row._fuse</code> is eligible: each thread can cache at most two width-8 BF16 chunks, <code>2 × 8 × 2 = 32</code> bytes of input values, below the code’s 256-byte per-thread cache budget. It reuses those values for the store phase instead of loading them again. This describes the source’s register-cache strategy, not measured register usage. A dynamic width can use the streaming path, which loads each chunk in both phases. The block sum uses a separate <strong>8 FP32 shared scalars = 32 bytes per block</strong> for communication; it does not put the full 6 KiB input row in shared memory.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=rowwise&amp;line=1050#L1050" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1050">register-cache gate ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=307#L307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L307">BlockReducer.sum ↗</a> · <a class="source" href="deep_sources.html?file=rms_block_sum&amp;line=50#L50" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/block.mojo · L50">shared partials and three barriers ↗</a> · <a class="source" href="deep_sources.html?file=rms_warp_sum&amp;line=732#L732" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/warp.mojo · L732">shuffle path ↗</a></p><details class="comment"><summary>Source excerpt · ReduceSum horizontal fold and parallel sum</summary><div><p><a class="source" href="deep_sources.html?file=rms_monoids&amp;line=510#L510" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo · L510">Open the complete source ↗</a> · L510–554</p><pre class="diagram"><code>  510      <span class="tok-key">def</span> reduce(self) -&gt; Self.Single:
+  511          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Sums the `W` lane partials via the `reduce_add` intrinsic.
+  512
+  513          Overrides the default lane-fold so the vectorized horizontal add
+  514          is emitted explicitly rather than reconstructed from a scalar
+  515          chain by the optimizer (a measured CPU win; GPU-neutral).
+  516
+  517          Returns:
+  518              A width-1 `ReduceSum` holding the total in `acc[0]`.
+  519          &quot;</span><span class="tok-string">&quot;&quot;</span>
+  520          <span class="tok-key">var</span> r = Self.Single()
+  521          r.acc[0] = self.acc.reduce_add()
+  522          <span class="tok-key">return</span> r
+  523
+  524      @inline(.always)
+  525      <span class="tok-key">def</span> join_parallel[R: Reducer](mut self, reducer: R):
+  526          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Cross-thread combine via `reducer.sum`, splatting the scalar
+  527          result across all lanes so bodies read `acc.slice[w]` uniformly.
+  528          Runs after `reduce`, so `acc[0]` already holds the within-thread
+  529          sum.
+  530
+  531          Parameters:
+  532              R: The parallel scalar reducer.
+  533
+  534          Args:
+  535              reducer: The reducer instance.
+  536          &quot;</span><span class="tok-string">&quot;&quot;</span>
+  537          <span class="tok-comment"># The dtypes with a hardware-fast `reducer.sum`. This is deliberately</span>
+  538          <span class="tok-comment"># narrower than `Self.dtype.is_arithmetic()`: the latter also admits</span>
+  539          <span class="tok-comment"># float64 and the sub-word integers (u/int8, u/int16), which have no</span>
+  540          <span class="tok-comment"># fast reduce here and must take the `generic` path below.</span>
+  541          <span class="tok-key">comptime</span> <span class="tok-key">if</span> Self.dtype <span class="tok-key">in</span> (
+  542              DType.float16,
+  543              DType.bfloat16,
+  544              DType.float32,
+  545              DType.int32,
+  546              DType.uint32,
+  547              DType.int64,
+  548              DType.uint64,
+  549          ):
+  550              self.acc[0] = reducer.sum(self.acc[0])
+  551          <span class="tok-key">else</span>:
+  552              <span class="tok-comment"># `reduce` left all lanes equal, so the generic field-wise</span>
+  553              <span class="tok-comment"># combine yields the cross-thread sum on every lane.</span>
+  554              reducer.generic(self)</code></pre></div></details><details class="comment"><summary>Source excerpt · warp partials, shared memory, broadcast and barriers</summary><div><p><a class="source" href="deep_sources.html?file=rms_block_sum&amp;line=72#L72" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/block.mojo · L72">Open the complete source ↗</a> · L72–138</p><pre class="diagram"><code>   72      <span class="tok-key">comptime</span> smem_stride = n_warps + padding
+   73      <span class="tok-comment"># Add padding to avoid bank conflicts</span>
+   74      <span class="tok-key">var</span> shared_mem = unsafe_stack_allocation[
+   75          num_reductions * smem_stride, dtype, address_space=.SHARED
+   76      ]()
+   77
+   78      <span class="tok-key">var</span> lid = lane_id()
+   79
+   80      <span class="tok-comment"># Step 1: Perform warp-level reduction for each reduction.</span>
+   81      <span class="tok-key">var</span> warp_results = StaticTuple[Scalar[dtype], num_reductions]()
+   82      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(num_reductions):
+   83          warp_results[i] = warp_reduce_fn[reduction_idx=i](vals[i])
+   84
+   85      @inline(.always)
+   86      <span class="tok-key">def</span> compute_offset(offset: Int) -&gt; Int:
+   87          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Computes the offset with the padding if needed.&quot;</span><span class="tok-string">&quot;&quot;</span>
+   88
+   89          <span class="tok-key">comptime</span> <span class="tok-key">if</span> padding &gt; 0:
+   90              <span class="tok-key">return</span> offset + ufloordiv(offset, WARP_SIZE)
+   91          <span class="tok-key">else</span>:
+   92              <span class="tok-key">return</span> offset
+   93
+   94      <span class="tok-comment"># Step 2: Store warp results to shared memory with padding consideration.</span>
+   95      <span class="tok-comment"># Each leader thread (lane 0) is responsible for its warp.</span>
+   96      <span class="tok-comment"># Account for padding when storing to avoid bank conflicts.</span>
+   97      <span class="tok-key">if</span> lid == 0:
+   98          <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(num_reductions):
+   99              shared_mem[
+  100                  unsafe_offset=i * smem_stride + compute_offset(wid)
+  101              ] = warp_results[i]
+  102
+  103      barrier()
+  104
+  105      <span class="tok-comment"># Step 3: Have the first warp reduce all warp results.</span>
+  106      <span class="tok-key">if</span> wid == 0:
+  107          <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(num_reductions):
+  108              <span class="tok-comment"># Make sure that the &quot;ghost&quot; warps do not contribute to the</span>
+  109              <span class="tok-comment"># reduction.</span>
+  110              <span class="tok-key">var</span> block_val = initial_vals[i]
+  111              <span class="tok-comment"># Load values from the shared memory (ith lane will have ith</span>
+  112              <span class="tok-comment"># warp&#x27;s value). Account for padding when loading.</span>
+  113              <span class="tok-key">if</span> lid &lt; n_warps:
+  114                  block_val = shared_mem[
+  115                      unsafe_offset=i * smem_stride + compute_offset(lid)
+  116                  ]
+  117
+  118              <span class="tok-comment"># Reduce across the first warp</span>
+  119              warp_results[i] = warp_reduce_fn[reduction_idx=i](block_val)
+  120
+  121          <span class="tok-key">comptime</span> <span class="tok-key">if</span> broadcast:
+  122              <span class="tok-comment"># Store the final results back to shared memory for broadcast</span>
+  123              <span class="tok-key">if</span> lid == 0:
+  124                  <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(num_reductions):
+  125                      shared_mem[unsafe_offset=i] = warp_results[i]
+  126
+  127      <span class="tok-key">comptime</span> <span class="tok-key">if</span> broadcast:
+  128          <span class="tok-comment"># Synchronize and broadcast the results to all threads</span>
+  129          barrier()
+  130          <span class="tok-comment"># All threads read the final results from shared memory</span>
+  131          <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(num_reductions):
+  132              warp_results[i] = shared_mem[unsafe_offset=i]
+  133
+  134      <span class="tok-comment"># Without this, a warp that starts the caller&#x27;s next combine can overwrite</span>
+  135      <span class="tok-comment"># the strip while a lagging warp still reads this one&#x27;s results.</span>
+  136      barrier()
+  137
+  138      <span class="tok-key">return</span> warp_results</code></pre></div></details></div></details><details class="comment" id="norm-fusion"><summary>02.7 · Q&amp;A · What changes if the compiler fuses the norm?</summary><div><p><strong>Does the graph guarantee one independent RMSNorm launch at every site?</strong> No. The tree above follows the standalone <code>mo.reduce.rms_norm</code> adapter. A matching residual add can become <code>mo.composite.rms_norm_residual_add</code>, which can return both the residual sum and its normalized result. This is relevant to pre-MoE, where <code>hs</code> is also needed for the later residual. There is also a pattern for RMSNorm followed by dynamic FP8 quantization. The presence of a pattern in source does not show that it matched this model specialization; inspect compiled IR or a GPU profile to confirm the actual kernel.</p><p><strong>What synchronizes with the next kernel?</strong> Within one block, shared-memory barriers handle reduction and broadcast. The outer <code>with PDL():</code> scope and launch attributes order dependent grids on the B200 path; a block barrier cannot order other kernels. The next operation reads the prepared device output. The selected standalone block tier does not enqueue a split-K workspace or a second normalization launch.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=l_rms_fusion&amp;line=2784#L2784" target="_blank" rel="noopener" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp · L2784">residual-add matching and two results ↗</a> · <a class="source" href="deep_sources.html?file=l_rms_fusion&amp;line=2833#L2833" target="_blank" rel="noopener" title="GraphCompiler/lib/MODialect/Patterns/Fusion.cpp · L2833">norm followed by FP8 quantization ↗</a> · <a class="source" href="deep_sources.html?file=grid_controls&amp;line=203#L203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo · L203">ordering across grids ↗</a></p></div></details></details><details class="math-section" id="quant-math"><summary><h2>03 · FP8 values, scales and real dot products</h2></summary><p>An FP8 value alone is not the reconstructed real number. For a scale convention storing dequantization factors, x≈qx×sx and w≈qw×sw. The checkpoint&#x27;s block scales and runtime activation scales must match their corresponding coordinates.</p><p>For this block-FP8 case, activation groups contain128 input features per row, and weight scales cover128×128 weight blocks. Matrix weights are stored as[output,input]. The formula below fixes one token t and output feature n.</p><pre class="diagram text"><code>k_group b = floor(k/128)
 output-scale group a = floor(n/128)
 
 C[t,n] ≈ Σ_b sx[t,b] × sw[a,b] ×

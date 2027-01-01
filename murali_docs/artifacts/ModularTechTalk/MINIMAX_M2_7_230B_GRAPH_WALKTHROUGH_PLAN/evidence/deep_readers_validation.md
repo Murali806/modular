@@ -84,3 +84,25 @@ selected source calculation.
 Original implementation files were read and copied into the documentation's
 offline viewer; they were not modified. Unrelated pending documentation edits
 were preserved and excluded from this task's commit.
+
+## Stage 02 RMSNorm rewrite
+
+SOURCE revision: `c8490ef773c4306fe2a94f4e54eb44b40215520a`.
+Model: `MiniMaxAI/MiniMax-M2.7`, pinned checkpoint above. Launch geometry
+is derived for standalone BF16 RMSNorm on the B200 target. Verification
+ran on the CPU host; no model execution, GPU launch or occupancy was measured.
+
+```bash
+minimax_docs=murali_docs/artifacts/ModularTechTalk/MINIMAX_M2_7_230B_GRAPH_WALKTHROUGH_PLAN
+python3 "$minimax_docs/src/validate_deep_math.py"
+TMPDIR=/local/mnt/workspace/minimax_expansion \
+NODE_PATH=/local/mnt/workspace/MyTools/.codex/tmp/llama-kernel-playwright/node_modules \
+node /tmp/validate-minimax-stage02.cjs "$(realpath "$minimax_docs/link_htmls/minimax_m2_7/kernel_math_py_mojo.html")"
+git diff --check
+```
+
+CPU-RUN: channel coverage, eight warp sums, the full row sum and the BF16
+watch values matched the direct calculations. All 102 offline source hashes
+matched. The temporary Chromium check passed for collapsed and nested cells,
+offline source tabs, capture highlights, all seven animation frames and page
+widths 1440/820/390. Only Stage 02 changed in the published math page.

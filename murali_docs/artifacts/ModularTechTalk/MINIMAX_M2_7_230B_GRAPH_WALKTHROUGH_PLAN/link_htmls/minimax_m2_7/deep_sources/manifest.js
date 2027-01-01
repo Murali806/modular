@@ -562,5 +562,53 @@ window.DEEP_SOURCE_MANIFEST = {
     "lines": 3004,
     "sha256": "49ee77cabae3a87504ca4a061f4015ba7a81dc23e09be48833a923460bdc72d6",
     "revision": "ab6621d499040a55dd7fba021f639c690c8ac145"
+  },
+  "l_transformer": {
+    "path": "max/python/max/nn/transformer/transformer.py",
+    "lines": 672,
+    "sha256": "58afb630572baa5b73cbd3900818ca59c59eecfd66cc42725f11f4f4bcd534fb",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "l_rms_numerics": {
+    "path": "Mojo/stdlib/std/utils/numerics.mojo",
+    "lines": 1033,
+    "sha256": "463caac0f3caba3f2441b33c6a5e15ba2bc3daaf9cf134a9af5ebb09ac17c07f",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "l_q_mo_ops": {
+    "path": "GraphCompiler/include/GraphCompiler/MODialect/MOOps.td",
+    "lines": 5596,
+    "sha256": "0cf3f8400e5dace9def88de0c46e45cd40a0f57dd4d677d80ce9faa18be27ed1",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "rowwise": {
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "lines": 1826,
+    "sha256": "48bba439f13e14139dc00d325114a3af4a6db154ff5b890f01c7bc5f86a0c1e7",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "rms_monoids": {
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/monoids.mojo",
+    "lines": 1482,
+    "sha256": "2cc6550576333487dd1926e86311cf3525b5f44b22c6ea8ce9d752383fada079",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "rms_block_sum": {
+    "path": "max/mojo/max/gpu/primitives/block.mojo",
+    "lines": 819,
+    "sha256": "303b46b1ab87ff6dc3e3bfa09a452e3248934bf238bcb281698451e208a47a79",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "rms_warp_sum": {
+    "path": "max/mojo/max/gpu/primitives/warp.mojo",
+    "lines": 1231,
+    "sha256": "9499964efd44f0183263274c2c76533efac31262237b00ad08a2fd07ce9810fd",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
+  },
+  "l_rms_fusion": {
+    "path": "GraphCompiler/lib/MODialect/Patterns/Fusion.cpp",
+    "lines": 5085,
+    "sha256": "ff56cfb2af8ca8dcaaadd7ee912e0b3bfa2a96ba885d6b39377c3b313aaa4f1e",
+    "revision": "c8490ef773c4306fe2a94f4e54eb44b40215520a"
   }
 };

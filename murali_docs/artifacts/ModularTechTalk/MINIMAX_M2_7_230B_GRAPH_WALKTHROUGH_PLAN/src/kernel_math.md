@@ -311,32 +311,260 @@ Threads write disjoint coordinates, so the gather does not need shared staging, 
 **Are the safe IDs and masked result separate buffers?** They can be. The compiler can also fuse the safe-ID producer into the index load or fold masking into the gather's store. The math is the same either way; inspection of compiled IR would establish what this graph actually does.
 
 @@ norm-math | 02 · Pre-attention, pre-MoE and final RMSNorm
-The same operation family appears at three3072-channel sites: before attention, before MoE and after the last decoder block. Each site has its own gamma Weight. They do not share learned gamma just because they share code.
+A rank receives token rows with all **3,072 channels** per row. RMSNorm computes **one scale per row**, then writes the same number of channels back. Follow rank 1 (GPU 2) and its local token row 5, using the eight-GPU DP-attention example from Stage 01. {SHAPE:input} and {SHAPE:gamma} are sky blue; {OUTPUT:output} is teal.
 
 ```text
-For one token t and row width D=3072:
-    ssq[t]     = Σ(d=0…3071) x[t,d]²
-    inv_rms[t] = 1 / sqrt(ssq[t]/3072 +1e−6)
-    y[t,d]     = x[t,d] × inv_rms[t] × gamma[d]
+{SHAPE:X[64,3072]} ── square and sum across each row ──→ one inv_rms per row
+               └── original values × inv_rms × {SHAPE:gamma[3072]} ──→ {OUTPUT:Y[64,3072]}
 ```
 
-The reduction stage visits all channels of one row. Each thread/lane computes partial sums from the values assigned to it. A reduction combines those sums into the row statistic. Output work uses that statistic for every channel. Different rows have different statistics and can be processed independently.
+SOURCE · The GPU walkthrough below derives the **standalone BF16** path on B200. The actual compiled graph can fuse a norm with neighboring operations; Section 02.7 shows what to check.
+
+### norm-sites | 02.1 · Q&A · Where are the three norms, and who owns gamma?
+**What comes into each norm?** The two norms in each decoder block see 64 rows per rank in this example. The final norm sees the eight last-token rows after allgather, one per request. These are examples of row counts; the model does not hard-code them.
 
 ```text
-same row
-  lanes load channel groups → squares in accumulation dtype
-  lane partial sums → warp / row reduction → inv_rms
-  lanes revisit/reuse row tiles → multiply gamma → store Y
+Site               Input on GPU 2                     Output goes to
+Pre-attention      {SHAPE:x = hidden state[64,3072]}         {OUTPUT:normalized x} → attention/QKV
+Pre-MoE            {SHAPE:h = x + attention_out[64,3072]}   {OUTPUT:normalized h} → router and experts
+Final              {SHAPE:last tokens[8,3072]}              {OUTPUT:normalized last tokens} → lm_head
 
-rowwise.Row stores the access pattern and optional cached tiles
-row.reduce performs the reduction
-row.elementwise performs normalized scaling and output callback
-rowwise.launch chooses the GPU traversal
+Decoder layer i uses:
+  layers.i.input_layernorm.weight             → separate learned {SHAPE:gamma[3072]}
+  layers.i.post_attention_layernorm.weight    → separate learned {SHAPE:gamma[3072]}
+After the decoder loop:
+  norm.weight                                 → separate learned {SHAPE:gamma[3072]}
 ```
 
-For BF16 input the accumulation is wider. With `multiply_before_cast=False`, the source casts the normalized value before multiplying gamma in the input dtype. WithTrue, multiplication is in the accumulation dtype before the cast. Both implement the same real-number equation, but can differ after rounding. The MiniMax3072-wide norm factory explicitly setsFalse.
+**Why is the weight not split like the embedding table?** Every local token row still has all 3,072 channels, so each rank needs all 3,072 scale values for that site. Each per-device `RMSNorm` points back to the same named host weight for that site. Each site and decoder layer has its own learned weight. The Q/K projection norms are a separate operation covered later.
 
-Final norm operates on8 last-token vectors per rank after their allgather. The two norms within a block operate on64 token rows per rank in our prefill. Source: [[block|create_norm = functools.partial|factory]], [[rms_body|def rms_norm[|Mojo algorithm]], [[rowwise_gpu||GPU row launch machinery]].
+#### norm-object-tree | 02.1.1 · Source-linked setup and graph call tree
+```text
+SOURCE · SETUP
+[[model|def graph_specs(|MiniMaxM2Model.graph_specs]]
+├─ MiniMaxM2(config)
+│  ├─ [[block|create_norm = functools.partial|create_norm]] = RMSNorm factory
+│  │  dim=3072; eps=1e-6 here; weight_offset=0; multiply_before_cast=False
+│  ├─ each decoder block → [[block|self.input_layernorm = create_norm()|input_layernorm and post_attention_layernorm]]
+│  └─ model tail         → [[block|self.norm = create_norm()|self.norm]]
+│     Each creation: [[l_norm|class RMSNorm(|RMSNorm]] → self.weight = Weight(..., [3072], CPU)
+│     Each site: ShardingStrategy.replicate → [[l_norm|def shard(|RMSNorm.shard]] → one wrapper per device
+└─ load_state_dict → GraphSpec(..., weights=nn_model.state_dict())
+
+SOURCE · GRAPH FORWARD (DP attention + EP MoE)
+[[block|norm_xs = forward_sharded_layers|MiniMaxM2TransformerBlock.__call__]]
+├─ norm_xs = forward_sharded_layers(input_layernorm_shards, xs)
+├─ attention → _post_attention: h = x + attention_out
+├─ norm_outs = forward_sharded_layers(post_attention_layernorm_shards, hs) → MoE
+└─ post-MoE residual → next block
+[[block|last_token_per_dev =|MiniMaxM2.__call__ tail]]
+└─ gather last row of each local request → allgather
+   └─ forward_sharded_layers(norm_shards, last_token_distributed) → lm_head
+
+Each [[l_transformer|def forward_sharded_layers(|forward_sharded_layers]] → layer(x) on the corresponding rank
+└─ [[l_norm|def __call__(self, x: TensorValue)|RMSNorm.__call__]]: validate last dim, cast/place weight, record ops.rms_norm
+```
+
+The last row of a request is selected using {SHAPE:`input_row_offsets[1:] - 1`}. That gather is upstream. RMSNorm itself takes a dense activation and a weight vector; there is no index tensor in its argument list.
+
+#### norm-weight-storage | 02.1.2 · Q&A · How does the checkpoint weight reach the GPU?
+```text
+safetensors checkpoint → named host buffer / WeightData
+     → GraphSpec weights registry supplies the learned values by name
+     → self.weight on each norm is the Python declaration / per-device replica
+     → {IR:mo.constant_external} names the host value in the graph
+     → {MEM:prepared GPU replica} → {SHAPE:weight} operand
+     → {SHAPE:gamma: InputTensor} → {SHAPE:gamma.to_tile_tensor()} → per-channel GPU load
+```
+
+`Weight._mlir_value` resolves a replica through its host declaration, applies the replicate strategy, and records placement with `.to(device)`. Tracing adds an external reference and describes the move. The prepared weight storage is supplied before the norm reads it; the norm kernel neither opens a checkpoint file nor copies gamma from the CPU per token. `RMSNorm.__call__` casts gamma to {SHAPE:`x.dtype`}, so the dtype used in the kernel follows the activation even when the configured weight dtype differs.
+
+SOURCE · [[l_weights_safetensors|def _load_tensor|checkpoint lookup]] · [[l_graph_weight|def replicate_sharding_strategy|full weight on each rank]] · [[l_graph_weight|def _mlir_value(self)|replica placement]] · [[l_graph|mo.constant_external,|external graph reference]]
+
+### norm-equation | 02.2 · Q&A · What is calculated for one 3,072-channel row?
+**What is shared by all output channels?** Only the inverse RMS scalar. Gamma still varies by channel. There is no mean subtraction. Different token rows do not contribute to each other.
+
+```text
+{SHAPE:x[t,d]}, {SHAPE:gamma[d]}      for d = 0…3071
+ssq[t]     = Σ x[t,d]²           one sum for all 3072 channels
+mean_sq[t] = ssq[t] / 3072
+inv_rms[t] = 1 / sqrt(mean_sq[t] + 1e−6)
+{OUTPUT:y[t,d]}     = BF16(BF16(FP32(x[t,d]) × inv_rms[t]) × gamma[d])
+```
+
+**Where is the cast?** In the BF16 example, the kernel squares and accumulates in FP32, then uses FP32 for `rsqrt` and the normalized value. MiniMax’s factory sets `multiply_before_cast=False`: round the normalized value to BF16 **before** multiplying by BF16 gamma. With `True`, gamma multiplication happens in the accumulator type before the final cast, so the rounded results can differ. The default `weight_offset=0` leaves gamma unchanged.
+
+**Can we see the same full-size row with easy numbers?** For arithmetic only, let row 5 contain six consecutive groups of 512 channels filled with values 1, 2, 3, 4, 5, 6. Set gamma to 1 for all channels. These are sample values; the GPU still uses the real 3,072-wide layout.
+
+```text
+Channels     0…511   512…1023   1024…1535   1536…2047   2048…2559   2560…3071
+{SHAPE:x}                 1          2           3           4           5           6
+Sum of x²      512       2048        4608        8192       12800       18432
+
+ssq = 46,592    mean_sq = 15.1666667    inv_rms ≈ 0.2567763
+```
+
+SOURCE · [[rms_body|var ssq = row.reduce|sum → rsqrt → scale]] · [[l_rms_numerics|def get_accum_type[|BF16 accumulation dtype]]
+
+### norm-call-path | 02.3 · Source-linked call tree: Python tensor → GPU store
+```text
+SOURCE · TRACE → COMPILER → HOST → GPU
+[[l_norm|def __call__(self, x: TensorValue)|RMSNorm.__call__]]({SHAPE:x}) → [[l_rms_graph|def rms_norm(|ops.rms_norm]]({SHAPE:input=x}, {SHAPE:weight}, ...)
+└─ Graph.current._add_op_generated({IR:mo.ReduceRmsNormOp}, ...)
+   ├─ {SHAPE:input} and {SHAPE:weight} are tensor operands
+   ├─ epsilon=1e−6, weight_offset=0, multiply_before_cast=False are attributes
+   ├─ {OUTPUT:result=TensorType(dtype=input.dtype, shape=input.shape, device=input.device)}
+   ├─ {OUTPUT:output_param_decls=[]}; return symbolic {OUTPUT:[0].tensor}
+   └─ [[l_q_mo_ops|def MO_ReduceRMSNormOp :|mo.reduce.rms_norm]] → {IR:MO → MAP} · [[l_mo_map|lowerToOpaque(Operation *op|lowerToOpaque]]
+      ├─ wrap {SHAPE:input} in a load prologue; keep {SHAPE:weight} as a plain input
+      ├─ add a {OUTPUT:destination block argument} and a store epilogue
+      └─ {IR:MAP → MOGG} · [[l_gather_epilogue_kind|LogicalResult IterOpaqueOp::lowerToMOGG|lowerToMOGG]]
+         ├─ bind {SHAPE:input: FusedInputTensor}, {SHAPE:gamma: InputTensor}, {OUTPUT:output: FusedOutputTensor}
+         └─ {IR:MOGG → MGP} · [[l_gather_mogg_ops|RoutineOp::lowerToAsync|lowerToAsync]]
+            ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]] → runtime backing bytes
+            └─ HOST · [[rms_adapter|struct ReduceRMSNorm:|ReduceRMSNorm.execute]]({OUTPUT:output}, {SHAPE:input}, {SHAPE:gamma}, ctx)
+               ├─ capture {SHAPE:input} in {SHAPE:input_fn} and {OUTPUT:output} in {OUTPUT:output_fn}
+               ├─ preserve the known inner width with ComptimeInt[3072]
+               └─ [[rms_body|def rms_norm[|rms_norm]](callbacks, shape, axis_size, {SHAPE:gamma.to_tile_tensor()}, ctx)
+                  ├─ choose accumulator dtype / SIMD width
+                  ├─ body captures callbacks, {SHAPE:gamma}, axis_size and its FP32 value
+                  └─ [[rowwise|def launch[|rowwise.launch]](body, shape, ctx), axis=1, num_phases=2
+                     └─ [[rowwise_gpu|def launch[|GPU launch]] → [[rowwise_gpu|def _launch[|tier selector]]
+                        └─ dispatch_bs_default → {GPU:ctx.enqueue_function(_BlockKernel(...), grid_dim, block_dim)}
+                           └─ [[device_mojo|host_args=(func,),|register-passable launch carries the callable]]
+                              └─ [[rowwise_gpu|struct _BlockKernel[|_BlockKernel.__call__]](self=kernel) · GPU ENTRY
+                                 ├─ row_idx = block_idx.x (first iteration)
+                                 └─ self.body(row_coords, ctx)
+                                    ├─ Row stages this thread’s input chunks
+                                    ├─ row.reduce(square, load) → pjoin → block.sum → inv_rms
+                                    └─ row.elementwise(write, load) → {OUTPUT:output_fn} → store channels
+```
+
+**Is `rms_norm` the enqueued GPU function?** The outer Mojo `rms_norm` runs on the host and builds a callable row body. The host enqueues an instance of {GPU:`_BlockKernel`}. Its {GPU:`__call__`} is the GPU entry. The row body, `square`, and `write` run inside that entry, as do the load and store callbacks. Two phases here means reduce then normalize/store **inside one kernel launch**.
+
+#### norm-accessors | 02.3.1 · Q&A · How do input, gamma and output reach each GPU thread?
+```text
+Graph operand          Adapter argument                State carried to GPU
+{SHAPE:input=x}                {SHAPE:input: FusedInputTensor}         {SHAPE:input_fn} captures {SHAPE:{var input}}
+{SHAPE:weight}                 {SHAPE:gamma: InputTensor}              row body captures the {SHAPE:gamma} TileTensor view
+{OUTPUT:result}                 {OUTPUT:output: FusedOutputTensor}        {OUTPUT:output_fn} captures {OUTPUT:{var output}}
+
+callable kernel → self.body → captured callbacks and gamma view
+```
+
+The capture lists copy the accessors, not the backing tensors. A thread calls {SHAPE:`input_fn[8,8](Coord(5,96))`}; the coordinate says where, while the captured {SHAPE:`input`} says which values and how to load them. The two 8s mean eight values and an alignment of eight elements (16 bytes for BF16). {SHAPE:`input._lambda_load`} invokes its load functor. Gamma is a plain tensor view: the writer loads {SHAPE:`gamma[96:104]`} by channel, with no token index on gamma. {OUTPUT:`output_fn`} receives the original coordinate and the computed vector. It calls {OUTPUT:`output._lambda_store`}, which uses the compiled store functor. The `rebind` in that wrapper adapts the SIMD type without doing another numeric cast.
+
+SOURCE · [[rms_adapter|struct ReduceRMSNorm:|adapter and captures]] · [[l_gather_tensor_access|def _lambda_load[|load functor]] · [[l_gather_tensor_access|def _lambda_store[|store functor]]
+
+#### norm-destination | 02.3.2 · Q&A · Where does the output argument come from?
+As in Stage 01, Python returns a symbolic tensor. Its {OUTPUT:`result=TensorType(...)`} describes the destination; {OUTPUT:`output_param_decls=[]`} declares no additional symbolic output dimensions and allocates nothing. The compiler lowers the result to a **writable destination argument**, and the runtime supplies the backing GPU buffer. {OUTPUT:`FusedOutputTensor`} is a view plus a store accessor; it is not a per-thread array.
+
+```text
+Logical bytes if materialized separately (BF16, one GPU):
+  per-layer norm     {OUTPUT:64 × 3072 × 2 = 393,216 bytes = 384 KiB}
+  final norm          {OUTPUT:8 × 3072 × 2 =  49,152 bytes =  48 KiB}
+```
+
+The memory plan can allocate or reuse backing storage. If an `mgp.buffer.alloc` remains, the runtime requests raw bytes on the target device; the tensor view still describes BF16. Writes go to device global memory and feed later GPU operations without a host copy at this stage.
+
+SOURCE · [[compiler_passes|### SimpleBufferReuse|buffer reuse]] · [[mgp_primitives|def mgp_buffer_alloc(|runtime allocation]]
+
+### norm-launch | 02.4 · Q&A · Why one block per row? How are grid and block chosen?
+**Step 1 — Select the SIMD width and tier.** With the B200 target’s 128-bit SIMD width, BF16 gives width 8 and FP32 gives width 4. The chooser takes the larger width. The FP32 sum state costs `8 × 4 = 32` bytes per thread, under its separate 64-byte budget. The width divides 3,072 exactly.
+
+```text
+Normalize across axis 1 of [64,3072]; one row is 3072 BF16 = 6 KiB.
+
+Pointwise split-K: needs a much wider row (at least 224 KiB), so skip.
+Warp-per-row:      one chunk = 32 threads × 8 = 256 values.
+                   3072 / 256 = 12 chunks > warp_cap(8), so skip.
+Block-per-row:     64 rows < 148 SMs, so the small-block paths do not apply.
+                   3072 < 1024 × 8, so the 1,024-thread path does not apply.
+                   select default BLOCK_SIZE = 256.
+SIMD on this tier: 3072 is divisible by 8 and ≥ 256 × 8 = 2048.
+                   expensive-body hint allows SIMD from one iteration.
+```
+
+**Step 2 — Launch over rows.** The host’s rowwise block tier launches one block per row up to its own cap.
+
+```text
+Grid cap = 148 SMs × _SM_OVERPROVISION(32) = 4,736 blocks
+```
+<!-- nested-comments -->
+```text
+Site                 Coverage    {GPU:grid_dim}      {GPU:block_dim}       Warps per block
+Pre-attn / pre-MoE       64       (64,1,1)       (256,1,1)             8
+Final                     8       ( 8,1,1)       (256,1,1)             8
+
+For 64 rows: min(64, 4736) = 64 blocks → 16,384 launched threads.
+For  8 rows: min( 8, 4736) =  8 blocks →  2,048 launched threads.
+```
+
+All of these are logical launch counts per GPU, not occupancy measurements. With eight final rows, the row-count gate for pointwise split-K can pass, but the 6 KiB row still fails the byte gate. The ordinary split-K tier for reductions that emit one value per row is disabled for this shape-preserving operation.
+
+SOURCE · [[rowwise|def pick_simd_width[|SIMD selector]] · [[rowwise|# Normalize-shaped: output keeps|normalize-shaped defaults]] · [[rowwise_gpu|# Pick BS adaptively:|block-size rules]] · [[rowwise_gpu|def dispatch_bs_default()|actual enqueue]]
+
+#### norm-grid-cap | 02.4.1 · Q&A · Why is the grid cap 4,736 here?
+`_SM_OVERPROVISION=32` is a constant declared in the rowwise GPU source. The rowwise block tier uses `min(num_rows, sm_count × 32)`. It caps the total grid, not how many blocks can reside on an SM. Stage 01 gather instead uses the separate compile-time `MOJO_ELEMENTWISE_NUM_WAVES` knob **and** multiplies by the thread-slot estimate of blocks per SM. Changing Stage 01’s knob does not change this rowwise constant.
+
+If there were 5,000 rows on this same block path, the first 4,736 rows would be assigned once across the grid. Blocks 0–263 would then pick up rows 4,736–4,999 with `row_idx += grid_dim.x`. For 64 or 8 rows, the cap has no effect. The rowwise source declares the multiplier without a benchmark rationale for the exact number 32. SOURCE · [[rowwise_gpu|comptime _SM_OVERPROVISION = 32|rowwise cap constant]] · [[rowwise_gpu|for row_idx in range(block_idx.x, num_rows, grid_dim.x):|row grid stride]]
+
+#### norm-warp-cap | 02.4.2 · Q&A · Where does warp_cap=8 come from?
+`warp_cap` is a compile-time define with default 8. It limits **how many chunks one warp handles within one row**, rather than how many blocks launch. The source documents a B200 crossover sweep: letting one warp handle several chunks can avoid the cross-warp cost of a whole block per row, but long rows give each warp too much serial work, especially in work with several phases. For this BF16 path, the cutoff is `32 × 8 × 8 = 2048` channels; 3,072 needs 12 chunks and uses a block. SOURCE · [[rowwise_gpu|comptime _WARP_TIER_CHUNK_CAP =|default, override and tuning notes]]
+
+### norm-thread | 02.5 · Watch · GPU 2, block 5, thread 12
+**Which channels does a thread own?** Block 5 owns token row 5. A thread works on eight adjacent channels at a time. Its start column is `thread_idx.x × 8 + chunk × 2048`.
+
+```text
+                 chunk 0: channels 0…2047    chunk 1: channels 2048…3071
+Warp 0           0…255                       2048…2303
+Warp 1           256…511                     2304…2559
+Warp 2           512…767                     2560…2815
+Warp 3           768…1023                    2816…3071
+Warp 4           1024…1279                    —  starting column out of range
+Warp 5           1280…1535                    —
+Warp 6           1536…1791                    —
+Warp 7           1792…2047                    —
+
+Thread 12 (warp 0, lane 12):
+  chunk 0 → {SHAPE:input[5,96:104]}       (8 values, all 1 in the teaching row)
+  chunk 1 → {SHAPE:input[5,2144:2152]}   (8 values, all 5)
+  FP32 accumulator vector: [1² + 5²] repeated 8 times → horizontal sum = 208
+  store the same channel groups in {OUTPUT:output[5,:]} after the row reduction
+```
+
+The second chunk uses only threads 0–127. Threads 128–255 skip its out-of-range loads and stores, but still participate in the reduction and the barriers. The six 512-channel bands explain the sample values; the kernel traverses **two** 2,048-channel steps, with the second step only partly filled. There is no partial-width SIMD group for a 3,072-channel row.
+
+SOURCE · [[rowwise|var pos = participant * Self._W + chunk * Self._PSTRIDE|register-cache indexing]] · [[rowwise|var state = M()|the per-thread reduction state]] · [[rms_monoids|struct ReduceSum[|ReduceSum, horizontal fold and parallel sum]]
+
+### norm-sync | 02.6 · Q&A · Who adds the partial sums, and when can threads write?
+**How do the 256 private sums become one row sum?** `Row.reduce` squares FP32 chunks and adds them into each thread’s private SIMD accumulator. `pjoin` calls `state.reduce()` for the horizontal add, then `ReduceSum.join_parallel → BlockReducer.sum → block.sum[broadcast=True]`. This FP32 path uses the block sum primitive’s scalar path.
+
+```text
+SOURCE · ONE BLOCK; no cross-block reduction
+256 thread sums → warp.sum in each of 8 warps (FP32 shuffle and add)
+                → lane 0 of each warp writes one scalar into shared memory
+                  [6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]
+                → {SYNC:barrier 1}: all eight values published
+                → warp 0: lanes 0…7 load those sums; other lanes use zero
+                → warp 0 sums; its lane 0 writes ssq=46,592 to shared slot 0
+                → {SYNC:barrier 2}: result ready for all threads
+                → all 256 threads read ssq; {SYNC:barrier 3} protects scratch reuse
+                → each thread computes inv_rms and stores its own {OUTPUT:output} channels
+```
+
+On the NVIDIA FP32 route, the warp shuffle combines lanes at XOR offsets 16, 8, 4, 2 and 1. Each thread gets the shared sum before normalizing its local values; threads never sum or overwrite each other’s output elements. A different block does the same computation for a different token row. The cross-GPU allgather before the final norm supplies rows and is separate from this block reduction.
+
+**How much storage does that take?** With a known width of 3,072, `Row._fuse` is eligible: each thread can cache at most two width-8 BF16 chunks, `2 × 8 × 2 = 32` bytes of input values, below the code’s 256-byte per-thread cache budget. It reuses those values for the store phase instead of loading them again. This describes the source’s register-cache strategy, not measured register usage. A dynamic width can use the streaming path, which loads each chunk in both phases. The block sum uses a separate **8 FP32 shared scalars = 32 bytes per block** for communication; it does not put the full 6 KiB input row in shared memory.
+
+SOURCE · [[rowwise|comptime _FUSE_BYTE_BUDGET =|register-cache gate]] · [[rowwise_gpu|def sum[dtype: DType](self, val: Scalar[dtype])|BlockReducer.sum]] · [[rms_block_sum|def _block_reduce_with_padding[|shared partials and three barriers]] · [[rms_warp_sum|def _lane_group_broadcast_reduce[|shuffle path]]
+
+### norm-fusion | 02.7 · Q&A · What changes if the compiler fuses the norm?
+**Does the graph guarantee one independent RMSNorm launch at every site?** No. The tree above follows the standalone `mo.reduce.rms_norm` adapter. A matching residual add can become `mo.composite.rms_norm_residual_add`, which can return both the residual sum and its normalized result. This is relevant to pre-MoE, where `hs` is also needed for the later residual. There is also a pattern for RMSNorm followed by dynamic FP8 quantization. The presence of a pattern in source does not show that it matched this model specialization; inspect compiled IR or a GPU profile to confirm the actual kernel.
+
+**What synchronizes with the next kernel?** Within one block, shared-memory barriers handle reduction and broadcast. The outer `with PDL():` scope and launch attributes order dependent grids on the B200 path; a block barrier cannot order other kernels. The next operation reads the prepared device output. The selected standalone block tier does not enqueue a split-K workspace or a second normalization launch.
+
+SOURCE · [[l_rms_fusion|struct RMSNormResidualAddPattern|residual-add matching and two results]] · [[l_rms_fusion|struct RMSNormFusedQuantizeDynamicScaledFP8Pattern|norm followed by FP8 quantization]] · [[grid_controls|struct PDL[|ordering across grids]]
 
 @@ quant-math | 03 · FP8 values, scales and real dot products
 An FP8 value alone is not the reconstructed real number. For a scale convention storing dequantization factors, x≈qx×sx and w≈qw×sw. The checkpoint's block scales and runtime activation scales must match their corresponding coordinates.

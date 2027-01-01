@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 
 BASE=Path(__file__).resolve().parent.parent
 ROOT=next(p for p in BASE.parents if (p/'max/python/max').is_dir())
@@ -26,6 +27,26 @@ assert 200064*3072*2/2**20==1172.25
 assert 25008*3072*2/2**20==146.53125
 assert 2*8*128*2*62/1024==248
 assert 64*128+128*128+64*4+2*8==24848
+
+# RMSNorm watch: the two traversals cover all 3072 channels exactly once
+# each. Compare the thread/warp partition with the direct whole-row sum.
+values = [1 + col // 512 for col in range(cfg['hidden_size'])]
+groups = [list(range(tid * 8, len(values), 256 * 8)) for tid in range(256)]
+assert sorted(col for starts in groups for start in starts for col in range(start, start + 8)) == list(range(len(values)))
+assert groups[12] == [96, 2144] and len(groups[128]) == 1
+thread_sums = [sum(v*v for start in starts for v in values[start:start+8]) for starts in groups]
+warp_sums = [sum(thread_sums[start:start+32]) for start in range(0, 256, 32)]
+assert thread_sums[12] == 208
+assert warp_sums == [6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]
+assert sum(warp_sums) == sum(v*v for v in values) == 46592
+inv_rms = 1 / math.sqrt(sum(warp_sums) / len(values) + cfg['rms_norm_eps'])
+
+def to_bf16(value):
+    bits, = struct.unpack('>I', struct.pack('>f', value))
+    rounded = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
+    return struct.unpack('>f', struct.pack('>I', rounded))[0]
+
+assert [to_bf16(values[start] * inv_rms) for start in groups[12]] == [0.255859375, 1.28125]
 
 # Partial RoPE rotates prefix pairs and preserves each pair's squared norm.
 original=[float(i%11-5) for i in range(128)]
@@ -87,9 +108,11 @@ for item in manifest.values():
 for name in ['full_call_stack.html','kernel_math_py_mojo.html']:
     page=(BASE/'link_htmls/minimax_m2_7'/name).read_text()
     assert not re.search(r'\[\[[^\n]*?\]\]',page),f'unresolved source token: {name}'
-    assert not re.search(r'\{(?:MEM|GPU|SYNC|IR|SHAPE|HOST):',page),f'unresolved mark: {name}'
+    # Animation watch strings deliberately keep marks for deep_reader.js.
+    static_markup = re.sub(r'<script type="application/json">.*?</script>', '', page, flags=re.S)
+    assert not re.search(r'\{(?:MEM|GPU|SYNC|IR|SHAPE|HOST|OUTPUT):',static_markup),f'unresolved mark: {name}'
 inventory=json.loads((BASE/'link_htmls/minimax_m2_7/full_call_stack_inventory.json').read_text())
 ids={n['id'] for n in inventory};assert len(ids)==len(inventory)
 assert len([n for n in inventory if not n['parent']])==1
 assert all(not n['parent'] or n['parent'] in ids for n in inventory)
-print(f'CPU-RUN: pinned shapes, byte counts, RoPE, online softmax, routing/combine, {len(manifest)} source hashes and {len(inventory)} connected nodes passed.')
+print(f'CPU-RUN: pinned shapes, byte counts, RMSNorm watch, RoPE, online softmax, routing/combine, {len(manifest)} source hashes and {len(inventory)} connected nodes passed.')
