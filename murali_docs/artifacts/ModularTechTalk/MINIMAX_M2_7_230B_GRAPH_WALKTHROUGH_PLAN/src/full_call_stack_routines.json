@@ -1,0 +1,1307 @@
+[
+  {
+    "id": "r-tokenizer-init",
+    "under": "startup-tokenizer",
+    "file": "l_kernel_tokenizer",
+    "routine": "TextTokenizer.__init__",
+    "title": "TextTokenizer.__init__ \u00b7 retain tokenizer/configuration and ID limits",
+    "watch_title": "retain tokenizer/configuration and ID limits",
+    "watch": "Watch tokenizer, max_length, EOS IDs and token_id_bound. The constructor initializes CPU encoding state. It does not run an embedding gather or allocate GPU model weights."
+  },
+  {
+    "id": "r-model-config",
+    "under": "startup-config",
+    "file": "model",
+    "routine": "MiniMaxM2Model._create_model_config",
+    "title": "_create_model_config \u00b7 merge checkpoint, device, dtype and EP configuration",
+    "watch_title": "merge checkpoint, device, dtype and EP configuration",
+    "watch": "Watch state_dict dtypes and the selected quantization encoding. hidden_size3072, head_dim128, heads48/8 and62 layers come from the MiniMax contract. Gate/norm dtypes can differ from FP8 matrix-value storage."
+  },
+  {
+    "id": "r-config-init",
+    "under": "r-model-config",
+    "file": "config",
+    "routine": "MiniMaxM2Config.initialize_from_config",
+    "title": "MiniMaxM2Config.initialize_from_config \u00b7 specialize the inherited Llama configuration",
+    "watch_title": "specialize the inherited Llama configuration",
+    "watch": "Watch rotary_dim64 \u2192 partial_rotary_factor0.5 and intermediate_size1536. This is configuration construction; no frequency coefficient or norm output has been calculated for a token."
+  },
+  {
+    "id": "r-config-scale",
+    "under": "r-config-init",
+    "file": "config",
+    "routine": "MiniMaxM2Config.calculate_attention_multiplier",
+    "title": "calculate_attention_multiplier \u00b7 use the explicit head width",
+    "watch_title": "use the explicit head width",
+    "watch": "For head_dim128, default attention scale is1/sqrt(128). Deriving it from hidden_size/num_query_heads would give the wrong dimension for this model."
+  },
+  {
+    "id": "r-parallel-mode",
+    "under": "startup-config",
+    "file": "block",
+    "routine": "_select_parallelism_mode",
+    "title": "_select_parallelism_mode \u00b7 choose DP_EP for the selected recipe",
+    "watch_title": "choose DP_EP for the selected recipe",
+    "watch": "Watch num_devices8, data_parallel_degree8 and non-null EPConfig. TP_TP and TP_EP are guarded alternative ownership modes. The current lesson follows complete attention heads on each DP rank."
+  },
+  {
+    "id": "r-file-init",
+    "under": "load-file-map",
+    "file": "l_weights_safetensors",
+    "routine": "SafetensorWeights.__init__",
+    "title": "SafetensorWeights.__init__ \u00b7 retain file maps and loaded-value cache",
+    "watch_title": "retain file maps and loaded-value cache",
+    "watch": "Watch _filepaths, _tensors_to_file_idx, _st_file_handles and _st_weight_map. These structures connect a checkpoint tensor name to its file-backed Buffer; they are not device allocations."
+  },
+  {
+    "id": "r-file-data",
+    "under": "load-file-map",
+    "file": "l_weights_safetensors",
+    "routine": "SafetensorWeights.data",
+    "title": "data \u00b7 wrap Buffer, name, dtype and shape as WeightData",
+    "watch_title": "wrap Buffer, name, dtype and shape as WeightData",
+    "watch": "The WeightData payload points to the loaded tensor. Its shape[1536,3072] and FP8 dtype explain4.5MiB of value bytes. The separate scale WeightData describes its own dimensions/dtype."
+  },
+  {
+    "id": "r-file-tensor",
+    "under": "r-file-data::self._load_tensor()",
+    "file": "l_weights_safetensors",
+    "routine": "SafetensorWeights._load_tensor",
+    "title": "_load_tensor \u00b7 resolve the file and cache the named Buffer",
+    "watch_title": "resolve the file and cache the named Buffer",
+    "watch": "Watch self.name=model.layers.7.block_sparse_moe.experts.35.w1.weight, the original checkpoint key. get_buffer(self.name) returns its typed host tensor region; repeated lookups reuse _st_weight_map[self._prefix]. The adapter later stores this WeightData under layers.7.mlp.experts.35.gate_proj.weight. Changing the dictionary key does not rename bytes inside the mapped file."
+  },
+  {
+    "id": "r-adapt-weights",
+    "under": "load-complete",
+    "file": "weights",
+    "routine": "convert_safetensor_state_dict",
+    "title": "convert_safetensor_state_dict \u00b7 preserve every learned tensor under MAX names",
+    "watch_title": "preserve every learned tensor under MAX names",
+    "watch": "Watch model. removal, block_sparse_moe\u2192mlp, w1/w3/w2\u2192gate/up/down and weight_scale_inv\u2192weight_scale. The adapter skips auxiliary/MTP prefixes; that does not add an MTP execution to this graph."
+  },
+  {
+    "id": "r-graph-spec",
+    "under": "objects",
+    "file": "model",
+    "routine": "MiniMaxM2Model.graph_specs",
+    "title": "graph_specs \u00b7 construct modules, load weights and provide trace callable",
+    "watch_title": "construct modules, load weights and provide trace callable",
+    "watch": "Watch nn_model, load_state_dict(weight_alignment=1) and GraphSpec.weights. The nn_model here is the Python graph-building module, not the compiled engine Model stored later."
+  },
+  {
+    "id": "r-model-object",
+    "under": "object-modules",
+    "file": "block",
+    "routine": "MiniMaxM2.__init__",
+    "title": "MiniMaxM2.__init__ \u00b7 own layers, shards, RoPE, embedding, final norm and head",
+    "watch_title": "own layers, shards, RoPE, embedding, final norm and head",
+    "watch": "Watch self.layers length62; self.ep_manager; self.embed_tokens; self.norm; self.lm_head. Separate create_norm() calls produce separate gamma declarations. The selected vocabulary interval per rank has25008 rows."
+  },
+  {
+    "id": "r-module-attributes",
+    "under": "object-modules",
+    "file": "l_nn_layer",
+    "routine": "Module.__setattr__",
+    "title": "Module.__setattr__ \u00b7 register child modules and weight declarations",
+    "watch_title": "register child modules and weight declarations",
+    "watch": "Assigning self.self_attn or self.mlp records sublayers. Assigning a Weight records weight metadata. This explains how attribute paths become checkpoint names; it does not copy trained tensor payloads."
+  },
+  {
+    "id": "r-block-object",
+    "under": "r-model-object",
+    "file": "block",
+    "routine": "MiniMaxM2TransformerBlock.__init__",
+    "title": "MiniMaxM2TransformerBlock.__init__ \u00b7 instantiate attention, MoE and both block norms",
+    "watch_title": "instantiate attention, MoE and both block norms",
+    "watch": "Watch layer_idx7, self.mode=DP_EP, self.tp_attention=False, self.self_attn_shards, self.mlp_shards and both norm-shard lists. Replication and expert-parallel sharding apply to different children."
+  },
+  {
+    "id": "r-attn-object",
+    "under": "r-block-object",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention.__init__",
+    "title": "MiniMaxM2Attention.__init__ \u00b7 derive widths and declare Q/K/V/O plus Q/K gamma",
+    "watch_title": "derive widths and declare Q/K/V/O plus Q/K gamma",
+    "watch": "Q Weight[6144,3072]; K/V[1024,3072]; O[3072,6144]. q_norm6144 and k_norm1024 are scale vectors. Raw Weight gamma supports the selected full-projection normalization and sharding semantics."
+  },
+  {
+    "id": "r-attn-shard",
+    "under": "object-attention",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention.shard",
+    "title": "MiniMaxM2Attention.shard \u00b7 retain replicas or head slices according to strategy",
+    "watch_title": "retain replicas or head slices according to strategy",
+    "watch": "The DP branch retains all48 query and8 KV heads on each replica. The TP branch below uses head slices and different statistics; it is shown as guarded source, not executed additionally in this DP example."
+  },
+  {
+    "id": "r-moe-object",
+    "under": "object-moe",
+    "file": "block",
+    "routine": "MiniMaxM2TransformerBlock._get_mlp",
+    "title": "_get_mlp \u00b7 create MoEQuantized with a sigmoid router",
+    "watch_title": "create MoEQuantized with a sigmoid router",
+    "watch": "Watch num_experts256, top_k8, moe_dim1536, hidden_dim3072 and ep_size8. No shared expert is requested by the checkpoint. FP8 strategy objects construct later graph calls."
+  },
+  {
+    "id": "r-router-object",
+    "under": "r-moe-object",
+    "file": "router",
+    "routine": "SigmoidTopKRouter.__init__",
+    "title": "SigmoidTopKRouter.__init__ \u00b7 own score projection and correction bias",
+    "watch_title": "own score projection and correction bias",
+    "watch": "The score matrix maps3072 hidden features to256 logits. Correction bias has256 entries. Neither is the per-token top8 result; those IDs and probabilities are computed at execution."
+  },
+  {
+    "id": "r-load-state",
+    "under": "load-complete",
+    "file": "l_nn_layer",
+    "routine": "Module.load_state_dict",
+    "title": "Module.load_state_dict \u00b7 validate and associate declarations with loaded values",
+    "watch_title": "validate and associate declarations with loaded values",
+    "watch": "Follow full_weight_name and self._weight_values[full_weight_name]. Weight.shape/dtype and loaded value contracts are checked. Alignment metadata and aliases must preserve the loader actual guarantees."
+  },
+  {
+    "id": "r-iter-weights",
+    "under": "r-load-state",
+    "file": "l_nn_layer",
+    "routine": "Module._iter_named_weights",
+    "title": "_iter_named_weights \u00b7 recursively enumerate child weight names",
+    "watch_title": "recursively enumerate child weight names",
+    "watch": "Watch prefixes layers.7.self_attn and layers.7.mlp.experts.35. Each gamma/projection/scale keeps its own registry name even when two shapes happen to match."
+  },
+  {
+    "id": "r-state-dict",
+    "under": "objects",
+    "file": "l_nn_layer",
+    "routine": "Module.state_dict",
+    "title": "state_dict \u00b7 expose concrete loaded values to GraphSpec",
+    "watch_title": "expose concrete loaded values to GraphSpec",
+    "watch": "The returned mapping is concrete runtime data. Compare raw_state_dict for declarations; Graph._weights later caches symbolic external-reference results instead."
+  },
+  {
+    "id": "r-ep-init",
+    "under": "ep-init-detail",
+    "file": "ep_manager",
+    "routine": "EPCommInitializer.ep_init",
+    "title": "EPCommInitializer.ep_init \u00b7 initialize the communication runtime",
+    "watch_title": "initialize the communication runtime",
+    "watch": "Watch session and initialization inputs. This stage creates reusable device communication resources before dispatch. It is distinct from per-layer routing and distinct from loading expert weight Buffers."
+  },
+  {
+    "id": "r-ep-init-module",
+    "under": "r-ep-init",
+    "file": "ep_manager",
+    "routine": "EPCommInitializer.init_module",
+    "title": "init_module \u00b7 build the EP initialization graph/module",
+    "watch_title": "build the EP initialization graph/module",
+    "watch": "The init callable describes peer resource creation/initialization. Its compiled/run result provides communication buffers and pointer views; it does not compute an MoE output."
+  },
+  {
+    "id": "r-ep-init-run",
+    "under": "r-ep-init",
+    "file": "ep_manager",
+    "routine": "EPCommInitializer.run_init",
+    "title": "run_init \u00b7 retain initialized per-device communication resources",
+    "watch_title": "retain initialized per-device communication resources",
+    "watch": "Watch device buffers, pointers and counters returned by the initialization invocation. Capacity derives from configuration; later routing counts can be smaller and uneven."
+  },
+  {
+    "id": "r-ep-manager-object",
+    "under": "ep-init-detail",
+    "file": "ep_manager",
+    "routine": "EPBatchManager.__init__",
+    "title": "EPBatchManager.__init__ \u00b7 derive local expert counts and communication contracts",
+    "watch_title": "derive local expert counts and communication contracts",
+    "watch": "n_experts256 over8 ranks gives32 local experts per rank. max_tokens_per_rank is a capacity input, not the number of expert rows actually received in the current batch."
+  },
+  {
+    "id": "r-trace-spec",
+    "under": "trace-entry-detail",
+    "file": "graphs",
+    "routine": "GraphSpec.trace",
+    "title": "GraphSpec.trace \u00b7 create the graph and validate its input/output structure",
+    "watch_title": "create the graph and validate its input/output structure",
+    "watch": "A trace call constructs symbolic graph operations once. GraphSpec keeps the names and weights needed for compilation/INIT. Actual hidden activations do not exist in these TensorValues yet."
+  },
+  {
+    "id": "r-trace-model",
+    "under": "r-trace-spec",
+    "file": "block",
+    "routine": "MiniMaxM2.trace",
+    "title": "MiniMaxM2.trace \u00b7 reconstruct flat input groups and record forward",
+    "watch_title": "reconstruct flat input groups and record forward",
+    "watch": "Watch flat tokens, offsets, signal buffers, cache collections, DP metadata and EP leaves. Reconstructing structured views from leaves does not copy their cache contents."
+  },
+  {
+    "id": "r-trace-types",
+    "under": "trace-entry-detail",
+    "file": "block",
+    "routine": "MiniMaxM2.input_types",
+    "title": "input_types \u00b7 encode graph input rank, shape, dtype and placement",
+    "watch_title": "encode graph input rank, shape, dtype and placement",
+    "watch": "Static feature widths are3072/6144/1024; token dimensions can be symbolic. CPU layer/host metadata and GPU activation inputs must keep the declared device contract."
+  },
+  {
+    "id": "r-graph-init",
+    "under": "trace-entry-detail",
+    "file": "l_graph",
+    "routine": "Graph.__init__",
+    "title": "Graph.__init__ \u00b7 create IR body, block arguments and device-chain state",
+    "watch_title": "create IR body, block arguments and device-chain state",
+    "watch": "Watch graph name, input_types, _graph_body and device_chains. This creates program structure; it is not GPU execution or a Tensor Buffer allocation."
+  },
+  {
+    "id": "r-trace-forward",
+    "under": "trace-entry-detail",
+    "file": "block",
+    "routine": "MiniMaxM2.__call__",
+    "title": "MiniMaxM2.__call__ \u00b7 embedding through all62 layers and final vocabulary output",
+    "watch_title": "embedding through all62 layers and final vocabulary output",
+    "watch": "Watch h replicated before DP split, local h lists during layers, last_token_per_dev and final head shards. A Python list of TensorValues describes per-device graph results, not copies of trained weights."
+  },
+  {
+    "id": "r-add-weight",
+    "under": "trace-weight-detail",
+    "file": "l_graph",
+    "routine": "Graph.add_weight",
+    "title": "Graph.add_weight \u00b7 external symbol, graph cache and placement transfer",
+    "watch_title": "external symbol, graph cache and placement transfer",
+    "watch": "Follow weight.name, force_initial_weight_on_host, initial TensorType, _GraphWeight and weight_tensor.to(weight.device). WQ FP8 values occupy18MiB logically, but tracing records references rather than copying18MiB."
+  },
+  {
+    "id": "r-add-op",
+    "under": "r-add-weight",
+    "file": "l_graph",
+    "routine": "Graph._add_op",
+    "title": "Graph._add_op \u00b7 instantiate an operation and wrap its IR results",
+    "watch_title": "instantiate an operation and wrap its IR results",
+    "watch": "Watch operation constructor, operands/attributes, insertion point and resulting SSA handles. This is how mo.constant_external enters the graph; code generation and registry lookup happen later."
+  },
+  {
+    "id": "r-add-generated",
+    "under": "trace-entry-detail",
+    "file": "l_graph",
+    "routine": "Graph._add_op_generated",
+    "title": "_add_op_generated \u00b7 adapt generated operation builders to graph values",
+    "watch_title": "adapt generated operation builders to graph values",
+    "watch": "Graph ops such as RMSNorm use generated builders. Result wrapping preserves types and graph ownership; a wrapper TensorValue is not a populated GPU array."
+  },
+  {
+    "id": "r-transfer",
+    "under": "trace-weight-detail",
+    "file": "l_graph_transfer",
+    "routine": "transfer_to",
+    "title": "ops.transfer_to \u00b7 record source/destination and chain result",
+    "watch_title": "record source/destination and chain result",
+    "watch": "If the device matches, the source may be reused. CPU\u2192GPU produces a symbolic transfer; compilation/INIT later plans and performs eligible device allocation and copy."
+  },
+  {
+    "id": "r-vocab-forward",
+    "under": "trace-embedding-detail",
+    "file": "embedding",
+    "routine": "VocabParallelEmbedding.__call__",
+    "title": "VocabParallelEmbedding.__call__ \u00b7 broadcast IDs, gather shards and allreduce",
+    "watch_title": "broadcast IDs, gather shards and allreduce",
+    "watch": "Watch interval width25008; partial embedding matrices[512,3072] on8 devices. SUM combines one nonzero contribution per token because vocabulary ownership is exclusive."
+  },
+  {
+    "id": "r-vocab-local",
+    "under": "r-vocab-forward",
+    "file": "embedding",
+    "routine": "VocabParallelEmbedding._per_device_call",
+    "title": "_per_device_call \u00b7 mask IDs, select safe local row and zero non-owned output",
+    "watch_title": "mask IDs, select safe local row and zero non-owned output",
+    "watch": "On rank1, token25011 gives local_id3. A non-owned token must not perform an out-of-range gather; mask/valid index construction makes its contribution zero."
+  },
+  {
+    "id": "r-dp-split",
+    "under": "trace-embedding-detail",
+    "file": "dp",
+    "routine": "split_batch_replicated",
+    "title": "split_batch_replicated \u00b7 partition complete requests into local rows",
+    "watch_title": "partition complete requests into local rows",
+    "watch": "Global offsets0,64,\u2026512 describe8 requests. rank3 owns global192\u2026255, so local row5 corresponds to global197. Its new local offsets are[0,64]."
+  },
+  {
+    "id": "r-trace-block",
+    "under": "trace-block-detail",
+    "file": "block",
+    "routine": "MiniMaxM2TransformerBlock.__call__",
+    "title": "TransformerBlock.__call__ \u00b7 preserve residuals around attention and MoE",
+    "watch_title": "preserve residuals around attention and MoE",
+    "watch": "Watch norm_xs, attn_outs, hs, norm_outs, mlp_outs and final hs. DP_EP selects the no-attention-collective residual branch, while TP branches remain visible guards."
+  },
+  {
+    "id": "r-trace-attention",
+    "under": "trace-qkv-detail",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention.__call__",
+    "title": "MiniMaxM2Attention.__call__ \u00b7 QKV/cache \u2192 Q/K norm \u2192 partial RoPE \u2192 GQA \u2192 O",
+    "watch_title": "QKV/cache \u2192 Q/K norm \u2192 partial RoPE \u2192 GQA \u2192 O",
+    "watch": "For one rank: X[64,3072], Q[64,6144], K/V logical[64,1024]. q_norm happens across6144; cached K norm across1024; RoPE rotates64channels/head before attention."
+  },
+  {
+    "id": "r-stack-weights",
+    "under": "r-trace-attention",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention.wqkv",
+    "title": "wqkv \u00b7 join stored Q/K/V output-feature rows",
+    "watch_title": "join stored Q/K/V output-feature rows",
+    "watch": "Wstack[8192,3072] is tall in storage. Its transpose[3072,8192] is the logical right operand. Q6144, K1024, V1024 appear in that order."
+  },
+  {
+    "id": "r-stack-scales",
+    "under": "r-trace-attention",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention._qkv_weight_scale",
+    "title": "_qkv_weight_scale \u00b7 preserve the same Q/K/V order for scales",
+    "watch_title": "preserve the same Q/K/V order for scales",
+    "watch": "A quantized weight row without its matching scale describes the wrong real coefficients. The scale join follows the chosen encoding/layout; value bytes and scale bytes remain separate tensors."
+  },
+  {
+    "id": "r-quant-qkv",
+    "under": "r-trace-attention",
+    "file": "quant_ops",
+    "routine": "quantized_fused_qkv_matmul",
+    "title": "quantized_fused_qkv_matmul \u00b7 select the quantization/cache graph operation",
+    "watch_title": "select the quantization/cache graph operation",
+    "watch": "Selected FP8 block scaling uses input/weight scales and a custom op with Q/cache outputs. NVFP4/MX variants are alternative guards. No direct GPU kernel executes while this Python builder records the op."
+  },
+  {
+    "id": "r-qnorm-trace",
+    "under": "trace-qnorm-detail",
+    "file": "attention",
+    "routine": "MiniMaxM2Attention._apply_q_rms_norm",
+    "title": "_apply_q_rms_norm \u00b7 flatten all Q heads for one per-token RMS",
+    "watch_title": "flatten all Q heads for one per-token RMS",
+    "watch": "For token5, sum6144 squared values and multiply gamma_Q[6144]; reshape back to[48,128]. Per-head128 RMS would compute48 separate statistics and is not this contract."
+  },
+  {
+    "id": "r-rms-layer",
+    "under": "trace-block-detail",
+    "file": "l_norm",
+    "routine": "RMSNorm.__call__",
+    "title": "RMSNorm.__call__ \u00b7 gamma dtype/device placement and graph op",
+    "watch_title": "gamma dtype/device placement and graph op",
+    "watch": "Pre-attention/pre-MoE/final rows have3072 values. The Q helper uses6144. Every site has independent gamma and retained epsilon/cast policy."
+  },
+  {
+    "id": "r-rms-op",
+    "under": "r-rms-layer",
+    "file": "l_rms_graph",
+    "routine": "rms_norm",
+    "title": "ops.rms_norm \u00b7 build ReduceRmsNormOp with its attributes",
+    "watch_title": "build ReduceRmsNormOp with its attributes",
+    "watch": "Watch input/weight types, epsilon1e-6, weight_offset and multiply_before_cast. This builder preserves the numerical contract that the Mojo implementation later executes."
+  },
+  {
+    "id": "r-knorm-trace",
+    "under": "trace-knorm-detail",
+    "file": "l_kernels",
+    "routine": "rms_norm_key_cache",
+    "title": "rms_norm_key_cache \u00b7 build mutable K normalization with per_head_norm=False",
+    "watch_title": "build mutable K normalization with per_head_norm=False",
+    "watch": "Cache leaves and device chain make K writes precede RoPE/attention. The row width1024 covers all8 heads; only current input token positions are rewritten."
+  },
+  {
+    "id": "r-rope-trace",
+    "under": "trace-rope-detail",
+    "file": "l_kernels",
+    "routine": "fused_qk_ragged_rope",
+    "title": "fused_qk_ragged_rope \u00b7 register Q output and in-place K updates",
+    "watch_title": "register Q output and in-place K updates",
+    "watch": "Watch n_heads48, n_kv_heads8, head_dim128, freq width64 and interleavedFalse. Q is an output tensor; K stays in the cache; V is not rotated."
+  },
+  {
+    "id": "r-attn-trace-op",
+    "under": "trace-attention-detail",
+    "file": "l_kernels",
+    "routine": "flash_attention_ragged",
+    "title": "flash_attention_ragged \u00b7 record causal GQA and cache operands",
+    "watch_title": "record causal GQA and cache operands",
+    "watch": "Conceptual scores per request[48,64,64]. Query head13 maps to KV head2; prefix-free token5 sees keys0\u20265. A fused attention implementation need not materialize the score tensor."
+  },
+  {
+    "id": "r-post-attention",
+    "under": "trace-block-detail",
+    "file": "block",
+    "routine": "MiniMaxM2TransformerBlock._post_attention",
+    "title": "_post_attention \u00b7 DP residual, with TP alternatives guarded",
+    "watch_title": "DP residual, with TP alternatives guarded",
+    "watch": "Selected case returns xs[r]+attn_outs[r]. The residual input remains live while attention runs. TP reduce-scatter/allreduce branches have different ownership and are not extra DP work."
+  },
+  {
+    "id": "r-router-trace",
+    "under": "trace-router-detail",
+    "file": "router",
+    "routine": "SigmoidTopKRouter.__call__",
+    "title": "SigmoidTopKRouter.__call__ \u00b7 sigmoid, correction bias and top8 graph output",
+    "watch_title": "sigmoid, correction bias and top8 graph output",
+    "watch": "Watch logits[64,256], scores, e_score_correction_bias, topk_ids[64,8] and normalized router_weights. Bias participates in selection, not the final score numerator."
+  },
+  {
+    "id": "r-router-logits",
+    "under": "r-router-trace",
+    "file": "router",
+    "routine": "SigmoidTopKRouter._gate_logits",
+    "title": "_gate_logits \u00b7 router projection with the configured input dtype",
+    "watch_title": "router projection with the configured input dtype",
+    "watch": "The small dense product3072\u2192256 creates one score per expert. It does not run the selected experts or combine their outputs."
+  },
+  {
+    "id": "r-ep-forward",
+    "under": "trace-dispatch-detail",
+    "file": "ep_forward",
+    "routine": "_ep_forward",
+    "title": "_ep_forward \u00b7 router outputs \u2192 distributed dispatch \u2192 local experts \u2192 combine",
+    "watch_title": "router outputs \u2192 distributed dispatch \u2192 local experts \u2192 combine",
+    "watch": "Input is a list of eight local[64,3072] graph tensors. IDs/weights differ by token and device. Expert row packing and communication remain graph operations at this phase."
+  },
+  {
+    "id": "r-ep-dispatch-trace",
+    "under": "r-ep-forward",
+    "file": "ep_manager",
+    "routine": "EPBatchManager.ep_dispatch_all",
+    "title": "ep_dispatch_all \u00b7 build one multi-device dispatch operation",
+    "watch_title": "build one multi-device dispatch operation",
+    "watch": "Watch received input/scales, expert_start/row_offsets, expert_ids and source metadata. Device live offsets define actual segments; capacity metadata only bounds the allocation."
+  },
+  {
+    "id": "r-ep-counts",
+    "under": "trace-dispatch-detail",
+    "file": "ep_manager",
+    "routine": "EPBatchManager._common_grouped_matmul_metadata",
+    "title": "_common_grouped_matmul_metadata \u00b7 CPU capacity constants for grouped GEMM",
+    "watch_title": "CPU capacity constants for grouped GEMM",
+    "watch": "The metadata is constructed from configured capacity/local expert count. Do not label its CPU residency as a measured D2H copy of observed expert loads."
+  },
+  {
+    "id": "r-local-experts",
+    "under": "trace-expert-detail",
+    "file": "moe_fp8",
+    "routine": "MoEQuantized._local_ep_compute",
+    "title": "_local_ep_compute \u00b7 grouped gate/up \u2192 activation/quantization \u2192 grouped down",
+    "watch_title": "grouped gate/up \u2192 activation/quantization \u2192 grouped down",
+    "watch": "Watch expert offsets/IDs and live rows. Selected FP8 strategies compute G/Up width1536 each, then Z width1536 and final expert output3072. Specialized fusion formats remain guarded alternatives."
+  },
+  {
+    "id": "r-fp8-gemm",
+    "under": "r-local-experts",
+    "file": "strategy",
+    "routine": "Fp8Strategy.grouped_matmul",
+    "title": "Fp8Strategy.grouped_matmul \u00b7 preserve values/scales/segment metadata",
+    "watch_title": "preserve values/scales/segment metadata",
+    "watch": "Gate/up uses K3072,N3072; down uses K1536,N3072. Metadata is reused so the same received token row selects the same expert weights through the network."
+  },
+  {
+    "id": "r-fp8-activation",
+    "under": "r-local-experts",
+    "file": "strategy",
+    "routine": "Fp8Strategy.fused_silu_quantize",
+    "title": "Fp8Strategy.fused_silu_quantize \u00b7 pointwise activation feeding row-bounded quantization",
+    "watch_title": "pointwise activation feeding row-bounded quantization",
+    "watch": "The graph computes silu(G[j])\u00d7Up[j] and quantizes live groups. The selected strategy does not call the similarly named shmem fused_silu_kernel."
+  },
+  {
+    "id": "r-gated-activation",
+    "under": "r-fp8-activation",
+    "file": "strategy",
+    "routine": "_gated_activation_ops",
+    "title": "_gated_activation_ops \u00b7 split gate/up halves and pair matching features",
+    "watch_title": "split gate/up halves and pair matching features",
+    "watch": "Joined output[rows,3072] splits at1536. Matching gate[j] and up[j] produce Z[j]; this is an elementwise product after two distinct learned projections."
+  },
+  {
+    "id": "r-ep-combine-trace",
+    "under": "trace-combine-detail",
+    "file": "ep_manager",
+    "routine": "EPBatchManager.ep_combine_all",
+    "title": "ep_combine_all \u00b7 return expert rows and produce one hidden output per origin token",
+    "watch_title": "return expert rows and produce one hidden output per origin token",
+    "watch": "Keep top-k route weights associated with each origin/slot. The graph combines eight3072-wide results per token and returns local DP rows."
+  },
+  {
+    "id": "r-post-mlp",
+    "under": "trace-combine-detail",
+    "file": "block",
+    "routine": "MiniMaxM2TransformerBlock._post_mlp",
+    "title": "_post_mlp \u00b7 add retained attention residual after the expert mixture",
+    "watch_title": "add retained attention residual after the expert mixture",
+    "watch": "In DP_EP, H2[r]=H1[r]+MoE[r]. TP modes have different collectives. This is the second residual; there is no third norm after it inside this block."
+  },
+  {
+    "id": "r-compile-init",
+    "under": "initialization-detail",
+    "file": "graphs",
+    "routine": "compile_and_init_graphs",
+    "title": "compile_and_init_graphs \u00b7 compile roles and initialize with their registries",
+    "watch_title": "compile roles and initialize with their registries",
+    "watch": "GraphSpecs define decoder/sampler roles and weights. Compilation consumes graph representations; initialization associates concrete resources. Cache reuse can avoid a fresh compilation pass."
+  },
+  {
+    "id": "r-weight-registry",
+    "under": "initialization-detail",
+    "file": "graphs",
+    "routine": "GraphSpec.weights_registry",
+    "title": "weights_registry \u00b7 supply concrete named values for executable initialization",
+    "watch_title": "supply concrete named values for executable initialization",
+    "watch": "Keys must match emitted external-weight names. The registry contains loaded values; graph._weights instead stores symbolic declaration/result associations."
+  },
+  {
+    "id": "r-request-context",
+    "under": "request-tokenizer-detail",
+    "file": "l_kernel_tokenizer",
+    "routine": "TextTokenizer.new_context",
+    "title": "TextTokenizer.new_context \u00b7 encode prompt and initialize per-request generation state",
+    "watch_title": "encode prompt and initialize per-request generation state",
+    "watch": "Track prompt IDs, stop/EOS criteria and max generation length. This CPU request context is separate from the GPU cache view and from the reusable tokenizer object."
+  },
+  {
+    "id": "r-encode",
+    "under": "r-request-context",
+    "file": "l_kernel_tokenizer",
+    "routine": "TextTokenizer.encode",
+    "title": "TextTokenizer.encode \u00b7 dispatch text/token input encoding",
+    "watch_title": "dispatch text/token input encoding",
+    "watch": "Raw text and already-tokenized inputs follow guards. Result IDs are validated against the model token bound; tokenization does not compute embedding vectors."
+  },
+  {
+    "id": "r-prompt",
+    "under": "request-tokenizer-detail",
+    "file": "l_kernel_tokenizer",
+    "routine": "TextTokenizer._generate_prompt_and_token_ids",
+    "title": "_generate_prompt_and_token_ids \u00b7 distinguish chat-template and raw-prompt inputs",
+    "watch_title": "distinguish chat-template and raw-prompt inputs",
+    "watch": "Chat template produces formatted prompt text/IDs with the checkpoint policy. The GPU sees integer IDs, not role strings or template objects."
+  },
+  {
+    "id": "r-batch-mini",
+    "under": "request-pack-detail",
+    "file": "batch_mm",
+    "routine": "MiniMaxM2BatchProcessor.prepare_initial_token_inputs",
+    "title": "MiniMaxM2BatchProcessor.prepare_initial_token_inputs \u00b7 use EP-aware Llama packing",
+    "watch_title": "use EP-aware Llama packing",
+    "watch": "Watch tokens, offsets, host metadata, DP splits and ep_inputs. This subclass supplies MiniMax input wrapping while reusing the shared batch processor mechanism."
+  },
+  {
+    "id": "r-execute-model",
+    "under": "request-model-detail",
+    "file": "llama_model",
+    "routine": "LlamaModelBase.execute",
+    "title": "LlamaModelBase.execute \u00b7 pass typed input Buffers to the compiled model",
+    "watch_title": "pass typed input Buffers to the compiled model",
+    "watch": "This inherited execution method receives MiniMax-prepared inputs. It does not re-enter every Python decoder Layer.__call__ to calculate numerical outputs."
+  },
+  {
+    "id": "r-input-buffers",
+    "under": "r-execute-model::model_inputs.buffers",
+    "file": "model",
+    "routine": "MiniMaxM2Inputs.buffers",
+    "title": "MiniMaxM2Inputs.buffers \u00b7 preserve graph input order when flattening",
+    "watch_title": "preserve graph input order when flattening",
+    "watch": "Flatten references in the same order as input_types/trace. A cache Buffer reference is not a copy of the entire cache; mismatch in ordering or dtype breaks the native call contract."
+  },
+  {
+    "id": "r-pipeline-launch",
+    "under": "request-model-detail",
+    "file": "l_pipeline",
+    "routine": "TextGenerationPipeline._launch_forward_pass",
+    "title": "_launch_forward_pass \u00b7 submit decoder invocation and retain its output handles",
+    "watch_title": "submit decoder invocation and retain its output handles",
+    "watch": "Watch prepared batch/input ownership and returned logits. The host routine launches compiled execution; device results may still be in flight."
+  },
+  {
+    "id": "r-sampler-builder",
+    "under": "sample-setup-detail",
+    "file": "l_sampler",
+    "routine": "token_sampler",
+    "title": "token_sampler \u00b7 build a separate sampling graph",
+    "watch_title": "build a separate sampling graph",
+    "watch": "Vocabulary logits width200064 is unrelated to MoE expert count256. Sampling operates after decoder logits and uses request sampling parameters."
+  },
+  {
+    "id": "r-sampler-call",
+    "under": "r-sampler-builder",
+    "file": "l_sampler",
+    "routine": "TopKSampler.__call__",
+    "title": "TopKSampler.__call__ \u00b7 transform logits and select a token by policy",
+    "watch_title": "transform logits and select a token by policy",
+    "watch": "Greedy/temperature/top-k/top-p/repetition logic follows source guards and request settings. This source is graph construction; execution later runs the lowered operations."
+  },
+  {
+    "id": "r-pipeline-loop",
+    "under": "return-host-detail",
+    "file": "l_pipeline",
+    "routine": "TextGenerationPipeline._execute",
+    "title": "TextGenerationPipeline._execute \u00b7 sample, read selected IDs and update request state",
+    "watch_title": "sample, read selected IDs and update request state",
+    "watch": "Track generated_tokens_host/to_numpy and request progress. Only required results cross to CPU; model weight matrices and KV pools stay on their owning devices."
+  },
+  {
+    "id": "r-detokenize",
+    "under": "return-host-detail",
+    "file": "l_kernel_detokenizer",
+    "routine": "DecodeStreamDetokenizer.decode",
+    "title": "DecodeStreamDetokenizer.decode \u00b7 turn selected IDs into incremental text",
+    "watch_title": "turn selected IDs into incremental text",
+    "watch": "A selected ID can map to an incomplete text fragment; buffering controls when a valid fragment is emitted. This is CPU decoding after output readiness, not GPU vocabulary projection."
+  },
+  {
+    "id": "r-rms-adapter",
+    "under": "gpu-norm-detail",
+    "file": "rms_adapter",
+    "routine": "ReduceRMSNorm.execute",
+    "title": "ReduceRMSNorm.execute \u00b7 typed tensor readers, output writer and gamma",
+    "watch_title": "typed tensor readers, output writer and gamma",
+    "watch": "This Mojo adapter receives runtime tensor views and specialization parameters. It constructs compatible readers/writers and calls rowwise RMSNorm; no Python RMSNorm object crosses the boundary."
+  },
+  {
+    "id": "r-rms-body",
+    "under": "r-rms-adapter",
+    "file": "rms_body",
+    "routine": "rms_norm",
+    "title": "rowwise rms_norm \u00b7 square reduction, reciprocal root and gamma scaling",
+    "watch_title": "square reduction, reciprocal root and gamma scaling",
+    "watch": "Watch the body callback, row.reduce, sum-of-squares value, epsilon and output transform. For pre-norm width3072 the denominator is3072; Q/K sites use their own widths."
+  },
+  {
+    "id": "r-row-launch",
+    "under": "r-rms-body",
+    "file": "rowwise_gpu",
+    "routine": "launch",
+    "title": "rowwise GPU launch \u00b7 select a row traversal and submit its kernel",
+    "watch_title": "select a row traversal and submit its kernel",
+    "watch": "Actual blocks/warps depend on shape, dtype, target and reduction contract. The selected algorithm may use warp/block/tiled traversals; a width3072 tensor does not prescribe3072threads."
+  },
+  {
+    "id": "r-row-dispatch",
+    "under": "r-row-launch",
+    "file": "rowwise_gpu",
+    "routine": "_launch",
+    "title": "_launch \u00b7 complete rowwise configuration and enqueue branches",
+    "watch_title": "complete rowwise configuration and enqueue branches",
+    "watch": "Source guards choose one launch strategy. Find ctx.enqueue_function beneath the selected branch; block/warp geometry comes from that routine, not from the number of output elements alone."
+  },
+  {
+    "id": "r-row-block",
+    "under": "r-row-dispatch",
+    "file": "rowwise_gpu",
+    "routine": "_BlockKernel.__call__",
+    "title": "_BlockKernel.__call__ \u00b7 block-owned row callback",
+    "watch_title": "block-owned row callback",
+    "watch": "The kernel derives its row index and supplies the matching reducer to the captured row callback. Cooperative partial sums belong to that row; synchronization ensures the final statistic is usable by writers."
+  },
+  {
+    "id": "r-row-warp",
+    "under": "r-row-dispatch",
+    "file": "rowwise_gpu",
+    "routine": "_WarpKernel.__call__",
+    "title": "_WarpKernel.__call__ \u00b7 warp-owned row alternative",
+    "watch_title": "warp-owned row alternative",
+    "watch": "Each warp owns its selected row/work item. This is an alternative launch body, not an additional pass after the block kernel. Follow the dispatch guard to determine which one runs."
+  },
+  {
+    "id": "r-qkv-adapter",
+    "under": "gpu-qkv-detail",
+    "file": "l_builtin_attention",
+    "routine": "Struct_fused_qkv_matmul_padded_ragged_scale.execute",
+    "title": "FP8 QKV adapter.execute \u00b7 turn runtime Buffers into typed operand/cache views",
+    "watch_title": "turn runtime Buffers into typed operand/cache views",
+    "watch": "Watch input, weight values/scales, output Q, offsets, cache leaves and context. These views refer to existing storage. reconstructing the cache collection does not allocate another KV pool."
+  },
+  {
+    "id": "r-qkv-generic",
+    "under": "r-qkv-adapter",
+    "file": "qkv_kernel",
+    "routine": "generic_fused_qkv_matmul_kv_cache_paged_ragged_scale",
+    "title": "generic_fused_qkv_matmul_kv_cache_paged_ragged_scale \u00b7 reconstruct cache types and call the implementation",
+    "watch_title": "reconstruct cache types and call the implementation",
+    "watch": "The wrapper specializes kv_params and layouts while retaining runtime token lengths/offsets. layer_idx7 selects one layer of the supplied persistent cache."
+  },
+  {
+    "id": "r-qkv-ragged",
+    "under": "r-qkv-generic",
+    "file": "qkv_kernel",
+    "routine": "_fused_qkv_matmul_kv_cache_ragged_scale",
+    "title": "_fused_qkv_matmul_kv_cache_ragged_scale \u00b7 pass selected cache views to scaled math",
+    "watch_title": "pass selected cache views to scaled math",
+    "watch": "The K/V views are selectors into the shared cache pool. Q returns as an activation tensor; K/V stores update the current token positions in place."
+  },
+  {
+    "id": "r-qkv-impl",
+    "under": "r-qkv-ragged",
+    "file": "qkv_kernel",
+    "routine": "_fused_qkv_matmul_kv_cache_ragged_impl_scale",
+    "title": "_fused_qkv_matmul_kv_cache_ragged_impl_scale \u00b7 define cache writer and choose FP8 math",
+    "watch_title": "define cache writer and choose FP8 math",
+    "watch": "For c<6144 write Q. For6144\u2264c<7168 write K with c\u22126144; for7168\u2264c<8192 write V with c\u22127168. Each KV column splits into head/channel by128."
+  },
+  {
+    "id": "r-qkv-scratch",
+    "under": "r-qkv-impl",
+    "file": "qkv_kernel",
+    "routine": "_matmul_blockwise_scaled_fp8_common",
+    "title": "_matmul_blockwise_scaled_fp8_common \u00b7 allocate scratch and invoke the mapped epilogue path",
+    "watch_title": "allocate scratch and invoke the mapped epilogue path",
+    "watch": "Illustrative scratch64\u00d78192 BF16=1MiB. The24MiB Wstack FP8 value tensor is a different allocation/lifetime. A graph-level fused QKV operation may still enqueue multiple device entries."
+  },
+  {
+    "id": "r-qkv-fp8-launch",
+    "under": "r-qkv-scratch",
+    "file": "quant_gpu",
+    "routine": "blockwise_scaled_fp8_with_epilogue",
+    "title": "blockwise_scaled_fp8_with_epilogue \u00b7 target dispatch and output callback application",
+    "watch_title": "target dispatch and output callback application",
+    "watch": "Selected SM100 path handles dense block-scaled FP8 GEMM then value_epilogue_wrapper. Guards for AMD/other formats are alternatives. Scale granularity and dense configuration differ from grouped expert GEMM."
+  },
+  {
+    "id": "r-qkv-store",
+    "under": "r-qkv-impl",
+    "file": "qkv_kernel",
+    "routine": "_store_fused_qkv_element",
+    "title": "_store_fused_qkv_element \u00b7 map a computed column to Q or persistent K/V",
+    "watch_title": "map a computed column to Q or persistent K/V",
+    "watch": "Watch q_dim6144, k_dim1024, qk_offset7168 and total width8192. Position is cache_length+request-local token index; page addressing is delegated to the cache view store."
+  },
+  {
+    "id": "r-knorm-body",
+    "under": "gpu-knorm-detail",
+    "file": "norm_cache",
+    "routine": "rms_norm_kv_cache_ragged_paged",
+    "title": "rms_norm_kv_cache_ragged_paged \u00b7 cache readers/writers around a full-width RMS",
+    "watch_title": "cache readers/writers around a full-width RMS",
+    "watch": "per_head_normFalse derives a flattened1024-channel row. key_cache_input_fn loads current cache positions; key_cache_output_fn writes normalized values to the same positions. Prefix tokens are not re-normalized."
+  },
+  {
+    "id": "r-rope-adapter",
+    "under": "gpu-rope-detail",
+    "file": "l_builtin_attention",
+    "routine": "Struct_fused_qk_rope_ragged_paged.execute",
+    "title": "Struct_fused_qk_rope_ragged_paged.execute \u00b7 reconstruct Q/cache operands",
+    "watch_title": "reconstruct Q/cache operands",
+    "watch": "The adapter specializes interleavedFalse and supplies offsets, coefficients and layer selector. Gamma normalization has already completed before this invocation reaches RoPE."
+  },
+  {
+    "id": "r-rope-wrapper",
+    "under": "r-rope-adapter",
+    "file": "qkv_kernel",
+    "routine": "generic_fused_qk_rope_bshd_paged_ragged",
+    "title": "generic_fused_qk_rope_bshd_paged_ragged \u00b7 select K cache and call fused Q/K RoPE",
+    "watch_title": "select K cache and call fused Q/K RoPE",
+    "watch": "Q activation[64,48,128] and K cache8heads share token positions. V is passed through from the earlier QKV cache write; no V rotation occurs."
+  },
+  {
+    "id": "r-rope-body",
+    "under": "r-rope-wrapper",
+    "file": "qk_rope",
+    "routine": "fused_qk_rope_ragged",
+    "title": "fused_qk_rope_ragged \u00b7 traversal domain, captured callback and elementwise launch",
+    "watch_title": "traversal domain, captured callback and elementwise launch",
+    "watch": "Domain(64,56,128) covers48Q heads plus8K heads. has_nope_prefixTrue for partial/non-interleaved MiniMax. The generic docstring also discusses other models; follow the actual source guard for this prefix case."
+  },
+  {
+    "id": "r-rope-q",
+    "under": "r-rope-body",
+    "file": "qk_rope",
+    "routine": "rope_q_proj",
+    "title": "rope_q_proj \u00b7 gather split-half pairs and store rotated Q",
+    "watch_title": "gather split-half pairs and store rotated Q",
+    "watch": "For head13, prefix pair j0 is Q channels1664 and1696. Suffix channels64\u2026127 within that head keep their values. SIMD pairing/shuffle operations implement the same two-scalar rotation."
+  },
+  {
+    "id": "r-rope-k",
+    "under": "r-rope-body",
+    "file": "qk_rope",
+    "routine": "rope_k_cache",
+    "title": "rope_k_cache \u00b7 rotate the selected paged K vector in place",
+    "watch_title": "rotate the selected paged K vector in place",
+    "watch": "Callback K head index is shifted by48 first. For KV head2, pair0 reads flattened K channels256 and288 at the selected cache position, then stores their rotated values."
+  },
+  {
+    "id": "r-rope-value",
+    "under": "r-rope-q",
+    "file": "qk_rope",
+    "routine": "rope_value",
+    "title": "rope_value \u00b7 two-component rotation arithmetic",
+    "watch_title": "two-component rotation arithmetic",
+    "watch": "Given a,b and cosine c/sine s, return(a*c\u2212b*s,a*s+b*c). Frequency depends on position and pair index, while a/b come from this token/head. Rotation preserves the pair squared norm in ideal arithmetic."
+  },
+  {
+    "id": "r-rope-pair",
+    "under": "r-rope-q",
+    "file": "qk_rope",
+    "routine": "get_safetensors_idx",
+    "title": "get_safetensors_idx \u00b7 map split-half channels to their pair indices",
+    "watch_title": "map split-half channels to their pair indices",
+    "watch": "The caller supplies the rotary prefix width for the selected partial path. The pair stride is32, not64, because only64channels are rotated."
+  },
+  {
+    "id": "r-attention-adapter",
+    "under": "gpu-attention-detail",
+    "file": "l_builtin_attention",
+    "routine": "Struct_mha_ragged_paged_scalar_args.execute",
+    "title": "Struct_mha_ragged_paged_scalar_args.execute \u00b7 reconstruct paged attention operands",
+    "watch_title": "reconstruct paged attention operands",
+    "watch": "Runtime views include Q, layer cache, offsets, lengths, mask variant and scaling. This is the adapter boundary between compiled graph resources and target-specific attention host code."
+  },
+  {
+    "id": "r-attention-wrapper",
+    "under": "r-attention-adapter",
+    "file": "qkv_kernel",
+    "routine": "generic_flash_attention_kv_cache_ragged",
+    "title": "generic_flash_attention_kv_cache_ragged \u00b7 select typed cache views and dispatch",
+    "watch_title": "select typed cache views and dispatch",
+    "watch": "Watch Q48heads, KV8heads, head_dim128 and causal mask. Request lengths/cache prefixes remain runtime values; shape-specific dispatch happens before enqueue."
+  },
+  {
+    "id": "r-attention-sm100",
+    "under": "gpu-attention-detail",
+    "file": "sm100_attention",
+    "routine": "mha_sm100_dispatch",
+    "title": "mha_sm100_dispatch \u00b7 full shape/target guards, workspace and launch selection",
+    "watch_title": "full shape/target guards, workspace and launch selection",
+    "watch": "Follow with_fa4_config and kernel binding. Source computes launch/workspace choices from actual lengths/head geometry. It is unsafe to copy the A100 QKV grid(96,4,1) into this attention launch."
+  },
+  {
+    "id": "r-attention-entry",
+    "under": "r-attention-sm100",
+    "file": "sm100_attention_body",
+    "routine": "SM100MHA2Q.kernel",
+    "title": "SM100MHA2Q.kernel \u00b7 GPU entry for the selected SM100 family",
+    "watch_title": "GPU entry for the selected SM100 family",
+    "watch": "Device entry receives concrete operand/layout/scheduling metadata. Its warp roles cooperate on fused attention; it is not Python Attention.__call__ running on the GPU."
+  },
+  {
+    "id": "r-attention-entry-body",
+    "under": "r-attention-entry",
+    "file": "sm100_attention_body",
+    "routine": "SM100MHA2Q._entry_body",
+    "title": "SM100MHA2Q._entry_body \u00b7 set up entry state and call the body",
+    "watch_title": "set up entry state and call the body",
+    "watch": "Track block/cluster work identity, shared/TMEM resources and the parameters forwarded to _kernel_impl. Launch-time arguments select the actual request/tile work."
+  },
+  {
+    "id": "r-attention-kernel",
+    "under": "r-attention-entry-body",
+    "file": "sm100_attention_body",
+    "routine": "SM100MHA2Q._kernel_impl",
+    "title": "SM100MHA2Q._kernel_impl \u00b7 shared storage, barriers and warp-role branches",
+    "watch_title": "shared storage, barriers and warp-role branches",
+    "watch": "The source assigns softmax/correction/MMA/load roles to specific warp IDs. A CTA barrier protects shared setup; role-specific pipeline events protect later shared/TMEM hand-offs."
+  },
+  {
+    "id": "r-attention-load",
+    "under": "r-attention-kernel",
+    "file": "attn_load",
+    "routine": "fa4_load",
+    "title": "fa4_load \u00b7 producer warp moves Q and paged K/V input tiles",
+    "watch_title": "producer warp moves Q and paged K/V input tiles",
+    "watch": "Watch page bounds and global token positions, shared staging descriptors, expected bytes and ready barriers. Threads cannot consume a tile merely because its copy was issued."
+  },
+  {
+    "id": "r-attention-mma",
+    "under": "r-attention-kernel",
+    "file": "attn_mma",
+    "routine": "fa4_mma._body_2q",
+    "title": "fa4_mma two-Q body \u00b7 issue QK and PV work with pipeline waits",
+    "watch_title": "issue QK and PV work with pipeline waits",
+    "watch": "This is the two-Q body when the dispatch/configuration chooses it; one-Q and workspace paths remain guarded alternatives. QK produces score tiles. PV multiplies staged exp(score-minus-running-max) weights by V; correction and final division produce the normalized result. MMA completion and input-slot reuse have separate synchronization events."
+  },
+  {
+    "id": "r-attention-mask",
+    "under": "r-attention-kernel",
+    "file": "attn_softmax",
+    "routine": "fa4_softmax.load_mask_max_impl",
+    "title": "softmax load_mask_max_impl \u00b7 load scores, apply mask and reduce a row maximum",
+    "watch_title": "load scores, apply mask and reduce a row maximum",
+    "watch": "For token5 in the prefix-free example, only key positions0\u20265 remain visible. Masked positions must contribute zero probability even if a tile physically covers more columns."
+  },
+  {
+    "id": "r-attention-exp",
+    "under": "r-attention-kernel",
+    "file": "attn_softmax",
+    "routine": "fa4_softmax.store_exp",
+    "title": "softmax store_exp \u00b7 exponentials, row sums and probability staging",
+    "watch_title": "exponentials, row sums and probability staging",
+    "watch": "Track running maximum, exponentials and sum updates. These values prepare the PV product and correction state; they are not a standalone global score matrix."
+  },
+  {
+    "id": "r-attention-correct",
+    "under": "r-attention-kernel",
+    "file": "attn_correct",
+    "routine": "fa4_correction",
+    "title": "fa4_correction \u00b7 rescale accumulated output as the softmax maximum changes",
+    "watch_title": "rescale accumulated output as the softmax maximum changes",
+    "watch": "alpha=exp(m_old\u2212m_new) rescales previous numerator/denominator contributions. Correction and output readiness keep the fused tiled computation equivalent to the full causal softmax formula."
+  },
+  {
+    "id": "r-router-adapter",
+    "under": "gpu-router-detail",
+    "file": "router_adapter",
+    "routine": "Struct_moe_single_group_router.execute",
+    "title": "Struct_moe_single_group_router.execute \u00b7 bind score/bias readers and outputs",
+    "watch_title": "bind score/bias readers and outputs",
+    "watch": "n_groups1 selects this adapter despite the Python builder name moe_router_group_limited. Output IDs and route weights each have shape[64,8] in the local example."
+  },
+  {
+    "id": "r-router-kernel",
+    "under": "r-router-adapter",
+    "file": "router_gpu",
+    "routine": "single_group_router_kernel",
+    "title": "single_group_router_kernel \u00b7 one warp selects eight experts for one token",
+    "watch_title": "one warp selects eight experts for one token",
+    "watch": "Block1/warp1 owns token5. Each lane owns8 of256 scores. The kernel preserves original scores while biased keys drive selection, then normalizes only selected originals."
+  },
+  {
+    "id": "r-router-local-sort",
+    "under": "r-router-kernel",
+    "file": "router_gpu",
+    "routine": "_sort_by_key_desc",
+    "title": "_sort_by_key_desc \u00b7 order the lane-local candidates",
+    "watch_title": "order the lane-local candidates",
+    "watch": "Each lane locally sorts its retained candidates so its current maximum participates in warp selection. IDs follow their values; tie ordering must preserve the expert identity."
+  },
+  {
+    "id": "r-router-min",
+    "under": "r-router-kernel",
+    "file": "router_gpu",
+    "routine": "_warp_min_u32",
+    "title": "_warp_min_u32 \u00b7 choose the lower expert ID among eligible tied lanes",
+    "watch_title": "choose the lower expert ID among eligible tied lanes",
+    "watch": "Reduction uses lane communication, not a host sort. The tie rule ensures a deterministic ID choice for equal current winner keys in this implementation."
+  },
+  {
+    "id": "r-ep-dispatch-host",
+    "under": "gpu-dispatch-detail",
+    "file": "ep_host",
+    "routine": "ep_fused_dispatch_kernel_api@691",
+    "title": "ep_fused_dispatch_kernel_api \u00b7 bind token format, scaled inputs and dispatch launch",
+    "watch_title": "bind token format, scaled inputs and dispatch launch",
+    "watch": "This overload carries the input-scale reader and selects target grid/block resources. Watch dispatch_kernel binding, shared bytes and n_experts256/top_k8/hidden_size3072 contracts."
+  },
+  {
+    "id": "r-ep-dispatch-device",
+    "under": "r-ep-dispatch-host",
+    "file": "ep_gpu",
+    "routine": "dispatch_kernel",
+    "title": "dispatch_kernel \u00b7 GPU peer packing, signaling and received expert metadata",
+    "watch_title": "GPU peer packing, signaling and received expert metadata",
+    "watch": "Follow rank/peer identity, copy/publish roles, counters, src_info and row_offsets. Capacity allocation does not mean every row contains a valid token\u2013expert assignment."
+  },
+  {
+    "id": "r-ep-publish",
+    "under": "r-ep-dispatch-device",
+    "file": "ep_gpu",
+    "routine": "_publish_peer_stores",
+    "title": "_publish_peer_stores \u00b7 order payload stores before publishing completion",
+    "watch_title": "order payload stores before publishing completion",
+    "watch": "A receiver seeing the completion signal must also see the corresponding payload. The helper selects scope/target-specific ordering; a CTA barrier alone cannot guarantee inter-GPU visibility."
+  },
+  {
+    "id": "r-ep-wait",
+    "under": "r-ep-dispatch-device",
+    "file": "ep_gpu",
+    "routine": "_acquire_wait",
+    "title": "_acquire_wait \u00b7 wait for the required peer counter/value with acquire ordering",
+    "watch_title": "wait for the required peer counter/value with acquire ordering",
+    "watch": "Waiting and reading are ordered by the protocol. This wait does not perform a host-wide synchronize or copy the payload through CPU Python."
+  },
+  {
+    "id": "r-gemm-select",
+    "under": "gpu-gemm-detail",
+    "file": "gemm",
+    "routine": "grouped_matmul_dynamic_scaled_fp8",
+    "title": "grouped_matmul_dynamic_scaled_fp8 \u00b7 select grouped FP8 implementation",
+    "watch_title": "select grouped FP8 implementation",
+    "watch": "Watch targetSM100, dtype/layout checks and umma_shape(64,128,32). Expert IDs/offsets select real grouped segments; this dispatcher is distinct from dense QKV FP8 dispatch."
+  },
+  {
+    "id": "r-gemm-launch",
+    "under": "r-gemm-select",
+    "file": "gemm",
+    "routine": "grouped_matmul_sm100_blockwise_scaled_fp8_persistent",
+    "title": "grouped_matmul_sm100_blockwise_scaled_fp8_persistent \u00b7 descriptors, stage bytes and enqueue",
+    "watch_title": "descriptors, stage bytes and enqueue",
+    "watch": "For the inspected B200 branch grid148, block7\u00d732=224. Dynamic shared bytes include multiple regions; stage count follows the source formula after output/barrier storage reservations."
+  },
+  {
+    "id": "r-gemm-device",
+    "under": "r-gemm-launch",
+    "file": "gemm",
+    "routine": "blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel",
+    "title": "blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel \u00b7 complete persistent CTA body",
+    "watch_title": "complete persistent CTA body",
+    "watch": "Roles use TileScheduler work identities and producer/consumer pipelines. TMA loads shared input, MMA accumulates TMEM, epilogue roles scale/convert/store. Reserved scheduler warp does not establish a separate active scheduling service."
+  },
+  {
+    "id": "r-gemm-scheduler-init",
+    "under": "r-gemm-device",
+    "file": "scheduler",
+    "routine": "TileScheduler.__init__",
+    "title": "TileScheduler.__init__ \u00b7 initialize expert-segment tile traversal",
+    "watch_title": "initialize expert-segment tile traversal",
+    "watch": "Watch row_offsets, expert count, raster order and initial persistent block identity. m_tiles depends on each expert received count Re, not the input batch length on one origin rank."
+  },
+  {
+    "id": "r-gemm-next",
+    "under": "r-gemm-device",
+    "file": "scheduler",
+    "routine": "TileScheduler.fetch_next_work",
+    "title": "TileScheduler.fetch_next_work \u00b7 map the next work ID to expert and output tile",
+    "watch_title": "map the next work ID to expert and output tile",
+    "watch": "Each valid WorkInfo identifies an expert and its m/n tile coordinates. When work is exhausted is_valid/is_done prevents the CTA from processing nonexistent rows."
+  },
+  {
+    "id": "r-gemm-load",
+    "under": "r-gemm-device",
+    "file": "gemm",
+    "routine": "load_AB",
+    "title": "load_AB \u00b7 stage expert-matching A/B chunks and scale values",
+    "watch_title": "stage expert-matching A/B chunks and scale values",
+    "watch": "For gate/up one block tile is[64,128], BK128. Each of24chunks supplies64\u00d7128 input values and matching128\u00d7128 weight values plus scales. Stages may be reused only after consumers release them."
+  },
+  {
+    "id": "r-gemm-partial",
+    "under": "r-gemm-device",
+    "file": "gemm",
+    "routine": "load_AB_partial",
+    "title": "load_AB_partial \u00b7 handle incomplete expert row tiles",
+    "watch_title": "handle incomplete expert row tiles",
+    "watch": "When Re is not a multiple of64, the final row tile is partial. Bounds/partial-copy logic prevents nonexistent received rows from contributing to the expert output."
+  },
+  {
+    "id": "r-gemm-promote",
+    "under": "r-gemm-device",
+    "file": "gemm",
+    "routine": "promote_accumulators",
+    "title": "promote_accumulators \u00b7 apply blockwise scale promotion to partial sums",
+    "watch_title": "apply blockwise scale promotion to partial sums",
+    "watch": "Quantized products need the matching A/B scales. Scale boundaries matter along K; one global scalar cannot replace all blockwise corrections."
+  },
+  {
+    "id": "r-gemm-store",
+    "under": "r-gemm-device",
+    "file": "gemm",
+    "routine": "multi_stage_reg_epilogue",
+    "title": "multi_stage_reg_epilogue \u00b7 read completed accumulators and store valid expert rows",
+    "watch_title": "read completed accumulators and store valid expert rows",
+    "watch": "Wait for the relevant completed TMEM stage, apply the requested output conversion and map rows/columns to this expert segment. Release stages before assigning new work."
+  },
+  {
+    "id": "r-pipeline-init",
+    "under": "gpu-gemm-storage-detail",
+    "file": "pipeline",
+    "routine": "ProducerConsumerPipeline.__init__",
+    "title": "ProducerConsumerPipeline.__init__ \u00b7 initialize separate stage ownership states",
+    "watch_title": "initialize separate stage ownership states",
+    "watch": "The pipeline tracks producer and consumer positions/phases over shared barriers. Empty/full are protocol states, not zero/nonzero tests on matrix data."
+  },
+  {
+    "id": "r-pipeline-produce",
+    "under": "gpu-gemm-storage-detail",
+    "file": "pipeline",
+    "routine": "ProducerConsumerPipeline.produce",
+    "title": "ProducerConsumerPipeline.produce \u00b7 wait for a writable slot, then publish it",
+    "watch_title": "wait for a writable slot, then publish it",
+    "watch": "The producer must not overwrite operands still being consumed. A stage handle binds the chosen index/barrier generation so the copy and signal refer to the same slot."
+  },
+  {
+    "id": "r-pipeline-consume",
+    "under": "gpu-gemm-storage-detail",
+    "file": "pipeline",
+    "routine": "ProducerConsumerPipeline.consume",
+    "title": "ProducerConsumerPipeline.consume \u00b7 wait for readable input then release the slot",
+    "watch_title": "wait for readable input then release the slot",
+    "watch": "Consumer readiness requires the producer publication/transaction condition. After use, signaling/releases let the producer reuse that storage for a later chunk."
+  },
+  {
+    "id": "r-pipeline-producer-step",
+    "under": "gpu-gemm-storage-detail",
+    "file": "pipeline",
+    "routine": "ProducerConsumerPipeline.producer_step",
+    "title": "producer_step \u00b7 advance producer index and phase",
+    "watch_title": "advance producer index and phase",
+    "watch": "Ring wrap changes the generation/phase state. Slot0 for chunk0 and slot0 for a later chunk are the same addresses in different protocol generations."
+  },
+  {
+    "id": "r-pipeline-consumer-step",
+    "under": "gpu-gemm-storage-detail",
+    "file": "pipeline",
+    "routine": "ProducerConsumerPipeline.consumer_step",
+    "title": "consumer_step \u00b7 advance the matching consumer generation",
+    "watch_title": "advance the matching consumer generation",
+    "watch": "Producer and consumer state advance independently but must agree on the generation of each communicated tile. Advancing an index does not perform or finish the underlying copy/MMA."
+  },
+  {
+    "id": "r-phase-step",
+    "under": "gpu-gemm-storage-detail",
+    "file": "tma_state",
+    "routine": "PipelineState.step",
+    "title": "PipelineState.step \u00b7 circular stage index and phase update",
+    "watch_title": "circular stage index and phase update",
+    "watch": "For an illustrative3-stage ring, indices0,1,2 wrap to0 and phase changes. The actual kernel computes its stage count; the ring arithmetic is the same mechanism."
+  },
+  {
+    "id": "r-shared-memory",
+    "under": "gpu-gemm-storage-detail",
+    "file": "gpu_memory",
+    "routine": "external_memory",
+    "title": "external_memory \u00b7 access the launch-provided dynamic shared region",
+    "watch_title": "access the launch-provided dynamic shared region",
+    "watch": "Every thread calling this helper sees the shared region for its CTA. It does not allocate a private full staging array per thread. shared_mem_bytes was supplied by the host launch."
+  },
+  {
+    "id": "r-quantize-host",
+    "under": "gpu-silu-detail",
+    "file": "quant_gpu",
+    "routine": "quantize_dynamic_scaled_fp8",
+    "title": "quantize_dynamic_scaled_fp8 \u00b7 choose groups/warp count and enqueue the quantizer",
+    "watch_title": "choose groups/warp count and enqueue the quantizer",
+    "watch": "With128values/group andSIMD16,8lanes cooperate per group and4groups fit one32lane warp. The source row bound avoids reading capacity-only rows."
+  },
+  {
+    "id": "r-quantize-kernel",
+    "under": "r-quantize-host",
+    "file": "quant_gpu",
+    "routine": "_QuantizeFp8Kernel.__call__",
+    "title": "_QuantizeFp8Kernel.__call__ \u00b7 map block work to live rows and quantization groups",
+    "watch_title": "map block work to live rows and quantization groups",
+    "watch": "The generated input reader may calculate silu(gate)\u00d7up. Values/scales are written for down GEMM, preserving expert-row order and live bounds."
+  },
+  {
+    "id": "r-quantize-groups",
+    "under": "r-quantize-kernel",
+    "file": "quant_gpu",
+    "routine": "_QuantizeFp8Kernel._quantize_warp_groups",
+    "title": "_quantize_warp_groups \u00b7 compute range scales and quantized vector values",
+    "watch_title": "compute range scales and quantized vector values",
+    "watch": "Within each group, reduce max-absolute-value, derive scale and convert values with the selected FP8 rounding/clamping. Different groups can have different scales."
+  },
+  {
+    "id": "r-combine-host",
+    "under": "gpu-combine-detail",
+    "file": "ep_host",
+    "routine": "ep_fused_combine_kernel_api@1482",
+    "title": "ep_fused_combine_kernel_api \u00b7 submit the return-and-weighted-sum kernel",
+    "watch_title": "submit the return-and-weighted-sum kernel",
+    "watch": "Watch hidden_size3072,top_k8,src_info,router weight accessor and output store callback. The host adapter binds the GPU entry; it does not add expert vectors in Python."
+  },
+  {
+    "id": "r-combine-device",
+    "under": "r-combine-host",
+    "file": "ep_gpu",
+    "routine": "combine_kernel",
+    "title": "combine_kernel \u00b7 return, wait and add the eight selected expert contributions",
+    "watch_title": "return, wait and add the eight selected expert contributions",
+    "watch": "For each origin token/channel, accumulate weight[slot]\u00d7expert_result[slot,channel] over eight routes. Completion signaling protects payload visibility before the reduction reads it."
+  },
+  {
+    "id": "r-gather-adapter",
+    "under": "gpu-embedding-detail",
+    "file": "gather_adapter",
+    "routine": "Gather.execute",
+    "title": "Gather.execute \u00b7 bind input, index and output accessors",
+    "watch_title": "bind input, index and output accessors",
+    "watch": "Watch axis=0, input shape[25008,3072], indices[512] and output[512,3072]. input_fn loads the selected weight row; output_fn preserves the original token/channel coordinate and any compatible output fusion."
+  },
+  {
+    "id": "r-gather-wrapper",
+    "under": "r-gather-adapter",
+    "file": "gather_gpu",
+    "routine": "gather@756",
+    "title": "gather \u00b7 forward the accessor contract without CPU prefetch",
+    "watch_title": "forward the accessor contract without CPU prefetch",
+    "watch": "This overload forwards has_prefetch=False and the target to _gather_impl. The index tensor selects vocabulary rows; no weight matrix is multiplied by token IDs."
+  },
+  {
+    "id": "r-gather-body",
+    "under": "r-gather-wrapper",
+    "file": "gather_gpu",
+    "routine": "_gather_impl",
+    "title": "_gather_impl \u00b7 validate shapes and define the per-coordinate callback",
+    "watch_title": "validate shapes and define the per-coordinate callback",
+    "watch": "For axis0 of a rank2 embedding table, the source chooses the target SIMD-width path. CPU error-index bookkeeping is guarded; the GPU callback uses its own bounds contract. Defining gather_elementwise_fn does not invoke it."
+  },
+  {
+    "id": "r-gather-coordinate",
+    "under": "r-gather-body",
+    "file": "gather_gpu",
+    "routine": "gather_elementwise_fn_wrapper",
+    "title": "gather_elementwise_fn_wrapper \u00b7 convert output coordinates into the selected input row",
+    "watch_title": "convert output coordinates into the selected input row",
+    "watch": "For output coordinate(197,d), indices_index=[197], data_index=3 on the owning vocabulary rank, and data_indices=[3,d]. The callback loads input_fn(data_indices), then stores through output_fn at(197,d)."
+  },
+  {
+    "id": "r-gather-dispatch",
+    "under": "gpu-embedding-detail",
+    "file": "elementwise_gpu",
+    "routine": "_elementwise_impl_gpu",
+    "title": "_elementwise_impl_gpu \u00b7 derive block size and choose grid-stride or guarded CLC",
+    "watch_title": "derive block size and choose grid-stride or guarded CLC",
+    "watch": "Watch shape[512,3072], packed_elems_per_row, block_size and use_32bit. B200 has a source default of128 threads here; the define can override it. The CLC branch requires its compile-time flag and target guard; it is not additional work after grid-stride."
+  },
+  {
+    "id": "r-gather-launch",
+    "under": "r-gather-dispatch",
+    "file": "elementwise_gpu",
+    "routine": "_elementwise_impl_gpu_grid_stride",
+    "title": "_elementwise_impl_gpu_grid_stride \u00b7 bind the callable and enqueue it",
+    "watch_title": "bind the callable and enqueue it",
+    "watch": "length=1572864. num_packed_elems=length/SIMD_width when divisible. num_blocks is ceil(num_packed_elems/block_size), capped using SM/thread/wave constants. The callable k retains func and shape; its __call__ runs on the GPU."
+  },
+  {
+    "id": "r-gather-entry",
+    "under": "r-gather-launch",
+    "file": "elementwise_gpu",
+    "routine": "_GridStrideKernel.__call__",
+    "title": "_GridStrideKernel.__call__ \u00b7 grid-stride GPU entry invokes the captured gather callback",
+    "watch_title": "grid-stride GPU entry invokes the captured gather callback",
+    "watch": "tid=thread_idx.x+block_size*block_idx.x; stride=block_size*grid_dim.x. Each idx becomes a tensor coordinate, then self.func[width,alignment] performs the gather. Threads can process several coordinate groups; tail and uneven-row guards preserve bounds."
+  },
+  {
+    "id": "r-embed-allreduce",
+    "under": "gpu-embedding-collective",
+    "file": "allreduce_gpu",
+    "routine": "allreduce@1865",
+    "title": "allreduce \u00b7 choose the per-device collective and output callback",
+    "watch_title": "choose the per-device collective and output callback",
+    "watch": "For eight vocabulary shards, group_size=ngpus=8 and group_start=0. num_bytes=3145728 for BF16[512,3072]. dispatch_select_comm_config considers message bytes and target; peer availability selects P2P versus fallback. Each device writes its own reduced output."
+  },
+  {
+    "id": "r-embed-allreduce-p2p",
+    "under": "r-embed-allreduce",
+    "file": "allreduce_gpu",
+    "routine": "_allreduce_p2p",
+    "title": "_allreduce_p2p \u00b7 signals, tuning and the selected collective enqueue",
+    "watch_title": "signals, tuning and the selected collective enqueue",
+    "watch": "One-stage, two-stage and Lamport paths are guarded choices. rank_sigs order peer payloads; output_lambda receives completed sums. The embedding result is a SUM of shard values, not an average. Actual launch geometry follows dispatch_config."
+  },
+  {
+    "id": "r-tail-head",
+    "under": "trace-tail-detail",
+    "file": "l_linear",
+    "routine": "ColumnParallelLinear.__call__",
+    "title": "ColumnParallelLinear.__call__ \u00b7 local vocabulary products then allgather",
+    "watch_title": "local vocabulary products then allgather",
+    "watch": "Every rank receives the same[8,3072] last-token rows. Shard r returns[8,25008] logits for vocabulary interval[25008r,25008(r+1)); axis=-1 allgather rejoins columns in token-ID order."
+  },
+  {
+    "id": "r-tail-linear",
+    "under": "r-tail-head",
+    "file": "l_linear",
+    "routine": "Linear.__call__",
+    "title": "Linear.__call__ \u00b7 place the declared head weight and invoke linear",
+    "watch_title": "place the declared head weight and invoke linear",
+    "watch": "For this head shard, weight[25008,3072] and x[8,3072] produce[8,25008]. The selected head is unquantized and unbiased; clipping/quantization/bias code remains guarded. Python records the graph; it does not calculate logits while tracing."
+  },
+  {
+    "id": "r-tail-math",
+    "under": "r-tail-linear",
+    "file": "l_linear",
+    "routine": "linear",
+    "title": "linear \u00b7 preserve the unquantized head matmul contract",
+    "watch_title": "preserve the unquantized head matmul contract",
+    "watch": "The no-quantization branch calls ops.matmul(x,weight.T). Logit[t,v]=sum(k=0..3071,x[t,k]*weight[v,k]). This has different M/N dimensions from QKV and can select a different GPU configuration; no QKV grid is copied into the head."
+  }
+]

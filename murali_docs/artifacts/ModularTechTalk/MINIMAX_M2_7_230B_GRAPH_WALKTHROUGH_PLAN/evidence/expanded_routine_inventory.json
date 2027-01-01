@@ -1,0 +1,1017 @@
+[
+  {
+    "id": "r-tokenizer-init",
+    "file": "max/python/max/pipelines/lib/tokenizer.py",
+    "routine": "TextTokenizer.__init__",
+    "line": 618,
+    "statements": 18
+  },
+  {
+    "id": "r-model-config",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "routine": "MiniMaxM2Model._create_model_config",
+    "line": 96,
+    "statements": 29
+  },
+  {
+    "id": "r-config-init",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "routine": "MiniMaxM2Config.initialize_from_config",
+    "line": 128,
+    "statements": 14
+  },
+  {
+    "id": "r-config-scale",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model_config.py",
+    "routine": "MiniMaxM2Config.calculate_attention_multiplier",
+    "line": 80,
+    "statements": 1
+  },
+  {
+    "id": "r-parallel-mode",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "_select_parallelism_mode",
+    "line": 109,
+    "statements": 7
+  },
+  {
+    "id": "r-file-init",
+    "file": "max/python/max/graph/weights/load_safetensors.py",
+    "routine": "SafetensorWeights.__init__",
+    "line": 114,
+    "statements": 22
+  },
+  {
+    "id": "r-file-data",
+    "file": "max/python/max/graph/weights/load_safetensors.py",
+    "routine": "SafetensorWeights.data",
+    "line": 214,
+    "statements": 2
+  },
+  {
+    "id": "r-file-tensor",
+    "file": "max/python/max/graph/weights/load_safetensors.py",
+    "routine": "SafetensorWeights._load_tensor",
+    "line": 191,
+    "statements": 10
+  },
+  {
+    "id": "r-adapt-weights",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/weight_adapters.py",
+    "routine": "convert_safetensor_state_dict",
+    "line": 71,
+    "statements": 26
+  },
+  {
+    "id": "r-graph-spec",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "routine": "MiniMaxM2Model.graph_specs",
+    "line": 206,
+    "statements": 5
+  },
+  {
+    "id": "r-model-object",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2.__init__",
+    "line": 424,
+    "statements": 32
+  },
+  {
+    "id": "r-module-attributes",
+    "file": "max/python/max/nn/layer/layer.py",
+    "routine": "Module.__setattr__",
+    "line": 187,
+    "statements": 14
+  },
+  {
+    "id": "r-block-object",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2TransformerBlock.__init__",
+    "line": 143,
+    "statements": 31
+  },
+  {
+    "id": "r-attn-object",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention.__init__",
+    "line": 60,
+    "statements": 23
+  },
+  {
+    "id": "r-attn-shard",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention.shard",
+    "line": 213,
+    "statements": 30
+  },
+  {
+    "id": "r-moe-object",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2TransformerBlock._get_mlp",
+    "line": 241,
+    "statements": 2
+  },
+  {
+    "id": "r-router-object",
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "routine": "SigmoidTopKRouter.__init__",
+    "line": 62,
+    "statements": 8
+  },
+  {
+    "id": "r-load-state",
+    "file": "max/python/max/nn/layer/layer.py",
+    "routine": "Module.load_state_dict",
+    "line": 489,
+    "statements": 28
+  },
+  {
+    "id": "r-iter-weights",
+    "file": "max/python/max/nn/layer/layer.py",
+    "routine": "Module._iter_named_weights",
+    "line": 702,
+    "statements": 10
+  },
+  {
+    "id": "r-state-dict",
+    "file": "max/python/max/nn/layer/layer.py",
+    "routine": "Module.state_dict",
+    "line": 591,
+    "statements": 9
+  },
+  {
+    "id": "r-ep-init",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPCommInitializer.ep_init",
+    "line": 1343,
+    "statements": 2
+  },
+  {
+    "id": "r-ep-init-module",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPCommInitializer.init_module",
+    "line": 1357,
+    "statements": 24
+  },
+  {
+    "id": "r-ep-init-run",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPCommInitializer.run_init",
+    "line": 1405,
+    "statements": 31
+  },
+  {
+    "id": "r-ep-manager-object",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPBatchManager.__init__",
+    "line": 342,
+    "statements": 12
+  },
+  {
+    "id": "r-trace-spec",
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "routine": "GraphSpec.trace",
+    "line": 114,
+    "statements": 5
+  },
+  {
+    "id": "r-trace-model",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2.trace",
+    "line": 696,
+    "statements": 19
+  },
+  {
+    "id": "r-trace-types",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2.input_types",
+    "line": 639,
+    "statements": 16
+  },
+  {
+    "id": "r-graph-init",
+    "file": "max/python/max/graph/graph.py",
+    "routine": "Graph.__init__",
+    "line": 820,
+    "statements": 47
+  },
+  {
+    "id": "r-trace-forward",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2.__call__",
+    "line": 537,
+    "statements": 23
+  },
+  {
+    "id": "r-add-weight",
+    "file": "max/python/max/graph/graph.py",
+    "routine": "Graph.add_weight",
+    "line": 1619,
+    "statements": 24
+  },
+  {
+    "id": "r-add-op",
+    "file": "max/python/max/graph/graph.py",
+    "routine": "Graph._add_op",
+    "line": 1279,
+    "statements": 2
+  },
+  {
+    "id": "r-add-generated",
+    "file": "max/python/max/graph/graph.py",
+    "routine": "Graph._add_op_generated",
+    "line": 1246,
+    "statements": 11
+  },
+  {
+    "id": "r-transfer",
+    "file": "max/python/max/graph/ops/transfer_to.py",
+    "routine": "transfer_to",
+    "line": 26,
+    "statements": 16
+  },
+  {
+    "id": "r-vocab-forward",
+    "file": "max/python/max/nn/embedding.py",
+    "routine": "VocabParallelEmbedding.__call__",
+    "line": 200,
+    "statements": 4
+  },
+  {
+    "id": "r-vocab-local",
+    "file": "max/python/max/nn/embedding.py",
+    "routine": "VocabParallelEmbedding._per_device_call",
+    "line": 225,
+    "statements": 12
+  },
+  {
+    "id": "r-dp-split",
+    "file": "max/python/max/nn/data_parallelism/split_batch.py",
+    "routine": "split_batch_replicated",
+    "line": 121,
+    "statements": 36
+  },
+  {
+    "id": "r-trace-block",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2TransformerBlock.__call__",
+    "line": 273,
+    "statements": 17
+  },
+  {
+    "id": "r-trace-attention",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention.__call__",
+    "line": 291,
+    "statements": 14
+  },
+  {
+    "id": "r-stack-weights",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention.wqkv",
+    "line": 143,
+    "statements": 4
+  },
+  {
+    "id": "r-stack-scales",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention._qkv_weight_scale",
+    "line": 149,
+    "statements": 10
+  },
+  {
+    "id": "r-quant-qkv",
+    "file": "max/python/max/nn/quant_ops.py",
+    "routine": "quantized_fused_qkv_matmul",
+    "line": 684,
+    "statements": 40
+  },
+  {
+    "id": "r-qnorm-trace",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/layers/attention.py",
+    "routine": "MiniMaxM2Attention._apply_q_rms_norm",
+    "line": 275,
+    "statements": 4
+  },
+  {
+    "id": "r-rms-layer",
+    "file": "max/python/max/nn/norm/rms_norm.py",
+    "routine": "RMSNorm.__call__",
+    "line": 72,
+    "statements": 8
+  },
+  {
+    "id": "r-rms-op",
+    "file": "max/python/max/graph/ops/rms_norm.py",
+    "routine": "rms_norm",
+    "line": 57,
+    "statements": 5
+  },
+  {
+    "id": "r-knorm-trace",
+    "file": "max/python/max/nn/kernels.py",
+    "routine": "rms_norm_key_cache",
+    "line": 6489,
+    "statements": 16
+  },
+  {
+    "id": "r-rope-trace",
+    "file": "max/python/max/nn/kernels.py",
+    "routine": "fused_qk_ragged_rope",
+    "line": 1972,
+    "statements": 20
+  },
+  {
+    "id": "r-attn-trace-op",
+    "file": "max/python/max/nn/kernels.py",
+    "routine": "flash_attention_ragged",
+    "line": 4718,
+    "statements": 50
+  },
+  {
+    "id": "r-post-attention",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2TransformerBlock._post_attention",
+    "line": 352,
+    "statements": 14
+  },
+  {
+    "id": "r-router-trace",
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "routine": "SigmoidTopKRouter.__call__",
+    "line": 106,
+    "statements": 3
+  },
+  {
+    "id": "r-router-logits",
+    "file": "max/python/max/nn/moe/sigmoid_router.py",
+    "routine": "SigmoidTopKRouter._gate_logits",
+    "line": 98,
+    "statements": 1
+  },
+  {
+    "id": "r-ep-forward",
+    "file": "max/python/max/nn/moe/expert_parallel.py",
+    "routine": "_ep_forward",
+    "line": 113,
+    "statements": 110
+  },
+  {
+    "id": "r-ep-dispatch-trace",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPBatchManager.ep_dispatch_all",
+    "line": 1012,
+    "statements": 17
+  },
+  {
+    "id": "r-ep-counts",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPBatchManager._common_grouped_matmul_metadata",
+    "line": 363,
+    "statements": 4
+  },
+  {
+    "id": "r-local-experts",
+    "file": "max/python/max/nn/moe/moe_fp8.py",
+    "routine": "MoEQuantized._local_ep_compute",
+    "line": 449,
+    "statements": 45
+  },
+  {
+    "id": "r-fp8-gemm",
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "routine": "Fp8Strategy.grouped_matmul",
+    "line": 183,
+    "statements": 2
+  },
+  {
+    "id": "r-fp8-activation",
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "routine": "Fp8Strategy.fused_silu_quantize",
+    "line": 222,
+    "statements": 4
+  },
+  {
+    "id": "r-gated-activation",
+    "file": "max/python/max/nn/moe/quant_strategy.py",
+    "routine": "_gated_activation_ops",
+    "line": 116,
+    "statements": 11
+  },
+  {
+    "id": "r-ep-combine-trace",
+    "file": "max/python/max/nn/comm/ep/ep_manager.py",
+    "routine": "EPBatchManager.ep_combine_all",
+    "line": 1076,
+    "statements": 17
+  },
+  {
+    "id": "r-post-mlp",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py",
+    "routine": "MiniMaxM2TransformerBlock._post_mlp",
+    "line": 387,
+    "statements": 14
+  },
+  {
+    "id": "r-compile-init",
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "routine": "compile_and_init_graphs",
+    "line": 183,
+    "statements": 41
+  },
+  {
+    "id": "r-weight-registry",
+    "file": "max/python/max/pipelines/lib/graph_specs.py",
+    "routine": "GraphSpec.weights_registry",
+    "line": 135,
+    "statements": 5
+  },
+  {
+    "id": "r-request-context",
+    "file": "max/python/max/pipelines/lib/tokenizer.py",
+    "routine": "TextTokenizer.new_context",
+    "line": 927,
+    "statements": 11
+  },
+  {
+    "id": "r-encode",
+    "file": "max/python/max/pipelines/lib/tokenizer.py",
+    "routine": "TextTokenizer.encode",
+    "line": 752,
+    "statements": 8
+  },
+  {
+    "id": "r-prompt",
+    "file": "max/python/max/pipelines/lib/tokenizer.py",
+    "routine": "TextTokenizer._generate_prompt_and_token_ids",
+    "line": 815,
+    "statements": 8
+  },
+  {
+    "id": "r-batch-mini",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/batch_processor.py",
+    "routine": "MiniMaxM2BatchProcessor.prepare_initial_token_inputs",
+    "line": 34,
+    "statements": 3
+  },
+  {
+    "id": "r-execute-model",
+    "file": "max/python/max/pipelines/architectures/llama3/model.py",
+    "routine": "LlamaModelBase.execute",
+    "line": 201,
+    "statements": 5
+  },
+  {
+    "id": "r-input-buffers",
+    "file": "max/python/max/pipelines/architectures/minimax_m2/model.py",
+    "routine": "MiniMaxM2Inputs.buffers",
+    "line": 47,
+    "statements": 13
+  },
+  {
+    "id": "r-pipeline-launch",
+    "file": "max/python/max/pipelines/lib/pipeline_variants/text_generation.py",
+    "routine": "TextGenerationPipeline._launch_forward_pass",
+    "line": 733,
+    "statements": 10
+  },
+  {
+    "id": "r-sampler-builder",
+    "file": "max/python/max/pipelines/sampling/sampling.py",
+    "routine": "token_sampler",
+    "line": 392,
+    "statements": 2
+  },
+  {
+    "id": "r-sampler-call",
+    "file": "max/python/max/pipelines/sampling/sampling.py",
+    "routine": "TopKSampler.__call__",
+    "line": 222,
+    "statements": 57
+  },
+  {
+    "id": "r-pipeline-loop",
+    "file": "max/python/max/pipelines/lib/pipeline_variants/text_generation.py",
+    "routine": "TextGenerationPipeline._execute",
+    "line": 594,
+    "statements": 48
+  },
+  {
+    "id": "r-detokenize",
+    "file": "max/python/max/serve/pipelines/incremental_detokenizer.py",
+    "routine": "DecodeStreamDetokenizer.decode",
+    "line": 166,
+    "statements": 9
+  },
+  {
+    "id": "r-rms-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo",
+    "routine": "ReduceRMSNorm.execute",
+    "line": 747,
+    "statements": 11
+  },
+  {
+    "id": "r-rms-body",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "routine": "rms_norm",
+    "line": 47,
+    "statements": 32
+  },
+  {
+    "id": "r-row-launch",
+    "file": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "routine": "launch",
+    "line": 1393,
+    "statements": 8
+  },
+  {
+    "id": "r-row-dispatch",
+    "file": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "routine": "_launch",
+    "line": 1477,
+    "statements": 130
+  },
+  {
+    "id": "r-row-block",
+    "file": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "routine": "_BlockKernel.__call__",
+    "line": 1147,
+    "statements": 6
+  },
+  {
+    "id": "r-row-warp",
+    "file": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "routine": "_WarpKernel.__call__",
+    "line": 1185,
+    "statements": 9
+  },
+  {
+    "id": "r-qkv-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/attention.mojo",
+    "routine": "Struct_fused_qkv_matmul_padded_ragged_scale.execute",
+    "line": 1745,
+    "statements": 2
+  },
+  {
+    "id": "r-qkv-generic",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "generic_fused_qkv_matmul_kv_cache_paged_ragged_scale",
+    "line": 296,
+    "statements": 5
+  },
+  {
+    "id": "r-qkv-ragged",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "_fused_qkv_matmul_kv_cache_ragged_scale",
+    "line": 696,
+    "statements": 10
+  },
+  {
+    "id": "r-qkv-impl",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "_fused_qkv_matmul_kv_cache_ragged_impl_scale",
+    "line": 1164,
+    "statements": 90
+  },
+  {
+    "id": "r-qkv-scratch",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "_matmul_blockwise_scaled_fp8_common",
+    "line": 2508,
+    "statements": 6
+  },
+  {
+    "id": "r-qkv-fp8-launch",
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "routine": "blockwise_scaled_fp8_with_epilogue",
+    "line": 2261,
+    "statements": 25
+  },
+  {
+    "id": "r-qkv-store",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "_store_fused_qkv_element",
+    "line": 868,
+    "statements": 26
+  },
+  {
+    "id": "r-knorm-body",
+    "file": "max/kernels/src/nn/kv_cache.mojo",
+    "routine": "rms_norm_kv_cache_ragged_paged",
+    "line": 2538,
+    "statements": 45
+  },
+  {
+    "id": "r-rope-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/attention.mojo",
+    "routine": "Struct_fused_qk_rope_ragged_paged.execute",
+    "line": 2631,
+    "statements": 3
+  },
+  {
+    "id": "r-rope-wrapper",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "generic_fused_qk_rope_bshd_paged_ragged",
+    "line": 3719,
+    "statements": 8
+  },
+  {
+    "id": "r-rope-body",
+    "file": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "routine": "fused_qk_rope_ragged",
+    "line": 302,
+    "statements": 80
+  },
+  {
+    "id": "r-rope-q",
+    "file": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "routine": "rope_q_proj",
+    "line": 111,
+    "statements": 33
+  },
+  {
+    "id": "r-rope-k",
+    "file": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "routine": "rope_k_cache",
+    "line": 217,
+    "statements": 19
+  },
+  {
+    "id": "r-rope-value",
+    "file": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "routine": "rope_value",
+    "line": 39,
+    "statements": 4
+  },
+  {
+    "id": "r-rope-pair",
+    "file": "max/kernels/src/nn/fused_qk_rope.mojo",
+    "routine": "get_safetensors_idx",
+    "line": 72,
+    "statements": 1
+  },
+  {
+    "id": "r-attention-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/attention.mojo",
+    "routine": "Struct_mha_ragged_paged_scalar_args.execute",
+    "line": 2783,
+    "statements": 1
+  },
+  {
+    "id": "r-attention-wrapper",
+    "file": "max/kernels/src/nn/kv_cache_ragged.mojo",
+    "routine": "generic_flash_attention_kv_cache_ragged",
+    "line": 3861,
+    "statements": 13
+  },
+  {
+    "id": "r-attention-sm100",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/dispatch.mojo",
+    "routine": "mha_sm100_dispatch",
+    "line": 365,
+    "statements": 218
+  },
+  {
+    "id": "r-attention-entry",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "routine": "SM100MHA2Q.kernel",
+    "line": 305,
+    "statements": 1
+  },
+  {
+    "id": "r-attention-entry-body",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "routine": "SM100MHA2Q._entry_body",
+    "line": 340,
+    "statements": 8
+  },
+  {
+    "id": "r-attention-kernel",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo",
+    "routine": "SM100MHA2Q._kernel_impl",
+    "line": 432,
+    "statements": 104
+  },
+  {
+    "id": "r-attention-load",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/load_warp.mojo",
+    "routine": "fa4_load",
+    "line": 57,
+    "statements": 424
+  },
+  {
+    "id": "r-attention-mma",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/mma_warp.mojo",
+    "routine": "fa4_mma._body_2q",
+    "line": 1769,
+    "statements": 167
+  },
+  {
+    "id": "r-attention-mask",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/softmax_warp.mojo",
+    "routine": "fa4_softmax.load_mask_max_impl",
+    "line": 2930,
+    "statements": 52
+  },
+  {
+    "id": "r-attention-exp",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/softmax_warp.mojo",
+    "routine": "fa4_softmax.store_exp",
+    "line": 3049,
+    "statements": 193
+  },
+  {
+    "id": "r-attention-correct",
+    "file": "max/kernels/src/nn/attention/gpu/nvidia/sm100/correction_warp.mojo",
+    "routine": "fa4_correction",
+    "line": 41,
+    "statements": 127
+  },
+  {
+    "id": "r-router-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/kernels.mojo",
+    "routine": "Struct_moe_single_group_router.execute",
+    "line": 2356,
+    "statements": 4
+  },
+  {
+    "id": "r-router-kernel",
+    "file": "max/kernels/src/nn/moe.mojo",
+    "routine": "single_group_router_kernel",
+    "line": 1330,
+    "statements": 77
+  },
+  {
+    "id": "r-router-local-sort",
+    "file": "max/kernels/src/nn/moe.mojo",
+    "routine": "_sort_by_key_desc",
+    "line": 1288,
+    "statements": 22
+  },
+  {
+    "id": "r-router-min",
+    "file": "max/kernels/src/nn/moe.mojo",
+    "routine": "_warp_min_u32",
+    "line": 1271,
+    "statements": 3
+  },
+  {
+    "id": "r-ep-dispatch-host",
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "routine": "ep_fused_dispatch_kernel_api@691",
+    "line": 691,
+    "statements": 36
+  },
+  {
+    "id": "r-ep-dispatch-device",
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "routine": "dispatch_kernel",
+    "line": 5999,
+    "statements": 36
+  },
+  {
+    "id": "r-ep-publish",
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "routine": "_publish_peer_stores",
+    "line": 317,
+    "statements": 4
+  },
+  {
+    "id": "r-ep-wait",
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "routine": "_acquire_wait",
+    "line": 272,
+    "statements": 9
+  },
+  {
+    "id": "r-gemm-select",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "grouped_matmul_dynamic_scaled_fp8",
+    "line": 2932,
+    "statements": 40
+  },
+  {
+    "id": "r-gemm-launch",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "grouped_matmul_sm100_blockwise_scaled_fp8_persistent",
+    "line": 2597,
+    "statements": 78
+  },
+  {
+    "id": "r-gemm-device",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "blackwell_gmm_tma_umma_warp_specialized_blockwise_fp8_kernel",
+    "line": 1996,
+    "statements": 181
+  },
+  {
+    "id": "r-gemm-scheduler-init",
+    "file": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "routine": "TileScheduler.__init__",
+    "line": 171,
+    "statements": 11
+  },
+  {
+    "id": "r-gemm-next",
+    "file": "max/kernels/src/linalg/grouped_matmul_tile_scheduler.mojo",
+    "routine": "TileScheduler.fetch_next_work",
+    "line": 212,
+    "statements": 31
+  },
+  {
+    "id": "r-gemm-load",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "load_AB",
+    "line": 999,
+    "statements": 39
+  },
+  {
+    "id": "r-gemm-partial",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "load_AB_partial",
+    "line": 1191,
+    "statements": 29
+  },
+  {
+    "id": "r-gemm-promote",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "promote_accumulators",
+    "line": 1634,
+    "statements": 108
+  },
+  {
+    "id": "r-gemm-store",
+    "file": "max/kernels/src/linalg/grouped_matmul_sm100_blockwise_fp8.mojo",
+    "routine": "multi_stage_reg_epilogue",
+    "line": 1363,
+    "statements": 101
+  },
+  {
+    "id": "r-pipeline-init",
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "routine": "ProducerConsumerPipeline.__init__",
+    "line": 126,
+    "statements": 5
+  },
+  {
+    "id": "r-pipeline-produce",
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "routine": "ProducerConsumerPipeline.produce",
+    "line": 358,
+    "statements": 1
+  },
+  {
+    "id": "r-pipeline-consume",
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "routine": "ProducerConsumerPipeline.consume",
+    "line": 380,
+    "statements": 1
+  },
+  {
+    "id": "r-pipeline-producer-step",
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "routine": "ProducerConsumerPipeline.producer_step",
+    "line": 284,
+    "statements": 4
+  },
+  {
+    "id": "r-pipeline-consumer-step",
+    "file": "max/kernels/src/structured_kernels/pipeline.mojo",
+    "routine": "ProducerConsumerPipeline.consumer_step",
+    "line": 268,
+    "statements": 4
+  },
+  {
+    "id": "r-phase-step",
+    "file": "max/kernels/src/layout/tma_async.mojo",
+    "routine": "PipelineState.step",
+    "line": 655,
+    "statements": 9
+  },
+  {
+    "id": "r-shared-memory",
+    "file": "max/mojo/max/gpu/memory/memory.mojo",
+    "routine": "external_memory",
+    "line": 827,
+    "statements": 3
+  },
+  {
+    "id": "r-quantize-host",
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "routine": "quantize_dynamic_scaled_fp8",
+    "line": 392,
+    "statements": 31
+  },
+  {
+    "id": "r-quantize-kernel",
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "routine": "_QuantizeFp8Kernel.__call__",
+    "line": 711,
+    "statements": 41
+  },
+  {
+    "id": "r-quantize-groups",
+    "file": "max/kernels/src/linalg/fp8_quantization.mojo",
+    "routine": "_QuantizeFp8Kernel._quantize_warp_groups",
+    "line": 628,
+    "statements": 34
+  },
+  {
+    "id": "r-combine-host",
+    "file": "max/kernels/src/shmem/ep.mojo",
+    "routine": "ep_fused_combine_kernel_api@1482",
+    "line": 1482,
+    "statements": 39
+  },
+  {
+    "id": "r-combine-device",
+    "file": "max/kernels/src/shmem/ep_comm.mojo",
+    "routine": "combine_kernel",
+    "line": 6255,
+    "statements": 31
+  },
+  {
+    "id": "r-gather-adapter",
+    "file": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
+    "routine": "Gather.execute",
+    "line": 2043,
+    "statements": 7
+  },
+  {
+    "id": "r-gather-wrapper",
+    "file": "max/kernels/src/nn/gather_scatter.mojo",
+    "routine": "gather@756",
+    "line": 756,
+    "statements": 1
+  },
+  {
+    "id": "r-gather-body",
+    "file": "max/kernels/src/nn/gather_scatter.mojo",
+    "routine": "_gather_impl",
+    "line": 829,
+    "statements": 19
+  },
+  {
+    "id": "r-gather-coordinate",
+    "file": "max/kernels/src/nn/gather_scatter.mojo",
+    "routine": "gather_elementwise_fn_wrapper",
+    "line": 600,
+    "statements": 29
+  },
+  {
+    "id": "r-gather-dispatch",
+    "file": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "routine": "_elementwise_impl_gpu",
+    "line": 828,
+    "statements": 39
+  },
+  {
+    "id": "r-gather-launch",
+    "file": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "routine": "_elementwise_impl_gpu_grid_stride",
+    "line": 482,
+    "statements": 10
+  },
+  {
+    "id": "r-gather-entry",
+    "file": "max/mojo/max/algorithm/backend/gpu/elementwise.mojo",
+    "routine": "_GridStrideKernel.__call__",
+    "line": 425,
+    "statements": 22
+  },
+  {
+    "id": "r-embed-allreduce",
+    "file": "max/kernels/src/comm/allreduce.mojo",
+    "routine": "allreduce@1865",
+    "line": 1865,
+    "statements": 24
+  },
+  {
+    "id": "r-embed-allreduce-p2p",
+    "file": "max/kernels/src/comm/allreduce.mojo",
+    "routine": "_allreduce_p2p",
+    "line": 1489,
+    "statements": 45
+  },
+  {
+    "id": "r-tail-head",
+    "file": "max/python/max/nn/linear.py",
+    "routine": "ColumnParallelLinear.__call__",
+    "line": 733,
+    "statements": 2
+  },
+  {
+    "id": "r-tail-linear",
+    "file": "max/python/max/nn/linear.py",
+    "routine": "Linear.__call__",
+    "line": 517,
+    "statements": 9
+  },
+  {
+    "id": "r-tail-math",
+    "file": "max/python/max/nn/linear.py",
+    "routine": "linear",
+    "line": 566,
+    "statements": 20
+  }
+]

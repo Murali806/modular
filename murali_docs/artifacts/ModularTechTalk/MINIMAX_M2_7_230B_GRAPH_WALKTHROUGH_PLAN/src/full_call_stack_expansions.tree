@@ -1,0 +1,662 @@
+@@ startup
+@startup-tokenizer CPU tokenizer ownership · construction, chat formatting and token-ID contract
+  TextTokenizer wraps the checkpoint tokenizer; its Python object remains on the host.
+  The model declares 200064 embedding/head rows. Valid token IDs must fit that model bound even when tokenizer metadata has a different vocabulary count.
+  Retain tokenizer, configured maximum length, EOS IDs and chat-template settings before processing requests.
+  A tokenizer constructor may read tokenizer/config files; it does not allocate the embedding matrix on the GPU.
+  Request-time encode/new_context is expanded under E; startup defines the reusable service object.
+@startup-config Configuration → dimensions → parallel ownership
+  Read hidden_size=3072, head_dim=128, Q heads=48 and KV heads=8 as independent values.
+    3072/48=64 is not the head width; this model has an explicit 128-channel head.
+    Query projection expands 3072 input features to 6144 query features.
+    K and V each contract/project the same input to 1024 features.
+  Every one of the 62 decoder layers owns 256 expert networks; there is no dense-only first layer in this selected MiniMax construction.
+    256×62=15872 expert networks across the complete model.
+    Each expert has gate/up/down weights; selecting eight experts does not reduce stored expert count.
+    shared_intermediate_size=0 means no extra always-on shared expert in this checkpoint.
+  DP attention means complete heads/attention weights are replicated; the token rows belong to different requests on different ranks.
+    EP means expert weights are distributed; a token may need experts on other ranks.
+    Vocabulary parallelism means embedding and head rows/columns are partitioned, even though attention uses DP.
+  The example's eight local batches are each [64,3072]; they are not eight copies of the same 64 input tokens.
+  Configuration for capacity, page count and communication buffers is distinct from the current request's live row count.
+
+@@ load
+@load-file-map Follow one safetensors shard and one named tensor all the way to its Buffer
+  SafetensorWeights builds a tensor-name → file-index map and retains file handles.
+    A file can contain many tensors; one mapping can back several non-overlapping tensor slices.
+    The data section starts after the header; each tensor's offsets locate its bytes inside that section.
+    dtype and shape turn those bytes into a typed Buffer view; names remain necessary to associate the right weights.
+  Example checkpoint key: model.layers.7.block_sparse_moe.experts.35.w1.weight.
+    Adapter key: layers.7.mlp.experts.35.gate_proj.weight.
+    Declared logical shape: [1536,3072]; FP8 value payload: 4718592 bytes = 4.5 MiB.
+    With 128×128 FP32 scale blocks: [12,24] scale values = 288×4 = 1152 bytes, before any packing/alignment.
+    Value storage and scale storage are separate named parameters; both are required for the expert dot products.
+  The mapped host Buffer is associated with the module declaration by name.
+    _weight_values stores concrete values; Weight retains shape/dtype/device/name metadata.
+    The symbolic graph later references the name; INIT resolves that name to the loaded Buffer and prepares GPU storage.
+  {MEM:Host file mapping → typed host Buffer → registry → device preparation → kernel tensor view}.
+    No checkpoint matrix entries are read by Python every time a token passes through the layer.
+    Touching mapped pages can fault file data into RAM; that is separate from a host-to-device copy.
+@load-complete All learned weights must take the same ownership path
+  Embedding table: embed_tokens.weight[200064,3072]; each vocabulary shard has 25008 rows.
+  Per-layer input and post-attention gammas: two independent vectors[3072].
+  Per-layer Q/K gammas: q_norm.weight[6144] and k_norm.weight[1024].
+  Attention matrices: Q[6144,3072], K/V[1024,3072], O[3072,6144].
+  Router: gate_score.weight[256,3072]; correction_bias[256].
+  Every expert: gate/up[1536,3072], down[3072,1536]; all relevant FP8 scales accompany them.
+  Final norm.weight[3072] (the final gamma) and lm_head.weight[200064,3072] are distinct from block parameters and the untied embedding.
+  RoPE coefficients, runtime activations, KV buffers and peer counters are not learned checkpoint weights.
+
+@@ objects
+@object-modules How Module attributes become checkpoint names
+  Assigning a child Module to an attribute records it as a sublayer; assigning a Weight records a weight declaration.
+    self.layers[7].self_attn.q_proj.weight → layers.7.self_attn.q_proj.weight.
+    self.layers[7].input_layernorm.weight → layers.7.input_layernorm.weight.
+    self.layers[7].mlp.experts[35].gate_proj.weight → that expert's complete registry key.
+  A LayerList supplies numeric path components. A reused class does not imply shared weight identity.
+  Weight name is the identity used by mo.constant_external and runtime registry association.
+  Shard objects retain device-local declarations/aliases and the configured sharding strategy.
+    DP attention shards keep complete query/KV projections and use local request rows.
+    EP shards keep local expert sets; rank1 owns expert IDs32…63 in the illustrated contiguous assignment.
+    Expert35 is therefore local expert3 on rank1; the router still returns global expert ID35.
+@object-attention Construct MiniMaxM2Attention and its four Linear children
+  Retain rope, head counts, layer_idx, cache parameters, dtype, devices, scale and epsilon.
+  q_weight_dim=128×48=6144; kv_weight_dim=128×8=1024.
+  q_norm and k_norm are raw Weight gamma declarations so their sharding can match complete projections.
+  q_proj/k_proj/v_proj/o_proj are separate Linear objects with separate learned parameters.
+    Q/K/V consume the same normalized X row; their output-feature counts differ.
+    O consumes concatenated attention heads, hence in_dim=6144 and out_dim=3072.
+  wqkv is a property that records concat in Q→K→V order during tracing; it is not a fourth learned matrix in the checkpoint.
+@object-moe Construct the router and every expert before any routing decision exists
+  SigmoidTopKRouter owns score projection and correction bias; its runtime result is eight expert IDs and eight weights per token.
+  MoEQuantized selects a strategy consistent with the checkpoint encoding.
+    FP8 strategy supplies quantization, grouped matmul and activation/quantization interfaces.
+    The strategy object defines how to construct graph operations; it does not run GPU instructions during __init__.
+  self.experts retain independent expert child modules and their weight names.
+  Sharding distributes whole expert weights for EP; it does not divide one expert's output across eight ranks in this selected mode.
+  gate/up joining preserves two separate learned transforms; SiLU(gate)×up is computed after their dot products.
+
+@@ ep-init
+@ep-init-detail Communication resources exist before per-layer dispatch
+  EPCommInitializer establishes device communication state and buffers shared by the participating ranks.
+  EPBatchManager is the graph-building interface that wraps those resources as input leaves and maps dispatch/combine results.
+  Counters, send/receive storage, completion signals and token metadata are separate from the 32 local experts' weights.
+  All ranks must agree on hidden_size=3072, top_k=8, expert ownership and token format.
+  Initial resource creation is not repeated as a fresh Python allocation for every expert call.
+  Runtime dispatch refreshes protocol state and uses current routing counts; it does not reuse yesterday's token assignments.
+
+@@ setup-kv
+@kv-pool-setup Layer/head/page dimensions and buffer ownership
+  Each DP device holds its requests' paged KV storage and metadata.
+    There are 62 layer selectors and separate key/value selectors in the pool's logical address map.
+    Each token contributes 8×128 K values and 8×128 V values per layer.
+    BF16 example: 2×8×128×2=4096 bytes/token/layer; across62 layers =253952 bytes=248 KiB/token.
+    This is live KV payload arithmetic; pool capacity, pages, alignment and allocator reserve can require more memory.
+  Page size is a cache configuration. The example page size16 below teaches address arithmetic; it is not asserted as the recipe's actual page size.
+    cache_pos=64 gives logical_page4, slot0 if page_size16.
+    lookup_table[request,4]=physical_page11 redirects this write to page11's token slot0.
+  get_key_cache(layer_idx) and get_value_cache(layer_idx) create address views over that storage.
+    The K/V selector distinguishes the two regions; constructing either view copies neither region.
+    A kernel receives these views and metadata; Python request/module objects are not kernel parameters.
+
+@@ trace
+@trace-entry-detail GraphSpec → trace → symbolic inputs → forward → Graph.output
+  GraphSpec includes the callable trace entry and the concrete weights registry.
+  Graph input types describe dtype, rank, symbolic dimensions and device for each flat operand.
+    tokens: token IDs; offsets: ragged sequence boundaries; DP split information: per-device request slices.
+    KV leaves: storage, lookup table, lengths and layout metadata; signal leaves: collective ordering state.
+    EP leaves: peer buffers/counters and metadata used by the communication adapter.
+  Graph creates block arguments with those types. forward reads Graph.inputs and records TensorValues.
+  Entering a Module's __call__ executes Python graph construction once for this trace.
+    It constructs operations and result handles, not actual token logits.
+    The final graph outputs identify logits TensorValues for later compiled execution.
+  Subgraph/grouped-layer settings can package several layer calls, while each layer's weight and KV selectors remain distinct.
+@trace-chains Device chains make mutation order explicit
+  Pure numeric dependencies already order QKV inputs before their consumers.
+  Mutable KV writes also need an ordering token because buffers can be read/written through aliases/views.
+    current_chain → QKV/cache op → chain1 → K norm → chain2 → RoPE → chain3 → attention.
+  ops.inplace_custom passes the current device chain and replaces it with the custom op's returned chain.
+    The replacement updates graph state for the next side-effecting op; it does not copy a numerical tensor.
+    Two independent devices have distinct device chains until a multi-device collective/EP op joins their dependencies.
+  Chain edges become runtime readiness/order constraints; they are not a global barrier after every arithmetic operation.
+
+@@ trace-weights
+@trace-weight-detail Expand Graph.add_weight's name/type/placement work
+  Force initial host placement for ordinary unaliased external weights; retain real alias metadata for explicitly aliased declarations.
+  Look up graph._weights[name]; same name/declaration can reuse the existing symbolic weight.
+    A different Weight object claiming an existing conflicting identity is an error, even if some values happen to match.
+  Build TensorType(dtype,shape,CPU) for initial external storage, then insert mo.constant_external near the graph-body start.
+    Name layers.7.self_attn.q_proj.weight requests the corresponding Q tensor, not another similarly shaped expert weight.
+    align=1 is the minimum supplied alignment guarantee, not one-byte tensor size.
+  Record the _GraphWeight declaration/result pair in graph._weights.
+  If target device differs, weight_tensor.to(target) records rmo/mo transfer with a chain result.
+    The symbolic transfer output has the same logical shape and dtype on the destination device.
+    Transfer nodes for Q, K and V initially describe their own tensors; a later concat/INIT plan may combine or reuse storage.
+  At runtime a kernel's pointer/view refers to prepared device storage; the kernel does not resolve a Python checkpoint-name dictionary itself.
+
+@@ trace-embed
+@trace-embedding-detail Vocabulary interval masking → gather → SUM collective
+  For rank1, start=25008 and end=50016. Token ID25011 maps to local_id=3.
+  mask=(id>=start)&(id<end). For non-owned IDs, use a valid masked gather index, then multiply the gathered row by zero.
+  Each device contributes a [512,3072] tensor; exactly one device contributes each token's real embedding row.
+    SUM allreduce assembles the complete embedding values; it is not averaging eight replicas.
+  split_batch_replicated then produces local [64,3072] rows according to request boundaries.
+    Row5 on rank3 corresponds to global input row197 in this example: 3×64+5.
+    This mapping is request packing, not vocabulary sharding.
+  The graph specifies device placement for tokens/weights and collective signal dependencies before execution.
+
+@@ trace-layer
+@trace-block-detail The complete per-layer object call and its two retained residuals
+  xs[r] is the layer input on rank r. Keep xs live while computing attention on its normalized version.
+  input_layernorm_shards[r](xs[r]) → norm_xs[r]; attention_shards[r](norm_xs[r],cache,offsets,freqs) → attn_outs[r].
+  _post_attention in DP_EP returns xs[r]+attn_outs[r] → hs[r].
+    TP branches have different collectives; they are visible source guards, not extra work added to DP_EP.
+  post_attention_layernorm_shards[r](hs[r]) → norm_outs[r]; retain hs[r] for the second residual.
+  fetch_buffers(ep_inputs) binds the shared EP manager to this invocation's flat resource leaves.
+  forward_moe_sharded_layers runs router → dispatch → experts → combine.
+  _post_mlp in DP_EP returns hs[r]+mlp_outs[r]; rebind ties symbolic result shapes back to the input contract.
+    rebind changes the compiler's shape relationship; it is not a new arithmetic projection.
+  Pass the result to layer8; this repeats until layer61, with separate learned parameters at each index.
+
+@@ trace-qkv
+@trace-qkv-detail Weight orientation, FP8 scales and output ownership
+  Q rows occupy stored Wstack[0:6144,0:3072]. K rows occupy[6144:7168,0:3072]; V rows occupy[7168:8192,0:3072].
+  Transpose is logical: X[64,3072] × Wstack.T[3072,8192] → C[64,8192].
+    C[t,c]=sum(k=0…3071, X[t,k]×Wstack[c,k]).
+    c=1700 is Q; c=6400 is K with kv_col256 → head2/channel0; c=7424 is V with kv_col256.
+  FP8 values represent quantized magnitudes. Input and weight scales restore the real product per quantization block.
+    Real contribution for a shared scale block is scale_A×scale_B×sum(qA×qB).
+    Do not multiply an entire row by one scalar when source quantization uses multiple K/output blocks.
+  quantized_fused_qkv_matmul records the selected custom operation and its cache side effects.
+    Q is returned as an activation result; K/V output coordinates are mapped into their cache destinations.
+    The selected SM100 FP8 implementation can materialize scratch and launch a separate epilogue.
+  Joining weight rows saves expressing three graph matmuls; it preserves all Q/K/V dot products and their order.
+
+@@ trace-qnorm
+@trace-qnorm-detail One RMS statistic spans the complete Q projection
+  Reshape Q[64,48,128] to[64,6144] without changing which head/channel each value represents.
+  For token5: v=sum(h=0…47,d=0…127,Q[5,h,d]^2)/6144.
+  inverse_rms=1/sqrt(v+1e-6); Qnorm[5,h,d]=Q[5,h,d]×inverse_rms×gamma_Q[128h+d].
+    All48 heads of token5 share the same inverse RMS; each coordinate has its own learned gamma.
+    Token6 has its own statistic. This is not a mean across different tokens.
+  Restore the [64,48,128] view for RoPE and attention.
+
+@@ trace-knorm
+@trace-knorm-detail Full K-projection reduction through paged-cache readers
+  Current K values already reside at their cache positions after QKV's store epilogue.
+  per_head_norm=False gives width8×128=1024 for each current token row.
+  Input callback maps logical row/channel to request, position, KV head and physical page.
+    Compute one inverse RMS over all eight cached K heads for that token.
+    Output callback writes the gamma-scaled values back to the same current-token K locations.
+  Existing prefix K values were normalized when originally appended; they are not normalized again on every decode step.
+  Chain ordering prevents RoPE/attention from reading the unnormalized current K values.
+
+@@ trace-rope
+@trace-rope-detail Position, head-local pairing and the unrotated suffix
+  For our first prefill, local token5 has cache_pos5. At the next decode, the new token has cache_pos64.
+  hq13 uses Q channels1664…1791; hk2 uses K channels256…383 within the K projection.
+  Within either head, rotate pairs(j,j+32), j=0…31; the remaining channels64…127 are copied/preserved.
+    theta_j=position×5000000^(−2j/64).
+    out[j]=in[j]cos(theta_j)−in[j+32]sin(theta_j).
+    out[j+32]=in[j]sin(theta_j)+in[j+32]cos(theta_j).
+  Q and K use the same positional rule but different vector values and possibly different head indices.
+  Q stores to the current-query tensor. K stores through its persistent paged-cache view. V has no RoPE update.
+  interleaved=False selects the split-half pairing inside the 64-channel rotary prefix.
+
+@@ trace-attn
+@trace-attention-detail Six queries share one K/V head; they still produce six separate outputs
+  Query heads12…17 all read K/V head2; they do not share their query vectors or their softmax probabilities.
+  For hq13, token5: score[p]=dot(Q[5,13,:],Kcache[p,2,:])/sqrt(128).
+  Causal visibility in this prefill is p=0…5. Future positions6…63 are masked.
+  Probability[p]=exp(score[p]−max)/sum_visible exp(score−max).
+  Output[5,13,d]=sum_visible Probability[p]×Vcache[p,2,d].
+  Other heads/tokens compute their own row statistics and weighted sums.
+  Conceptual score shape[48,64,64] explains the math; the fused implementation need not write that full tensor to global memory.
+  Reshape all head outputs to[64,6144], then WO[3072,6144] projects them back to hidden width3072.
+
+@@ trace-router
+@trace-router-detail Routing is a small projection followed by selection
+  U[64,3072] × Wrouter.T[3072,256] → logits[64,256].
+  s[t,e]=sigmoid(logits[t,e]); selection_key[t,e]=s[t,e]+correction_bias[e].
+  Find the eight largest keys, with the kernel's tie rule. Keep their global expert IDs.
+  For selected expert e: weight[t,e]=s[t,e]/sum_selected s[t,*] when normalization is enabled.
+    The correction bias changes who gets selected; it is not directly added to mixture weights.
+    There is no softmax across all256 experts in this sigmoid router.
+  A different hidden vector on decode can choose a completely different expert set.
+
+@@ trace-dispatch
+@trace-dispatch-detail Route identity, duplication and received-row packing
+  One token produces eight token–expert assignments, not eight model tokens with separate sequence positions.
+  Example token(origin_rank3,local_row5) chooses global experts[2,35,68,101,134,167,200,233].
+    Destination ranks are[0,1,2,3,4,5,6,7] for the illustrated ownership intervals.
+    Each destination retains origin rank,row and route slot so the result can return correctly.
+  Dispatch packs hidden values and required quantization metadata into communication storage.
+  Receiver groups rows by local expert; row_offsets delimit each expert's live segment.
+    Receive row index is not necessarily the original sequence row.
+    The same input token can occupy several received segments, one for each selected expert.
+  Global512 tokens×8=4096 assignments. Average per-rank assignments512 is only a uniform-distribution estimate.
+  Device live counts/offsets drive grouped GEMM. CPU capacity metadata does not report observed runtime routing balance.
+
+@@ trace-experts
+@trace-expert-detail Follow token5 through expert35 only
+  Receiver rank1 selects local expert3's weights using expert_ids and segment offsets.
+  Gate G[1536]=U[3072]×Wgate.T; Up P[1536]=U[3072]×Wup.T.
+  Z[j]=(G[j]/(1+exp(−G[j])))×P[j], j0…1535.
+  Expert output Y[3072]=Z[1536]×Wdown.T[1536,3072].
+    Every output coordinate sums1536 nonlinear intermediate contributions.
+    This expert's output is not yet the final MoE result; seven other selected experts also contribute.
+  Grouped GEMM processes many expert segments together while keeping expert IDs, weights and row ranges separate.
+  Gate/up can be joined along output rows so one matmul returns [G|P]; SiLU uses the first half and multiplies the matching second half.
+
+@@ trace-combine
+@trace-combine-detail Return to the original DP token and apply router weights
+  For coordinate d: MoE[5,d]=sum(slot0…7,route_weight[5,slot]×expert_output[slot,d]).
+  The returned metadata restores origin_rank3, local_row5 and each route slot regardless of arrival order.
+  Synthetic illustration: scores[.9,.8,.7,.6,.5,.4,.3,.2], expert coordinates[10,20,…80].
+    Sum of scores4.4; weighted numerator156; final coordinate156/4.4=35.45454545.
+    These are teaching values, not measured MiniMax routing or checkpoint outputs.
+  Add the retained post-attention residual H1[5,d] only after the weighted expert sum is formed.
+
+@@ trace-tail
+@trace-tail-detail Last-row gather, final gamma and vocabulary columns
+  The last prefill row for each local request is row63. Return_n_logits settings can request a different output selection.
+  Gather last rows locally, then allgather the eight request rows →[8,3072] on each rank.
+  Final norm has its own gamma[3072]; it is applied after all62 decoder blocks.
+  Each ColumnParallelLinear shard computes [8,25008] logits for its vocabulary interval.
+  Allgather along the vocabulary axis reconstructs [8,200064] in global token-ID order.
+  Convert logits to the requested FP32 output contract; the decoder graph returns device logits.
+  Sampling and CPU detokenization belong to subsequent calls, not to this Linear.__call__.
+
+@@ compile-entry
+@compiler-input-detail What the compiler can and cannot know at this point
+  Static contract: hidden/head/expert dimensions, dtype encodings, target devices, graph operation attributes and learned-weight names.
+  Dynamic invocation values: token IDs, actual batch packing, cache lengths/page tables and which experts the router chooses.
+  TensorValue results are SSA values: each producer owns a result and its users name that result.
+    Replacing one operation rewires use-def edges while preserving the required result type/semantics.
+    A result shape[64,8192] describes its eventual value; it is not proof the matrix has already been computed.
+  Buffer aliases and effect chains accompany numeric data dependencies through lowering.
+  The native boundary owns pass execution, code generation and executable resources; the Python Layer objects have already served their graph-building purpose.
+
+@@ compile-mo
+@compiler-rmo-detail General graph operations become more specific legal operations
+  RMO matmul can describe vector promotion, broadcasting and rank-general cases.
+    Here X and W.T are two-dimensional at the selected GEMM boundaries; legalization can produce a direct MO matrix product.
+    %old and %new can both have the same [M,N] tensor type while being results of different operations.
+    replaceAllUsesWith reconnects consumers to %new; it neither copies C elements nor launches GEMM.
+  Gather legalization preserves vocabulary axis0 and the local masked index tensor.
+    It must not reinterpret vocabulary-row selection as selecting hidden channels.
+  Reduction contracts preserve epsilon, row width, compute dtype and cast order.
+    Q RMS width6144 and K RMS width1024 cannot be silently replaced by per-head width128 RMS.
+  Quantized QKV remains tied to FP8 scale semantics and Q/cache output mapping.
+  Stateful custom operations preserve cache/communication chains even if surrounding pointwise expressions simplify.
+@compiler-mo-stages Each decoder family still has a distinct operation contract
+  Embedding: ID bounds/mask → gather → masked output → collective sum → DP row slice.
+  Pre-norm: reduce squared values across3072 → reciprocal root → gamma scale.
+  QKV: join declarations/scales → quantized matmul → Q result and current-token K/V stores.
+  Q/K post-projection norm: full widths6144/1024, with the K variant mutating paged cache.
+  RoPE: frequency construction independent of tokens; position indexing depends on cache length and request row.
+  Attention: causal GQA,48 query heads and8 shared KV heads, scaled dot products and weighted V.
+  MoE: sigmoid logits, biased selection/unbiased weights, multi-device dispatch, grouped expert math and combine.
+  Tail: last-row gather → final norm → local vocabulary product → vocabulary allgather → dtype conversion.
+  These operations may share lower-level building blocks without becoming the same operation or sharing their learned parameters.
+@compiler-pass-order Read the actual registered pass sequence, not just dialect names
+  [[l_compiler|void M::MO::buildMoPipeline|buildMoPipeline → MO optimization and legalization]]
+    [[l_q_rmo_legalize|struct LowerMatmul|LowerMatmul.matchAndRewrite handles rank-general RMO input]]
+      Determine rank, promoted/broadcasted operand shapes and result type.
+      [[l_q_rmo_legalize|matmul = MO::MatmulOp::create|Use MO::MatmulOp for the legal non-batched product]]
+      [[l_q_rmo_legalize|matmul = MO::BatchMatmulOp::create|Batch cases instead use MO::BatchMatmulOp]]
+      [[l_q_rmo_legalize|rewriter.replaceAllUsesWith(op, matmul)|Reconnect every consumer from the old op to the replacement result]]
+        MiniMax examples: router[64,3072]×[3072,256] and vocabulary head[8,3072]×[3072,25008].
+        The FP8 QKV/grouped custom operations retain their own lowering contracts; this RMO example does not imply they all pass through this exact rewrite.
+    Constant shape/coefficient calculations can simplify here, while actual request rows/routing remain dynamic.
+
+@@ compile-map
+@compiler-accessors Explain the input/output callbacks before choosing a GPU launch
+  A tensor access becomes an indexed load/store or a region computing values at requested coordinates.
+    Gather reader(t,d) requests embedding[local_id[t],d].
+    RMSNorm reader(row,col) loads hidden values; its reducer accumulates FP32/compute-type squares.
+    K-norm reader(row,col) resolves request/token/page/head/channel before loading K.
+    QKV writer(t,c,value) maps c into Q or the correct K/V cache region.
+    FP8 SiLU/quantizer reader(row,j) can compute silu(gate[row,j])×up[row,j] before group quantization.
+  Fusion composes compatible indexed regions around supported kernel contracts.
+    A fused output writer does not imply arbitrary fused inputs; plain InputTensor operands require a readable tensor layout.
+    Inter-device communication and in-place KV mutation impose order that a fusion cannot remove.
+  A graph operation can lower to a host routine that submits multiple GPU kernels.
+    Selected FP8 QKV: quantization/preparation, GEMM scratch, then mapped output/cache stores.
+    Attention may use workspace/correction paths based on its dispatch guards.
+  Exact firing of optional compiler fusions requires dumped compiled IR; this source reader identifies contracts and permitted transformations.
+@compiler-map-passes MAP passes establish legal accesses and output destinations
+  [[l_compiler|MAP::createFuseKernels|FuseKernels → compose compatible producers/consumers]]
+    Gate/up SiLU expressions can become a quantizer input reader only if the selected access/kernel contracts admit that fusion.
+    Cache side effects still need ordered access; crossing the K store/norm/RoPE boundary is not ordinary pure pointwise fusion.
+  [[l_compiler|MAP::createAllocateAccumulatingBuffers|AllocateAccumulatingBuffers → provide legal accumulation storage]]
+    Reductions/accumulating writes require suitable destinations; a symbolic reduction result alone is not a raw pointer.
+  [[l_compiler|MAP::createRaiseBackContiguousViews|RaiseBackContiguousViews → normalize compatible view structure]]
+    A logical transpose/view does not necessarily allocate/copy. Layout requirements of the eventual implementation constrain materialization.
+  [[l_compiler|MAP::createOutlineStructuredKernelBodies|OutlineStructuredKernelBodies → capture structured bodies]]
+  [[l_compiler|MAP::createLoopInvariantViewMotion|LoopInvariantViewMotion → move eligible view construction outside loops]]
+    A view's address/shape can be invariant even when the tensor values are runtime data.
+    Hoisting a descriptor is different from treating token-dependent values as constants.
+
+@@ compile-mogg
+@compiler-abi-detail Typed routines replace Layer-object references
+  ReduceRMSNorm receives typed input/output accessors, gamma and compile-time/runtime parameters.
+  Ragged QKV adapter receives activation/weight/scale tensors and cache metadata, not self.self_attn.
+  RoPE adapter reconstructs cache views and captures position/frequency metadata in its callback.
+  Single-group router receives score/bias readers plus ID/weight output tensors.
+  EP routines receive multiple device contexts and peer-buffer views; expert matmul receives segment offsets and expert IDs.
+  ConformCallOperands ensures argument rank/layout/access contracts agree with the implementation signature.
+    A symbolic tensor slice may need a materialized contiguous buffer if a chosen ABI cannot read that layout.
+    Read-only weight tensors and mutable KV/output buffers have different alias/access constraints.
+  OutlineRoutines identifies callable code and captures. Sharing code across62 layers does not merge their weight or cache instances.
+@compiler-mogg-passes Structured regions become typed callable routines
+  [[l_compiler|MAP::createMAPToMOGG|MAPToMOGG → lower settled MAP regions into MOGG calls]]
+    The routine gets explicit operands and captures; a closed-over Python object is not an implicit runtime argument.
+  [[l_compiler|MOGG::createLegalizeRowwiseKernels|LegalizeRowwiseKernels → supported rowwise contracts]]
+    Preserve each site's width3072/6144/1024, dtype and reduction/transform ordering.
+  [[l_compiler|MOGG::createConformCallOperands|ConformCallOperands → match ranks, layouts and access modes]]
+    Read-only weights, mutable output tensors and callback bodies must match the registered implementation signature.
+  [[l_compiler|MOGG::createOutlineRoutines|OutlineRoutines → outline callable implementations]]
+  [[l_compiler|MOGG::createWrapFuncsWithTrace|WrapFuncsWithTrace → instrument callable boundaries when configured]]
+    Trace instrumentation wraps execution events; it does not establish measured timing in this offline HTML.
+
+@@ compile-mgp
+@compiler-storage-detail Logical tensor footprint versus allocation/lifetime
+  mo.constant_external becomes a registry-backed resource with shape/dtype/alignment/alias metadata.
+  mo.transfer's destination needs storage and copy ordering; createOutputStorage determines an appropriate destination handle.
+  ConcatInPlace can change how a joined tensor is physically produced; it does not change Q→K→V output-feature order.
+  ExecInvariantCodeMotion can move constant weights/scales/transfers/position preparation into INIT.
+    Runtime-dependent hidden tensors, router IDs, cache positions and received expert segments remain in EXECUTE.
+  Memory reuse depends on liveness: a residual input cannot be overwritten while its later add still needs it.
+    H0 lives until the attention residual; H1 lives through MoE until its residual.
+    Weight/cache/EP buffers outlive individual GEMM scratch and normalization temporaries.
+  FP8 value payloads: WQ18 MiB, WK3 MiB, WV3 MiB; Wstack24 MiB, excluding scales.
+    Expert gate/up/down are4.5 MiB each; one expert13.5 MiB;32 local experts432 MiB per layer before scales.
+    These are tensor payloads, not a measured allocator trace or complete device-memory total.
+  Dynamic received-row counts use device offsets and capacity bounds; allocated capacity may exceed live compute rows.
+  Device dependencies ensure initialization copies finish before executable kernels read the prepared weights.
+@compiler-mgp-passes Concrete storage planning and execution-invariant work
+  [[l_mogg_mgp|LogicalResult MOGraphLowering::lower(MO::ConstantExternalOp|Lower ConstantExternalOp with its registry identity and storage metadata]]
+    Learned name → typed value/resource contract → runtime registry association.
+  [[l_mogg_mgp|LogicalResult MOGraphLowering::lower(MO::TransferOp|Lower TransferOp from symbolic tensor movement to destination storage/copy work]]
+    [[l_mogg_mgp|opLoweringState.createOutputStorage(inChain|createOutputStorage ties the destination to its incoming dependency]]
+    H2D placement of WQ is a resource preparation action; it is not the kernel's shared-memory tile load.
+  [[l_compiler|MGP::createConcatInPlacePass|ConcatInPlacePass considers joined tensor storage]]
+    WQ/WK/WV values must remain in Q→K→V row order even if writes target slices of one joined allocation.
+  [[l_compiler|MGP::createExecInvariantCodeMotionPass|ExecInvariantCodeMotion moves eligible request-invariant work into INIT]]
+    Weight/scales/position coefficients can be invariant; router top8 and received row counts are not.
+  [[l_compiler|MGP::createSimpleBufferReusePass|SimpleBufferReuse follows invariant motion in this pass sequence]]
+    The source explicitly orders hoisting before reuse because reuse can block hoisting.
+    Any reuse must respect live residuals, outputs, aliases and device dependencies.
+
+@@ compile-code
+@compiler-generated-detail Host wrappers, callbacks and GPU-specialized entries
+  EmitMojo constructs typed shape/view wrappers around lowered buffers and calls registered implementations.
+    Input callback bodies contain fused coordinate calculations/loads supported by the ABI.
+    Output callback bodies implement dtype conversion, residual expressions or cache mapping when permitted.
+  JIT specializes compile-time dtypes, rank/layout, target and algorithm parameters.
+  Host routines retain runtime decisions that depend on actual shapes, strides or routing metadata.
+    Example: scale-stride alignment guard can choose a grouped-GEMM fallback before enqueue.
+    Example: attention prefill/decode shapes can change workspace/partition choices.
+  GPU code compilation emits the device entry and its callees; ctx.enqueue_function in the host routine submits that entry later.
+  Compile-time evaluation/unrolling is not computation of actual model tokens.
+    A comptime K-loop fixes instruction structure; its loads still consume runtime tensor values on the GPU.
+  Kernel code, constants/resources and invocation dependencies are packaged separately from checkpoint weight payloads.
+@compiler-code-passes Outline asynchronous calls, resolve resources and emit Mojo
+  [[l_compiler|MOGG::createSequenceFusion|SequenceFusion considers eligible execution sequences]]
+    Grouping compatible work does not remove the program's required numeric/effect dependencies.
+  [[l_compiler|MOGG::createOutlineAsyncRoutines|OutlineAsyncRoutines represents asynchronous callable work]]
+  [[l_compiler|MOGG::createLookupConstantResources|LookupConstantResources resolves constant-resource references]]
+    This is where resource identity and generated implementation operands are connected in the lowered program.
+  [[l_compiler|MOGG::createMergeIdenticalFuncs|MergeIdenticalFuncs can share identical generated code bodies]]
+    Same code body across layers does not imply identical layer weights or cache positions.
+  [[l_compiler|MOGG::createAddTryExceptBlocks|AddTryExceptBlocks preserves runtime error propagation paths]]
+  [[l_compiler|MOGG::createEmitMojo(emitMojoOptions)|EmitMojo emits the typed wrappers and callback bodies]]
+  [[l_compiler|MOGG::createJitCompileKernels|JitCompileKernels compiles the selected dependency closure]]
+    Runtime kernel submission occurs only when the compiled host routine later invokes the device context.
+  [[l_compiler|MOGG::createStripKernelDecls|StripKernelDecls removes no-longer-needed declarations after code resources are prepared]]
+
+@@ compile-mef
+@compiler-mef-detail Serialized dependency program and AsyncRT execution state
+  MEF stores callable primitive references, resource descriptors, shape information and dependency edges.
+  INIT handles invariant resources; EXECUTE binds each request's input buffers and starts the invocation graph.
+  AsyncValue represents readiness/error/value state; its consumers become runnable when dependencies are satisfied.
+    Ready does not mean the CPU has downloaded the tensor's contents.
+    Device work can be ordered on streams/events while host routines complete submission.
+  A native primitive may call a Mojo host adapter, which enqueues one or several device entries.
+    One primitive invocation is not automatically the entire62-layer decoder.
+    The whole executable traverses the dependency program containing those primitives.
+  Sampling is a separate graph/executable consuming decoder logits; it can use the same compiler/runtime machinery.
+@compiler-mef-source The final program uses primitive calls and dependencies
+  [[l_compiler|ErrorOr<BufferRef> M::MO::convertMGPToMEF|convertMGPToMEF → serialize executable program/resources]]
+  [[l_mef||MEFModel implementation retains compiled model resources and execution metadata]]
+  [[l_invokable||MEFInvokable connects the executable to per-invocation runtime state]]
+  [[l_async||AsyncValue implements value/readiness/error state used by dependent work]]
+    Buffer lifetime must extend through its final asynchronous consumer, not just through host enqueue return.
+    A ready error propagates through the runtime; the reader does not replace failures with fake successful outputs.
+
+@@ initialization
+@initialization-detail Registry association and actual device memory readiness
+  GraphSpec.weights_registry returns the concrete loaded values indexed by the names emitted during trace.
+  session.load/compiled INIT associates those values with executable resources and validates required contracts.
+  Device allocation obtains storage in device/global memory; CPU→GPU transfers populate it according to the compiled preparation plan.
+    Attention DP replicas need full attention weights on each rank.
+    EP experts populate only the owned local expert sets on each rank.
+    Embedding/head shards populate their vocabulary intervals.
+  Joined weight/scales and positional coefficients may be prepared once for reuse across executions.
+  Shared memory, registers and TMEM are allocated/assigned for resident kernel work; they are not host checkpoint Buffers.
+  Successful initialization publishes dependencies required by request execution.
+  Allocation/copy failures prevent a ready model; the lesson does not claim successful GPU initialization on this CPU host.
+
+@@ request
+@request-tokenizer-detail Request encoding → validated ID list → request context
+  Apply chat template when the request is a chat conversation; raw text and already-tokenized inputs follow their own guards.
+  tokenizer.encode returns integer IDs on the CPU; check their range before embedding gather can use them.
+  Build per-request EOS/stop tracking and maximum-generation-length state.
+  Preserve request boundaries while packing a batch: offsets[0]=0, offsets[i+1]−offsets[i]=tokens in request i.
+  CPU tokenization is not GPU embedding. The embedding stage consumes these IDs later.
+@request-pack-detail Batch preparation and placement
+  Scheduler supplies requests/prefix state; the batch processor constructs typed token/offset Buffers.
+  DP split metadata partitions complete requests; signals/KV/EP leaves follow the graph's flat input order.
+  Host→device staging moves token IDs/required metadata; model weights are already initialized.
+  prepare_initial_token_inputs returns MiniMaxM2Inputs, whose buffers property flattens references in the traced order.
+  A wrong dtype/device/order is a runtime contract error even when the Python list has the right length.
+@request-model-detail Execute the compiled graph, not 62 Python forwards
+  PipelineModel.execute calls its compiled Model with prepared buffers.
+  Native execution creates output handles and invocation state, then executes dependency-ready primitives.
+  A host adapter obtains stream/context and concrete tensor views; the kernel sees those views and scalar metadata.
+  Keep request Buffer owners alive until dependent GPU work has finished using them.
+
+@@ execute
+@host-device-detail The four separate events around a kernel enqueue
+  HOST: choose target routine/configuration and bind parameters to the GPU entry.
+  HOST: ctx.enqueue_function[kernel](args,grid_dim,block_dim,shared_mem_bytes) submits launch work.
+  DEVICE: blocks execute loads, reductions/MMA, synchronization and stores according to the entry.
+  COMPLETION: dependency/stream state makes outputs safe for downstream work.
+    Host enqueue return alone is not kernel completion.
+    Host Buffer existence alone is not permission to read unfinished GPU writes.
+  Later CPU-visible selected IDs require device→host transfer/read readiness; intermediate hidden tensors normally stay device-resident.
+
+@@ gpu-pre
+@gpu-norm-detail Per-thread partial sums become one row's RMS
+  Input row t=5 contains3072 values. Threads load assigned vector groups and sum their squares in the selected compute type.
+  Warp reduction combines lane partials; block reduction may combine several warp partials through shared storage.
+  Barrier/shuffle choices follow the selected rowwise kernel; they are not inferred from matrix width alone.
+  All cooperating threads need the same completed row statistic before writing scaled elements.
+  mean_square=sum_square/3072; inv_rms=rsqrt(mean_square+1e-6).
+  Output coordinate c applies the matching gamma[c], then the configured cast/multiply ordering.
+  Distinct token rows have independent reductions; no reduction mixes row5 and row6.
+
+@@ gpu-embedding
+@gpu-embedding-detail Follow one gathered embedding row through the callback and GPU traversal
+  Example token ID25011 belongs to vocabulary rank1, whose interval is[25008,50016).
+  That rank's local embedding row is3; gather axis0 replaces an output token coordinate with this weight-row index.
+    For global token row197 and channel d: indices_fn(197) returns3; input_fn(3,d) loads one embedding value.
+    output_fn(197,d,value) writes that token's activation coordinate, including a compatible fused epilogue if present.
+    The graph's ownership mask makes non-owning vocabulary ranks contribute zero for the same token.
+  Gather.execute defines input/index/output callbacks, then gather → _gather_impl defines gather_elementwise_fn.
+    Defining these callbacks on the host does not yet read token values; the GPU traversal later invokes them.
+  elementwise dispatch selects a traversal; the grid-stride path binds _GridStrideKernel and submits it with ctx.enqueue_function.
+    Each thread receives scalar/SIMD coordinate groups and advances by grid stride until its work is covered.
+    For shape[512,3072], there are1572864 values; SIMD width controls values per callback, not the number of hidden features.
+    The source's B200 block-size default is128 in this dispatcher; compile-time defines and guarded traversal paths can change it.
+    Grid size comes from packed work and the dispatcher's capacity cap; it is not one CUDA thread per matrix value.
+@gpu-embedding-collective The vocabulary owner and the DP request owner can be different GPUs
+  SUM allreduce combines eight partial[512,3072] tensors; each token row has one vocabulary owner's contribution.
+    With BF16 values the logical tensor payload is512×3072×2=3145728bytes=3MiB per rank.
+    Peer pointers/signals and tuning choose one-stage/two-stage or guarded fallback work; no CPU sum is implied.
+  Each rank gets the replicated embedding result, then DP request splitting selects its local64 rows.
+    Rank3 selects global rows192…255; global row197 becomes its local row5.
+    Vocabulary rank1 supplied this embedding, while DP rank3 runs its attention and retains its request's KV cache.
+  Reducing partial embedding tensors is different from the MoE combine sum: this sums shard contributions, not eight expert predictions.
+
+@@ gpu-qkv
+@gpu-qkv-detail Inside the scaled ragged QKV host implementation
+  Reconstruct typed paged-cache views from supplied buffers, strides, page table and lengths.
+  Build input/weight scale arguments and the output writer; current token positions come from offsets and cache lengths.
+  The selected FP8 path can allocate scratch[64,8192] in the output dtype.
+    BF16 scratch footprint64×8192×2=1048576 bytes=1 MiB.
+    This scratch is not the 24 MiB FP8 weight tensor or the persistent KV pool.
+  Submit the selected SM100 matmul, then run the mapped elementwise epilogue over scratch results.
+  For output(t,c), writer maps c into Q, K or V; cache writes select this layer, request page and head/channel.
+  The explicit source code below separates scratch allocation, kernel submission and output storage.
+
+@@ gpu-knorm
+@gpu-knorm-detail Read and write the same current-token K addresses
+  get_batch_from_row_offsets identifies request bi containing the logical input row.
+  ti=row−offsets[bi]; cache_pos=cache_length[bi]+ti.
+  For flattened K column c: head=c//128; channel=c%128.
+  k_cache.load(bs=bi,tok_idx=cache_pos,head_idx=head,head_dim_idx=channel) supplies the rowwise reader.
+  Reduce over1024 values, multiply gamma_K and store through k_cache.store at the matching address.
+  This is a cache view/callback over existing memory, not a newly allocated [T,8,128] K copy.
+
+@@ gpu-rope
+@gpu-rope-detail GPU callback coordinates and its helper calls
+  Traversal domain is (local T, Q heads+KV heads, head channels) = (64,56,128).
+    Heads0…47 select Q; heads48…55 select the eight cached K heads.
+    SIMD width groups adjacent coefficient/channel work; actual grid/block choice comes from the traversal dispatcher.
+  rope_fn resolves batch_idx, local token_idx and post_seq_idx before selecting frequency coefficients.
+  For the selected non-interleaved partial path, has_nope_prefix=True.
+    First64 channels load actual coefficients; Q suffix channels use identity coefficients to preserve their values.
+    K suffix needs no rewrite: the callback returns for that unchanged cached region.
+  rope_q_proj arranges the matching split-half pairs, calls rope_value and stores Q output.
+  rope_k_cache loads cached K pairs, applies the same rotation and writes the same paged positions.
+  Generic source branches for position_ids/interleaved/full-RoPE stay guarded; this MiniMax example uses cache-derived positions and the64-channel prefix.
+
+@@ gpu-attn
+@gpu-attention-detail Host dispatch → SM100 entry → warp-specialized work
+  Dispatch checks head size/layout/mask/target and actual sequence shapes before selecting a kernel configuration.
+  SM100MHA2Q.kernel passes concrete views/state into its device implementation.
+  Load warp moves Q and paged K/V tiles into shared staging and signals transfer readiness.
+  MMA warp performs QKᵀ and PV tensor-core work over ready tiles.
+  Softmax warps apply scale/causal masking, update maxima/sums and prepare probabilities.
+  Correction warps keep accumulated outputs consistent when the running maximum changes.
+  Shared/TMEM pipeline barriers communicate operand, probability and accumulator readiness between roles.
+  The kernel's guarded role branches specify actual warp IDs; a role name is not a claim that every warp performs the same matrix tile.
+@gpu-online-softmax-detail Why contributions from multiple key tiles need correction
+  Maintain running m=max(score), l=sum(exp(score−m)), o=sum(exp(score−m)×V).
+  For a new tile with maximum mt: m_new=max(m,mt); alpha=exp(m−m_new).
+  Rescale previous l and o by alpha; add new tile's exp(score−m_new) terms and weighted V terms.
+  At the end output=o/l for each query/channel.
+    Masked/future keys contribute zero probability.
+    Keeping this running state avoids storing the entire conceptual score/probability matrix in global memory.
+  Shared KV heads reduce cached storage; query-specific scores and normalization remain distinct for each of48 heads.
+
+@@ gpu-router
+@gpu-router-detail Thread/block ownership of the single-group top8
+  Four token warps per block →128 threads/block; for local64tokens →16 blocks.
+  block1 owns tokens4,5,6,7. Warp1 in that block owns token5.
+  Each lane l loads expert IDs4l…4l+3 and128+4l…131+4l.
+    Across32 lanes this covers all256 experts exactly once.
+    Each lane retains eight keys and the original unbiased scores/IDs.
+  Sort local candidates by key; each top-k round reduces the current lane heads to a warp winner.
+  Equal-key ties select the lower expert ID according to the kernel's reduction rule.
+  Remove that winner, repeat eight rounds, then normalize only the eight retained original scores.
+  Lanes responsible for output slots store topk_ids[token,slot] and router_weights[token,slot].
+
+@@ gpu-dispatch
+@gpu-dispatch-detail Peer dispatch protocol and ownership of the packed rows
+  Host adapter binds the token format, peer pointers, counters and target-dependent launch dimensions.
+  GPU dispatch counts destinations/experts and determines packing offsets for the live assignments.
+  Copy roles move hidden values/scales plus source identity into peer-visible send/receive storage.
+  Publishing completion requires the source protocol's memory fence/order and signal updates.
+  Receiving roles wait until the required producer payload is visible before reading it.
+  Receiver creates expert-grouped row ranges and records expert_ids/source metadata for compute and combine.
+  Block barrier coordinates a single CTA; it is not a substitute for cross-device publication/completion signaling.
+  Empty expert segments produce no real expert rows even when capacity has been allocated for them.
+
+@@ gpu-gemm
+@gpu-gemm-detail Select, launch and schedule the exact grouped FP8 path
+  grouped_matmul_dynamic_scaled_fp8 receives values/scales, expert offsets/IDs, shapes and context.
+  SM100 selected MMA shape(64,128,32), CTA group1 → block tile(64,128,128).
+  Gate/up problem per expert: A[Re,3072] × Wgate_up.T[3072,3072] → [Re,3072].
+    Row tiles=ceil(Re/64); column tiles=3072/128=24; K chunks=3072/128=24.
+    Re is that expert's live routed-row count, not the global token count512.
+  Persistent grid148 and block224threads are chosen by the inspected B200 source branch.
+    Grid size is resident work-queue participation, not total output tile count.
+    One CTA advances through more than one (expert,m_tile,n_tile) work item until no valid work remains.
+  TMA descriptors describe global tensor shapes/strides and shared tile movement; they do not contain a duplicate weight matrix.
+  Scale-stride alignment can choose the documented fallback; empty workloads skip launch.
+@gpu-gemm-storage-detail One CTA's shared staging and TMEM accumulator lifetime
+  external_memory obtains the base address of the launch-provided dynamic shared region.
+  Compute offsets for A stages, B stages, scales, output staging and barrier/scheduler bookkeeping.
+  An FP8 input stage term is64×128+128×128+64×4+2×8=24848bytes in this source calculation.
+  Actual stage count comes from available shared memory after other storage has been reserved.
+  Stage indices wrap while phase/generation state distinguishes successive uses of the same addresses.
+  MMA accumulates into TMEM in this selected Blackwell kernel; epilogue roles later read/convert/store the result.
+    TMEM is not the global output matrix and not a private full128×128 accumulator per CUDA thread.
+@gpu-gemm-pipeline-detail What one input K chunk contributes to the same output tile
+  For output tile rows0…63, columns256…383, chunk j reads A[0:64,128j:128j+128].
+  Matching stored expert weights are output rows256…383 and input features128j…128j+127.
+  Logical product is A[64,128]×B[128,128] → one contribution[64,128].
+  MMA depth32 divides one128-feature chunk into four depth steps.
+  Keep the same accumulated output tile across24 input chunks for gate/up; down has12 chunks because K=1536.
+  Consumer waits for ready operands; producer waits until the selected shared slot is released before reusing it.
+  The selected role loops call fetch_next_work on their TileScheduler. The reserved scheduler warp alone does not imply an active separate work-stealing service.
+@gpu-gemm-epilogue-detail Finish one expert/output tile before changing work identity
+  Apply blockwise scale promotion/correction at its required granularity.
+  Wait until tensor-core writes are visible to the epilogue's accumulator reads.
+  Convert the finished output to the requested dtype and store only valid rows/columns for this expert segment.
+  Release accumulator/shared stages according to the producer/consumer protocol.
+  Fetch the next valid tile; do not carry the old tile's sum into a different expert or output rectangle.
+
+@@ gpu-silu
+@gpu-silu-detail Gate/up pairing, quantization groups and the down projection
+  Joined matmul output has3072 features: gate0…1535 and up1536…3071.
+  For j0…1535: activated[j]=silu(joined[j])×joined[1536+j].
+  Fp8Strategy records activation ops feeding row-bounded quantization; _QuantizeFp8Kernel uses the generated input reader.
+  With128-value groups, each group computes max-absolute-value/range scale then writes quantized values and its scale.
+    FP8 rounding/clamping means this is a quantized approximation of real SwiGLU math.
+  Live row bound comes from expert offsets, so padding/capacity rows are not mistaken for real routed tokens.
+  Down grouped GEMM multiplies1536 activation features by each expert's own down weights to produce3072 outputs.
+
+@@ gpu-combine
+@gpu-combine-detail Return synchronization and eight-term coordinate reduction
+  For each received expert row, source metadata identifies origin device, token row and route slot.
+  Return the expert vector through peer buffers; publish its completion only after required stores are ordered.
+  Origin waits for every selected route it must consume.
+  Threads own output-coordinate groups and add eight weighted expert values for each coordinate.
+    This is a sum across expert routes, distinct from the inner1536-term down-projection dot products.
+  Store the resulting local MoE tensor; residual addition consumes the retained H1 tensor on the same DP rank.
+
+@@ gpu-tail
+@gpu-tail-detail Why the final head is not the same workload as the QKV matmul
+  Prefill decoder has64rows/rank, but last-row selection gives one row/request before allgather.
+  Each local vocabulary head sees8request rows and25008 output vocabulary columns.
+  Its input K width3072 matches hidden width; QKV output width8192 is unrelated to vocabulary width200064.
+  A different M/N shape can select a different GEMM/GEMV/tuning branch; reuse of Linear does not guarantee reuse of the identical launch.
+  Gather vocabulary shards in correct rank/interval order so logit column i still denotes token ID i.
+  FP32 output conversion prepares the sampler contract, not a CPU copy of all logits.
+
+@@ return
+@sample-setup-detail A separate sampler graph consumes decoder logits
+  Sampling inputs include logits, temperature/top-k/top-p or greedy settings and random state as required by the request.
+  Build/compile the sampler separately; at invocation it consumes device logits from the completed decoder output.
+  Greedy argmax and stochastic sampling are different guarded policies.
+  MoE top8 selection chose expert networks; vocabulary sampling chooses the next token ID. They must not be conflated.
+@return-host-detail Selected-ID readback, incremental decoding and the next request state
+  The pipeline obtains selected token IDs and copies/reads the result on the host when CPU request handling needs it.
+  Synchronize/read readiness before to_numpy or detokenization uses those bytes.
+  Incremental detokenizer buffers incomplete text/UTF-8 output as needed and emits completed text pieces.
+  Update stop/EOS state and committed cache length. Release completed request resources according to the owning managers.
+  Next decode uses the retained model resources and KV prefix, with new input IDs and dynamic shapes.

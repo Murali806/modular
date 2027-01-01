@@ -70,10 +70,15 @@ def source(alias, needle='', label=None):
     path = FILES[alias]
     text = (ROOT / path).read_text()
     lines = text.splitlines()
-    hits = [i + 1 for i, s in enumerate(lines) if needle in s] if needle else [1]
+    exact = re.fullmatch(r'@(\d+)', needle)
+    hits = [int(exact[1])] if exact else ([i + 1 for i, s in enumerate(lines) if needle in s] if needle else [1])
     if not hits:
         raise ValueError(f'Missing source anchor {alias}: {needle!r}')
     line = hits[0]
+    if not 1 <= line <= len(lines):
+        raise ValueError(f'Source line out of range: {alias}:{line}')
+    if exact:
+        needle = lines[line-1].strip()
     USED[alias] = (path, text)
     LINKS.append(dict(alias=alias, path=path, needle=needle, line=line))
     return (f'<a class="source" href="deep_sources.html?file={alias}&amp;line={line}#L{line}" '
@@ -146,10 +151,12 @@ def render_tree(root, comments):
         ident = node['ident'] or f'call-{len(inventory)}'
         inventory.append(dict(id=ident, parent=parent, depth=depth, label=node['label']))
         label = inline(node['label'])
+        if node.get('source_alias'):
+            label += ' ' + source(node['source_alias'], '@'+str(node['source_line']), 'SOURCE · L'+str(node['source_line']))
         note_html = ''.join(f'<details class="comment"><summary>Comments · {title}</summary><div>{body}</div></details>'
                             for title, body in comments.get(ident, []))
         children = ''.join(visit(c, depth+1, ident) for c in node['children'])
-        return (f'<li id="{ident}" style="--depth:{depth};--rail:var(--c{depth % 8})">'
+        return (f'<li id="{ident}" style="--depth:{depth};--rail:var(--depth-{depth})">'
                 f'<div class="call">{label}</div>{note_html}' +
                 (f'<ul>{children}</ul>' if children else '') + '</li>')
     rendered = '<ul class="call-tree">' + visit(root, 0, '') + '</ul>'
@@ -171,7 +178,7 @@ def header(title, links):
 <div class="controls"><label>Jump <select id="jump"><option value="">Choose a point</option>{''.join(f'<option value="{i}">{t}</option>' for i,t in links)}</select></label>
 <button id="close-notes" type="button">Close comments</button><label>Find <input id="find" type="search" placeholder="Q norm, transfer, expert…"></label><button id="find-next" type="button">Next</button><output id="find-count"></output></div>
 <p class="legend"><mark class="hl-ir">COMPILER</mark> <mark class="hl-mem">MEMORY</mark> <mark class="hl-gpu">KERNEL / GPU</mark> <mark class="hl-sync">ORDER / SYNC</mark> <mark class="hl-shape">SHAPE / WATCH</mark></p>
-<p class="evidence">SOURCE · inspected MAX {REV[:12]} · pinned checkpoint 0a6536713b0b · 31 December 2026. Examples are mathematical illustrations. GPU-LAB · no model execution or measured launches.</p></header><main>'''
+<p class="evidence">SOURCE · inspected MAX {REV[:12]} · pinned checkpoint 0a6536713b0b · 1 January 2027. Examples are mathematical illustrations. GPU-LAB · no model execution or measured launches.</p></header><main>'''
 
 
 def footer():
@@ -221,6 +228,8 @@ def main():
     USED.clear()
     outline = parse_outline((HERE / 'full_call_stack.tree').read_text())
     comments = comments_from(HERE / 'full_call_stack_comments.md')
+    from full_call_stack_expanded import expand
+    expand(outline, comments)
     body, inventory = render_tree(outline, comments)
     jumps = [(n['id'], n['label'].split(' · ', 1)[-1]) for n in inventory if n['depth'] == 1]
     (OUT / 'full_call_stack.html').write_text(header('Full call stack · setup to generated token', jumps)+body+footer())
