@@ -41,41 +41,26 @@ symbolic handle              pointer+layout+shape          actual bytes</code></
  2669              args: Arguments to pass to the function.
  2670              grid_dim: Dimensions of the compute grid, made up of thread blocks.
  2671              block_dim: Dimensions of each thread block <span class="tok-key">in</span> the grid.
- 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p><mark class="hl-host">_gather_impl is the host-side gather routine for this GPU path.</mark> It prepares the callback and asks <code>elementwise</code> to launch it. The default GPU path enqueues the callable object <code>k</code>; its GPU entry is <mark class="hl-gpu">_GridStrideKernel.__call__</mark>. Inside that entry, each thread invokes <code>gather_elementwise_fn</code>, which calls <code>gather_elementwise_fn_wrapper</code> to select the embedding row and load/store its assigned channels.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">host routine ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">kernel object and enqueue ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">GPU entry and fields ↗</a>. The walkthrough below derives the launch for the page&#x27;s B200 + BF16 example with the source defaults. It is a source calculation, not a measured launch.</p><p><mark class="hl-output">OUTPUT</mark> marks the result, destination, shape and coordinates as they move through the graph, compiler and kernel.</p><details class="comment" id="embedding-shards"><summary>01.1 · Review the vocabulary ranges and the order of work</summary><div><details class="comment" id="embedding-shards-explanation"><summary>01.1.1 · Vocabulary ranges and order of work</summary><div><p><code>ops.gather</code> records the graph operation; its GPU implementation is traced in 01.2. <code>split_batch_replicated</code> uses the supplied request split and row offsets. The 64 rows per rank come from this example&#x27;s eight 64-token requests, rather than being a fixed size inside the helper.</p><p>Each integer token ID selects one row from the embedding table. A gather reads <mark class="hl-output"><code>H[t,d]</code></mark> <code>= E[token_id[t],d]</code> for channels 0 through 3,071.</p><p>Start with an 8-row table. Number the GPUs from 1 for readability. Device indexes and token IDs start at 0.</p><pre class="diagram text"><code>GPU 1 (rank 0) → token IDs 0, 1
-GPU 2 (rank 1) → token IDs 2, 3
-GPU 3 (rank 2) → token IDs 4, 5
-GPU 4 (rank 3) → token IDs 6, 7
+ 2672              cluster_dim: Dimensions of clusters (<span class="tok-key">if</span> the thread blocks are</code></pre></div></details></details><details class="math-section" id="embedding-math"><summary><h2>01 · Embedding gather, vocabulary sharding and DP split</h2></summary><p>Gather is row selection: for each token, read all 3,072 channels of its embedding row. There is no dot product or channel reduction.</p><pre class="diagram text"><code>512 token IDs → broadcast → gather and mask on each vocabulary shard
+              → SUM allreduce → <mark class="hl-output">replicated H[512,3072]</mark>
+              → DP split     → <mark class="hl-output">H_local[64,3072]</mark> per GPU in this example</code></pre><p>Follow the same token throughout: row 5 has ID 25,011. GPU 2 owns it and reads local embedding row 3. In this section, <mark class="hl-shape">input</mark> and <mark class="hl-shape">indices</mark> are sky blue, and <mark class="hl-output">output</mark> is teal.</p><details class="comment" id="embedding-shards"><summary>01.1 · Vocabulary sharding: which GPU owns each token?</summary><div><details class="comment" id="embedding-shards-explanation"><summary>01.1.1 · Q&amp;A · GPU count, row ranges and order of work</summary><div><p><strong>Why eight GPUs?</strong> This walkthrough assumes eight GPUs configured through the device list (for example, with <code>--devices</code>). The table shape does not set the GPU count. The <a class="source" href="deep_sources.html?file=embedding&amp;line=186#L186" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L186">embedding setup ↗</a> uses <code>num_devices = len(devices)</code> and <code>shard_size = ceil(vocab_size / num_devices)</code>. Each shard keeps all 3,072 channels.</p><p><strong>What does sharding look like?</strong> With eight vocabulary rows and four GPUs, GPU 1 holds IDs 0–1, GPU 2 holds 2–3, GPU 3 holds 4–5, and GPU 4 holds 6–7. For token ID 2, GPU 2 reads local row 0. The other GPUs contribute zero, so the sum on every GPU is the embedding for ID 2.</p><p>In MiniMax, <code>200064 / 8 = 25008</code> rows per GPU. Code ranks start at 0; GPU labels in the guide start at 1.</p><pre class="diagram text"><code>GPU   Rank     First ID      Last ID (inclusive)
+ 1      0             0                   25,007
+ 2      1        25,008                   50,015
+ 3      2        50,016                   75,023
+ 4      3        75,024                  100,031
+ 5      4       100,032                  125,039
+ 6      5       125,040                  150,047
+ 7      6       150,048                  175,055
+ 8      7       175,056                  200,063</code></pre><p>Rank <code>r</code> owns <code>[25008*r, min(25008*(r+1), 200064))</code>. For the last rank, <code>r=7</code>; multiplying by 8 gives the exclusive end, 200,064.</p><p><strong>Why use a safe local row, then mask again?</strong> The first mask makes every requested row safe to read. The second mask zeros the values read for unowned IDs so that only the owner contributes to the sum.</p><pre class="diagram text"><code><mark class="hl-shape">input_mask[t]</mark>     = start ≤ <mark class="hl-shape">indices[t]</mark> &lt; end
+<mark class="hl-shape">safe_local_ids[t]</mark> = (<mark class="hl-shape">indices[t]</mark> − start) × <mark class="hl-shape">input_mask[t]</mark>
+<mark class="hl-output">partial_r[t,d]</mark>    = <mark class="hl-shape">embedding_shard[safe_local_ids[t],d]</mark> × <mark class="hl-shape">input_mask[t]</mark>
+<mark class="hl-output">H[t,d]</mark>            = sum over ranks of <mark class="hl-output">partial_r[t,d]</mark>
 
-Token ID 2 → GPU 2 reads local row 2 − 2 = 0
-             The other GPUs contribute zero for this token.
-             Allreduce sums the contributions, so every GPU gets E[2].</code></pre><p><mark class="hl-shape">Eight GPUs is the deployment assumed for this walkthrough.</mark> The embedding dimensions do not determine the GPU count.</p><p>MAX takes a configured device list, for example through <code>--devices</code>. The <a class="source" href="deep_sources.html?file=embedding&amp;line=186#L186" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L186">embedding implementation ↗</a> then calculates:</p><pre class="diagram python"><code>self.num_devices = len(self.devices)
-self.shard_size = math.ceil(self.vocab_size / self.num_devices)</code></pre><p>MiniMax uses the same rule. Its table has 200,064 rows and 3,072 columns. In this eight-GPU example, dividing the rows gives 25,008 rows per GPU.</p><pre class="diagram text"><code>GPU   Code rank   First token ID   Last token ID (inclusive)
- 1        0               0                     25,007
- 2        1          25,008                     50,015
- 3        2          50,016                     75,023
- 4        3          75,024                    100,031
- 5        4         100,032                    125,039
- 6        5         125,040                    150,047
- 7        6         150,048                    175,055
- 8        7         175,056                    200,063</code></pre><p>The code uses <code>r = 0…7</code>. It starts rank <code>r</code> at <code>25,008 × r</code> and stops just before <code>25,008 × (r + 1)</code>. For the last GPU, <code>25,008 × 7 = 175,056</code> is the start and <code>25,008 × 8 = 200,064</code> is the exclusive end. The last valid ID is 200,063.</p><pre class="diagram text"><code>valid[t] = (start_r ≤ id[t] &lt; end_r)
-local_id[t] = (id[t]−start_r) × valid[t]
-<mark class="hl-output">partial_r[t,d]</mark> = E_r[local_id[t],d] × valid[t]
-<mark class="hl-output">H[t,d]</mark> = Σ_r <mark class="hl-output">partial_r[t,d]</mark></code></pre><p>For token ID 25,011, GPU 2 (rank 1) reads local row <code>25,011 − 25,008 = 3</code>. The other GPUs use local row 0 as a safe index, then zero the vector they read before the collective sum.</p><p><mark class="hl-shape">Each GPU gathers all 512 token rows before the DP split.</mark> A vocabulary shard splits the table&#x27;s rows; it keeps all 3,072 channels. The embedding outputs are summed across ranks first. MiniMax then splits the replicated hidden states into the page&#x27;s eight local batches of 64 tokens.</p><pre class="diagram text"><code>512 token IDs ── broadcast ──┬─ GPU 1: E_0[25008,3072] → <mark class="hl-output">partial_0[512,3072]</mark>
-                            ├─ GPU 2: E_1[25008,3072] → <mark class="hl-output">partial_1[512,3072]</mark>
-                            │    ...
-                            └─ GPU 8: E_7[25008,3072] → <mark class="hl-output">partial_7[512,3072]</mark>
-                                                        │
-                                    allreduce SUM ──────┘
-                                         │
-                           <mark class="hl-output">H[512,3072]</mark> replicated on every GPU
-                                         │
-                           DP split → each GPU keeps <mark class="hl-output">[64,3072]</mark>
-
-For token row t=5, ID[5]=25011:
-  rank 1: valid=1, local_id=3 → E_1[3,:]
-  all other ranks: valid=0, local_id=0 → E_r[0,:] × 0
-  allreduce: <mark class="hl-output">H[5,:]</mark> = E_1[3,:]</code></pre><p>SOURCE · <a class="source" href="deep_sources.html?file=embedding&amp;line=130#L130" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L130">Python object ↗</a>, <a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">safe index, gather and output mask ↗</a>, <a class="source" href="deep_sources.html?file=block&amp;line=561#L561" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L561">embedding before the DP split ↗</a>. The ranges in the previous Q&amp;A are correct when <code>r=0…7</code>; the inclusive last row is 200,063.</p><details class="comment"><summary>Source excerpt · shard, safe local index, gather and mask</summary><div><p><a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">Open the complete source ↗</a> · L225–258</p><pre class="diagram"><code>  225      <span class="tok-key">def</span> _per_device_call(
-  226          self, indices: TensorValue, device_idx: int
+ID[5] = 25011:
+  GPU 2 (rank 1): <mark class="hl-shape">input_mask[5]</mark>=1 → <mark class="hl-shape">local row 25011−25008=3</mark> → keep the values
+  Other ranks:   <mark class="hl-shape">input_mask[5]</mark>=0 → <mark class="hl-shape">safe local row 0</mark>          → zero the values
+  SUM allreduce: every GPU gets <mark class="hl-output">H[5,:]</mark> = <mark class="hl-shape">E_1[3,:]</mark></code></pre><p><strong>Does each GPU gather 64 or 512 token rows?</strong> All 512. Each GPU has different <em>vocabulary</em> rows but receives the same batch of IDs. After the allreduce, <code>split_batch_replicated</code> uses request boundaries and row offsets to slice the replicated <mark class="hl-output"><code>H</code></mark> and rebase offsets. The 64-token local slice comes from this example&#x27;s eight equal requests.</p><details class="comment"><summary>Source excerpt · shard, safe local index, gather and mask</summary><div><p><a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">Open the complete source ↗</a> · L225–258</p><pre class="diagram"><code>  225      <span class="tok-key">def</span> _per_device_call(
+  226          self, <mark class="hl-shape">indices</mark>: TensorValue, device_idx: int
   227      ) -&gt; TensorValue:
   228          <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Computes the embeddings for the input indices, for a single device.&quot;</span><span class="tok-string">&quot;&quot;</span>
   229          <span class="tok-comment"># Copy a shard from the embedding weights onto the device.</span>
@@ -84,34 +69,34 @@ For token row t=5, ID[5]=25011:
   232          vocab_end_index = min(
   233              self.shard_size * (device_idx + 1), self.vocab_size
   234          )
-  235          embedding_shard = self.weight[vocab_start_index:vocab_end_index].to(
+  235          <mark class="hl-shape">embedding_shard</mark> = self.weight[vocab_start_index:vocab_end_index].to(
   236              device
   237          )
   238
   239          <span class="tok-comment"># Process indices so that all tokens are between 0 and the shard size.</span>
   240
   241          <span class="tok-comment"># Set up mask so that the 1=tokens within range, 0=tokens out of range.</span>
-  242          input_mask = ops.logical_and(
-  243              indices &gt;= vocab_start_index, indices &lt; vocab_end_index
+  242          <mark class="hl-shape">input_mask</mark> = ops.logical_and(
+  243              <mark class="hl-shape">indices</mark> &gt;= vocab_start_index, <mark class="hl-shape">indices</mark> &lt; vocab_end_index
   244          )
   245
   246          <span class="tok-comment"># Tokens that are out of this range are masked out.</span>
-  247          indices -= vocab_start_index
+  247          <mark class="hl-shape">indices</mark> -= vocab_start_index
   248
   249          <span class="tok-comment"># Apply mask to avoid searching for out-of-bound tokens</span>
-  250          indices *= input_mask
+  250          <mark class="hl-shape">indices</mark> *= <mark class="hl-shape">input_mask</mark>
   251
-  252          <mark class="hl-output">result</mark> = ops.gather(embedding_shard, indices, axis=0)
+  252          <mark class="hl-output">result</mark> = ops.gather(<mark class="hl-shape">embedding_shard</mark>, <mark class="hl-shape">indices</mark>, axis=0)
   253          <span class="tok-key">if</span> self.weight.quantization_encoding is not None:
   254              <mark class="hl-output">result</mark> = ops.dequantize(self.weight.quantization_encoding, <mark class="hl-output">result</mark>)
   255          <mark class="hl-output">result</mark> *= ops.cast(
-  256              ops.unsqueeze(input_mask, -1), <mark class="hl-output">result</mark>.dtype
+  256              ops.unsqueeze(<mark class="hl-shape">input_mask</mark>, -1), <mark class="hl-output">result</mark>.dtype
   257          )  <span class="tok-comment"># Apply input mask again</span>
   258          <span class="tok-key">return</span> <mark class="hl-output">result</mark></code></pre></div></details><details class="comment"><summary>Source excerpt · broadcast IDs, gather on every rank, then allreduce</summary><div><p><a class="source" href="deep_sources.html?file=embedding&amp;line=215#L215" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L215">Open the complete source ↗</a> · L215–224</p><pre class="diagram"><code>  215          <span class="tok-comment"># Broadcast indices to all devices.</span>
-  216          input = TensorValue(indices)
-  217          indices_per_device = ops.distributed_broadcast(input, signal_buffers)
+  216          <mark class="hl-shape">input</mark> = TensorValue(<mark class="hl-shape">indices</mark>)
+  217          <mark class="hl-shape">indices_per_device</mark> = ops.distributed_broadcast(<mark class="hl-shape">input</mark>, signal_buffers)
   218          <mark class="hl-output">outputs</mark> = [
-  219              self._per_device_call(indices_per_device[i], i)
+  219              self._per_device_call(<mark class="hl-shape">indices_per_device</mark>[i], i)
   220              <span class="tok-key">for</span> i <span class="tok-key">in</span> range(self.num_devices)
   221          ]
   222
@@ -134,157 +119,46 @@ For token row t=5, ID[5]=25011:
   576                  self.devices,
   577                  <mark class="hl-output">h</mark>,
   578                  input_row_offsets_list,
-  579                  host_input_row_offsets.cast(DType.int64),</code></pre></div></details></div></details><details class="comment" id="embedding-shards-functions"><summary>01.1.2 · Source-linked function map</summary><div><p>SOURCE · Function map for this section. <code>VocabParallelEmbedding.__init__</code> sets the shard size; <code>_per_device_call</code> builds each rank&#x27;s vocabulary lookup; <code>VocabParallelEmbedding.__call__</code> orders broadcast, per-rank work and allreduce. <code>MiniMaxM2.__call__</code> then requests the DP split. Click any function name below to open its complete source in a new tab.</p><pre class="diagram text"><code>SETUP · construct the Python objects
+  579                  host_input_row_offsets.cast(DType.int64),</code></pre></div></details></div></details><details class="comment" id="embedding-shards-functions"><summary>01.1.2 · Source-linked setup and graph call tree</summary><div><pre class="diagram text"><code>SOURCE · SETUP
 <a class="source" href="deep_sources.html?file=block&amp;line=424#L424" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L424">MiniMaxM2.__init__ ↗</a>(config)
-└─ self.embed_tokens = VocabParallelEmbedding(
-       vocab_size=200064, hidden_dim=3072, dtype, devices=config.devices)
-   └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=160#L160" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L160">VocabParallelEmbedding.__init__ ↗</a>(...)
-      ├─ num_devices = len(devices)                       → 8 in our example
-      ├─ shard_size = ceil(vocab_size / num_devices)       → 25008
-      ├─ self.weight = Weight(shape=[200064,3072], ...)    → table declaration
-      └─ self.allreduce = Allreduce(num_accelerators=8)</code></pre><pre class="diagram text"><code>GRAPH FORWARD · Python records these operations for compiled execution
+└─ self.embed_tokens = VocabParallelEmbedding(200064, 3072, dtype, config.devices)
+   └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=160#L160" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L160">VocabParallelEmbedding.__init__ ↗</a>
+      ├─ num_devices = len(devices); shard_size = ceil(vocab_size / num_devices)
+      ├─ self.weight = Weight(shape=[200064,3072], device=CPU, ...)
+      └─ self.allreduce = Allreduce(num_accelerators=num_devices)
+
+SOURCE · GRAPH FORWARD
 <a class="source" href="deep_sources.html?file=block&amp;line=537#L537" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L537">MiniMaxM2.__call__ ↗</a>(tokens, ..., signal_buffers, data_parallel_splits, ...)
 ├─ <mark class="hl-output">h</mark> = self.embed_tokens(tokens, signal_buffers)
 │  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=200#L200" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L200">VocabParallelEmbedding.__call__ ↗</a>(<mark class="hl-shape">indices</mark>, signal_buffers)
-│     ├─ <a class="source" href="deep_sources.html?file=broadcast_graph&amp;line=28#L28" target="_blank" rel="noopener" title="max/python/max/graph/ops/broadcast.py · L28">ops.distributed_broadcast ↗</a>(<mark class="hl-shape">indices</mark>, signal_buffers)
-│     │  Record the same 512 token IDs on each GPU.
+│     ├─ <mark class="hl-shape">input</mark> = TensorValue(<mark class="hl-shape">indices</mark>)
+│     ├─ <mark class="hl-shape">indices_per_device</mark> = <a class="source" href="deep_sources.html?file=broadcast_graph&amp;line=28#L28" target="_blank" rel="noopener" title="max/python/max/graph/ops/broadcast.py · L28">ops.distributed_broadcast ↗</a>(<mark class="hl-shape">input</mark>, signal_buffers)
 │     ├─ for device_idx in range(num_devices):
-│     │  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">VocabParallelEmbedding._per_device_call ↗</a>(<mark class="hl-shape">indices_on_this_gpu</mark>, device_idx)
-│     │     ├─ start = shard_size × device_idx
-│     │     ├─ end = min(shard_size × (device_idx+1), vocab_size)
-│     │     ├─ <mark class="hl-shape">embedding_shard</mark> = weight[start:end].to(device)
-│     │     │  Record placement of this rank&#x27;s vocabulary rows.
+│     │  └─ <a class="source" href="deep_sources.html?file=embedding&amp;line=225#L225" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L225">VocabParallelEmbedding._per_device_call ↗</a>(<mark class="hl-shape">indices_per_device[device_idx]</mark>, device_idx)
+│     │     ├─ start = shard_size×device_idx; end = min(shard_size×(device_idx+1), vocab_size)
+│     │     ├─ <mark class="hl-shape">embedding_shard</mark> = weight[start:end].to(device)  ← records rank placement
 │     │     ├─ <mark class="hl-shape">input_mask</mark> = (start ≤ <mark class="hl-shape">indices</mark> &lt; end)
 │     │     ├─ <mark class="hl-shape">indices</mark> = (<mark class="hl-shape">indices</mark> − start) × <mark class="hl-shape">input_mask</mark>
-│     │     │  Owned token → local row; unowned token → safe local row 0.
-│     │     ├─ <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(<mark class="hl-shape">embedding_shard</mark>, <mark class="hl-shape">indices</mark>, axis=0)
-│     │     │  Select a complete 3072-channel row for each token.
-│     │     └─ <mark class="hl-output">result</mark> *= cast(unsqueeze(<mark class="hl-shape">input_mask</mark>, -1), <mark class="hl-output">result</mark>.dtype)
-│     │        Return this rank&#x27;s <mark class="hl-output">partial[512,3072]</mark>; unowned rows are zero.
+│     │     ├─ <mark class="hl-output">result</mark> = <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(<mark class="hl-shape">embedding_shard</mark>, <mark class="hl-shape">indices</mark>, axis=0)
+│     │     └─ return <mark class="hl-output">result</mark> × cast(unsqueeze(<mark class="hl-shape">input_mask</mark>, −1), <mark class="hl-output">result</mark>.dtype)
 │     └─ self.allreduce(<mark class="hl-output">outputs</mark>, signal_buffers)
 │        └─ <a class="source" href="deep_sources.html?file=allreduce_layer&amp;line=69#L69" target="_blank" rel="noopener" title="max/python/max/nn/comm/allreduce.py · L69">Allreduce.__call__ ↗</a> → ops.allreduce.sum(<mark class="hl-output">outputs</mark>, signal_buffers)
-│           Sum matching coordinates across ranks.
-│           Return a complete <mark class="hl-output">H[512,3072]</mark> on each GPU.
+│           └─ SUM matching coordinates → <mark class="hl-output">H[512,3072]</mark> replicated on each GPU
 └─ if self.dp_attention:
    └─ <a class="source" href="deep_sources.html?file=dp&amp;line=121#L121" target="_blank" rel="noopener" title="max/python/max/nn/data_parallelism/split_batch.py · L121">split_batch_replicated ↗</a>(devices, <mark class="hl-output">h</mark>, offsets, ..., data_parallel_splits)
-      ├─ derive each rank&#x27;s token slice from request boundaries
-      ├─ slice its already-replicated <mark class="hl-output">H</mark> and rebase its row offsets
-      └─ our eight equal requests → <mark class="hl-output">H_local[64,3072]</mark> on each GPU</code></pre></div></details></div></details><details class="comment" id="embedding-accessors"><summary>01.1a · Gather input, index and output callbacks</summary><div><p><mark class="hl-shape"><code>{var input}</code></mark> means <strong>“store a copy of the outer <code>input</code> value inside <code>input_fn</code>.”</strong> That outer <code>input</code> is the <code>FusedInputTensor</code> argument of <code>Gather.execute</code>. <code>input_fn</code> is a <em>closure</em>: it carries the captured accessor with it, so the caller only needs to supply <code>coords</code>. The accessor is copied; the embedding matrix stays in GPU memory. <a class="source" href="deep_sources.html?file=mojo_closures&amp;line=163#L163" target="_blank" rel="noopener" title="Mojo/docs/site/manual/functions/closures.mdx · L163">Mojo capture rules ↗</a> · <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2043#L2043" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2043">Gather.execute ↗</a></p><p><code>input._lambda_load(...)</code> uses that captured accessor to <strong>get the values at the supplied coordinate</strong>. It converts <code>Coord</code> to an index list and calls <code>input.in_fusion.load(...)</code>. That load function knows how to produce the values for this input. <code>width</code> specifies how many values to return, and <code>element_alignment</code> specifies alignment in elements. <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1753#L1753" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1753">_lambda_load implementation ↗</a></p><p>For our example, <code>indices_fn</code> has already resolved token row <code>5</code> to local embedding row <code>3</code>. Here is what the next call does:</p><pre class="diagram text"><code>input_fn[8,8](Coord(3,96))
-              │
-              ├─ supplied at the call: row 3, starting channel 96
-              └─ already captured: accessor for this GPU’s embedding shard
+      └─ slice by request and rebase offsets → <mark class="hl-output">H_local[64,3072]</mark> in this example</code></pre><p>The graph-forward tree shows the BF16 example. The source also has a conditional dequantize between gather and masking.</p></div></details></div></details><details class="comment" id="embedding-accessors"><summary>01.1a · Q&amp;A · The three gather callbacks</summary><div><p><strong>How does <mark class="hl-shape"><code>input_fn</code></mark> see <mark class="hl-shape"><code>input</code></mark> without receiving it as an argument?</strong> <mark class="hl-shape"><code>{var input}</code></mark> captures a copy of the outer <mark class="hl-shape"><code>input</code></mark> accessor from <code>Gather.execute</code>. The function and its captured state form a <em>closure</em>. The caller supplies <code>coords</code>: the coordinate says <em>where</em> to read; the captured accessor says <em>which tensor and how to read it</em>. Copying the accessor does not copy the embedding weights. The same rule applies to <mark class="hl-shape"><code>{var indices}</code></mark> and <mark class="hl-output"><code>{var output}</code></mark>. <a class="source" href="deep_sources.html?file=mojo_closures&amp;line=163#L163" target="_blank" rel="noopener" title="Mojo/docs/site/manual/functions/closures.mdx · L163">Mojo capture rules ↗</a></p><pre class="diagram text"><code>SOURCE · the wrapper uses the callbacks in this order
 
-returns: embedding_shard[3, 96:104]  →  eight BF16 values</code></pre><p>The coordinate answers <strong>“where in the tensor?”</strong> The captured <code>input</code> answers <strong>“which tensor, and how do I read it?”</strong> <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=743#L743" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L743">GPU callback call site ↗</a></p><p><strong><code>indices_fn</code> looks up the local embedding row.</strong> Its capture list, <code>{var indices}</code>, copies the outer index accessor into the closure. On a call, <code>coords</code> selects a position in the safe local IDs. The wrapper uses <code>width=1</code> because it needs one integer row ID for the entire group of embedding channels. <code>indices._fused_load</code> reads from a buffer if the IDs were materialized, or invokes the compiled load functor when the index producer is fused. <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2062#L2062" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2062">indices_fn definition ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1724#L1724" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1724">direct and fused load branches ↗</a> · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=697#L697" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L697">scalar index lookup ↗</a></p><pre class="diagram text"><code>indices_fn[1](Coord(5))
-              ├─ supplied: token row 5 in the output batch
-              └─ captured: accessor for safe_local_ids on rank 1
+1  <mark class="hl-shape">indices_fn[1](Coord(5))</mark>
+   captures <mark class="hl-shape">{var indices}</mark>; uses <mark class="hl-shape">indices._fused_load</mark>
+   → get one integer <mark class="hl-shape">safe_local_ids[5] = 3</mark> for all eight channels
 
-returns: safe_local_ids[5] = 25011 − 25008 = 3</code></pre><p><strong><mark class="hl-output"><code>output_fn</code></mark> writes the gathered values.</strong> Its capture list, <mark class="hl-output"><code>{var output}</code></mark>, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by <code>input_fn</code>. <code>rebind</code> gives the vector the type expected by the store without a numerical conversion. <mark class="hl-output"><code>output._lambda_store</code></mark> forwards the coordinate and vector to <mark class="hl-output"><code>output.out_fusion.store</code></mark>. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2068#L2068" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2068">output_fn definition ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1928#L1928" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1928">compiled store dispatch ↗</a> · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=746#L746" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L746">wrapper passes the original output coordinate ↗</a></p><pre class="diagram text"><code><mark class="hl-output">output_fn</mark>[8,8](<mark class="hl-output">Coord(5,96)</mark>, <mark class="hl-output">values</mark>)
-               ├─ supplied: output row 5, starting channel 96
-               ├─ supplied: eight BF16 values read from embedding row 3
-               └─ captured: accessor for the gather destination
+2  <mark class="hl-shape">input_fn[8,8](Coord(3,96))</mark>
+   captures <mark class="hl-shape">{var input}</mark>; uses <mark class="hl-shape">input._lambda_load</mark>
+   → get eight BF16 values from <mark class="hl-shape">embedding_shard[3,96:104]</mark>
 
-effect: store to <mark class="hl-output">output row 5, channels 96–103</mark></code></pre><p>The GPU calls the three in this order: <code>indices_fn</code> finds row <code>3</code>, <code>input_fn</code> reads <code>(3,96)</code>, and <mark class="hl-output"><code>output_fn</code></mark> writes to <mark class="hl-output"><code>(5,96)</code></mark>. In 01.2, follow how those three closures reach the GPU through the enqueued object.</p><details class="comment"><summary>Source excerpt · input_fn, indices_fn and output_fn in Gather.execute</summary><div><p><a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2053#L2053" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2053">Open the complete source ↗</a> · L2053–2076</p><pre class="diagram"><code> 2053          @inline(.always)
- 2054          <span class="tok-key">def</span> input_fn[
- 2055              width: Int, element_alignment: Int
- 2056          ](coords: Coord) <mark class="hl-shape">{var input}</mark> -&gt; SIMD[<mark class="hl-output">output</mark>.dtype, width]:
- 2057              <span class="tok-key">return</span> input._lambda_load[
- 2058                  width=width, element_alignment=element_alignment
- 2059              ](coords)
- 2060
- 2061          @inline(.always)
- 2062          <span class="tok-key">def</span> indices_fn[
- 2063              width: Int
- 2064          ](coords: Coord) {<span class="tok-key">var</span> indices} -&gt; SIMD[indices.dtype, width]:
- 2065              <span class="tok-key">return</span> indices._fused_load[width=width](coords)
- 2066
- 2067          @inline(.always)
- 2068          <span class="tok-key">def</span> <mark class="hl-output">output_fn</mark>[
- 2069              width: SIMDLength, element_alignment: Int
- 2070          ](coords: Coord, <mark class="hl-output">val</mark>: SIMD[<mark class="hl-output">output</mark>.dtype, width]) <mark class="hl-output">{var output}</mark>:
- 2071              <mark class="hl-output">output</mark>.<mark class="hl-output">_lambda_store</mark>[
- 2072                  width=width, element_alignment=element_alignment
- 2073              ](
- 2074                  coords,
- 2075                  rebind[SIMD[<mark class="hl-output">output</mark>.dtype, width]](<mark class="hl-output">val</mark>),
- 2076              )</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Host call stack → enqueued object → GPU callback</summary><div><p><mark class="hl-gpu">The host enqueues k.</mark> Inside <code>k</code>, the <code>func</code> field holds <code>gather_elementwise_fn</code>. That closure holds <code>input_fn</code> and <code>indices_fn</code>, which carry the accessors for <code>embedding_shard</code> and <code>safe_local_ids</code>. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.</p><p>In the Python source, <code>safe_local_ids</code> is the guide&#x27;s name for <mark class="hl-shape"><code>indices</code></mark> after subtracting <code>vocab_start_index</code> and applying <code>input_mask</code>. At trace time, both it and <code>embedding_shard</code> are symbolic tensors. <code>ops.gather</code> records them as the named <mark class="hl-shape"><code>input</code></mark> and <mark class="hl-shape"><code>indices</code></mark> operands of <code>rmo.MoGatherOp</code>, with <code>axis=0</code>. The adapter registered for <code>mo.gather</code> receives compiled runtime accessors for those logical inputs, along with a destination accessor. SOURCE · <a class="source" href="deep_sources.html?file=embedding&amp;line=252#L252" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L252">embedding call site ↗</a>, <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=77#L77" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L77">named graph operands ↗</a>, <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">registered Mojo adapter ↗</a>.</p><pre class="diagram text"><code>TRACE · create a symbolic tensor result
-<a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(embedding_shard, safe_local_ids, axis=0)
-└─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
-   ├─ <mark class="hl-output">result</mark>=TensorType(input.dtype, <mark class="hl-output">output_shape</mark>, input.device)
-   │  Declares one result with dtype BF16, <mark class="hl-output">shape [512,3072]</mark> and this rank&#x27;s GPU.
-   ├─ <mark class="hl-output">output_param_decls</mark>=ParamDeclArrayAttr([])
-   │  No new symbolic output dimensions to declare. The result still exists.
-   └─ <mark class="hl-output">[0].tensor</mark> → <mark class="hl-output">y</mark>, the symbolic result used by the next graph operation
-
-COMPILE · generate the destination and bind it to Gather.execute
-<a class="source" href="deep_sources.html?file=gather_rmo_types&amp;line=641#L641" target="_blank" rel="noopener" title="GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp · L641">RMO → MO · preserve the result type ↗</a>
-└─ <a class="source" href="deep_sources.html?file=l_mo_map&amp;line=135#L135" target="_blank" rel="noopener" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp · L135">MO → MAP · lowerToOpaque ↗</a>
-   ├─ add an <mark class="hl-output">output block argument</mark> for the tensor result
-   └─ buildStoreEpilogue(<mark class="hl-output">out</mark>) → default store at the supplied output coordinate
-      └─ include that store accessor in the call&#x27;s <mark class="hl-output">outputs</mark>
-         └─ <a class="source" href="deep_sources.html?file=l_gather_epilogue_kind&amp;line=907#L907" target="_blank" rel="noopener" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp · L907">MAP → MOGG · lowerToMOGG ↗</a>
-            ├─ add a <mark class="hl-output">destination pointer</mark> argument and build its writable tensor view
-            ├─ <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=3728#L3728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L3728">Bind the store functor to a FusedOutputTensor ↗</a>
-            └─ <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=728#L728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L728">MOGG → MGP · lowerToAsync ↗</a>
-               ├─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">createOutputStorage ↗</a> → plan backing bytes from the tensor result
-               ├─ <mark class="hl-mem">mgp.buffer.alloc</mark> or a memory plan that reuses/slices storage
-               └─ supply the buffer as a writable output operand to the compiled routine
-
-EXECUTE · resolve the storage before the adapter enqueues the GPU kernel
-<mark class="hl-output">runtime backing buffer</mark> → <mark class="hl-output">destination pointer and layout</mark> → <mark class="hl-output">output: FusedOutputTensor</mark>
-└─ Gather.execute(<mark class="hl-output">output</mark>, input, indices, ctx)
-   └─ <mark class="hl-output">output_fn</mark> captures that accessor → GPU thread stores through it</code></pre><p><strong>Yes. The compiler turns the graph result into a destination argument for <code>Gather.execute</code>.</strong> It gets the destination’s dtype, shape, and device from <mark class="hl-output"><code>result=TensorType(...)</code></mark>. <mark class="hl-output"><code>output_param_decls=[]</code></mark> is an empty list of extra symbolic parameter declarations. It does not control whether the tensor result exists or gets storage. The gather op has one tensor result, and <mark class="hl-output"><code>[0].tensor</code></mark> returns its symbolic handle. <a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=74#L74" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L74">Python gather ↗</a> · <a class="source" href="deep_sources.html?file=gather_rmo_types&amp;line=641#L641" target="_blank" rel="noopener" title="GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp · L641">Gather result type inference ↗</a></p><p>The two calls express the same work at different levels:</p><pre class="diagram text"><code>Python graph trace:
-    <mark class="hl-output">y</mark> = gather(input, indices, axis=0)
-    <mark class="hl-output">y</mark> is symbolic. No output bytes are allocated here.
-
-Compiled execution, when the result needs storage:
-    <mark class="hl-output">destination</mark> = runtime buffer for <mark class="hl-output">y</mark>
-    <mark class="hl-output">output</mark> = writable accessor for <mark class="hl-output">destination</mark>
-    Gather.execute(<mark class="hl-output">output</mark>, input, indices, ctx)
-    GPU threads write their assigned values through <mark class="hl-output">output_fn</mark>.</code></pre><p>The bridge is <strong>destination passing</strong>. <code>MOToMAP</code> creates an output block argument from the op’s tensor result and wraps it in a store callback. <code>MAPToMOGG</code> gives that output a pointer argument and rebuilds the writable tensor view from the pointer and result type. That is where the explicit <mark class="hl-output"><code>output</code></mark> in the Mojo call comes from. <a class="source" href="deep_sources.html?file=l_mo_map&amp;line=179#L179" target="_blank" rel="noopener" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp · L179">Creation of the output argument ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_epilogue_kind&amp;line=1016#L1016" target="_blank" rel="noopener" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp · L1016">Creation of the writable tensor view ↗</a></p><p><strong>Is it stack or heap?</strong> <mark class="hl-output"><code>output: FusedOutputTensor</code></mark> is the small accessor that gets passed and captured. The actual values live in a <strong>runtime-managed buffer</strong>. On the GPU, its backing storage is device global memory. If the MiniMax example’s <mark class="hl-output"><code>[512, 3072]</code></mark> BF16 result is materialized separately, that is <mark class="hl-output"><code>512 × 3072 × 2 = 3 MiB</code></mark> per rank. The compiler can emit a buffer allocation outside the gather launch, and memory planning can reuse storage. If the output mask is fused into the store, the gather can write directly to the masked result’s buffer. Either way, <mark class="hl-output"><code>output_fn</code></mark> writes through the destination it was given. <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=871#L871" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L871">Output storage lowering ↗</a> · <a class="source" href="deep_sources.html?file=compiler_passes&amp;line=961#L961" target="_blank" rel="noopener" title="GraphCompiler/docs/Passes.md · L961">Buffer reuse ↗</a> · <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2068#L2068" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2068">Mojo output store ↗</a></p><p>When the allocation remains as <code>mgp.buffer.alloc</code>, its runtime primitive requests <mark class="hl-output"><code>enqueue_create_buffer[.int8](byte_size)</code></mark> on the target <code>DeviceContext</code>. The byte format here is for requesting storage. The tensor view still describes BF16 values. <a class="source" href="deep_sources.html?file=mgp_primitives&amp;line=745#L745" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo · L745">Runtime allocation primitive ↗</a></p><pre class="diagram text"><code>GRAPH OPERAND                       GATHER.EXECUTE ARGUMENT      CAPTURED BY
-<mark class="hl-shape">embedding_shard</mark> [25008,3072]    →   <mark class="hl-shape">input</mark>                       → input_fn  <mark class="hl-shape">{var input}</mark>
-<mark class="hl-shape">safe_local_ids</mark> [512]            →   <mark class="hl-shape">indices</mark>                     → indices_fn <mark class="hl-shape">{var indices}</mark>
-<mark class="hl-output">gather result [512,3072]</mark>        →   <mark class="hl-output">output</mark> destination          → <mark class="hl-output">output_fn</mark> <mark class="hl-output">{var output}</mark>
-
-HOST · follow the values passed at each call
-<a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Gather.execute ↗</a>(<mark class="hl-output">output</mark>, <mark class="hl-shape">input</mark>, <mark class="hl-shape">indices</mark>, ctx)
-├─ input_fn      captures <mark class="hl-shape">input</mark>   → calls <mark class="hl-shape">input</mark>._lambda_load(coords)
-├─ indices_fn    captures <mark class="hl-shape">indices</mark> → calls <mark class="hl-shape">indices</mark>._fused_load(coords)
-├─ <mark class="hl-output">output_fn</mark>     captures <mark class="hl-output">output</mark>  → calls <mark class="hl-output">output._lambda_store(coords, val)</mark>
-└─ gather(Axis(0, <mark class="hl-shape">input</mark>.rank), <mark class="hl-shape">input</mark>.shape(), <mark class="hl-shape">indices</mark>.shape(), <mark class="hl-output">output.shape()</mark>,
-          input_fn=input_fn, indices_fn=indices_fn, <mark class="hl-output">output_fn=output_fn</mark>, context=ctx)
-   └─ <mark class="hl-host">_gather_impl</mark>(axis, input_shape, indices_shape, <mark class="hl-output">output_shape</mark>, ..., context)
-      ├─ validate shapes and skip empty input
-      ├─ create gather_elementwise_fn(<mark class="hl-output">idx</mark>) with a capture list
-      │  {var axis, var input_shape, var indices_shape, <mark class="hl-output">var output_shape</mark>,
-      │   var input_fn, var indices_fn, <mark class="hl-output">var output_fn</mark>, ...}
-      └─ elementwise(gather_elementwise_fn, <mark class="hl-output">Coord(output_shape)</mark>, context)
-         └─ _elementwise_impl(func, <mark class="hl-output">shape</mark>, context)  ← func = gather_elementwise_fn
-            └─ _elementwise_impl_gpu(func, <mark class="hl-output">shape=shape</mark>, ctx=...)
-               └─ _elementwise_impl_gpu_grid_stride(func=func, <mark class="hl-output">shape=...</mark>, ctx=ctx)
-                  ├─ k = _GridStrideKernel(func, <mark class="hl-output">shape, packed counts</mark>, ...)
-                  │      k.func = func
-                  └─ <mark class="hl-gpu">ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)</mark>
-                     └─ launch overload passes host_args=(k,) to the GPU
-
-WHAT THE SINGLE KERNEL ARGUMENT CARRIES · source-level view
-k : _GridStrideKernel
-├─ <mark class="hl-output">shape = [512,3072]</mark> and <mark class="hl-output">packed/tail counts</mark> for assigning thread work
-└─ func = gather_elementwise_fn
-   ├─ axis = 0 and input, index and output shapes
-   ├─ input_fn   → captured <mark class="hl-shape">input</mark> accessor    → <mark class="hl-shape">embedding_shard</mark>
-   ├─ indices_fn → captured index accessor    → <mark class="hl-shape">safe_local_ids</mark>
-   └─ <mark class="hl-output">output_fn</mark>  → captured <mark class="hl-output">output</mark> accessor   → <mark class="hl-output">gather destination</mark></code></pre><p><mark class="hl-shape"><code>{var input}</code></mark> and <mark class="hl-shape"><code>{var indices}</code></mark> copy the accessor values into their respective closures. This carries the access state, such as a pointer and layout or a generated load functor with its own captured inputs. The embedding values stay in GPU memory. In the register-passable callable overload, <code>DeviceContext.enqueue_function</code> uses <code>FuncType.__call__</code> as the entry and passes <code>func</code> by its host layout using <code>host_args=(func,)</code>. There the name <code>func</code> refers to <code>k</code> itself. Inside the GPU entry, <code>self</code> is that kernel argument, and <code>self.func</code> is the inner gather closure. SOURCE · <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=886#L886" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L886">closure capture list ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">constructor and enqueue ↗</a>, <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5202#L5202" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5202">register-passable launch overload ↗</a>, <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">single kernel argument ↗</a>.</p><p>The accessor is how the thread gets the logical value. For <code>input_fn</code>, <code>_lambda_load</code> invokes the load functor for the shard. For <code>indices_fn</code>, <code>_fused_load</code> reads a buffer when the safe IDs were materialized, or invokes the compiled input functor if there is input fusion. Both routes return the same safe local ID. A compiler dump would show which route this particular graph uses. SOURCE · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1753#L1753" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1753">load functor dispatch ↗</a>, <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1724#L1724" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1724">fused or direct index read ↗</a>.</p><pre class="diagram text"><code>GPU · same rank 1 / block 15 / thread 12 example as 01.5
-<a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">_GridStrideKernel.__call__ ↗</a>(self=k)
-├─ derive output coordinate from thread ID and grid stride → <mark class="hl-output">(t,d) = (5,96)</mark>
-└─ self.func[8,8](<mark class="hl-output">Coord(5,96)</mark>)
-   └─ gather_elementwise_fn[8,8](<mark class="hl-output">idx=Coord(5,96)</mark>)
-      └─ <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=600#L600" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L600">gather_elementwise_fn_wrapper ↗</a>(..., <mark class="hl-output">coords=(5,96)</mark>)
-         ├─ indices_fn[1](Coord(5)) → safe_local_ids[5] = 3
-         │  Rank 1 owns global token 25011. Its shard starts at 25008.
-         ├─ use that row and retain channel 96 → input coordinate (3,96)
-         ├─ input_fn[8,8](Coord(3,96)) → embedding_shard[3,96:104]
-         │  Read eight BF16 channels 96 through 103.
-         └─ <mark class="hl-output">output_fn</mark>[8,8](<mark class="hl-output">Coord(5,96)</mark>, <mark class="hl-output">values</mark>) → <mark class="hl-output">destination row 5, channels 96–103</mark></code></pre><p>For this gather, <code>input_shape=[25008,3072]</code>, <code>indices_shape=[512]</code>, <mark class="hl-output"><code>output_shape=[512,3072]</code></mark> and <code>axis=0</code>. The last input axis is 1, so <code>_gather_impl</code> takes its vector-width branch. Gathering along the last axis would select width 1 instead.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">correct registered Gather adapter ↗</a>, <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">callback and axis branch ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_host&amp;line=238#L238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo · L238">CPU / plugin / standard GPU dispatcher ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=828#L828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L828">GPU configuration ↗</a>. The adapter link deliberately selects <code>Gather</code>, not the separate <code>GatherND</code> class.</p><details class="comment"><summary>Source excerpt · Gather.execute and its three accessor callbacks</summary><div><p><a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Open the complete source ↗</a> · L2039–2104</p><pre class="diagram"><code> 2039  <span class="tok-key">struct</span> Gather:
+3  <mark class="hl-output">output_fn[8,8](Coord(5,96), data)</mark>
+   captures <mark class="hl-output">{var output}</mark>; uses <mark class="hl-output">output._lambda_store</mark>
+   → store the eight values at <mark class="hl-output">output[5,96:104]</mark></code></pre><p><strong>What do the access methods do?</strong> <mark class="hl-shape"><code>_lambda_load</code></mark> converts <code>Coord</code> to an index list and calls <mark class="hl-shape"><code>input.in_fusion.load</code></mark>; its load functor supplies the shard values. <mark class="hl-shape"><code>_fused_load</code></mark> on <mark class="hl-shape"><code>indices</code></mark> can read a materialized buffer or call a fused producer. <mark class="hl-output"><code>_lambda_store</code></mark> calls <mark class="hl-output"><code>output.out_fusion.store</code></mark>, which controls the final write and any fused work. Its caller passes the original destination coordinate and gathered values. <code>rebind</code> adapts the SIMD type for the store; it does not numerically convert the values.</p><p><strong>What do the two 8s mean?</strong> <code>width=8</code> gives eight values to one thread. <code>element_alignment=8</code> is alignment in elements, or 16 bytes for BF16. The ID lookup needs <code>width=1</code> because one ID identifies the source row for the entire group.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1753#L1753" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1753">load functor ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1724#L1724" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1724">direct or fused read ↗</a> · <a class="source" href="deep_sources.html?file=l_gather_tensor_access&amp;line=1928#L1928" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo · L1928">store functor ↗</a></p><details class="comment"><summary>Source excerpt · Gather.execute and its three accessor callbacks</summary><div><p><a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Open the complete source ↗</a> · L2039–2091</p><pre class="diagram"><code> 2039  <span class="tok-key">struct</span> Gather:
  2040      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Registers the `mo.gather` graph op with the graph compiler.&quot;</span><span class="tok-string">&quot;&quot;</span>
  2041
  2042      @staticmethod
@@ -299,18 +173,18 @@ k : _GridStrideKernel
  2051          ctx: DeviceContext,
  2052      ) <span class="tok-key">raises</span>:
  2053          @inline(.always)
- 2054          <span class="tok-key">def</span> input_fn[
+ 2054          <span class="tok-key">def</span> <mark class="hl-shape">input_fn</mark>[
  2055              width: Int, element_alignment: Int
  2056          ](coords: Coord) <mark class="hl-shape">{var input}</mark> -&gt; SIMD[<mark class="hl-output">output</mark>.dtype, width]:
- 2057              <span class="tok-key">return</span> <mark class="hl-shape">input</mark>._lambda_load[
+ 2057              <span class="tok-key">return</span> <mark class="hl-shape">input</mark>.<mark class="hl-shape">_lambda_load</mark>[
  2058                  width=width, element_alignment=element_alignment
  2059              ](coords)
  2060
  2061          @inline(.always)
- 2062          <span class="tok-key">def</span> indices_fn[
+ 2062          <span class="tok-key">def</span> <mark class="hl-shape">indices_fn</mark>[
  2063              width: Int
  2064          ](coords: Coord) <mark class="hl-shape">{var indices}</mark> -&gt; SIMD[<mark class="hl-shape">indices</mark>.dtype, width]:
- 2065              <span class="tok-key">return</span> <mark class="hl-shape">indices</mark>._fused_load[width=width](coords)
+ 2065              <span class="tok-key">return</span> <mark class="hl-shape">indices</mark>.<mark class="hl-shape">_fused_load</mark>[width=width](coords)
  2066
  2067          @inline(.always)
  2068          <span class="tok-key">def</span> <mark class="hl-output">output_fn</mark>[
@@ -332,35 +206,77 @@ k : _GridStrideKernel
  2084              <mark class="hl-shape">input</mark>.shape(),
  2085              <mark class="hl-shape">indices</mark>.shape(),
  2086              <mark class="hl-output">output</mark>.shape(),
- 2087              input_fn=input_fn,
- 2088              indices_fn=indices_fn,
+ 2087              <mark class="hl-shape">input_fn</mark>=<mark class="hl-shape">input_fn</mark>,
+ 2088              <mark class="hl-shape">indices_fn</mark>=<mark class="hl-shape">indices_fn</mark>,
  2089              <mark class="hl-output">output_fn</mark>=<mark class="hl-output">output_fn</mark>,
  2090              context=ctx,
- 2091          )
- 2092
- 2093
- 2094  <span class="tok-comment"># TODO(GEX-4377): Bind `Some[Tensor]` once `gather_shape` takes shapes.</span>
- 2095  @extensibility.register_shape_function(<span class="tok-string">&quot;mo.gather&quot;</span>)
- 2096  <span class="tok-key">def</span> gather_shape_fn[
- 2097      <mark class="hl-output">output_rank</mark>: Int,
- 2098      axis: Int,
- 2099  ](
- 2100      <mark class="hl-shape">input</mark>: Some[TileTensorable], <mark class="hl-shape">indices</mark>: Some[TileTensorable]
- 2101  ) <span class="tok-key">raises</span> -&gt; IndexList[<mark class="hl-output">output_rank</mark>]:
- 2102      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Computes the output shape for the `mo.gather` graph op.&quot;</span><span class="tok-string">&quot;&quot;</span>
- 2103      <span class="tok-key">return</span> gather_shape[<mark class="hl-output">output_rank</mark>=<mark class="hl-output">output_rank</mark>](
- 2104          <mark class="hl-shape">input</mark>.to_tile_tensor(),</code></pre></div></details><details class="comment"><summary>Source excerpt · callback overload disables prefetch</summary><div><p><a class="source" href="deep_sources.html?file=gather_gpu&amp;line=537#L537" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L537">Open the complete source ↗</a> · L537–554</p><pre class="diagram"><code>  537      _gather_impl[
+ 2091          )</code></pre></div></details></div></details><details class="comment" id="embedding-call-path"><summary>01.2 · Source-linked call tree: Python result → GPU store</summary><div><p>The Python code calls the local ID tensor <mark class="hl-shape"><code>indices</code></mark>; this guide calls it <mark class="hl-shape"><code>safe_local_ids</code></mark> after subtraction and masking. Follow these two operands and the destination through the lowering and launch.</p><pre class="diagram text"><code>SOURCE · TRACE → COMPILE → HOST → GPU
+<a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=24#L24" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L24">ops.gather ↗</a>(<mark class="hl-shape">embedding_shard</mark>, <mark class="hl-shape">safe_local_ids</mark>, axis=0)
+└─ Graph.current._add_op_generated(rmo.MoGatherOp, ...)
+   ├─ <mark class="hl-shape">input=embedding_shard</mark> [25008,3072]; <mark class="hl-shape">indices=safe_local_ids</mark> [512]
+   ├─ <mark class="hl-output">result=TensorType</mark>(<mark class="hl-shape">input.dtype</mark>, <mark class="hl-output">output_shape=[512,3072]</mark>, <mark class="hl-shape">input.device</mark>)
+   ├─ <mark class="hl-output">output_param_decls</mark> = ParamDeclArrayAttr([])
+   ├─ <mark class="hl-output">[0].tensor</mark> returns the symbolic result for the next graph operation
+   └─ <mark class="hl-ir">RMO → MO</mark> · <a class="source" href="deep_sources.html?file=gather_rmo_types&amp;line=641#L641" target="_blank" rel="noopener" title="GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp · L641">infer the gather result type ↗</a>
+      └─ <mark class="hl-ir">MO → MAP</mark> · <a class="source" href="deep_sources.html?file=l_mo_map&amp;line=135#L135" target="_blank" rel="noopener" title="GraphCompiler/lib/Conversion/MOToMAP/MOToMAP.cpp · L135">lowerToOpaque ↗</a>
+         ├─ add a <mark class="hl-output">destination block argument</mark> for the result
+         ├─ buildStoreEpilogue(<mark class="hl-output">out</mark>) defines how to store a value at its coordinate
+         └─ <mark class="hl-ir">MAP → MOGG</mark> · <a class="source" href="deep_sources.html?file=l_gather_epilogue_kind&amp;line=907#L907" target="_blank" rel="noopener" title="GraphCompiler/lib/MAPDialect/Dialect/MAPOpsLowerableToMOGG.cpp · L907">lowerToMOGG ↗</a>
+            ├─ add a <mark class="hl-output">destination pointer</mark> argument and reconstruct its writable view
+            ├─ <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=3728#L3728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L3728">Bind the store functor to a FusedOutputTensor ↗</a>
+            └─ <mark class="hl-ir">MOGG → MGP</mark> · <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=728#L728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L728">lowerToAsync ↗</a>
+               ├─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">createOutputStorage ↗</a> → plan backing bytes from the result
+               ├─ <mark class="hl-mem">mgp.buffer.alloc</mark> or reuse/slice backing storage via the memory plan
+               └─ HOST · compiled routine supplies the writable operand
+                  └─ <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">Gather.execute ↗</a>(<mark class="hl-output">output</mark>, <mark class="hl-shape">input</mark>, <mark class="hl-shape">indices</mark>, ctx)
+                     ├─ bind shard and local IDs as the two runtime accessors
+                     ├─ capture <mark class="hl-shape">input</mark> in <mark class="hl-shape">input_fn</mark>, <mark class="hl-shape">indices</mark> in <mark class="hl-shape">indices_fn</mark>, <mark class="hl-output">output</mark> in <mark class="hl-output">output_fn</mark>
+                     └─ gather(axis, <mark class="hl-shape">input_shape</mark>, <mark class="hl-shape">indices_shape</mark>, <mark class="hl-output">output_shape</mark>, callbacks, ctx)
+                        └─ <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=829#L829" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L829">_gather_impl ↗</a> · HOST
+                           ├─ validate shape/axis, skip empty work, select SIMD width
+                           ├─ gather_elementwise_fn captures shapes, axis and all three callbacks
+                           └─ elementwise(gather_elementwise_fn, <mark class="hl-output">Coord(output_shape)</mark>, ctx)
+                              └─ <a class="source" href="deep_sources.html?file=elementwise_host&amp;line=238#L238" target="_blank" rel="noopener" title="max/mojo/max/algorithm/functional.mojo · L238">_elementwise_impl ↗</a> → <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=828#L828" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L828">_elementwise_impl_gpu ↗</a>
+                                 └─ _elementwise_impl_gpu_grid_stride(func, <mark class="hl-output">shape</mark>, ctx)
+                                    ├─ <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=547#L547" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L547">k = _GridStrideKernel(func, shape, counts, ...) ↗</a>
+                                    │  k.func = gather_elementwise_fn
+                                    └─ <mark class="hl-gpu">ctx.enqueue_function(k, grid_dim=num_blocks, block_dim=block_size, ...)</mark>
+                                       └─ <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">callable launch passes host_args=(func,) ↗</a>; here func = k
+                                          └─ <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">_GridStrideKernel.__call__ ↗</a>(self=k) · GPU ENTRY
+                                             ├─ map thread/group index to <mark class="hl-output">Coord(t,d)</mark>
+                                             └─ self.func[width,alignment](<mark class="hl-output">Coord(t,d)</mark>)
+                                                └─ gather_elementwise_fn → <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=600#L600" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L600">gather_elementwise_fn_wrapper ↗</a>
+                                                   ├─ <mark class="hl-shape">indices_fn</mark> → look up local row
+                                                   ├─ <mark class="hl-shape">input_fn</mark> → load from local row at channel d
+                                                   └─ <mark class="hl-output">output_fn</mark> → store at original (t,d)</code></pre><p><strong>Which function is enqueued?</strong> On this path the host enqueues the callable object <code>k</code>, whose GPU entry is <mark class="hl-gpu"><code>_GridStrideKernel.__call__</code></mark>. <code>_gather_impl</code> is host code; <code>gather_elementwise_fn</code> is the closure reached via <code>k.func</code> on each GPU thread. The <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5202#L5202" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5202">register-passable overload ↗</a> uses <code>FuncType.__call__</code> as the entry and sends <code>k</code> as the kernel argument. The accessors reach the GPU inside the three callbacks captured by <code>k.func</code>; the thread supplies only the coordinate.</p><p><strong>Who creates the explicit <mark class="hl-output"><code>output</code></mark> argument?</strong> The compiler uses <em>destination passing</em>. Python&#x27;s <mark class="hl-output"><code>result=TensorType(...)</code></mark> describes dtype, shape and device, and <mark class="hl-output"><code>[0].tensor</code></mark> retrieves a symbolic handle. <mark class="hl-output"><code>output_param_decls=[]</code></mark> says there are no extra symbolic output parameter declarations; it does not allocate anything. The MAP/MOGG/MGP steps above turn the tensor result into a writable operand for <code>Gather.execute</code>.</p><p><strong>Stack variable, heap variable or an allocation?</strong> <mark class="hl-output"><code>FusedOutputTensor</code></mark> is an accessor. Its tensor bytes live in runtime-managed GPU global memory, outside thread stack and shared memory. A standalone BF16 result takes <mark class="hl-output"><code>512 × 3072 × 2 = 3,145,728 bytes = 3 MiB</code></mark> per GPU. The memory plan can <a class="source" href="deep_sources.html?file=compiler_passes&amp;line=961#L961" target="_blank" rel="noopener" title="GraphCompiler/docs/Passes.md · L961">reuse storage ↗</a>. For an allocation that remains, <a class="source" href="deep_sources.html?file=mgp_primitives&amp;line=745#L745" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo · L745">the runtime primitive ↗</a> calls <mark class="hl-output"><code>enqueue_create_buffer[.int8](byte_size)</code></mark> to request raw bytes; the tensor view still describes BF16.</p><details class="comment"><summary>Source excerpt · Python gather declares and returns a symbolic result</summary><div><p><a class="source" href="deep_sources.html?file=l_graph_gather&amp;line=66#L66" target="_blank" rel="noopener" title="max/python/max/graph/ops/gather.py · L66">Open the complete source ↗</a> · L66–83</p><pre class="diagram"><code>   66      <mark class="hl-shape">input</mark>, <mark class="hl-shape">indices</mark> = TensorValue(<mark class="hl-shape">input</mark>), TensorValue(<mark class="hl-shape">indices</mark>)
+   67      shape = <mark class="hl-shape">input</mark>.shape
+   68
+   69      <span class="tok-key">if</span> not -<mark class="hl-shape">input</mark>.rank &lt;= axis &lt; <mark class="hl-shape">input</mark>.rank:
+   70          raise IndexError(f<span class="tok-string">&quot;{axis=} out of range for {input=}&quot;</span>)
+   71      <span class="tok-key">if</span> axis &lt; 0:
+   72          axis += <mark class="hl-shape">input</mark>.rank
+   73
+   74      <mark class="hl-output">output_shape</mark> = [*shape[:axis], *<mark class="hl-shape">indices</mark>.shape, *shape[axis + 1 :]]
+   75      assert_same_device(<mark class="hl-shape">input</mark>=<mark class="hl-shape">input</mark>, <mark class="hl-shape">indices</mark>=<mark class="hl-shape">indices</mark>)
+   76      <span class="tok-key">return</span> Graph.current._add_op_generated(
+   77          rmo.MoGatherOp,
+   78          <mark class="hl-output">result</mark>=TensorType(<mark class="hl-shape">input</mark>.dtype, <mark class="hl-output">output_shape</mark>, <mark class="hl-shape">input</mark>.device),
+   79          <mark class="hl-shape">input</mark>=<mark class="hl-shape">input</mark>,
+   80          <mark class="hl-shape">indices</mark>=<mark class="hl-shape">indices</mark>,
+   81          axis=builtin.IntegerAttr(builtin.IndexType(), axis),
+   82          <mark class="hl-output">output_param_decls</mark>=kgen.ParamDeclArrayAttr([]),
+   83      )[0].tensor</code></pre></div></details><details class="comment"><summary>Source excerpt · callback overload disables prefetch</summary><div><p><a class="source" href="deep_sources.html?file=gather_gpu&amp;line=537#L537" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L537">Open the complete source ↗</a> · L537–554</p><pre class="diagram"><code>  537      _gather_impl[
   538          dtype,
   539          indices_type,
   540          has_prefetch=True,
   541          target=target,
   542      ](
   543          Axis(axis),
-  544          coord_to_index_list(input.layout.shape_coord()),
-  545          coord_to_index_list(indices.layout.shape_coord()),
+  544          coord_to_index_list(<mark class="hl-shape">input</mark>.layout.shape_coord()),
+  545          coord_to_index_list(<mark class="hl-shape">indices</mark>.layout.shape_coord()),
   546          coord_to_index_list(<mark class="hl-output">output</mark>.layout.shape_coord()),
-  547          input_fn=input_fn,
-  548          indices_fn=indices_fn,
+  547          <mark class="hl-shape">input_fn</mark>=<mark class="hl-shape">input_fn</mark>,
+  548          <mark class="hl-shape">indices_fn</mark>=<mark class="hl-shape">indices_fn</mark>,
   549          <mark class="hl-output">output_fn</mark>=<mark class="hl-output">output_fn</mark>,
   550          prefetch_fn=prefetch_fn,
   551          context=context,
@@ -388,12 +304,12 @@ k : _GridStrideKernel
   848      target: StaticString = <span class="tok-string">&quot;cpu&quot;</span>,
   849  ](
   850      axis: Axis,
-  851      input_shape: IndexList,
-  852      indices_shape: IndexList,
+  851      <mark class="hl-shape">input_shape</mark>: IndexList,
+  852      <mark class="hl-shape">indices_shape</mark>: IndexList,
   853      <mark class="hl-output">output_shape</mark>: IndexList,
   854      *,
-  855      input_fn: InputFnType,
-  856      indices_fn: IndicesFnType,
+  855      <mark class="hl-shape">input_fn</mark>: InputFnType,
+  856      <mark class="hl-shape">indices_fn</mark>: IndicesFnType,
   857      <mark class="hl-output">output_fn</mark>: <mark class="hl-output">OutputFnType</mark>,
   858      prefetch_fn: PrefetchFnType,
   859      context: DeviceContext,
@@ -404,13 +320,13 @@ k : _GridStrideKernel
   864          ]() <span class="tok-key">else</span> simd_width_of[dtype, target=context.target]()
   865      )
   866
-  867      gather_guards(axis, input_shape, indices_shape, <mark class="hl-output">output_shape</mark>)
+  867      gather_guards(axis, <mark class="hl-shape">input_shape</mark>, <mark class="hl-shape">indices_shape</mark>, <mark class="hl-output">output_shape</mark>)
   868      <span class="tok-key">with</span> Trace[TraceLevel.OP, target=target](
   869          <span class="tok-string">&quot;gather&quot;</span>, task_id=get_safe_task_id(context)
   870      ):
   871          <span class="tok-key">if</span> (
-  872              input_shape.flattened_length() == 0
-  873              or indices_shape.flattened_length() == 0
+  872              <mark class="hl-shape">input_shape</mark>.flattened_length() == 0
+  873              or <mark class="hl-shape">indices_shape</mark>.flattened_length() == 0
   874          ):
   875              <span class="tok-key">return</span>
   876
@@ -427,11 +343,11 @@ k : _GridStrideKernel
   887              simd_width: Int, alignment: Int = 1
   888          ](<mark class="hl-output">idx</mark>: Coord) {
   889              <span class="tok-key">var</span> axis,
-  890              <span class="tok-key">var</span> input_shape,
-  891              <span class="tok-key">var</span> indices_shape,
+  890              <span class="tok-key">var</span> <mark class="hl-shape">input_shape</mark>,
+  891              <span class="tok-key">var</span> <mark class="hl-shape">indices_shape</mark>,
   892              <span class="tok-key">var</span> <mark class="hl-output">output_shape</mark>,
-  893              <span class="tok-key">var</span> input_fn,
-  894              <span class="tok-key">var</span> indices_fn,
+  893              <span class="tok-key">var</span> <mark class="hl-shape">input_fn</mark>,
+  894              <span class="tok-key">var</span> <mark class="hl-shape">indices_fn</mark>,
   895              <span class="tok-key">var</span> <mark class="hl-output">output_fn</mark>,
   896              <span class="tok-key">var</span> prefetch_fn,
   897              <span class="tok-key">var</span> error_index_ptr,
@@ -444,20 +360,20 @@ k : _GridStrideKernel
   904                  target=target,
   905                  element_alignment=alignment,
   906              ](
-  907                  input_fn,
-  908                  indices_fn,
+  907                  <mark class="hl-shape">input_fn</mark>,
+  908                  <mark class="hl-shape">indices_fn</mark>,
   909                  <mark class="hl-output">output_fn</mark>,
   910                  prefetch_fn,
   911                  axis,
-  912                  input_shape.canonicalize(),
-  913                  indices_shape.canonicalize(),
+  912                  <mark class="hl-shape">input_shape</mark>.canonicalize(),
+  913                  <mark class="hl-shape">indices_shape</mark>.canonicalize(),
   914                  <mark class="hl-output">output_shape</mark>.canonicalize(),
   915                  <mark class="hl-output">idx</mark>,
   916                  error_index_ptr,
   917              )
   918
   919          <span class="tok-comment"># If we are gathering on the last dimension then we have to be scalar.</span>
-  920          <span class="tok-key">if</span> Int(axis) == input_shape.size - 1:
+  920          <span class="tok-key">if</span> Int(axis) == <mark class="hl-shape">input_shape</mark>.size - 1:
   921              elementwise[
   922                  simd_width=1,
   923                  target=target,
@@ -556,31 +472,20 @@ k : _GridStrideKernel
   311
   312  <span class="tok-comment"># ===-----------------------------------------------------------------------===#</span>
   313  <span class="tok-comment"># Dual Elementwise (GPU only)</span>
-  314  <span class="tok-comment"># ===-----------------------------------------------------------------------===#</span></code></pre></div></details></div></details><details class="comment" id="embedding-launch"><summary>01.3 · Derive the grid and block from the B200 source defaults</summary><div><p>Fix these inputs for the calculation: a B200 target record, BF16 embedding values, 512 token rows, 3,072 channels, the standard GPU backend, <code>USE_CLC_WORK_STEALING=False</code>, and no launch-define overrides. The BF16 choice matters because <code>_gather_impl</code> obtains its SIMD width from the dtype and target.</p><pre class="diagram text"><code>SOURCE SETTINGS
-target SIMD bit width      = 128 bits
-BF16 value width           = 16 bits
-<mark class="hl-shape">callback width W           = 128 / 16 = 8 values per thread</mark>
+  314  <span class="tok-comment"># ===-----------------------------------------------------------------------===#</span></code></pre></div></details></div></details><details class="comment" id="embedding-launch"><summary>01.3 · Q&amp;A · How are the B200 grid and block chosen?</summary><div><p><strong>What is fixed and what is calculated?</strong> This is a source calculation for one B200 GPU, BF16, the default launch defines and <code>USE_CLC_WORK_STEALING=False</code>. The gather uses vectors here because <code>axis=0</code> selects a row and leaves the final axis for contiguous channels. Gathering on the last axis selects width 1.</p><pre class="diagram text"><code>SOURCE DEFAULTS
+SIMD width W         = 128 target bits / 16 BF16 bits = 8 values/thread
+B200 block size      = 128 threads = 4 warps × 32 threads
+B200 target record   = 148 SMs, 2048 resident threads/SM max
 
-B200 default block size    = 128 threads       [explicit B200 branch]
-NVIDIA warp size           = 32 threads
-warps per block            = 128 / 32 = 4
-source B200 SM count        = 148
-thread capacity per SM     = 2048
-MOJO_ELEMENTWISE_NUM_WAVES  = 32               [grid-cap setting]
+COVERAGE
+<mark class="hl-output">Output values</mark>        = 512 × 3072 = 1,572,864
+<mark class="hl-output">Packed groups</mark>        = 1,572,864 / 8 = 196,608
+Blocks for coverage  = ceil(196,608 / 128) = 1,536
+Grid cap            = 148 × floor(2048 / 128) × NUM_WAVES(32) = 75,776
+Selected blocks      = clamp(1,536, 1, 75,776) = 1,536
 
-OUTPUT COVERAGE · on ONE GPU
-<mark class="hl-output">values                     = 512 × 3072 = 1,572,864</mark>
-<mark class="hl-output">packed callback groups     = 1,572,864 / 8 = 196,608</mark>
-blocks needed for coverage = ceil(196,608 / 128) = 1,536
-
-source grid cap            = 148 × floor(2048 / 128) × 32
-                           = 75,776 blocks
-num_blocks                 = clamp(1536, 1, 75776) = 1536
-
-<mark class="hl-gpu">grid_dim  = (1536, 1, 1)</mark>
-<mark class="hl-gpu">block_dim = ( 128, 1, 1)</mark>
-launched threads           = 1536 × 128 = 196,608
-launched warps             = 1536 × 4   = 6,144</code></pre><p>The grid is one-dimensional even though the output tensor is two-dimensional. The GPU entry converts a flat group index back into <mark class="hl-output"><code>(token row, channel)</code></mark>. The grid&#x27;s 1,536 blocks cover the output; the SMs schedule those blocks as resources allow. These are logical launch counts, not a measurement of simultaneous residency.</p><p>The two occurrences of 32 above have different jobs: <code>warp_size=32</code> is the number of threads in a warp; <code>NUM_WAVES=32</code> is a configurable multiplier used to cap the grid. Neither is the SIMD width, which is 8 here.</p><p><code>MOJO_ELEMENTWISE_ELEMS_PER_THREAD</code> defaults to 4 on NVIDIA. It unrolls the grid-stride loop; the launcher explicitly does not divide the block count by 4. In this example, each thread has only one in-range group. The exact bounds check is shown in 01.5.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=185#L185" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L185">warp size and thread capacity ↗</a>, <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=561#L561" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L561">SIMD target width shared by B200 ↗</a>, <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=596#L596" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L596">B200 target record ↗</a>, <a class="source" href="deep_sources.html?file=simd_info&amp;line=1727#L1727" target="_blank" rel="noopener" title="Mojo/stdlib/std/sys/info.mojo · L1727">dtype-to-width formula ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=870#L870" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L870">explicit B200 block size ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=537#L537" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L537">grid formula ↗</a>.</p><p>If the dtype, output shape, target or compile-time launch defines change, repeat this calculation. Enabling the optional CLC path can select <code>_ClcKernel.__call__</code> instead; this walkthrough follows the source&#x27;s default <code>False</code> setting. SOURCE · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=57#L57" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L57">default flag ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=901#L901" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L901">alternative dispatch guard ↗</a>.</p><details class="comment"><summary>Source excerpt · warp size and resident thread capacity</summary><div><p><a class="source" href="deep_sources.html?file=cuda_targets&amp;line=185#L185" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L185">Open the complete source ↗</a> · L185–192</p><pre class="diagram"><code>  185  <span class="tok-key">comptime</span> NvidiaBlackwellFamily = AcceleratorArchitectureFamily(
+<mark class="hl-gpu">grid_dim  = (1536, 1, 1)</mark>   → 196,608 logical threads
+<mark class="hl-gpu">block_dim = ( 128, 1, 1)</mark>   → 6,144 logical warps across the grid</code></pre><p><code>NUM_WAVES=32</code> is the grid-cap multiplier; warp size 32 is a hardware property. The NVIDIA default <code>ELEMS_PER_THREAD=4</code> unrolls the grid-stride loop. It does not enter the coverage division. Only one group per thread is in range here (01.5). If CLC is enabled, dispatch can use <code>_ClcKernel.__call__</code> instead. These launch counts do not measure occupancy.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=596#L596" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L596">B200 target ↗</a> · <a class="source" href="deep_sources.html?file=simd_info&amp;line=1727#L1727" target="_blank" rel="noopener" title="Mojo/stdlib/std/sys/info.mojo · L1727">SIMD formula ↗</a> · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=870#L870" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L870">default block size ↗</a> · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=537#L537" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L537">grid formula ↗</a> · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=901#L901" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L901">CLC dispatch ↗</a></p><details class="comment"><summary>Source excerpt · warp size and resident thread capacity</summary><div><p><a class="source" href="deep_sources.html?file=cuda_targets&amp;line=185#L185" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L185">Open the complete source ↗</a> · L185–192</p><pre class="diagram"><code>  185  <span class="tok-key">comptime</span> NvidiaBlackwellFamily = AcceleratorArchitectureFamily(
   186      warp_size=32,
   187      threads_per_multiprocessor=64 * 32,
   188      shared_memory_per_multiprocessor=228 * _KB,
@@ -705,31 +610,19 @@ launched warps             = 1536 × 4   = 6,144</code></pre><p>The grid is one-
   565              attributes=pdl_launch_attributes(_PDL_LEVEL),
   566          )
   567
-  568      unswitch(<mark class="hl-output">shape</mark>[rank - 1] % simd_width != 0, launch)</code></pre></div></details></div></details><details class="comment" id="embedding-grid"><summary>01.4 · Zoom from the grid into one block, warp and thread</summary><div><p>One output row contains <mark class="hl-output"><code>3072 / 8 = 384</code></mark> callback groups. One block has 128 threads, so three blocks cover a row. Each block stores <mark class="hl-output"><code>128 × 8 = 1024</code></mark> values.</p><pre class="diagram text"><code>ONE GPU · <mark class="hl-output">output [512 token rows, 3072 channels]</mark>
-                          channels
-                  <mark class="hl-output">0…1023</mark>       <mark class="hl-output">1024…2047</mark>      <mark class="hl-output">2048…3071</mark>
-token row 0      [block  0]     [block  1]     [block  2]
-token row 1      [block  3]     [block  4]     [block  5]
-   ...
-token row 5      [block 15]     [block 16]     [block 17]
-   ...
-token row 511    [block1533]    [block1534]    [block1535]
+  568      unswitch(<mark class="hl-output">shape</mark>[rank - 1] % simd_width != 0, launch)</code></pre></div></details></div></details><details class="comment" id="embedding-grid"><summary>01.4 · Q&amp;A · What does one block, warp or lane cover?</summary><div><p><strong>How does a 1D grid cover a 2D tensor?</strong> Each block covers <mark class="hl-output"><code>128 × 8 = 1024</code></mark> contiguous values here. Since <code>3072 / 1024 = 3</code>, three consecutive blocks cover each token row.</p><pre class="diagram text"><code>SOURCE · <mark class="hl-output">output[512,3072]</mark> on ONE GPU
+<mark class="hl-output">Token row</mark>         <mark class="hl-output">channels 0…1023</mark>    <mark class="hl-output">1024…2047</mark>      <mark class="hl-output">2048…3071</mark>
+    0                block 0          block 1        block 2
+    5                block 15         block 16       block 17
+  511                block 1533       block 1534     block 1535
 
-Block 15 · token row 5, channels 0…1023
-┌───────────┬───────────────┬─────────────────┬────────────────┐
-│ Warp     │ thread_idx.x  │ <mark class="hl-output">Output channels</mark> │ <mark class="hl-output">Values / warp</mark>  │
-├───────────┼───────────────┼─────────────────┼────────────────┤
-│ 0        │   0…31        │   <mark class="hl-output">0…255</mark>         │ <mark class="hl-output">32 × 8 = 256</mark>   │
-│ 1        │  32…63        │ <mark class="hl-output">256…511</mark>         │ <mark class="hl-output">32 × 8 = 256</mark>   │
-│ 2        │  64…95        │ <mark class="hl-output">512…767</mark>         │ <mark class="hl-output">32 × 8 = 256</mark>   │
-│ 3        │  96…127       │ <mark class="hl-output">768…1023</mark>        │ <mark class="hl-output">32 × 8 = 256</mark>   │
-└───────────┴───────────────┴─────────────────┴────────────────┘
+Block 15 · row 5
+  warp 0   threads  0…31   → <mark class="hl-output">channels   0…255</mark>
+  warp 1   threads 32…63   → <mark class="hl-output">channels 256…511</mark>
+  warp 2   threads 64…95   → <mark class="hl-output">channels 512…767</mark>
+  warp 3   threads 96…127  → <mark class="hl-output">channels 768…1023</mark>
 
-Zoom into warp 0:
-  thread  0 / lane  0 → channels   <mark class="hl-output">0…7</mark>
-  thread  1 / lane  1 → channels   <mark class="hl-output">8…15</mark>
-  thread 12 / lane 12 → channels  <mark class="hl-output">96…103</mark>
-  thread 31 / lane 31 → channels <mark class="hl-output">248…255</mark></code></pre><p><mark class="hl-shape">SIMD width 8 means eight values inside one thread. A warp contains 32 such threads.</mark> The warp issues instructions for its lanes, and each lane uses its own coordinate and register values. Adjacent lanes address adjacent groups of embedding channels, which suits coalesced memory access.</p><p>There is no warp-tile dot product here. Each thread copies its own eight embedding values to eight output coordinates; these threads do not add their channels together. For token 25,011, all three blocks for row 5 read different portions of the same local embedding row 3 on rank 1. The later allreduce sums rank contributions to each matching output coordinate.</p><p>The earlier illustrative <code>100…107</code> range has been replaced by <mark class="hl-output">96…103</mark>: the actual width-8 groups in this aligned row start at multiples of 8. SOURCE · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=102#L102" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L102">row-major coordinate conversion ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=428#L428" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L428">GPU thread index and stride ↗</a>.</p><details class="comment"><summary>Source excerpt · flat element offset to output coordinates</summary><div><p><a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=102#L102" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L102">Open the complete source ↗</a> · L102–129</p><pre class="diagram"><code>  102  <span class="tok-key">def</span> _start_indices_of_nth_element[
+Warp 0: lane 0 → <mark class="hl-output">0…7</mark>; lane 1 → <mark class="hl-output">8…15</mark>; lane 12 → <mark class="hl-output">96…103</mark>; lane 31 → <mark class="hl-output">248…255</mark></code></pre><p><strong>What do the warp&#x27;s 32 lanes do together?</strong> They issue the same operation on their own coordinates. Each lane transfers eight adjacent BF16 values; adjacent lanes handle adjacent groups, which suits coalescing. There is no warp-level dot product or sum. Blocks 15–17 all use the same source row for this token and read different channels. With width 8, aligned groups start at multiples of 8: lane 12 starts at 96.</p><details class="comment"><summary>Source excerpt · flat element offset to output coordinates</summary><div><p><a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=102#L102" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L102">Open the complete source ↗</a> · L102–129</p><pre class="diagram"><code>  102  <span class="tok-key">def</span> _start_indices_of_nth_element[
   103      rank: Int, <span class="tok-comment">//, shape_types: TypeList[Trait=CoordLike, ...]</span>
   104  ](<mark class="hl-output">n</mark>: Int, <mark class="hl-output">shape</mark>: IndexList[rank, element_type=_], out <mark class="hl-output">res</mark>: type_of(<mark class="hl-output">shape</mark>)):
   105      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Converts a flat index into row-major ND start indices.
@@ -756,53 +649,16 @@ Zoom into warp 0:
   126              curr_index, <mark class="hl-output">res</mark>.data[i] = divmod(
   127                  curr_index, IntType(<mark class="hl-output">shape</mark>.get[i]())
   128              )
-  129</code></pre></div></details></div></details><details class="comment" id="embedding-thread"><summary>01.5 · Follow block 15, thread 12 line by line</summary><div><p>Watch GPU 2, whose code rank is 1. Set <code>ID[5]=25011</code>. Rank 1 owns this ID, so the safe local index for token row 5 is 3 and the output mask is 1.</p><pre class="diagram text"><code>1 · GPU IDs
-    block_idx.x=15        thread_idx.x=12
-    warp=12//32=0         lane=12%32=12
+  129</code></pre></div></details></div></details><details class="comment" id="embedding-thread"><summary>01.5 · Watch · GPU 2, block 15, thread 12</summary><div><p><strong>How does one thread turn its IDs into a load and a store?</strong> Step through the animation below. It follows lane 12 of warp 0 for token ID 25,011 and shows the values used by the exact source excerpts.</p><pre class="diagram text"><code>SOURCE · block 15, thread 12
+tid = 15×128 + 12 = 1932;   stride = 1536×128 = 196608
+<mark class="hl-output">flat</mark> = 1932×8 = 15456;      <mark class="hl-output">(t,d)</mark> = divmod(15456,3072) = <mark class="hl-output">(5,96)</mark>
 
-2 · _GridStrideKernel.__call__ computes its group index
-    tid    = 12 + 128 × 15 = 1932
-    stride = 128 × 1536    = 196608
-    <mark class="hl-output">base_idx=1932</mark>, e=0 → <mark class="hl-output">idx=1932</mark>
+<mark class="hl-shape">indices[5]</mark> → 3
+<mark class="hl-shape">embedding_shard[3,96:104]</mark> → eight learned BF16 values → <mark class="hl-output">output[5,96:104]</mark>
 
-3 · _start_indices_of_nth_element converts the flat value offset
-    <mark class="hl-output">flat</mark> = <mark class="hl-output">idx</mark> × simd_width = 1932 × 8 = <mark class="hl-output">15456</mark>
-    <mark class="hl-output">t</mark>    = 15456 // 3072 = <mark class="hl-output">5</mark>
-    <mark class="hl-output">d</mark>    = 15456 %  3072 = <mark class="hl-output">96</mark>
-    <mark class="hl-gpu">self.func[8,8]</mark>(<mark class="hl-output">Coord(5,96)</mark>)
-
-4 · gather_elementwise_fn passes the coordinates to its wrapper
-    <mark class="hl-output">coords=(5,96)</mark>, axis=0
-    indices_shape=[512], input_shape=[25008,3072]
-    <mark class="hl-output">output_shape=[512,3072]</mark>
-
-5 · gather_elementwise_fn_wrapper locates the source row
-    indices_index=(5)
-    data_index = indices_fn[1]((5)) = 3
-    normalized_coords=3             [valid nonnegative index]
-    data_indices=(3,96)             [replace axis 0; retain channel 96]
-
-6 · load eight BF16 values into this thread
-    <mark class="hl-mem">input_fn[8,8]((3,96))</mark>
-      → input._lambda_load[width=8,element_alignment=8]((3,96))
-      → E_1[3,96], E_1[3,97], …, E_1[3,103]
-
-7 · store eight values at the original output coordinates
-    <mark class="hl-output">output_fn[8,8]((5,96), data)</mark>
-      → <mark class="hl-output">output._lambda_store</mark>[width=8,element_alignment=8](...)
-      → <mark class="hl-output">output[5,96]</mark>, <mark class="hl-output">output[5,97]</mark>, …, <mark class="hl-output">output[5,103]</mark></code></pre><p>The wrapper&#x27;s <code>comptime for</code> loops build coordinate components. With rank-1 indices and a rank-2 input, <code>skip_factor=0</code>: it takes output coordinate 0 to find the token ID, replaces that coordinate with the ID, and keeps output coordinate 1 as the channel. It also normalises negative indices and checks bounds; our safe index 3 remains unchanged. The registered callback overload selects <code>has_prefetch=False</code>.</p><p>Here <code>width=8</code> is eight BF16 values. <code>element_alignment=8</code> is an alignment promise in elements, corresponding to 16 bytes for BF16. The row length 3,072 is divisible by 8, so the GPU entry selects its aligned SIMD branch and has no scalar tail.</p><pre class="diagram text"><code>The four unrolled e cases for THIS thread:
- e=0 → <mark class="hl-output">idx=  1932</mark> → below 196608 → do the eight-value gather
- e=1 → <mark class="hl-output">idx=198540</mark> → out of range → skip
- e=2 → <mark class="hl-output">idx=395148</mark> → out of range → skip
- e=3 → <mark class="hl-output">idx=591756</mark> → out of range → skip
-
-The next <mark class="hl-output">base_idx</mark> would be 1932 + 4×196608 = 788364: loop finished.
-Each launched thread therefore invokes the width-8 callback once here.
-
-For contiguous BF16 buffers, measured from their respective logical bases:
- source element offset = 3×3072 + 96 =  9312 → byte offset 18624
- <mark class="hl-output">output element offset = 5×3072 + 96 = 15456 → byte offset 30912</mark>
- Each operation covers eight values / 16 bytes.</code></pre><p>The values are learned weights, so their numerical contents are left as <code>E_1[3,96…103]</code>. On a rank that does not own ID 25,011, the same output coordinates use safe local row 0 and the rank&#x27;s output mask makes the contribution zero.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">complete GPU entry ↗</a>, <a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=102#L102" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L102">flat-to-row/column mapping ↗</a>, <a class="source" href="deep_sources.html?file=gather_gpu&amp;line=600#L600" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L600">index mapping, load and store ↗</a>, <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">accessor definitions ↗</a>.</p><div class="animation" data-animation><h3>Watch · GPU 2 / block 15 / thread 12</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">GPU IDs</div><div class="anim-box">group index</div><div class="anim-box">(t,d)</div><div class="anim-box">local ID</div><div class="anim-box">input view</div><div class="anim-box">8 values</div><div class="anim-box">output store</div><div class="anim-box">bounds / done</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "All threads enter _GridStrideKernel.__call__; follow one thread", "active": [0], "watch": "block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\n{OUTPUT:Output domain=[512,3072]}. Source shard=E_1[25008,3072]."}, {"title": "Compute this thread\u2019s packed callback group", "active": [1], "done": [0], "watch": "tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\n{OUTPUT:base_idx=1932}; e=0; {OUTPUT:idx}=base_idx+e*stride=1932"}, {"title": "Convert the flat value offset to token row and channel", "active": [2], "done": [0, 1], "watch": "{OUTPUT:flat = idx * 8 = 15456}\n{OUTPUT:t = 15456 // 3072 = 5}; {OUTPUT:d = 15456 % 3072 = 96}\nself.func[8,8]({OUTPUT:Coord(5,96)}) \u2192 gather_elementwise_fn"}, {"title": "Read the safe local token ID", "active": [3], "done": [0, 1, 2], "watch": "{OUTPUT:coords=(5,96)}; axis=0 \u2192 indices_index=(5)\nID[5]=25011; rank 1 starts at 25008; valid=1\nindices_fn[1]((5)) \u2192 local ID 25011-25008=3"}, {"title": "Build the source coordinate while keeping the output coordinate", "active": [4], "done": [0, 1, 2, 3], "watch": "data_indices=(3,96); {OUTPUT:output coords stay (5,96)}\n0 \u003c= 3 \u003c 25008: the safe row is in range.\nSource element offset=3*3072+96=9312."}, {"title": "Load eight embedding values into this thread", "active": [5], "done": [0, 1, 2, 3, 4], "watch": "input_fn[8,8]((3,96)) \u2192 input._lambda_load(...)\n{OUTPUT:data} = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum."}, {"title": "Store those eight values at eight different output channels", "active": [6], "done": [0, 1, 2, 3, 4, 5], "watch": "{OUTPUT:output_fn[8,8]((5,96), data)} \u2192 {OUTPUT:output._lambda_store(...)}\n{OUTPUT:output[5,96\u2026103]} receives the eight values; this rank\u2019s mask=1.\n{OUTPUT:Output byte offset=(5*3072+96)*2=30912}."}, {"title": "The remaining unrolled groups are outside this output", "active": [7], "done": [0, 1, 2, 3, 4, 5, 6], "watch": "e=1 \u2192 {OUTPUT:idx=198540}; e=2 \u2192 {OUTPUT:395148}; e=3 \u2192 {OUTPUT:591756}\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel."}]</script></div><details class="comment"><summary>Source excerpt · complete callable GPU entry, including bounds and tail handling</summary><div><p><a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">Open the complete source ↗</a> · L392–478</p><pre class="diagram"><code>  392  <span class="tok-key">struct</span> _GridStrideKernel[
+Contiguous BF16 byte offsets from respective buffer bases:
+  <mark class="hl-shape">source</mark>      = (3×3072 + 96)×2 = 18624
+  <mark class="hl-output">destination</mark> = (5×3072 + 96)×2 = 30912</code></pre><p>With rank-1 <mark class="hl-shape"><code>indices</code></mark> and rank-2 <mark class="hl-shape"><code>input</code></mark>, the wrapper has <code>skip_factor=0</code>. The coordinate loops use token row 5 to load the index, replace axis 0 with row 3, and keep channel 96. The wrapper normalizes negative IDs and checks bounds; the safe ID 3 stays unchanged. This callback overload disables prefetch.</p><p><strong>Why does the unrolled loop only do one group?</strong> The four group indices are <mark class="hl-output"><code>1932, 198540, 395148, 591756</code></mark>; only 1932 is below 196,608. The next base index, 788,364, is also out of range. The row length is divisible by 8, so the entry uses the aligned SIMD branch and has no scalar tail.</p><div class="animation" data-animation><h3>Watch · GPU 2 / block 15 / thread 12</h3><div class="anim-controls"><button data-prev type="button">Previous</button><button data-play type="button">Play</button><button data-next type="button">Next</button></div><p class="anim-stage" aria-live="polite"></p><div class="anim-grid"><div class="anim-box">GPU IDs</div><div class="anim-box">group index</div><div class="anim-box">(t,d)</div><div class="anim-box">local ID</div><div class="anim-box">input view</div><div class="anim-box">8 values</div><div class="anim-box">output store</div><div class="anim-box">bounds / done</div></div><pre class="diagram anim-watch"></pre><script type="application/json">[{"title": "All threads enter _GridStrideKernel.__call__; follow one thread", "active": [0], "watch": "block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\n{OUTPUT:Output domain=[512,3072]}. {SHAPE:embedding_shard=E_1[25008,3072]}."}, {"title": "Compute this thread\u2019s packed callback group", "active": [1], "done": [0], "watch": "tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\n{OUTPUT:base_idx=1932}; e=0; {OUTPUT:idx}=base_idx+e*stride=1932"}, {"title": "Convert the flat value offset to token row and channel", "active": [2], "done": [0, 1], "watch": "{OUTPUT:flat = idx * 8 = 15456}\n{OUTPUT:t = 15456 // 3072 = 5}; {OUTPUT:d = 15456 % 3072 = 96}\nself.func[8,8]({OUTPUT:Coord(5,96)}) \u2192 gather_elementwise_fn"}, {"title": "Read the safe local token ID", "active": [3], "done": [0, 1, 2], "watch": "{OUTPUT:coords=(5,96)}; axis=0 \u2192 {SHAPE:indices_index=(5)}\nID[5]=25011; rank 1 starts at 25008; valid=1\n{SHAPE:indices_fn[1]((5)) \u2192 safe_local_ids[5] = 25011-25008=3}"}, {"title": "Build the source coordinate while keeping the output coordinate", "active": [4], "done": [0, 1, 2, 3], "watch": "{SHAPE:data_indices=(3,96)}; {OUTPUT:output coords stay (5,96)}\n0 \u003c= 3 \u003c 25008: the safe row is in range.\nSource element offset=3*3072+96=9312."}, {"title": "Load eight embedding values into this thread", "active": [5], "done": [0, 1, 2, 3, 4], "watch": "{SHAPE:input_fn[8,8]((3,96)) \u2192 input._lambda_load(...)}\n{OUTPUT:data} = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum."}, {"title": "Store those eight values at eight different output channels", "active": [6], "done": [0, 1, 2, 3, 4, 5], "watch": "{OUTPUT:output_fn[8,8]((5,96), data)} \u2192 {OUTPUT:output._lambda_store(...)}\n{OUTPUT:output[5,96\u2026103]} receives the eight values; this rank\u2019s mask=1.\n{OUTPUT:Output byte offset=(5*3072+96)*2=30912}."}, {"title": "The remaining unrolled groups are outside this output", "active": [7], "done": [0, 1, 2, 3, 4, 5, 6], "watch": "e=1 \u2192 {OUTPUT:idx=198540}; e=2 \u2192 {OUTPUT:395148}; e=3 \u2192 {OUTPUT:591756}\nAll are >=196608, so they are skipped. No scalar tail.\nThe PDL scope releases dependents. Mask/allreduce precede DP split.\nSOURCE-derived arithmetic; this stepper does not run a GPU kernel."}]</script></div><details class="comment"><summary>Source excerpt · complete callable GPU entry, including bounds and tail handling</summary><div><p><a class="source" href="deep_sources.html?file=elementwise_gpu&amp;line=392#L392" target="_blank" rel="noopener" title="max/mojo/max/algorithm/backend/gpu/elementwise.mojo · L392">Open the complete source ↗</a> · L392–478</p><pre class="diagram"><code>  392  <span class="tok-key">struct</span> _GridStrideKernel[
   393      rank: Int,
   394      shape_dtype: DType,
   395      FuncType: ImplicitlyCopyable
@@ -888,46 +744,46 @@ For contiguous BF16 buffers, measured from their respective logical bases:
   475                              Int(self.<mark class="hl-output">packed_region_length</mark> + tid), self.<mark class="hl-output">shape</mark>
   476                          ).canonicalize()
   477                      )
-  478                  )</code></pre></div></details><details class="comment"><summary>Source excerpt · token ID lookup, input coordinates, SIMD load and output store</summary><div><p><a class="source" href="deep_sources.html?file=gather_gpu&amp;line=685#L685" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L685">Open the complete source ↗</a> · L685–746</p><pre class="diagram"><code>  685      <span class="tok-key">var</span> indices_index = DynamicCoord[.int64, indices_shape.size]()
+  478                  )</code></pre></div></details><details class="comment"><summary>Source excerpt · token ID lookup, input coordinates, SIMD load and output store</summary><div><p><a class="source" href="deep_sources.html?file=gather_gpu&amp;line=685#L685" target="_blank" rel="noopener" title="max/kernels/src/nn/gather_scatter.mojo · L685">Open the complete source ↗</a> · L685–746</p><pre class="diagram"><code>  685      <span class="tok-key">var</span> <mark class="hl-shape">indices_index</mark> = DynamicCoord[.int64, <mark class="hl-shape">indices_shape</mark>.size]()
   686
   687      <span class="tok-comment"># Get the indices of the index. `axis` is a runtime value, so the source</span>
   688      <span class="tok-comment"># position is picked by a runtime predicate over comptime positions; a</span>
   689      <span class="tok-comment"># dynamic subscript would force `coords` out of registers and through</span>
   690      <span class="tok-comment"># memory.</span>
-  691      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(indices_shape.size):
+  691      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(<mark class="hl-shape">indices_shape</mark>.size):
   692          <span class="tok-key">comptime</span> <span class="tok-key">for</span> j <span class="tok-key">in</span> range(<mark class="hl-output">coords</mark>.rank):
   693              <span class="tok-key">if</span> j == i + Int(axis):
-  694                  indices_index.replace_dynamic[i](Int64(<mark class="hl-output">coords</mark>[j].value()))
+  694                  <mark class="hl-shape">indices_index</mark>.replace_dynamic[i](Int64(<mark class="hl-output">coords</mark>[j].value()))
   695
   696      <span class="tok-comment"># The index we are gathering.</span>
-  697      <span class="tok-key">var</span> data_index = indices_fn[1](indices_index)
+  697      <span class="tok-key">var</span> <mark class="hl-shape">data_index</mark> = <mark class="hl-shape">indices_fn</mark>[1](<mark class="hl-shape">indices_index</mark>)
   698
   699      <span class="tok-comment"># Update the indices with the new data index.</span>
-  700      <span class="tok-key">var</span> data_indices = DynamicCoord[.int64, input_shape.size]()
+  700      <span class="tok-key">var</span> <mark class="hl-shape">data_indices</mark> = DynamicCoord[.int64, <mark class="hl-shape">input_shape</mark>.size]()
   701
-  702      <span class="tok-key">comptime</span> skip_factor = indices_shape.size - 1
+  702      <span class="tok-key">comptime</span> skip_factor = <mark class="hl-shape">indices_shape</mark>.size - 1
   703
   704      <span class="tok-comment"># Build the indices for the input. We have replaced in index in &#x27;axis&#x27;</span>
   705      <span class="tok-comment"># with an index from the indices tensor. `Coord` subscripts are checked</span>
   706      <span class="tok-comment"># at compile time, so the `comptime if`s skip positions that rank-0</span>
   707      <span class="tok-comment"># indices make out of range; the runtime `axis` test never reaches them.</span>
-  708      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(input_shape.size):
+  708      <span class="tok-key">comptime</span> <span class="tok-key">for</span> i <span class="tok-key">in</span> range(<mark class="hl-shape">input_shape</mark>.size):
   709          <span class="tok-key">if</span> i == Int(axis):
-  710              <span class="tok-key">var</span> normalized_coords = _unsafe_normalize_neg_index(
-  711                  data_index, input_shape[axis]
+  710              <span class="tok-key">var</span> <mark class="hl-shape">normalized_coords</mark> = _unsafe_normalize_neg_index(
+  711                  <mark class="hl-shape">data_index</mark>, <mark class="hl-shape">input_shape</mark>[axis]
   712              )
-  713              data_indices.replace_dynamic[i](Int64(normalized_coords))
+  713              <mark class="hl-shape">data_indices</mark>.replace_dynamic[i](Int64(<mark class="hl-shape">normalized_coords</mark>))
   714
   715              <span class="tok-comment"># Do a real bounds check and provide a nice message on CPU.</span>
   716              <span class="tok-comment"># Use debug_assert to validate normalized index is within bounds</span>
   717              <span class="tok-comment"># on GPU and trap, as more detailed checking is costly on GPU.</span>
   718              <span class="tok-key">comptime</span> <span class="tok-key">if</span> is_cpu[target]():
-  719                  <span class="tok-key">if</span> not (0 &lt;= Int(normalized_coords) &lt; input_shape[axis]):
-  720                      error_index_ptr.value()[] = Int(data_index)
+  719                  <span class="tok-key">if</span> not (0 &lt;= Int(<mark class="hl-shape">normalized_coords</mark>) &lt; <mark class="hl-shape">input_shape</mark>[axis]):
+  720                      error_index_ptr.value()[] = Int(<mark class="hl-shape">data_index</mark>)
   721                      <span class="tok-key">return</span>  <span class="tok-comment"># Early return on bounds error</span>
   722
   723              debug_assert[assert_mode=<span class="tok-string">&quot;safe&quot;</span>](
-  724                  0 &lt;= Int(normalized_coords) &lt; input_shape[axis],
+  724                  0 &lt;= Int(<mark class="hl-shape">normalized_coords</mark>) &lt; <mark class="hl-shape">input_shape</mark>[axis],
   725                  (
   726                      <span class="tok-string">&quot;Gather index out of bounds. Run on CPU for more&quot;</span>
   727                      <span class="tok-string">&quot; detailed error checking.&quot;</span>
@@ -936,42 +792,27 @@ For contiguous BF16 buffers, measured from their respective logical bases:
   730          <span class="tok-key">elif</span> i &gt; Int(axis):
   731              <span class="tok-comment"># Skip over any extra indices dimensions. These are essentially new dimensions.</span>
   732              <span class="tok-key">comptime</span> <span class="tok-key">if</span> i + skip_factor &gt;= 0:
-  733                  data_indices.replace_dynamic[i](
+  733                  <mark class="hl-shape">data_indices</mark>.replace_dynamic[i](
   734                      Int64(<mark class="hl-output">coords</mark>[i + skip_factor].value())
   735                  )
   736          <span class="tok-key">else</span>:
   737              <span class="tok-key">comptime</span> <span class="tok-key">if</span> i &lt; <mark class="hl-output">coords</mark>.rank:
-  738                  data_indices.replace_dynamic[i](Int64(<mark class="hl-output">coords</mark>[i].value()))
+  738                  <mark class="hl-shape">data_indices</mark>.replace_dynamic[i](Int64(<mark class="hl-output">coords</mark>[i].value()))
   739
   740      <span class="tok-comment"># Load the data.</span>
   741      <span class="tok-key">comptime</span> <span class="tok-key">if</span> has_prefetch:
-  742          prefetch_fn(data_indices, indices_index)
-  743      <span class="tok-key">var</span> <mark class="hl-output">data</mark> = input_fn[simd_width, element_alignment](data_indices)
+  742          prefetch_fn(<mark class="hl-shape">data_indices</mark>, <mark class="hl-shape">indices_index</mark>)
+  743      <span class="tok-key">var</span> <mark class="hl-output">data</mark> = <mark class="hl-shape">input_fn</mark>[simd_width, element_alignment](<mark class="hl-shape">data_indices</mark>)
   744
   745      <span class="tok-comment"># Store it to the original index.</span>
-  746      <mark class="hl-output">output_fn</mark>[simd_width, element_alignment](<mark class="hl-output">coords</mark>, <mark class="hl-output">data</mark>)</code></pre></div></details></div></details><details class="comment" id="embedding-memory"><summary>01.6 · Buffers, fusion and synchronisation</summary><div><p>The Python expression <code>self.weight[start:end].to(device)</code> records placement of the vocabulary shard. Compiled preparation and runtime buffer management supply device storage before gather reads it. <mark class="hl-mem">The gather entry reads the existing shard and writes the supplied output view</mark>; it does not allocate another embedding table for each thread or request shared staging for a matrix tile.</p><pre class="diagram text"><code>GPU global memory                One thread&#x27;s registers        GPU global memory
-E_1[25008,3072] ── input_fn ─────→ <mark class="hl-output">eight BF16 values</mark> ── <mark class="hl-output">output_fn</mark> ──→ <mark class="hl-output">H_part[512,3072]</mark>
-                                  thread&#x27;s own <mark class="hl-output">(t,d)</mark>, ID
-
-For thread 12 in block 15:
-E_1[3,96…103] ───────────────────────────────────────────────────→ <mark class="hl-output">H_part[5,96…103]</mark>
-
-Logical BF16 output size on one GPU:
-<mark class="hl-output">512 × 3072 × 2 bytes = 3,145,728 bytes = 3 MiB</mark>
-The output stays on the GPU for masking, allreduce and later decoder work.</code></pre><p><code>input_fn</code>, <code>indices_fn</code> and <mark class="hl-output"><code>output_fn</code></mark> are accessor callbacks. For plain buffers they load and store the coordinates shown above. Their fused tensor types also allow the compiler to include surrounding operations in an accessor. The safe-index calculation and output mask must still have the Python formula&#x27;s meaning; proving whether they became separate buffers/kernels or fused expressions requires inspection of the compiled graph. The output store here is a device-memory write, not a device-to-host copy.</p><pre class="diagram text"><code>ORDER ON ONE GPU · default grid-stride entry
-predecessor operations make shard / ID operands ready
-                      │
-                      ▼
-<mark class="hl-sync">with PDL():</mark>  wait for predecessor grids on entry
-    threads independently gather and store their coordinates
-                each thread writes disjoint output values
-    release dependent grids on exit
-                      │
-                      ▼
-masked rank contributions ready
-                      │
-                      ▼
-allreduce across the eight GPUs → <mark class="hl-output">replicated H</mark> → DP split</code></pre><p>This entry has no <code>barrier()</code>, warp reduction or shared-memory handoff between gather threads. The selected <code>_GridStrideKernel</code> uses <code>PDL</code> for ordering with other kernels. Cross-GPU allreduce uses its own peer synchronisation protocol; a block barrier could only coordinate threads of one block.</p><p>SOURCE · <a class="source" href="deep_sources.html?file=embedding&amp;line=235#L235" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L235">shard placement ↗</a>, <a class="source" href="deep_sources.html?file=gather_adapter&amp;line=2039#L2039" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo · L2039">fused input/output accessors ↗</a>, <a class="source" href="deep_sources.html?file=grid_controls&amp;line=203#L203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo · L203">predecessor wait and dependent release ↗</a>, <a class="source" href="deep_sources.html?file=allreduce_gpu&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/comm/allreduce.mojo · L1">collective implementation ↗</a>. The source snippets in these cells are exact local code, with links to the complete files. No GPU execution or occupancy measurement was performed.</p><details class="comment"><summary>Source excerpt · wait for predecessor grids and release dependents</summary><div><p><a class="source" href="deep_sources.html?file=grid_controls&amp;line=203#L203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo · L203">Open the complete source ↗</a> · L203–243</p><pre class="diagram"><code>  203  <span class="tok-key">struct</span> PDL[overlap_at_beginning: Bool = False](Defaultable):
+  746      <mark class="hl-output">output_fn</mark>[simd_width, element_alignment](<mark class="hl-output">coords</mark>, <mark class="hl-output">data</mark>)</code></pre></div></details></div></details><details class="comment" id="embedding-memory"><summary>01.6 · Q&amp;A · Device buffers, fusion and synchronization</summary><div><p><strong>What moves, and who waits?</strong> <code>weight[start:end].to(device)</code> records shard placement during graph tracing. When the gather runs, it uses that prepared shard and writes to the destination supplied in 01.2. The store stays on the GPU for masking, allreduce and later decoder work.</p><pre class="diagram text"><code>SOURCE · ONE GPU
+predecessor operations make the shard and ID operands ready
+  → <mark class="hl-sync">PDL predecessor wait</mark> on kernel entry
+  → <mark class="hl-mem">global memory</mark>: <mark class="hl-shape">embedding_shard</mark> and local IDs (or fused producer)
+  → thread loads its eight BF16 values into registers
+  → <mark class="hl-mem">global memory</mark>: <mark class="hl-output">output</mark> through its store accessor
+  → <mark class="hl-sync">PDL releases dependent grids</mark> on exit
+  → masked rank contributions → allreduce across GPUs → DP split</code></pre><p>Threads write disjoint coordinates, so the gather does not need shared staging, a block barrier or a warp reduction. PDL orders dependent kernels; the <a class="source" href="deep_sources.html?file=allreduce_gpu&amp;line=1#L1" target="_blank" rel="noopener" title="max/kernels/src/comm/allreduce.mojo · L1">allreduce implementation ↗</a> has its own peer synchronization.</p><p><strong>Are the safe IDs and masked result separate buffers?</strong> They can be. The compiler can also fuse the safe-ID producer into the index load or fold masking into the gather&#x27;s store. The math is the same either way; inspection of compiled IR would establish what this graph actually does.</p><details class="comment"><summary>Source excerpt · wait for predecessor grids and release dependents</summary><div><p><a class="source" href="deep_sources.html?file=grid_controls&amp;line=203#L203" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/grid_controls.mojo · L203">Open the complete source ↗</a> · L203–243</p><pre class="diagram"><code>  203  <span class="tok-key">struct</span> PDL[overlap_at_beginning: Bool = False](Defaultable):
   204      <span class="tok-string">&quot;&quot;</span><span class="tok-string">&quot;Programmatic Dependency Launch (PDL) control structure.
   205
   206      This struct provides a way to manage programmatic stream serialization on

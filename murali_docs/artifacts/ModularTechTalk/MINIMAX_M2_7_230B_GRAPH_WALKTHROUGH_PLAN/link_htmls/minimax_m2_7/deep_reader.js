@@ -19,14 +19,18 @@
   window.addEventListener('hashchange',()=>reveal(decodeURIComponent(location.hash.slice(1))));
   if(location.hash) requestAnimationFrame(()=>reveal(decodeURIComponent(location.hash.slice(1))));
   function renderWatch(target, watch) {
-    const parts = watch.split(/\{OUTPUT:([^{}]+)\}/g);
-    target.replaceChildren(...parts.map((text, index) => {
-      if (index % 2 === 0) return text;
+    const parts = [];
+    let end = 0;
+    for (const match of watch.matchAll(/\{(SHAPE|OUTPUT):([^{}]+)\}/g)) {
+      parts.push(watch.slice(end, match.index));
       const mark = document.createElement('mark');
-      mark.className = 'hl-output';
-      mark.textContent = text;
-      return mark;
-    }));
+      mark.className = `hl-${match[1].toLowerCase()}`;
+      mark.textContent = match[2];
+      parts.push(mark);
+      end = match.index + match[0].length;
+    }
+    parts.push(watch.slice(end));
+    target.replaceChildren(...parts);
   }
   document.querySelectorAll('[data-animation]').forEach(el=>{
     const frames=JSON.parse(el.querySelector('script[type="application/json"]').textContent);let frame=0,timer=null;

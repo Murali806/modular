@@ -81,6 +81,12 @@ SNIPPETS = {
 EMBEDDING_OUTPUT_NAMES = (
     '{var output}', 'output', 'output_fn', 'output_shape', 'output_rank',
     'FusedOutputTensor', 'OutputFnType', '_lambda_store', 'result', 'outputs',
+    'output_param_decls',
+)
+EMBEDDING_INPUT_NAMES = (
+    '{var input}', '{var indices}', 'input', 'indices', 'input_fn', 'indices_fn',
+    'embedding_shard', 'input_mask', 'indices_per_device', 'input_shape',
+    'indices_shape', '_lambda_load', '_fused_load',
 )
 GRID_OUTPUT_DOMAIN = ('shape', 'num_packed_elems', 'unpacked_tail_length', 'packed_region_length')
 
@@ -91,12 +97,12 @@ EMBEDDING_SNIPPETS = {
    ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding', (), ('h',)),
  ],
  'embedding-accessors': [
-   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute',
-    ('{var input}',), ('val',)),
+   ('gather_adapter', 'struct Gather:', 53, 'Gather.execute and its three accessor callbacks',
+    (), ('val',)),
  ],
  'embedding-call-path': [
-   ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks',
-    ('{var input}', '{var indices}', 'input', 'indices'), ('val',)),
+   ('l_graph_gather', '    input, indices = TensorValue(input), TensorValue(indices)', 18,
+    'Python gather declares and returns a symbolic result'),
    ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),
    ('gather_gpu', 'def _gather_impl[', 115, 'host routine creates the callback and chooses the SIMD branch',
     (), ('idx',)),
@@ -120,7 +126,7 @@ EMBEDDING_SNIPPETS = {
    ('elementwise_gpu', 'struct _GridStrideKernel[', 87, 'complete callable GPU entry, including bounds and tail handling',
     (), (*GRID_OUTPUT_DOMAIN, 'idx', 'base_idx', 'start_indices', 'si')),
    ('gather_gpu', 'var indices_index = DynamicCoord[.int64, indices_shape.size]()', 62, 'token ID lookup, input coordinates, SIMD load and output store',
-    (), ('coords', 'data')),
+    ('indices_index', 'data_index', 'data_indices', 'normalized_coords'), ('coords', 'data')),
  ],
  'embedding-memory': [
    ('grid_controls', 'struct PDL[', 41, 'wait for predecessor grids and release dependents'),
@@ -143,7 +149,7 @@ def embedding_body(raw, stepper):
                 highlights = styles[0] if styles else ()
                 output_highlights = styles[1] if len(styles) > 1 else ()
                 detail += excerpt(
-                    alias, needle, length, label, highlights,
+                    alias, needle, length, label, (*EMBEDDING_INPUT_NAMES, *highlights),
                     (*EMBEDDING_OUTPUT_NAMES, *output_highlights),
                 )
             body += (f'<details class="comment" id="{html.escape(ident)}">'
@@ -160,17 +166,17 @@ def animations():
       ['GPU IDs', 'group index', '(t,d)', 'local ID', 'input view', '8 values', 'output store', 'bounds / done'],
       [
         dict(title='All threads enter _GridStrideKernel.__call__; follow one thread',active=[0],
-             watch='block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\n{OUTPUT:Output domain=[512,3072]}. Source shard=E_1[25008,3072].'),
+             watch='block_idx.x=15; thread_idx.x=12\nwarp=0; lane=12; simd_width=8\n{OUTPUT:Output domain=[512,3072]}. {SHAPE:embedding_shard=E_1[25008,3072]}.'),
         dict(title='Compute this thread’s packed callback group',active=[1],done=[0],
              watch='tid = thread_idx.x + 128 * block_idx.x = 1932\nstride = 128 * 1536 = 196608\n{OUTPUT:base_idx=1932}; e=0; {OUTPUT:idx}=base_idx+e*stride=1932'),
         dict(title='Convert the flat value offset to token row and channel',active=[2],done=[0,1],
              watch='{OUTPUT:flat = idx * 8 = 15456}\n{OUTPUT:t = 15456 // 3072 = 5}; {OUTPUT:d = 15456 % 3072 = 96}\nself.func[8,8]({OUTPUT:Coord(5,96)}) → gather_elementwise_fn'),
         dict(title='Read the safe local token ID',active=[3],done=[0,1,2],
-             watch='{OUTPUT:coords=(5,96)}; axis=0 → indices_index=(5)\nID[5]=25011; rank 1 starts at 25008; valid=1\nindices_fn[1]((5)) → local ID 25011-25008=3'),
+             watch='{OUTPUT:coords=(5,96)}; axis=0 → {SHAPE:indices_index=(5)}\nID[5]=25011; rank 1 starts at 25008; valid=1\n{SHAPE:indices_fn[1]((5)) → safe_local_ids[5] = 25011-25008=3}'),
         dict(title='Build the source coordinate while keeping the output coordinate',active=[4],done=[0,1,2,3],
-             watch='data_indices=(3,96); {OUTPUT:output coords stay (5,96)}\n0 <= 3 < 25008: the safe row is in range.\nSource element offset=3*3072+96=9312.'),
+             watch='{SHAPE:data_indices=(3,96)}; {OUTPUT:output coords stay (5,96)}\n0 <= 3 < 25008: the safe row is in range.\nSource element offset=3*3072+96=9312.'),
         dict(title='Load eight embedding values into this thread',active=[5],done=[0,1,2,3,4],
-             watch='input_fn[8,8]((3,96)) → input._lambda_load(...)\n{OUTPUT:data} = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum.'),
+             watch='{SHAPE:input_fn[8,8]((3,96)) → input._lambda_load(...)}\n{OUTPUT:data} = [E_1[3,96], E_1[3,97], ..., E_1[3,103]]\nEight BF16 values = 16 bytes. No dot product or sum.'),
         dict(title='Store those eight values at eight different output channels',active=[6],done=[0,1,2,3,4,5],
              watch='{OUTPUT:output_fn[8,8]((5,96), data)} → {OUTPUT:output._lambda_store(...)}\n{OUTPUT:output[5,96…103]} receives the eight values; this rank’s mask=1.\n{OUTPUT:Output byte offset=(5*3072+96)*2=30912}.'),
         dict(title='The remaining unrolled groups are outside this output',active=[7],done=[0,1,2,3,4,5,6],
