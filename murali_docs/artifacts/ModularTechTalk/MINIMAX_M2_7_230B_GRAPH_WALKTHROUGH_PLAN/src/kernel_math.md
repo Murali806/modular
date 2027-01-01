@@ -145,6 +145,47 @@ GRAPH FORWARD · Python records these operations for compiled execution
       └─ our eight equal requests → H_local[64,3072] on each GPU
 ```
 
+### embedding-accessors | 01.1a · Gather input, index and output callbacks
+`{var input}` means **“store a copy of the outer `input` value inside `input_fn`.”** That outer `input` is the `FusedInputTensor` argument of `Gather.execute`. `input_fn` is a *closure*: it carries the captured accessor with it, so the caller only needs to supply `coords`. The accessor is copied; the embedding matrix stays in GPU memory. [[mojo_closures|## Capture by copy:|Mojo capture rules]] · [[gather_adapter|@2043|Gather.execute]]
+
+`input._lambda_load(...)` uses that captured accessor to **get the values at the supplied coordinate**. It converts `Coord` to an index list and calls `input.in_fusion.load(...)`. That load function knows how to produce the values for this input. `width` specifies how many values to return, and `element_alignment` specifies alignment in elements. [[l_gather_tensor_access|def _lambda_load[|_lambda_load implementation]]
+
+For our example, `indices_fn` has already resolved token row `5` to local embedding row `3`. Here is what the next call does:
+
+```text
+input_fn[8,8](Coord(3,96))
+              │
+              ├─ supplied at the call: row 3, starting channel 96
+              └─ already captured: accessor for this GPU’s embedding shard
+
+returns: embedding_shard[3, 96:104]  →  eight BF16 values
+```
+
+The coordinate answers **“where in the tensor?”** The captured `input` answers **“which tensor, and how do I read it?”** [[gather_gpu|var data = input_fn[simd_width, element_alignment](data_indices)|GPU callback call site]]
+
+**`indices_fn` looks up the local embedding row.** Its capture list, `{var indices}`, copies the outer index accessor into the closure. On a call, `coords` selects a position in the safe local IDs. The wrapper uses `width=1` because it needs one integer row ID for the entire group of embedding channels. `indices._fused_load` reads from a buffer if the IDs were materialized, or invokes the compiled load functor when the index producer is fused. [[gather_adapter|def indices_fn[|indices_fn definition]] · [[l_gather_tensor_access|def _fused_load[|direct and fused load branches]] · [[gather_gpu|var data_index = indices_fn[1](indices_index)|scalar index lookup]]
+
+```text
+indices_fn[1](Coord(5))
+              ├─ supplied: token row 5 in the output batch
+              └─ captured: accessor for safe_local_ids on rank 1
+
+returns: safe_local_ids[5] = 25011 − 25008 = 3
+```
+
+**`output_fn` writes the gathered values.** Its capture list, `{var output}`, copies the outer destination accessor into the closure. The caller supplies the original output coordinate and the vector returned by `input_fn`. `rebind` gives the vector the type expected by the store without a numerical conversion. `output._lambda_store` forwards the coordinate and vector to `output.out_fusion.store`. That compiled store functor controls the final write and any work fused into it. Copying the accessor still lets it write to the destination it describes. [[gather_adapter|@2068|output_fn definition]] · [[l_gather_tensor_access|def _lambda_store[|compiled store dispatch]] · [[gather_gpu|output_fn[simd_width, element_alignment](coords, data)|wrapper passes the original output coordinate]]
+
+```text
+output_fn[8,8](Coord(5,96), values)
+               ├─ supplied: output row 5, starting channel 96
+               ├─ supplied: eight BF16 values read from embedding row 3
+               └─ captured: accessor for the gather destination
+
+effect: store to output row 5, channels 96–103
+```
+
+The GPU calls the three in this order: `indices_fn` finds row `3`, `input_fn` reads `(3,96)`, and `output_fn` writes to `(5,96)`. In 01.2, follow how those three closures reach the GPU through the enqueued object.
+
 ### embedding-call-path | 01.2 · Host call stack → enqueued object → GPU callback
 {GPU:The host enqueues k.} Inside `k`, the `func` field holds `gather_elementwise_fn`. That closure holds `input_fn` and `indices_fn`, which carry the accessors for `embedding_shard` and `safe_local_ids`. A GPU thread supplies only its output coordinate when calling the closure. The captured accessors already provide the two inputs.
 

@@ -520,5 +520,11 @@
     "lines": 2775,
     "sha256": "1deced8b89befece6d1db2349be4155d890032582aed0cbb61e0fc5464e006d0",
     "revision": "0677de46f640ca99e5e3c9c28cd31c18270b9a56"
+  },
+  "mojo_closures": {
+    "path": "Mojo/docs/site/manual/functions/closures.mdx",
+    "lines": 463,
+    "sha256": "b0b2122f1f8798c9bfe66fc5f962c62a25bcc4c0b0fa4e262fecdbd700af336a",
+    "revision": "d4eb363c7bc282ea7f80d11999e8e2a482d6c130"
   }
 }

@@ -63,6 +63,7 @@ FILES.update({
     'grid_controls': 'max/mojo/max/gpu/primitives/grid_controls.mojo',
     'gather_gpu': 'max/kernels/src/nn/gather_scatter.mojo',
     'gather_adapter': 'max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo',
+    'mojo_closures': 'Mojo/docs/site/manual/functions/closures.mdx',
     'allreduce_gpu': 'max/kernels/src/comm/allreduce.mojo',
     'allgather_gpu': 'max/kernels/src/comm/allgather.mojo',
     'ep_quant': 'max/kernels/src/shmem/ep_quantization.mojo',
@@ -102,7 +103,20 @@ def inline(raw):
     raw = html.escape(raw)
     raw = re.sub(r'\{(MEM|GPU|SYNC|IR|SHAPE|HOST):([^{}]+)\}',
                  lambda m: f'<mark class="hl-{m[1].lower()}">{m[2]}</mark>', raw)
-    raw = re.sub(r'`([^`]+)`', r'<code>\1</code>', raw)
+
+    def format_span(match):
+        code, strong, emphasis = match.groups()
+        if code is not None:
+            return f'<code>{code}</code>'
+        tag = 'strong' if strong is not None else 'em'
+        content = re.sub(r'`([^`]+)`', r'<code>\1</code>', strong or emphasis)
+        return f'<{tag}>{content}</{tag}>'
+
+    raw = re.sub(
+        r'`([^`]+)`|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])',
+        format_span,
+        raw,
+    )
     for i, value in enumerate(values):
         raw = raw.replace(f'@@LINK{i}@@', value)
     return raw

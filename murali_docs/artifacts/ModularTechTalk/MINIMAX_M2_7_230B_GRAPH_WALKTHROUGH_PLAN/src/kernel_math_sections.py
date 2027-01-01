@@ -70,6 +70,9 @@ EMBEDDING_SNIPPETS = {
    ('embedding', '# Broadcast indices to all devices.', 10, 'broadcast IDs, gather on every rank, then allreduce'),
    ('block', 'h = self.embed_tokens(tokens, signal_buffers)', 19, 'DP splits after embedding'),
  ],
+ 'embedding-accessors': [
+   ('gather_adapter', '@2053', 24, 'input_fn, indices_fn and output_fn in Gather.execute'),
+ ],
  'embedding-call-path': [
    ('gather_adapter', 'struct Gather:', 66, 'Gather.execute and its three accessor callbacks'),
    ('gather_gpu', '    _gather_impl[', 18, 'callback overload disables prefetch'),

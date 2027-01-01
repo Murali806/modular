@@ -28768,5 +28768,23 @@
     "path": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
     "needle": "def _fused_load[",
     "line": 1724
+  },
+  {
+    "alias": "mojo_closures",
+    "path": "Mojo/docs/site/manual/functions/closures.mdx",
+    "needle": "## Capture by copy:",
+    "line": 163
+  },
+  {
+    "alias": "l_gather_tensor_access",
+    "path": "max/kernels/src/graph_compiler/extensibility/managed_tensor_slice.mojo",
+    "needle": "def _lambda_store[",
+    "line": 1928
+  },
+  {
+    "alias": "gather_adapter",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo",
+    "needle": "@inline(.always)",
+    "line": 2053
   }
 ]
