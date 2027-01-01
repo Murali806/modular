@@ -28708,5 +28708,11 @@
     "path": "max/mojo/max/gpu/primitives/grid_controls.mojo",
     "needle": "struct PDL[",
     "line": 203
+  },
+  {
+    "alias": "embedding",
+    "path": "max/python/max/nn/embedding.py",
+    "needle": "self.num_devices = len(self.devices)",
+    "line": 186
   }
 ]

@@ -48,7 +48,8 @@ GPU 4 (rank 3) → token IDs 6, 7
 
 Token ID 2 → GPU 2 reads local row 2 − 2 = 0
              The other GPUs contribute zero for this token.
-             Allreduce sums the contributions, so every GPU gets E[2].</code></pre><p>MiniMax uses the same rule. Its table has 200,064 rows and 3,072 columns. Dividing the rows across eight GPUs gives 25,008 rows per GPU.</p><pre class="diagram text"><code>GPU   Code rank   First token ID   Last token ID (inclusive)
+             Allreduce sums the contributions, so every GPU gets E[2].</code></pre><p><mark class="hl-shape">Eight GPUs is the deployment assumed for this walkthrough.</mark> The embedding dimensions do not determine the GPU count.</p><p>MAX takes a configured device list, for example through <code>--devices</code>. The <a class="source" href="deep_sources.html?file=embedding&amp;line=186#L186" target="_blank" rel="noopener" title="max/python/max/nn/embedding.py · L186">embedding implementation ↗</a> then calculates:</p><pre class="diagram python"><code>self.num_devices = len(self.devices)
+self.shard_size = math.ceil(self.vocab_size / self.num_devices)</code></pre><p>MiniMax uses the same rule. Its table has 200,064 rows and 3,072 columns. In this eight-GPU example, dividing the rows gives 25,008 rows per GPU.</p><pre class="diagram text"><code>GPU   Code rank   First token ID   Last token ID (inclusive)
  1        0               0                     25,007
  2        1          25,008                     50,015
  3        2          50,016                     75,023
