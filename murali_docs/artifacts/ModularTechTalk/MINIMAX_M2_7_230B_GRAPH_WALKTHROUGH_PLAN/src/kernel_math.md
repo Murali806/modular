@@ -525,8 +525,8 @@ Target: [[cuda_targets|comptime B200|B200 target record]] → 148 SMs. These are
    │  └─ This packages the RMSNorm calculation; the GPU calls body for each assigned row.
    └─ [[rowwise|def launch[|rowwise.launch]](body, shape, ctx)
       ├─ axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
-      │  Two phases: reduce the row, then normalize/store its channels.
-      │  On the selected block tier, both phases run inside the SAME GPU launch.
+      │  {GPU:Two phases: reduce the row, then normalize/store its channels.}
+      │  {GPU:On the selected block tier, both phases run inside the SAME GPU launch.}
       ├─ [[rowwise|# Normalize-shaped: output keeps|normalize-shaped GPU branch]] → output keeps input.shape
       │  ├─ BLOCK_SIZE=256; COOPERATIVE_BLOCK_SIZE=128; WARP_BLOCK_WARPS=4
       │  └─ supports_splitk=False disables the reduce-only split-K tier.

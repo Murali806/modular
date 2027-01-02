@@ -1198,8 +1198,8 @@ Target: <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=596
    │  └─ This packages the RMSNorm calculation; the GPU calls body for each assigned row.
    └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=633#L633" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L633">rowwise.launch ↗</a>(body, shape, ctx)
       ├─ axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
-      │  Two phases: reduce the row, then normalize/store its channels.
-      │  On the selected block tier, both phases run inside the SAME GPU launch.
+      │  <mark class="hl-gpu">Two phases: reduce the row, then normalize/store its channels.</mark>
+      │  <mark class="hl-gpu">On the selected block tier, both phases run inside the SAME GPU launch.</mark>
       ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=717#L717" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L717">normalize-shaped GPU branch ↗</a> → output keeps input.shape
       │  ├─ BLOCK_SIZE=256; COOPERATIVE_BLOCK_SIZE=128; WARP_BLOCK_WARPS=4
       │  └─ supports_splitk=False disables the reduce-only split-K tier.
