@@ -634,5 +634,29 @@ window.DEEP_SOURCE_MANIFEST = {
     "lines": 1840,
     "sha256": "a8b0fbfc63ab6dcded44a7c0de3d347c9f81cc5a88655b5b3cf3ea8bc95bcd48",
     "revision": "f307894a6012bfb17a781b7a13390cf70ee75260"
+  },
+  "l_mgp_buffer_builder": {
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/BufferBuilder.cpp",
+    "lines": 415,
+    "sha256": "6deaa0829eaf92bdf657f030f1d7dce4988f22ca752d636d3a7766c0b9d4fc7c",
+    "revision": "7adaded6b46d1e401c5995770615c7415c62edbb"
+  },
+  "mgp_buffer_reuse": {
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp",
+    "lines": 196,
+    "sha256": "84435460b2b3bdc506e10cdf140310d61270d66e8366e6106455a9d7ba0ad167",
+    "revision": "7adaded6b46d1e401c5995770615c7415c62edbb"
+  },
+  "mgp_buffer_lifetime": {
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "lines": 516,
+    "sha256": "d29d8ac1a258723eb019572a4f6b549be13a71d5f4bbfcde61f4e42329b7a4f2",
+    "revision": "7adaded6b46d1e401c5995770615c7415c62edbb"
+  },
+  "l_memory": {
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp",
+    "lines": 234,
+    "sha256": "c4d46d5b33a78399f415c3b626dace37d5ca45b394cf3e64fb630fdd6ae9e86b",
+    "revision": "7adaded6b46d1e401c5995770615c7415c62edbb"
   }
 };

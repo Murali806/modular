@@ -29590,5 +29590,107 @@
     "path": "max/kernels/src/linalg/fp8_quantization.mojo",
     "needle": "attributes=pdl_launch_attributes(pdl_level),",
     "line": 532
+  },
+  {
+    "alias": "l_gather_lowering_state",
+    "path": "GraphCompiler/lib/Interfaces/LoweringState.cpp",
+    "needle": "MOOpLoweringState::createOutputTensorSpecs()",
+    "line": 845
+  },
+  {
+    "alias": "l_mgp_buffer_builder",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/BufferBuilder.cpp",
+    "needle": "Value MGPBufferBuilder::bufferAlloc(",
+    "line": 136
+  },
+  {
+    "alias": "mgp_buffer_reuse",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp",
+    "needle": "bool canSafelyReuseBuffer",
+    "line": 78
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "void M::MO::buildMgpPipeline",
+    "line": 382
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "pm.addPass(MGP::createSimpleBufferReusePass());",
+    "line": 394
+  },
+  {
+    "alias": "l_compiler",
+    "path": "GraphCompiler/lib/GraphCompiler.cpp",
+    "needle": "pm.addPass(MGP::createDynamicMemoryPlanningPass());",
+    "line": 396
+  },
+  {
+    "alias": "mgp_buffer_reuse",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp",
+    "needle": "void runOnOperation() override",
+    "line": 95
+  },
+  {
+    "alias": "mgp_buffer_lifetime",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "needle": "BufferLifetimeAnalysisPass::BufferLifetimeAnalysisPass(Operation *op)",
+    "line": 484
+  },
+  {
+    "alias": "mgp_buffer_lifetime",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "needle": "DependencyTree DependencyTree::getDependencyTree(Block *block)",
+    "line": 173
+  },
+  {
+    "alias": "mgp_buffer_lifetime",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "needle": "void buildRunsAfter(",
+    "line": 93
+  },
+  {
+    "alias": "mgp_buffer_lifetime",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "needle": "M::MGP::getAllocUses(MGP::BufferAllocOp allocOp)",
+    "line": 425
+  },
+  {
+    "alias": "mgp_buffer_lifetime",
+    "path": "GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp",
+    "needle": "bool DependencyTree::executesAfter(Operation *a, Operation *b)",
+    "line": 358
+  },
+  {
+    "alias": "mgp_buffer_reuse",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp",
+    "needle": "currentAlloc->replaceAllUsesWith(candidateAlloc);",
+    "line": 170
+  },
+  {
+    "alias": "mgp_buffer_reuse",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp",
+    "needle": "currentAlloc->erase();",
+    "line": 171
+  },
+  {
+    "alias": "l_memory",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp",
+    "needle": "void runOnOperation() override",
+    "line": 85
+  },
+  {
+    "alias": "l_memory",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp",
+    "needle": "auto bufferPlanOp = BufferPlanOp::create",
+    "line": 199
+  },
+  {
+    "alias": "l_memory",
+    "path": "GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp",
+    "needle": "// canShare[i][j] = 1 iff all uses of i run after all uses of j, or vice",
+    "line": 172
   }
 ]

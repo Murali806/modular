@@ -43,6 +43,8 @@
 /* Math and GPU kernel sections are compact, closed-by-default reading cells. */
 .hl-output{background:#54dfc9}
 .diagram .hl-output{padding-inline:0}
+.hl-reuse{background:#ffe082;color:#17212b;font-weight:700}
+.diagram .hl-reuse{padding-inline:0}
 .math-section{margin:10px 0;padding:12px 16px}
 .math-section>summary{cursor:pointer;color:var(--link);list-style:none}
 .math-section>summary::-webkit-details-marker{display:none}

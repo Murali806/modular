@@ -1074,7 +1074,7 @@ Thread 12 later writes:
   168</code></pre></div></details></div></details><details class="comment" id="norm-call-path"><summary>02.3 · One source-linked tree: graph operands → final GPU stores</summary><div><p>Read down one route. The branches describe work inside that route; helper callbacks do not mean extra kernel launches. The detailed cells below answer capture and allocation questions at their boundaries.</p><pre class="diagram text"><code>SOURCE · A · PYTHON GRAPH TRACE
 <a class="source" href="deep_sources.html?file=l_norm&amp;line=72#L72" target="_blank" rel="noopener" title="max/python/max/nn/norm/rms_norm.py · L72">RMSNorm.__call__ ↗</a>(<mark class="hl-shape">x[64,3072]</mark>)
 ├─ validate x.shape[-1] == self.weight.shape[0] == 3072
-├─ cast/place <mark class="hl-shape">weight[3072]</mark> for this rank
+├─ <mark class="hl-shape"><code>weight = self.weight.cast(x.dtype).to(x.device)</code></mark>
 └─ <a class="source" href="deep_sources.html?file=l_rms_graph&amp;line=57#L57" target="_blank" rel="noopener" title="max/python/max/graph/ops/rms_norm.py · L57">ops.rms_norm ↗</a>(<mark class="hl-shape">input=x</mark>, <mark class="hl-shape">weight</mark>, epsilon, ...)
    └─ Graph.current._add_op_generated(<mark class="hl-ir">mo.ReduceRmsNormOp</mark>, ...)
       ├─ <mark class="hl-shape">input</mark>, <mark class="hl-shape">weight</mark>: symbolic tensor operands
@@ -1094,9 +1094,93 @@ SOURCE · B · COMPILER / RUNTIME DESTINATION
       └─ <mark class="hl-ir">MOGG → MGP</mark> · <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=728#L728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L728">lowerToAsync ↗</a>
          ├─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">createOutputStorage ↗</a>
          │  └─ plan <mark class="hl-mem">device backing storage</mark> for <mark class="hl-output">Y</mark>; reuse may remove a fresh alloc
-         └─ runtime binds prepared input/weight/output views and device context
+         └─ runtime binds prepared input/weight/output views and device context</code></pre><details class="comment" id="norm-buffer-reuse"><summary>02.3.0.1 · Allocation and <mark class="hl-reuse">reuse</mark> · compiler call stack</summary><div><p>SOURCE · The explanation below follows the repository compiler passes; it does not report a measured allocation from a model run.</p><p><strong>RMSNorm initially gets <code>mgp.buffer.alloc</code>, just like embedding gather.</strong> Section 02.3 abbreviated the calls underneath <code>createOutputStorage</code>; that omission should not imply that RMSNorm automatically <mark class="hl-reuse">reuse</mark>s memory.</p><p>There are <strong>two separate compiler steps</strong>: create an allocation operation, then check whether later optimization can replace it.</p><p><strong>First, create storage for the tensor result.</strong> The missing portion of the tree is:</p><pre class="diagram cpp"><code><mark class="hl-ir">MOGG → MGP</mark> · <a class="source" href="deep_sources.html?file=l_gather_mogg_ops&amp;line=728#L728" target="_blank" rel="noopener" title="GraphCompiler/lib/MOGGDialect/MOGGOps.cpp · L728">lowerToAsync ↗</a>
+└─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">createOutputStorage ↗</a>(...)
+   ├─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=845#L845" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L845">createOutputTensorSpecs ↗</a>()
+   │  └─ <mark class="hl-output">Y: BF16[64,3072]</mark>, on this rank’s GPU
+   │
+   └─ <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=871#L871" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L871">createBuffer ↗</a>(...)
+      ├─ calculate required bytes
+      │     <mark class="hl-mem">64 × 3072 × 2 = 393,216 bytes = 384 KiB</mark>
+      │
+      └─ <a class="source" href="deep_sources.html?file=l_mgp_buffer_builder&amp;line=136#L136" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/BufferBuilder.cpp · L136">bufferBuilder.bufferAlloc ↗</a>(...)
+         └─ create <mark class="hl-mem">mgp.buffer.alloc</mark> in the compiled graph
+            └─ pass the resulting buffer as the kernel’s <mark class="hl-output">output destination</mark></code></pre><p><code>createOutputStorage</code> calls <code>createBuffer</code>, which calls <code>bufferAlloc</code>. This <strong>inserts an allocation operation during compilation</strong>; executing that operation supplies the memory later. <a class="source" href="deep_sources.html?file=l_gather_lowering_state&amp;line=767#L767" target="_blank" rel="noopener" title="GraphCompiler/lib/Interfaces/LoweringState.cpp · L767">Storage creation ↗</a> · <a class="source" href="deep_sources.html?file=l_mgp_buffer_builder&amp;line=136#L136" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/BufferBuilder.cpp · L136">Allocation operation ↗</a></p><p><strong>Next, decide whether an earlier buffer can be <mark class="hl-reuse">reuse</mark>d.</strong> The compiler’s <code>SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass</code> groups allocations using this exact key:</p><pre class="diagram cpp"><code><mark class="hl-ir"><mark class="hl-reuse">Reuse</mark>Key</mark> = (runtimeSize, device, alignment)</code></pre><p>Then it checks their uses:</p><div class="table-scroll"><table><thead><tr><th>Check</th><th>What it means</th></tr></thead><tbody><tr><td>Same size value in the IR</td><td>The allocations request the same byte-size value.</td></tr><tr><td>Same device</td><td>A GPU 0 buffer cannot supply GPU 1’s storage.</td></tr><tr><td>Same alignment</td><td>The backing address must satisfy the required alignment.</td></tr><tr><td>Safely ordered uses</td><td>Every use of the old contents must finish before any use of the new contents.</td></tr><tr><td>No shared operation</td><td>This pass rejects two buffers used by the same operation.</td></tr></tbody></table></div><p>These conditions are implemented in the <a class="source" href="deep_sources.html?file=mgp_buffer_reuse&amp;line=78#L78" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp · L78"><mark class="hl-reuse">reuse</mark> pass ↗</a>. It checks execution dependencies, so simply appearing earlier in the source is insufficient.</p><p>The <strong>call tree for that decision</strong> has a pipeline setup part and a pass execution part. <code>addPass(...)</code> adds a pass to the pipeline; the pass manager subsequently invokes its <code>runOnOperation()</code>. <a class="source" href="deep_sources.html?file=l_compiler&amp;line=382#L382" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp · L382">MGP pipeline setup ↗</a></p><pre class="diagram cpp"><code>COMPILER · SET UP THE MGP PASS PIPELINE
 
-SOURCE · C · HOST EXECUTES THE MOJO ADAPTER
+<a class="source" href="deep_sources.html?file=l_compiler&amp;line=382#L382" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp · L382">M::MO::buildMgpPipeline ↗</a>(pm, opts)
+├─ pm.addPass(MGP::createExecInvariantCodeMotionPass())
+├─ pm.addPass(<a class="source" href="deep_sources.html?file=l_compiler&amp;line=394#L394" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp · L394">MGP::createSimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass ↗</a>())
+└─ pm.addPass(<a class="source" href="deep_sources.html?file=l_compiler&amp;line=396#L396" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp · L396">MGP::createDynamicMemoryPlanningPass ↗</a>())
+   These passes run in this order.
+   Simple <mark class="hl-reuse">reuse</mark> is checked before the larger memory-pool plan.
+
+
+COMPILER · RUN SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass
+
+<a class="source" href="deep_sources.html?file=mgp_buffer_reuse&amp;line=95#L95" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp · L95">SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass::runOnOperation ↗</a>()
+├─ modelOp = getOperation()
+│  This is the compiled model IR being inspected.
+│
+├─ getAnalysis&lt;BufferLifetimeAnalysisPass&gt;()
+│  └─ obtain cached analysis, or construct it:
+│     └─ <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=484#L484" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L484">BufferLifetimeAnalysisPass ↗</a>(modelOp)
+│        └─ <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=173#L173" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L173">DependencyTree::getDependencyTree ↗</a>(block)
+│           └─ <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=93#L93" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L93">buildRunsAfter ↗</a>(...)
+│              Record which operations must execute after which others.
+│
+└─ modelOp-&gt;walk(... each IR block ...)
+   ├─ skip bodies belonging to mogg.routine.async
+   │
+   ├─ collect this block’s MGP::BufferAllocOp operations
+   │  └─ group by <mark class="hl-reuse">Reuse</mark>Key:
+   │       runtimeSize + device + alignment
+   │
+   ├─ depTree = analysis.getDepTree(block)
+   │
+   └─ <span class="tok-key">for</span> each group with at least two allocations
+      ├─ <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=425#L425" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L425">getAllocUses ↗</a>(alloc)
+      │  ├─ collect operations using that buffer
+      │  ├─ follow aliases/views and their users
+      │  └─ exclude an allocation <span class="tok-key">if</span> its uses cannot be safely tracked
+      │
+      └─ compare currentAlloc with candidateAlloc
+         │  Example:
+         │    currentAlloc   → allocation <span class="tok-key">for</span> <mark class="hl-output">new Y</mark>
+         │    candidateAlloc → allocation <span class="tok-key">for</span> <mark class="hl-shape">earlier temporary P</mark>
+         │
+         ├─ do their use lists contain the same operation?
+         │  └─ yes → reject this pair
+         │
+         ├─ <a class="source" href="deep_sources.html?file=mgp_buffer_reuse&amp;line=78#L78" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp · L78">canSafely<mark class="hl-reuse">Reuse</mark>Buffer ↗</a>(currentUses, candidateUses, depTree)
+         │  └─ <span class="tok-key">for</span> every currentUse
+         │     └─ <span class="tok-key">for</span> every candidateUse
+         │        └─ <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=358#L358" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L358">depTree.executesAfter ↗</a>(currentUse, candidateUse)
+         │           ├─ <span class="tok-key">false</span> → reject <mark class="hl-reuse">reuse</mark>
+         │           └─ <span class="tok-key">true</span> <span class="tok-key">for</span> every pair → <mark class="hl-reuse">reuse</mark> is safe
+         │
+         └─ <span class="tok-key">if</span> <mark class="hl-reuse">reuse</mark> is safe
+            ├─ <a class="source" href="deep_sources.html?file=mgp_buffer_reuse&amp;line=170#L170" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp · L170">currentAlloc-&gt;replaceAllUsesWith ↗</a>(candidateAlloc)
+            │  Y’s users now reference P’s backing allocation.
+            │
+            ├─ <a class="source" href="deep_sources.html?file=mgp_buffer_reuse&amp;line=171#L171" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp · L171">currentAlloc-&gt;erase ↗</a>()
+            │  Remove Y’s separate <mark class="hl-mem">mgp.buffer.alloc</mark> from the IR.
+            │
+            └─ merge the two use lists
+               Later decisions must account <span class="tok-key">for</span> both P’s and Y’s uses.</code></pre><p>The pipeline order is in <a class="source" href="deep_sources.html?file=l_compiler&amp;line=382#L382" target="_blank" rel="noopener" title="GraphCompiler/lib/GraphCompiler.cpp · L382">GraphCompiler.cpp ↗</a>. The use analysis follows aliases and views, so a view that still has readers keeps its backing buffer live. <a class="source" href="deep_sources.html?file=mgp_buffer_lifetime&amp;line=425#L425" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp · L425">Lifetime analysis ↗</a></p><p>All of this tree executes <strong>on the host during compilation</strong>. Replacing allocation references edits the IR; it does not copy tensor values.</p><p>For example, this <mark class="hl-reuse">reuse</mark> is possible <strong>if the dependencies prove the ordering</strong>:</p><pre class="diagram text"><code>Earlier temporary <mark class="hl-shape">P: BF16[64,3072], GPU 0</mark>
+        │
+        ├─ producer writes P
+        ├─ all readers finish using P
+        │
+        └─ RMSNorm can now write <mark class="hl-output">Y</mark> into the same backing memory
+           <mark class="hl-output">Y: BF16[64,3072]</mark>, GPU 0</code></pre><p>The RMSNorm kernel produces Y’s new contents. The previous contents belonging to P are no longer needed.</p><p><strong>Why can’t it simply overwrite RMSNorm’s input <code>X</code>?</strong> Matching shapes alone do not permit that. In this MiniMax block, the original <code>X</code> is still needed for the attention residual:</p><pre class="diagram text"><code><mark class="hl-shape">X</mark> ──┬──► RMSNorm ──► <mark class="hl-output">Y</mark> ──► attention ──► attention_output
+    │
+    └────────────────────────────────► X + attention_output</code></pre><p>Overwriting <code>X</code> with normalized values would destroy the values needed by that addition. The Python graph explicitly preserves this use through <code>_post_attention(xs, attn_outs, ...)</code>. <a class="source" href="deep_sources.html?file=block&amp;line=285#L285" target="_blank" rel="noopener" title="max/python/max/pipelines/architectures/minimax_m2/minimax_m2.py · L285">Source ↗</a></p><p>Also, this particular <mark class="hl-reuse">reuse</mark> pass rejects buffers used by the same operation. Therefore, it does not turn RMSNorm’s input and output into the same buffer merely because they have equal sizes.</p><p><strong>There is also pooled allocation.</strong> The later <code>DynamicMemoryPlanningPass</code> can replace eligible individual allocations with slices of a larger device buffer:</p><pre class="diagram cpp"><code><a class="source" href="deep_sources.html?file=l_memory&amp;line=85#L85" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp · L85">DynamicMemoryPlanningPass::runOnOperation ↗</a>()
+├─ collect eligible allocations <span class="tok-key">for</span> each device
+├─ use dependency analysis to calculate which lifetimes can share space
+├─ create <a class="source" href="deep_sources.html?file=l_memory&amp;line=199#L199" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp · L199">BufferPlanOp ↗</a> → pool size and slice offsets
+├─ allocate the larger pool
+├─ create slices <span class="tok-key">for</span> the individual tensors
+└─ replace individual allocation results with those slices</code></pre><p>Thus, Y can have storage even when its individual <code>mgp.buffer.alloc</code> has disappeared. Pool planning can handle allocations of different sizes; the identical-size key above belongs specifically to <code>SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass</code>. <a class="source" href="deep_sources.html?file=l_memory&amp;line=172#L172" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp · L172">Source ↗</a></p><p>The differentiator is <strong>the required storage plus the proven lifetime of existing buffers</strong>. The similar gather/RMSNorm declarations—and <code>output_param_decls=[]</code>—do not decide <mark class="hl-reuse">reuse</mark>. Section 02.3’s “<mark class="hl-reuse">reuse</mark> may remove a fresh alloc” describes a possible later optimization; it does not establish that <mark class="hl-reuse">reuse</mark> occurred for this particular RMSNorm.</p></div></details><pre class="diagram text"><code>SOURCE · C · HOST EXECUTES THE MOJO ADAPTER
 <a class="source" href="deep_sources.html?file=rms_adapter&amp;line=743#L743" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo · L743">ReduceRMSNorm.execute ↗</a>(<mark class="hl-output">output</mark>, <mark class="hl-shape">input</mark>, <mark class="hl-shape">gamma</mark>, ctx)
 ├─ require output.shape() == input.shape()
 ├─ <mark class="hl-shape">input_fn</mark> captures <mark class="hl-shape">{var input}</mark> → _lambda_load(coords)

@@ -70,6 +70,8 @@ FILES.update({
     'gather_adapter': 'max/kernels/src/graph_compiler/builtin_kernels/gather_scatter.mojo',
     'gather_rmo_types': 'GraphCompiler/lib/RMODialect/RMOMOAnalogueOps.cpp',
     'mgp_primitives': 'max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo',
+    'mgp_buffer_reuse': 'GraphCompiler/lib/MGPDialect/Transforms/SimpleBufferReusePass.cpp',
+    'mgp_buffer_lifetime': 'GraphCompiler/lib/MGPDialect/Dialect/MGPBufferLifetimeAnalysis.cpp',
     'compiler_passes': 'GraphCompiler/docs/Passes.md',
     'mojo_closures': 'Mojo/docs/site/manual/functions/closures.mdx',
     'allreduce_gpu': 'max/kernels/src/comm/allreduce.mojo',
@@ -141,7 +143,19 @@ def prose(raw):
         else:
             for p in re.split(r'\n\s*\n', block.strip()):
                 if p:
-                    rendered.append('<p>' + inline(p.strip()).replace('\n', ' ') + '</p>')
+                    lines = p.strip().splitlines()
+                    if (len(lines) >= 2 and lines[0].startswith('|')
+                            and re.fullmatch(r'[| :\-]+', lines[1])):
+                        rows = [[inline(cell.strip()) for cell in line.strip().strip('|').split('|')]
+                                for line in [lines[0], *lines[2:]]]
+                        rendered.append('<div class="table-scroll"><table><thead><tr>'
+                                        + ''.join('<th>' + cell + '</th>' for cell in rows[0])
+                                        + '</tr></thead><tbody>'
+                                        + ''.join('<tr>' + ''.join('<td>' + cell + '</td>' for cell in row)
+                                                  + '</tr>' for row in rows[1:])
+                                        + '</tbody></table></div>')
+                    else:
+                        rendered.append('<p>' + inline(p.strip()).replace('\n', ' ') + '</p>')
     return ''.join(rendered)
 
 

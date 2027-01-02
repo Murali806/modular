@@ -264,6 +264,26 @@ QUANT_SNIPPETS = {
 }
 
 
+def buffer_reuse_markup(markup):
+    """Colour the compiler trees and all visible 'reuse' matches in this cell."""
+    def syntax_tree(match):
+        pieces = re.split(r'(<[^>]+>)', match[2])
+        for index in range(0, len(pieces), 2):
+            pieces[index] = re.sub(
+                r'\b(?:if|else|for|return|true|false|auto|const|void|bool)\b',
+                r'<span class="tok-key">\g<0></span>', pieces[index],
+            )
+        return match[1] + ''.join(pieces) + match[3]
+
+    markup = re.sub(r'(<pre class="diagram cpp"><code>)(.*?)(</code></pre>)',
+                    syntax_tree, markup, flags=re.S)
+    pieces = re.split(r'(<[^>]+>)', markup)
+    for index in range(0, len(pieces), 2):
+        pieces[index] = re.sub(r'reuse', r'<mark class="hl-reuse">\g<0></mark>',
+                               pieces[index], flags=re.I)
+    return ''.join(pieces)
+
+
 def lesson_cells(raw, stepper, stepper_id, snippets, input_names, output_names):
     """Render source-linked comments and a watch animation beside their topics."""
     def render(content, level):
@@ -284,8 +304,15 @@ def lesson_cells(raw, stepper, stepper_id, snippets, input_names, output_names):
                     alias, needle, length, label, (*input_names, *highlights),
                     (*output_names, *output_highlights),
                 )
-            body += (f'<details class="comment" id="{html.escape(ident)}">'
-                     f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
+            cell = (f'<details class="comment" id="{html.escape(ident)}">'
+                    f'<summary>{html.escape(title)}</summary><div>{detail}</div></details>')
+            if ident == 'norm-buffer-reuse':
+                cell = buffer_reuse_markup(cell)
+            placeholder = '<p>' + html.escape(f'<!-- inline-comment:{ident} -->') + '</p>'
+            if placeholder in body:
+                body = body.replace(placeholder, cell, 1)
+            else:
+                body += cell
         return body + prose(after)
 
     return render(raw, 3)

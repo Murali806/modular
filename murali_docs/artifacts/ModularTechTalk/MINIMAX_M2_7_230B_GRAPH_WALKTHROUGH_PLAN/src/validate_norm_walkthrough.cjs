@@ -22,7 +22,7 @@ const {chromium} = require('playwright');
       await section.locator('#norm-'+id+' > summary').click();
     }
     assert.match(await section.locator('#norm-questions').textContent(), /Where do grid.*Where do the private sums.*What lives in registers/s);
-    const tree = await section.locator('#norm-call-path pre').first().textContent();
+    const tree = (await section.locator('#norm-call-path > div > pre').allTextContents()).join('\n');
     assert.match(tree, /mo\.ReduceRmsNormOp.*MO → MAP.*MAP → MOGG.*MOGG → MGP.*createOutputStorage.*ctx\.enqueue_function.*_BlockKernel\.__call__.*row\.elementwise.*output_fn/s);
     const order = await section.locator('#norm-launch > div').evaluate(el=>Array.from(el.children).map(n=>n.id || n.textContent));
     const cap = order.findIndex(str=>/Grid cap = 148 SMs/.test(str));

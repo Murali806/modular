@@ -481,7 +481,7 @@ Read down one route. The branches describe work inside that route; helper callba
 SOURCE · A · PYTHON GRAPH TRACE
 [[l_norm|def __call__(self, x: TensorValue)|RMSNorm.__call__]]({SHAPE:x[64,3072]})
 ├─ validate x.shape[-1] == self.weight.shape[0] == 3072
-├─ cast/place {SHAPE:weight[3072]} for this rank
+├─ {SHAPE:`weight = self.weight.cast(x.dtype).to(x.device)`}
 └─ [[l_rms_graph|def rms_norm(|ops.rms_norm]]({SHAPE:input=x}, {SHAPE:weight}, epsilon, ...)
    └─ Graph.current._add_op_generated({IR:mo.ReduceRmsNormOp}, ...)
       ├─ {SHAPE:input}, {SHAPE:weight}: symbolic tensor operands
@@ -502,7 +502,11 @@ SOURCE · B · COMPILER / RUNTIME DESTINATION
          ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]]
          │  └─ plan {MEM:device backing storage} for {OUTPUT:Y}; reuse may remove a fresh alloc
          └─ runtime binds prepared input/weight/output views and device context
+```
 
+<!-- inline-comment:norm-buffer-reuse -->
+
+```text
 SOURCE · C · HOST EXECUTES THE MOJO ADAPTER
 [[rms_adapter|struct ReduceRMSNorm:|ReduceRMSNorm.execute]]({OUTPUT:output}, {SHAPE:input}, {SHAPE:gamma}, ctx)
 ├─ require output.shape() == input.shape()
@@ -557,6 +561,163 @@ SOURCE · D · GPU ENTRY, ALL 256 THREADS OF BLOCK 5
 ```
 
 **Which function is enqueued?** The host enqueues the callable object {GPU:_BlockKernel}. The GPU starts at {GPU:_BlockKernel.__call__}. `ReduceRMSNorm.execute` and the outer `rms_norm` prepare this launch on the host. `body`, `load`, `square`, `write` and the accessors execute within that GPU entry. `row.elementwise` is the second phase of this same row body; it does not enqueue Stage 01’s `_GridStrideKernel`.
+
+#### norm-buffer-reuse | 02.3.0.1 · Allocation and reuse · compiler call stack
+SOURCE · The explanation below follows the repository compiler passes; it does not report a measured allocation from a model run.
+
+**RMSNorm initially gets `mgp.buffer.alloc`, just like embedding gather.** Section 02.3 abbreviated the calls underneath `createOutputStorage`; that omission should not imply that RMSNorm automatically reuses memory.
+
+There are **two separate compiler steps**: create an allocation operation, then check whether later optimization can replace it.
+
+**First, create storage for the tensor result.** The missing portion of the tree is:
+
+```cpp
+{IR:MOGG → MGP} · [[l_gather_mogg_ops|RoutineOp::lowerToAsync|lowerToAsync]]
+└─ [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|createOutputStorage]](...)
+   ├─ [[l_gather_lowering_state|MOOpLoweringState::createOutputTensorSpecs()|createOutputTensorSpecs]]()
+   │  └─ {OUTPUT:Y: BF16[64,3072]}, on this rank’s GPU
+   │
+   └─ [[l_gather_lowering_state|FailureOr<BufferizedTensor> MOOpLoweringState::createBuffer(|createBuffer]](...)
+      ├─ calculate required bytes
+      │     {MEM:64 × 3072 × 2 = 393,216 bytes = 384 KiB}
+      │
+      └─ [[l_mgp_buffer_builder|Value MGPBufferBuilder::bufferAlloc(|bufferBuilder.bufferAlloc]](...)
+         └─ create {MEM:mgp.buffer.alloc} in the compiled graph
+            └─ pass the resulting buffer as the kernel’s {OUTPUT:output destination}
+```
+
+`createOutputStorage` calls `createBuffer`, which calls `bufferAlloc`. This **inserts an allocation operation during compilation**; executing that operation supplies the memory later. [[l_gather_lowering_state|MOOpLoweringState::createOutputStorage(Value inChain)|Storage creation]] · [[l_mgp_buffer_builder|Value MGPBufferBuilder::bufferAlloc(|Allocation operation]]
+
+**Next, decide whether an earlier buffer can be reused.** The compiler’s `SimpleBufferReusePass` groups allocations using this exact key:
+
+```cpp
+{IR:ReuseKey} = (runtimeSize, device, alignment)
+```
+
+Then it checks their uses:
+
+| Check | What it means |
+|---|---|
+| Same size value in the IR | The allocations request the same byte-size value. |
+| Same device | A GPU 0 buffer cannot supply GPU 1’s storage. |
+| Same alignment | The backing address must satisfy the required alignment. |
+| Safely ordered uses | Every use of the old contents must finish before any use of the new contents. |
+| No shared operation | This pass rejects two buffers used by the same operation. |
+
+These conditions are implemented in the [[mgp_buffer_reuse|bool canSafelyReuseBuffer|reuse pass]]. It checks execution dependencies, so simply appearing earlier in the source is insufficient.
+
+The **call tree for that decision** has a pipeline setup part and a pass execution part. `addPass(...)` adds a pass to the pipeline; the pass manager subsequently invokes its `runOnOperation()`. [[l_compiler|void M::MO::buildMgpPipeline|MGP pipeline setup]]
+
+```cpp
+COMPILER · SET UP THE MGP PASS PIPELINE
+
+[[l_compiler|void M::MO::buildMgpPipeline|M::MO::buildMgpPipeline]](pm, opts)
+├─ pm.addPass(MGP::createExecInvariantCodeMotionPass())
+├─ pm.addPass([[l_compiler|pm.addPass(MGP::createSimpleBufferReusePass());|MGP::createSimpleBufferReusePass]]())
+└─ pm.addPass([[l_compiler|pm.addPass(MGP::createDynamicMemoryPlanningPass());|MGP::createDynamicMemoryPlanningPass]]())
+   These passes run in this order.
+   Simple reuse is checked before the larger memory-pool plan.
+
+
+COMPILER · RUN SimpleBufferReusePass
+
+[[mgp_buffer_reuse|void runOnOperation() override|SimpleBufferReusePass::runOnOperation]]()
+├─ modelOp = getOperation()
+│  This is the compiled model IR being inspected.
+│
+├─ getAnalysis<BufferLifetimeAnalysisPass>()
+│  └─ obtain cached analysis, or construct it:
+│     └─ [[mgp_buffer_lifetime|BufferLifetimeAnalysisPass::BufferLifetimeAnalysisPass(Operation *op)|BufferLifetimeAnalysisPass]](modelOp)
+│        └─ [[mgp_buffer_lifetime|DependencyTree DependencyTree::getDependencyTree(Block *block)|DependencyTree::getDependencyTree]](block)
+│           └─ [[mgp_buffer_lifetime|void buildRunsAfter(|buildRunsAfter]](...)
+│              Record which operations must execute after which others.
+│
+└─ modelOp->walk(... each IR block ...)
+   ├─ skip bodies belonging to mogg.routine.async
+   │
+   ├─ collect this block’s MGP::BufferAllocOp operations
+   │  └─ group by ReuseKey:
+   │       runtimeSize + device + alignment
+   │
+   ├─ depTree = analysis.getDepTree(block)
+   │
+   └─ for each group with at least two allocations
+      ├─ [[mgp_buffer_lifetime|M::MGP::getAllocUses(MGP::BufferAllocOp allocOp)|getAllocUses]](alloc)
+      │  ├─ collect operations using that buffer
+      │  ├─ follow aliases/views and their users
+      │  └─ exclude an allocation if its uses cannot be safely tracked
+      │
+      └─ compare currentAlloc with candidateAlloc
+         │  Example:
+         │    currentAlloc   → allocation for {OUTPUT:new Y}
+         │    candidateAlloc → allocation for {SHAPE:earlier temporary P}
+         │
+         ├─ do their use lists contain the same operation?
+         │  └─ yes → reject this pair
+         │
+         ├─ [[mgp_buffer_reuse|bool canSafelyReuseBuffer|canSafelyReuseBuffer]](currentUses, candidateUses, depTree)
+         │  └─ for every currentUse
+         │     └─ for every candidateUse
+         │        └─ [[mgp_buffer_lifetime|bool DependencyTree::executesAfter(Operation *a, Operation *b)|depTree.executesAfter]](currentUse, candidateUse)
+         │           ├─ false → reject reuse
+         │           └─ true for every pair → reuse is safe
+         │
+         └─ if reuse is safe
+            ├─ [[mgp_buffer_reuse|currentAlloc->replaceAllUsesWith(candidateAlloc);|currentAlloc->replaceAllUsesWith]](candidateAlloc)
+            │  Y’s users now reference P’s backing allocation.
+            │
+            ├─ [[mgp_buffer_reuse|currentAlloc->erase();|currentAlloc->erase]]()
+            │  Remove Y’s separate {MEM:mgp.buffer.alloc} from the IR.
+            │
+            └─ merge the two use lists
+               Later decisions must account for both P’s and Y’s uses.
+```
+
+The pipeline order is in [[l_compiler|void M::MO::buildMgpPipeline|GraphCompiler.cpp]]. The use analysis follows aliases and views, so a view that still has readers keeps its backing buffer live. [[mgp_buffer_lifetime|M::MGP::getAllocUses(MGP::BufferAllocOp allocOp)|Lifetime analysis]]
+
+All of this tree executes **on the host during compilation**. Replacing allocation references edits the IR; it does not copy tensor values.
+
+For example, this reuse is possible **if the dependencies prove the ordering**:
+
+```text
+Earlier temporary {SHAPE:P: BF16[64,3072], GPU 0}
+        │
+        ├─ producer writes P
+        ├─ all readers finish using P
+        │
+        └─ RMSNorm can now write {OUTPUT:Y} into the same backing memory
+           {OUTPUT:Y: BF16[64,3072]}, GPU 0
+```
+
+The RMSNorm kernel produces Y’s new contents. The previous contents belonging to P are no longer needed.
+
+**Why can’t it simply overwrite RMSNorm’s input `X`?** Matching shapes alone do not permit that. In this MiniMax block, the original `X` is still needed for the attention residual:
+
+```text
+{SHAPE:X} ──┬──► RMSNorm ──► {OUTPUT:Y} ──► attention ──► attention_output
+    │
+    └────────────────────────────────► X + attention_output
+```
+
+Overwriting `X` with normalized values would destroy the values needed by that addition. The Python graph explicitly preserves this use through `_post_attention(xs, attn_outs, ...)`. [[block|norm_xs = forward_sharded_layers(self.input_layernorm_shards, xs)|Source]]
+
+Also, this particular reuse pass rejects buffers used by the same operation. Therefore, it does not turn RMSNorm’s input and output into the same buffer merely because they have equal sizes.
+
+**There is also pooled allocation.** The later `DynamicMemoryPlanningPass` can replace eligible individual allocations with slices of a larger device buffer:
+
+```cpp
+[[l_memory|void runOnOperation() override|DynamicMemoryPlanningPass::runOnOperation]]()
+├─ collect eligible allocations for each device
+├─ use dependency analysis to calculate which lifetimes can share space
+├─ create [[l_memory|auto bufferPlanOp = BufferPlanOp::create|BufferPlanOp]] → pool size and slice offsets
+├─ allocate the larger pool
+├─ create slices for the individual tensors
+└─ replace individual allocation results with those slices
+```
+
+Thus, Y can have storage even when its individual `mgp.buffer.alloc` has disappeared. Pool planning can handle allocations of different sizes; the identical-size key above belongs specifically to `SimpleBufferReusePass`. [[l_memory|// canShare[i][j] = 1 iff all uses of i run after all uses of j, or vice|Source]]
+
+The differentiator is **the required storage plus the proven lifetime of existing buffers**. The similar gather/RMSNorm declarations—and `output_param_decls=[]`—do not decide reuse. Section 02.3’s “reuse may remove a fresh alloc” describes a possible later optimization; it does not establish that reuse occurred for this particular RMSNorm.
 
 #### norm-accessors | 02.3.1 · Q&A · How do captured variables survive until the GPU call?
 **Why is there no `input` argument when `input_fn(coords)` is called?** {SHAPE:{var input}} copies the surrounding input accessor into the closure. The closure carries that accessor wherever the function value goes. `coords` selects the elements; the captured accessor identifies the backing tensor and the load operation.
