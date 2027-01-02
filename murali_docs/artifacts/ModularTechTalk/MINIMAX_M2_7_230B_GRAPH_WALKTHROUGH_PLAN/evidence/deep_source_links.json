@@ -29692,5 +29692,47 @@
     "path": "GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp",
     "needle": "// canShare[i][j] = 1 iff all uses of i run after all uses of j, or vice",
     "line": 172
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "struct _WarpKernel[",
+    "line": 1157
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "struct _PointwiseSplitkKernel[",
+    "line": 1324
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _SPLITK_MAX_ROWS_FOR_SPLIT = 16",
+    "line": 205
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _SPLITK_MIN_ROW_BYTES =",
+    "line": 138
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "var warp_simd = effective_simd > 1",
+    "line": 1783
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Split-K: under-saturated grid",
+    "line": 1847
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Block tier: 2D SIMD-width heuristic",
+    "line": 1959
   }
 ]

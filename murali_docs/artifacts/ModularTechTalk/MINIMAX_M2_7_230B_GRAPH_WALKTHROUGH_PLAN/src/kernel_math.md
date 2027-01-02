@@ -508,56 +508,161 @@ SOURCE · B · COMPILER / RUNTIME DESTINATION
 
 ```text
 SOURCE · C · HOST EXECUTES THE MOJO ADAPTER
+Example: one rank's {SHAPE:BF16 X[64,3072]}, {SHAPE:gamma[3072]} → {OUTPUT:Y[64,3072]}.
+Target: [[cuda_targets|comptime B200|B200 target record]] → 148 SMs. These are source-derived standalone defaults.
+
 [[rms_adapter|struct ReduceRMSNorm:|ReduceRMSNorm.execute]]({OUTPUT:output}, {SHAPE:input}, {SHAPE:gamma}, ctx)
 ├─ require output.shape() == input.shape()
 ├─ {SHAPE:input_fn} captures {SHAPE:{var input}} → _lambda_load(coords)
 ├─ {OUTPUT:output_fn} captures {OUTPUT:{var output}} → _lambda_store(coords, val)
 ├─ rms_cols=3072 → ComptimeInt[3072] preserves the known width
 └─ [[rms_body|def rms_norm[|rms_norm]]({SHAPE:input_fn}, {OUTPUT:output_fn}, shape, axis_size, {SHAPE:gamma.to_tile_tensor()}, ctx)
-   ├─ accumulator dtype=FP32; candidate SIMD width=8; axis_size_accum=3072.0
+   ├─ accumulator dtype=FP32; axis_size_accum=3072.0
+   ├─ [[rowwise|def pick_simd_width[|pick_simd_width]] → candidate SIMD width=8
+   │  ├─ BF16 natural width=8; FP32 natural width=4 → choose max=8
+   │  └─ FP32 reduction state: 8 × 4 bytes = 32 bytes/thread ≤ 64-byte budget
    ├─ construct body capturing {SHAPE:input_fn}, {OUTPUT:output_fn}, {SHAPE:gamma}, axis_size, axis_size_accum
+   │  └─ This packages the RMSNorm calculation; the GPU calls body for each assigned row.
    └─ [[rowwise|def launch[|rowwise.launch]](body, shape, ctx)
-      │  axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
-      └─ [[rowwise_gpu|def launch[|GPU launch]] → [[rowwise_gpu|def _launch[|tier selection]]
-         ├─ row too wide for warp tier; too small for pointwise split-K
-         └─ [[rowwise_gpu|def dispatch_bs_default()|dispatch_bs_default]] → use_simd=True
-            └─ {GPU:ctx.enqueue_function(_BlockKernel(body, shape), grid_dim=64, block_dim=256)}
-               └─ [[device_mojo|host_args=(func,),|launch transports the callable’s captured state]]
+      ├─ axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
+      │  Two phases: reduce the row, then normalize/store its channels.
+      │  On the selected block tier, both phases run inside the SAME GPU launch.
+      ├─ [[rowwise|# Normalize-shaped: output keeps|normalize-shaped GPU branch]] → output keeps input.shape
+      │  ├─ BLOCK_SIZE=256; COOPERATIVE_BLOCK_SIZE=128; WARP_BLOCK_WARPS=4
+      │  └─ supports_splitk=False disables the reduce-only split-K tier.
+      │     num_phases/dtype_size still permit checking the pointwise split-K tier.
+      └─ [[rowwise_gpu|def launch[|GPU launch]](body, shape, ctx)  ← {HOST:host-side Mojo dispatcher}
+         └─ [[rowwise_gpu|def _launch[|_launch · tier selection]](body, shape, ctx)
+            ├─ shape_dc=[64,3072]; rank=2; axis=1 == rank−1 → inner-axis route
+            │  num_rows=64; row_size=3072; dtype_size=2; effective_simd=8
+            │  sm_count=148; warp_size=32
+            │
+            ├─ WATCH · A tier chooses how threads cooperate on one row
+            │  ├─ [[rowwise_gpu|struct _WarpKernel[|_WarpKernel]]: one warp per row; several rows per block
+            │  ├─ [[rowwise_gpu|struct _BlockKernel[|_BlockKernel]]: one whole block cooperates on a row
+            │  └─ [[rowwise_gpu|struct _PointwiseSplitkKernel[|_PointwiseSplitkKernel]]: several blocks split a large row
+            │     Separate phase launches make the partial reductions available before stores.
+            │
+            ├─ 1 · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|pointwise split-K gate]]
+            │  ├─ num_phases > 1 and dtype_size > 0 → 2>1 and 2>0 → true
+            │  ├─ num_rows < sm_count → 64 < 148 → true
+            │  ├─ num_rows <= [[rowwise_gpu|comptime _SPLITK_MAX_ROWS_FOR_SPLIT = 16|16-row limit]] → 64 <= 16 → false
+            │  ├─ row_size × dtype_size >= [[rowwise_gpu|comptime _SPLITK_MIN_ROW_BYTES =|224 KiB floor]]
+            │  │  3072 × 2 = 6144 bytes = 6 KiB < 224 KiB → false
+            │  └─ Required conditions fail → skip this tier.
+            │
+            ├─ 2 · [[rowwise_gpu|var warp_simd = effective_simd > 1|warp-per-row gate]]
+            │  ├─ 3072 % 8 == 0 → SIMD width 8 is eligible
+            │  ├─ [[rowwise_gpu|comptime _WARP_TIER_CHUNK_CAP =|warp_cap default]] = 8 chunks
+            │  ├─ warp_max = 32 threads × 8 values × 8 chunks = 2048 channels
+            │  └─ 3072 > 2048 → skip this tier.
+            │     This is a tuning cutoff; a warp can loop over a longer row.
+            │
+            ├─ 3 · [[rowwise_gpu|# Split-K: under-saturated grid|reduce-only, single-launch split-K gate]]
+            │  └─ supports_splitk=False for this normalize-shaped route → skip.
+            │
+            └─ 4 · [[rowwise_gpu|# Block tier: 2D SIMD-width heuristic|block-per-row tier selected]]
+               ├─ Calculate how many blocks to enqueue
+               │  ├─ [[rowwise_gpu|comptime _SM_OVERPROVISION = 32|_SM_OVERPROVISION]] = 32
+               │  ├─ grid cap = 148 × 32 = 4736 blocks
+               │  └─ [[rowwise_gpu|var num_blocks = min(num_rows, sm_count * _SM_OVERPROVISION)|num_blocks]] = min(64,4736) = 64
+               │     This cap bounds the launched grid; it is not an SM residency limit.
+               │
+               ├─ [[rowwise_gpu|# Pick BS adaptively:|Choose block size]]
+               │  ├─ rows_saturate_gpu = num_rows >= sm_count → 64 >= 148 → false
+               │  ├─ Smaller 64/128-thread paths require rows_saturate_gpu → skip.
+               │  ├─ Larger 1024-thread path requires row_size >= 1024 × effective_simd
+               │  │  3072 < 1024 × 8 = 8192 → skip.
+               │  └─ Keep default BLOCK_SIZE=256 → 256/32 = 8 warps per block.
+               │
+               └─ [[rowwise_gpu|def dispatch_bs_default()|dispatch_bs_default]]()
+                  ├─ Check use_simd_full
+                  │  ├─ effective_simd=8 > 1 → true
+                  │  ├─ row_size % 8 == 0 → 3072 % 8 == 0 → true
+                  │  ├─ row_size >= BLOCK_SIZE × effective_simd → 3072 >= 2048 → true
+                  │  ├─ iters_full = ceil(3072 / 2048) = 2
+                  │  └─ computationally_expensive=True sets SIMD iteration thresholds to 1
+                  │     2 >= 1 → use_simd_full=True
+                  │
+                  └─ unswitch(use_simd_full, dispatch) → dispatch[True]()
+                     ├─ Select the SIMD-specialized branch; sw=8.
+                     │  These guards choose a compiled path; they do not benchmark candidates.
+                     ├─ block_params = ContextParams(axis=1, BLOCK_SIZE=256,
+                     │                                  simd_width=8, target="gpu", ...)
+                     ├─ [[rowwise_gpu|struct _BlockKernel[|construct _BlockKernel]](body, shape_dc)
+                     │  ├─ body → RMSNorm closure
+                     │  │  Captures {SHAPE:input_fn}, {OUTPUT:output_fn}, {SHAPE:gamma}, axis_size, axis_size_accum.
+                     │  ├─ shape → [64,3072]
+                     │  └─ rows → _RowIndexer; row 5 becomes Coord(5,0)
+                     │     Views identify prepared GPU buffers; packaging copies metadata,
+                     │     not all the values of {SHAPE:X} or {SHAPE:gamma}, or a new {OUTPUT:Y} array.
+                     └─ {GPU:ctx.enqueue_function}(  [[rowwise_gpu|@2037|enqueue source]]
+                           {GPU:_BlockKernel[rank, block_params, Body](body, shape_dc)},
+                           {GPU:grid_dim=num_blocks}, {GPU:block_dim=BLOCK_SIZE}, ...)
+                        ├─ WATCH · grid_dim=(64,1,1); block_dim=(256,1,1)
+                        │  64 blocks × 256 threads = 16,384 launched threads; 8 warps/block.
+                        │  ONE enqueue submits these 64 blocks together.
+                        └─ [[device_mojo|host_args=(func,),|launch transports the callable’s captured state]]
+                           ├─ DeviceFunction[FuncType.__call__, ...] names the GPU entry.
+                           ├─ host_args=(func,) passes the _BlockKernel value and its captures.
+                           └─ GPU starts at {GPU:_BlockKernel.__call__}; follow SOURCE · D below.
 
 SOURCE · D · GPU ENTRY, ALL 256 THREADS OF BLOCK 5
-[[rowwise_gpu|struct _BlockKernel[|_BlockKernel.__call__]](self=the enqueued callable)
-├─ {SYNC:with PDL()} → wait for required predecessor-grid work
-├─ Context.empty(); num_rows=64
-└─ for row_idx in range(block_idx.x, num_rows, grid_dim.x)
-   │  first row_idx=5; next would be 69, outside this local 64-row tensor
-   └─ self.rows.coords(shape, row_idx) → Coord(5,0)
-      └─ [[rms_body|    def body[|body]](row_coords, ctx_p)
-         ├─ load(idx) captures {SHAPE:input_fn}; forwards idx.coord
-         ├─ [[rowwise|struct Row[|Row]](..., is_cached=True)
-         │  └─ [[rowwise|var pos = participant * Self._W + chunk * Self._PSTRIDE|stage this thread’s chunks]]
-         │     thread 12: {SHAPE:X[5,96:104]} and {SHAPE:X[5,2144:2152]}
-         │     private _row_regs retains these BF16 values for both phases
-         ├─ square(tile): BF16 → FP32; return tile_accum × tile_accum
-         ├─ [[rowwise|    def reduce[|row.reduce]](square, load)
-         │  ├─ each thread accumulates its width-8 FP32 state
-         │  └─ [[rowwise_gpu|def pjoin[|pjoin]] → state.reduce() → ReduceSum.join_parallel
-         │     └─ [[rowwise_gpu|def sum[dtype: DType](self, val: Scalar[dtype])|BlockReducer.sum]] → block.sum[broadcast=True]
-         │        └─ [[rms_block_sum|def _block_reduce_with_padding[|shared-memory block reduction]]
-         │           ├─ warp sums → eight leaders publish eight shared scalars
-         │           ├─ {SYNC:barrier 1} → warp 0 sums the eight scalars
-         │           ├─ warp 0 lane 0 publishes ssq=46,592
-         │           └─ {SYNC:barriers 2 and 3} → every thread receives the same ssq
-         ├─ inv_rms = rsqrt(ssq / axis_size_accum + epsilon)
-         └─ [[rowwise|    def elementwise[|row.elementwise]](write, load)
-            └─ replay each cached chunk, retaining its original row/channel coordinate
-               └─ [[rms_body|        def write[|write]](tile, idx)
-                  ├─ col=idx.coord[1]; load {SHAPE:gamma[col:col+8]}
-                  ├─ normed=FP32(tile) × inv_rms
-                  ├─ {OUTPUT:result}=BF16(normed) × {SHAPE:gamma}  (weight_offset=0)
-                  └─ {OUTPUT:output_fn[8,8](idx.coord, result)}
-                     └─ {OUTPUT:output._lambda_store} → compiled store accessor
-                        └─ {MEM:device-global write} at {OUTPUT:Y[5,col:col+8]}
-                           Other threads store their own channels; downstream GPU work reads Y.
+[[rowwise_gpu|@1147|_BlockKernel.__call__]](self=the enqueued callable)
+├─ Every GPU thread executes this entry; thread_idx.x gives its ID inside the block.
+├─ num_rows = _num_outputs_excluding_axis[Self.params.axis](self.shape) → 64
+└─ {SYNC:with PDL()} → wait for required predecessor-grid work
+   ├─ var ctx = Context[Self.params].empty()
+   └─ for row_idx in range(block_idx.x, num_rows, grid_dim.x)
+      ├─ WATCH · grid_dim.x=64 assigns rows as follows
+      │  Block 0  → {SHAPE:X[0,:]}  → {OUTPUT:Y[0,:]}
+      │  Block 1  → {SHAPE:X[1,:]}  → {OUTPUT:Y[1,:]}
+      │  …
+      │  Block 5  → {SHAPE:X[5,:]}  → {OUTPUT:Y[5,:]}   ← all 256 threads cooperate here
+      │  …
+      │  Block 63 → {SHAPE:X[63,:]} → {OUTPUT:Y[63,:]}
+      │  For block 5: first row_idx=5; next is 5+64=69, outside the local 64 rows.
+      │  If the grid is capped below num_rows, this same loop assigns further rows.
+      └─ var row_coords = self.rows.coords(self.shape, row_idx) → Coord(5,0)
+         └─ self.body[Self.params](row_coords, ctx) → [[rms_body|    def body[|RMSNorm body]]
+            │  _BlockKernel assigns the row; body performs its RMSNorm calculation.
+            │  All threads get Coord(5,0); Row helpers use thread_idx.x to divide channels.
+            ├─ load(idx) captures {SHAPE:input_fn}; forwards idx.coord
+            ├─ [[rowwise|struct Row[|Row]](..., is_cached=True)
+            │  └─ [[rowwise|var pos = participant * Self._W + chunk * Self._PSTRIDE|stage this thread’s chunks]]
+            │     ├─ first_channel = thread_idx.x × 8 + chunk × (256 × 8)
+            │     ├─ Thread 12, chunk 0: 12×8 = 96 → {SHAPE:X[5,96:104]}
+            │     ├─ Thread 12, chunk 1: 96+2048 = 2144 → {SHAPE:X[5,2144:2152]}
+            │     ├─ Thread 200, chunk 0: 200×8 = 1600 → {SHAPE:X[5,1600:1608]}
+            │     └─ Thread 200, chunk 1: 1600+2048 = 3648 >= 3072 → skip load/store.
+            │        Both threads still participate in the reduction and block barriers.
+            │        Private {SHAPE:_row_regs} retains owned BF16 values for both phases.
+            │        SIMD width 8 means eight values per thread; it is not eight threads.
+            ├─ square(tile): BF16 → FP32; return tile_accum × tile_accum
+            ├─ [[rowwise|    def reduce[|row.reduce]](square, load)
+            │  ├─ each thread accumulates its width-8 FP32 state
+            │  │  Thread 12 with 02.2.1's values: eight 1² + eight 5² → private sum 208.
+            │  └─ [[rowwise_gpu|def pjoin[|pjoin]] → state.reduce() → ReduceSum.join_parallel
+            │     └─ [[rowwise_gpu|def sum[dtype: DType](self, val: Scalar[dtype])|BlockReducer.sum]] → block.sum[broadcast=True]
+            │        └─ [[rms_block_sum|def _block_reduce_with_padding[|shared-memory block reduction]]
+            │           ├─ warp sums → eight leaders publish eight shared scalars
+            │           ├─ {SYNC:barrier 1} → warp 0 sums the eight scalars
+            │           ├─ warp 0 lane 0 publishes ssq=46,592 for 02.2.1's teaching row
+            │           └─ {SYNC:barriers 2 and 3} → every thread receives the same ssq
+            ├─ inv_rms = rsqrt(ssq / axis_size_accum + epsilon) ≈ 0.2567763
+            │  All 256 threads use this same row scalar; other blocks reduce their own rows.
+            └─ [[rowwise|    def elementwise[|row.elementwise]](write, load)
+               └─ replay each cached chunk, retaining its original row/channel coordinate
+                  └─ [[rms_body|        def write[|write]](tile, idx)
+                     ├─ col=idx.coord[1]; load {SHAPE:gamma[col:col+8]}
+                     ├─ normed=FP32(tile) × inv_rms
+                     ├─ {OUTPUT:result}=BF16(normed) × {SHAPE:gamma}  (weight_offset=0)
+                     └─ {OUTPUT:output_fn[8,8](idx.coord, result)}
+                        └─ {OUTPUT:output._lambda_store} → compiled store accessor
+                           └─ {MEM:device-global write} at {OUTPUT:Y[5,col:col+8]}
+                              Thread 12, gamma=1: {OUTPUT:Y[5,96:104]=0.255859375}
+                                                  {OUTPUT:Y[5,2144:2152]=1.28125}
+                              Other threads store their own channels; downstream GPU work reads Y.
 ```
 
 **Which function is enqueued?** The host enqueues the callable object {GPU:_BlockKernel}. The GPU starts at {GPU:_BlockKernel.__call__}. `ReduceRMSNorm.execute` and the outer `rms_norm` prepare this launch on the host. `body`, `load`, `square`, `write` and the accessors execute within that GPU entry. `row.elementwise` is the second phase of this same row body; it does not enqueue Stage 01’s `_GridStrideKernel`.

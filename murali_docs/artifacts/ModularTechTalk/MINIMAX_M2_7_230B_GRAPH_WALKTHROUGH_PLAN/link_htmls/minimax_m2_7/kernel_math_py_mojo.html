@@ -1181,56 +1181,161 @@ COMPILER · RUN SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass
 ├─ allocate the larger pool
 ├─ create slices <span class="tok-key">for</span> the individual tensors
 └─ replace individual allocation results with those slices</code></pre><p>Thus, Y can have storage even when its individual <code>mgp.buffer.alloc</code> has disappeared. Pool planning can handle allocations of different sizes; the identical-size key above belongs specifically to <code>SimpleBuffer<mark class="hl-reuse">Reuse</mark>Pass</code>. <a class="source" href="deep_sources.html?file=l_memory&amp;line=172#L172" target="_blank" rel="noopener" title="GraphCompiler/lib/MGPDialect/Transforms/DynamicMemoryPlanningPass.cpp · L172">Source ↗</a></p><p>The differentiator is <strong>the required storage plus the proven lifetime of existing buffers</strong>. The similar gather/RMSNorm declarations—and <code>output_param_decls=[]</code>—do not decide <mark class="hl-reuse">reuse</mark>. Section 02.3’s “<mark class="hl-reuse">reuse</mark> may remove a fresh alloc” describes a possible later optimization; it does not establish that <mark class="hl-reuse">reuse</mark> occurred for this particular RMSNorm.</p></div></details><pre class="diagram text"><code>SOURCE · C · HOST EXECUTES THE MOJO ADAPTER
+Example: one rank&#x27;s <mark class="hl-shape">BF16 X[64,3072]</mark>, <mark class="hl-shape">gamma[3072]</mark> → <mark class="hl-output">Y[64,3072]</mark>.
+Target: <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=596#L596" target="_blank" rel="noopener" title="max/mojo/max/_plugin/cuda/targets.mojo · L596">B200 target record ↗</a> → 148 SMs. These are source-derived standalone defaults.
+
 <a class="source" href="deep_sources.html?file=rms_adapter&amp;line=743#L743" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/reductions.mojo · L743">ReduceRMSNorm.execute ↗</a>(<mark class="hl-output">output</mark>, <mark class="hl-shape">input</mark>, <mark class="hl-shape">gamma</mark>, ctx)
 ├─ require output.shape() == input.shape()
 ├─ <mark class="hl-shape">input_fn</mark> captures <mark class="hl-shape">{var input}</mark> → _lambda_load(coords)
 ├─ <mark class="hl-output">output_fn</mark> captures <mark class="hl-output">{var output}</mark> → _lambda_store(coords, val)
 ├─ rms_cols=3072 → ComptimeInt[3072] preserves the known width
 └─ <a class="source" href="deep_sources.html?file=rms_body&amp;line=47#L47" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L47">rms_norm ↗</a>(<mark class="hl-shape">input_fn</mark>, <mark class="hl-output">output_fn</mark>, shape, axis_size, <mark class="hl-shape">gamma.to_tile_tensor()</mark>, ctx)
-   ├─ accumulator dtype=FP32; candidate SIMD width=8; axis_size_accum=3072.0
+   ├─ accumulator dtype=FP32; axis_size_accum=3072.0
+   ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=275#L275" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L275">pick_simd_width ↗</a> → candidate SIMD width=8
+   │  ├─ BF16 natural width=8; FP32 natural width=4 → choose max=8
+   │  └─ FP32 reduction state: 8 × 4 bytes = 32 bytes/thread ≤ 64-byte budget
    ├─ construct body capturing <mark class="hl-shape">input_fn</mark>, <mark class="hl-output">output_fn</mark>, <mark class="hl-shape">gamma</mark>, axis_size, axis_size_accum
+   │  └─ This packages the RMSNorm calculation; the GPU calls body for each assigned row.
    └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=633#L633" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L633">rowwise.launch ↗</a>(body, shape, ctx)
-      │  axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
-      └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1393#L1393" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1393">GPU launch ↗</a> → <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1477#L1477" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1477">tier selection ↗</a>
-         ├─ row too wide for warp tier; too small for pointwise split-K
-         └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">dispatch_bs_default ↗</a> → use_simd=True
-            └─ <mark class="hl-gpu">ctx.enqueue_function(_BlockKernel(body, shape), grid_dim=64, block_dim=256)</mark>
-               └─ <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">launch transports the callable’s captured state ↗</a>
+      ├─ axis=1; num_phases=2; dtype_size=2; computationally_expensive=True
+      │  Two phases: reduce the row, then normalize/store its channels.
+      │  On the selected block tier, both phases run inside the SAME GPU launch.
+      ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=717#L717" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L717">normalize-shaped GPU branch ↗</a> → output keeps input.shape
+      │  ├─ BLOCK_SIZE=256; COOPERATIVE_BLOCK_SIZE=128; WARP_BLOCK_WARPS=4
+      │  └─ supports_splitk=False disables the reduce-only split-K tier.
+      │     num_phases/dtype_size still permit checking the pointwise split-K tier.
+      └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1393#L1393" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1393">GPU launch ↗</a>(body, shape, ctx)  ← <mark class="hl-host">host-side Mojo dispatcher</mark>
+         └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1477#L1477" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1477">_launch · tier selection ↗</a>(body, shape, ctx)
+            ├─ shape_dc=[64,3072]; rank=2; axis=1 == rank−1 → inner-axis route
+            │  num_rows=64; row_size=3072; dtype_size=2; effective_simd=8
+            │  sm_count=148; warp_size=32
+            │
+            ├─ WATCH · A tier chooses how threads cooperate on one row
+            │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1157#L1157" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1157">_WarpKernel ↗</a>: one warp per row; several rows per block
+            │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1117#L1117" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1117">_BlockKernel ↗</a>: one whole block cooperates on a row
+            │  └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1324#L1324" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1324">_PointwiseSplitkKernel ↗</a>: several blocks split a large row
+            │     Separate phase launches make the partial reductions available before stores.
+            │
+            ├─ 1 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1694#L1694" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1694">pointwise split-K gate ↗</a>
+            │  ├─ num_phases &gt; 1 and dtype_size &gt; 0 → 2&gt;1 and 2&gt;0 → true
+            │  ├─ num_rows &lt; sm_count → 64 &lt; 148 → true
+            │  ├─ num_rows &lt;= <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=205#L205" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L205">16-row limit ↗</a> → 64 &lt;= 16 → false
+            │  ├─ row_size × dtype_size &gt;= <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=138#L138" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L138">224 KiB floor ↗</a>
+            │  │  3072 × 2 = 6144 bytes = 6 KiB &lt; 224 KiB → false
+            │  └─ Required conditions fail → skip this tier.
+            │
+            ├─ 2 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1783#L1783" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1783">warp-per-row gate ↗</a>
+            │  ├─ 3072 % 8 == 0 → SIMD width 8 is eligible
+            │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=212#L212" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L212">warp_cap default ↗</a> = 8 chunks
+            │  ├─ warp_max = 32 threads × 8 values × 8 chunks = 2048 channels
+            │  └─ 3072 &gt; 2048 → skip this tier.
+            │     This is a tuning cutoff; a warp can loop over a longer row.
+            │
+            ├─ 3 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1847#L1847" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1847">reduce-only, single-launch split-K gate ↗</a>
+            │  └─ supports_splitk=False for this normalize-shaped route → skip.
+            │
+            └─ 4 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1959#L1959" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1959">block-per-row tier selected ↗</a>
+               ├─ Calculate how many blocks to enqueue
+               │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L85">_SM_OVERPROVISION ↗</a> = 32
+               │  ├─ grid cap = 148 × 32 = 4736 blocks
+               │  └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1970#L1970" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1970">num_blocks ↗</a> = min(64,4736) = 64
+               │     This cap bounds the launched grid; it is not an SM residency limit.
+               │
+               ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2080#L2080" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2080">Choose block size ↗</a>
+               │  ├─ rows_saturate_gpu = num_rows &gt;= sm_count → 64 &gt;= 148 → false
+               │  ├─ Smaller 64/128-thread paths require rows_saturate_gpu → skip.
+               │  ├─ Larger 1024-thread path requires row_size &gt;= 1024 × effective_simd
+               │  │  3072 &lt; 1024 × 8 = 8192 → skip.
+               │  └─ Keep default BLOCK_SIZE=256 → 256/32 = 8 warps per block.
+               │
+               └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">dispatch_bs_default ↗</a>()
+                  ├─ Check use_simd_full
+                  │  ├─ effective_simd=8 &gt; 1 → true
+                  │  ├─ row_size % 8 == 0 → 3072 % 8 == 0 → true
+                  │  ├─ row_size &gt;= BLOCK_SIZE × effective_simd → 3072 &gt;= 2048 → true
+                  │  ├─ iters_full = ceil(3072 / 2048) = 2
+                  │  └─ computationally_expensive=True sets SIMD iteration thresholds to 1
+                  │     2 &gt;= 1 → use_simd_full=True
+                  │
+                  └─ unswitch(use_simd_full, dispatch) → dispatch[True]()
+                     ├─ Select the SIMD-specialized branch; sw=8.
+                     │  These guards choose a compiled path; they do not benchmark candidates.
+                     ├─ block_params = ContextParams(axis=1, BLOCK_SIZE=256,
+                     │                                  simd_width=8, target=&quot;gpu&quot;, ...)
+                     ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1117#L1117" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1117">construct _BlockKernel ↗</a>(body, shape_dc)
+                     │  ├─ body → RMSNorm closure
+                     │  │  Captures <mark class="hl-shape">input_fn</mark>, <mark class="hl-output">output_fn</mark>, <mark class="hl-shape">gamma</mark>, axis_size, axis_size_accum.
+                     │  ├─ shape → [64,3072]
+                     │  └─ rows → _RowIndexer; row 5 becomes Coord(5,0)
+                     │     Views identify prepared GPU buffers; packaging copies metadata,
+                     │     not all the values of <mark class="hl-shape">X</mark> or <mark class="hl-shape">gamma</mark>, or a new <mark class="hl-output">Y</mark> array.
+                     └─ <mark class="hl-gpu">ctx.enqueue_function</mark>(  <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2037#L2037" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2037">enqueue source ↗</a>
+                           <mark class="hl-gpu">_BlockKernel[rank, block_params, Body](body, shape_dc)</mark>,
+                           <mark class="hl-gpu">grid_dim=num_blocks</mark>, <mark class="hl-gpu">block_dim=BLOCK_SIZE</mark>, ...)
+                        ├─ WATCH · grid_dim=(64,1,1); block_dim=(256,1,1)
+                        │  64 blocks × 256 threads = 16,384 launched threads; 8 warps/block.
+                        │  ONE enqueue submits these 64 blocks together.
+                        └─ <a class="source" href="deep_sources.html?file=device_mojo&amp;line=5283#L5283" target="_blank" rel="noopener" title="max/mojo/max/gpu/host/_legacy/device_context.mojo · L5283">launch transports the callable’s captured state ↗</a>
+                           ├─ DeviceFunction[FuncType.__call__, ...] names the GPU entry.
+                           ├─ host_args=(func,) passes the _BlockKernel value and its captures.
+                           └─ GPU starts at <mark class="hl-gpu">_BlockKernel.__call__</mark>; follow SOURCE · D below.
 
 SOURCE · D · GPU ENTRY, ALL 256 THREADS OF BLOCK 5
-<a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1117#L1117" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1117">_BlockKernel.__call__ ↗</a>(self=the enqueued callable)
-├─ <mark class="hl-sync">with PDL()</mark> → wait for required predecessor-grid work
-├─ Context.empty(); num_rows=64
-└─ for row_idx in range(block_idx.x, num_rows, grid_dim.x)
-   │  first row_idx=5; next would be 69, outside this local 64-row tensor
-   └─ self.rows.coords(shape, row_idx) → Coord(5,0)
-      └─ <a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">body ↗</a>(row_coords, ctx_p)
-         ├─ load(idx) captures <mark class="hl-shape">input_fn</mark>; forwards idx.coord
-         ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=990#L990" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L990">Row ↗</a>(..., is_cached=True)
-         │  └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1126#L1126" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1126">stage this thread’s chunks ↗</a>
-         │     thread 12: <mark class="hl-shape">X[5,96:104]</mark> and <mark class="hl-shape">X[5,2144:2152]</mark>
-         │     private _row_regs retains these BF16 values for both phases
-         ├─ square(tile): BF16 → FP32; return tile_accum × tile_accum
-         ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1154#L1154" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1154">row.reduce ↗</a>(square, load)
-         │  ├─ each thread accumulates its width-8 FP32 state
-         │  └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=785#L785" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L785">pjoin ↗</a> → state.reduce() → ReduceSum.join_parallel
-         │     └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=307#L307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L307">BlockReducer.sum ↗</a> → block.sum[broadcast=True]
-         │        └─ <a class="source" href="deep_sources.html?file=rms_block_sum&amp;line=50#L50" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/block.mojo · L50">shared-memory block reduction ↗</a>
-         │           ├─ warp sums → eight leaders publish eight shared scalars
-         │           ├─ <mark class="hl-sync">barrier 1</mark> → warp 0 sums the eight scalars
-         │           ├─ warp 0 lane 0 publishes ssq=46,592
-         │           └─ <mark class="hl-sync">barriers 2 and 3</mark> → every thread receives the same ssq
-         ├─ inv_rms = rsqrt(ssq / axis_size_accum + epsilon)
-         └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1307#L1307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1307">row.elementwise ↗</a>(write, load)
-            └─ replay each cached chunk, retaining its original row/channel coordinate
-               └─ <a class="source" href="deep_sources.html?file=rms_body&amp;line=135#L135" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L135">write ↗</a>(tile, idx)
-                  ├─ col=idx.coord[1]; load <mark class="hl-shape">gamma[col:col+8]</mark>
-                  ├─ normed=FP32(tile) × inv_rms
-                  ├─ <mark class="hl-output">result</mark>=BF16(normed) × <mark class="hl-shape">gamma</mark>  (weight_offset=0)
-                  └─ <mark class="hl-output">output_fn[8,8](idx.coord, result)</mark>
-                     └─ <mark class="hl-output">output._lambda_store</mark> → compiled store accessor
-                        └─ <mark class="hl-mem">device-global write</mark> at <mark class="hl-output">Y[5,col:col+8]</mark>
-                           Other threads store their own channels; downstream GPU work reads Y.</code></pre><p><strong>Which function is enqueued?</strong> The host enqueues the callable object <mark class="hl-gpu">_BlockKernel</mark>. The GPU starts at <mark class="hl-gpu">_BlockKernel.__call__</mark>. <code>ReduceRMSNorm.execute</code> and the outer <code>rms_norm</code> prepare this launch on the host. <code>body</code>, <code>load</code>, <code>square</code>, <code>write</code> and the accessors execute within that GPU entry. <code>row.elementwise</code> is the second phase of this same row body; it does not enqueue Stage 01’s <code>_GridStrideKernel</code>.</p><details class="comment" id="norm-accessors"><summary>02.3.1 · Q&amp;A · How do captured variables survive until the GPU call?</summary><div><p><strong>Why is there no <code>input</code> argument when <code>input_fn(coords)</code> is called?</strong> <mark class="hl-shape">{var input}</mark> copies the surrounding input accessor into the closure. The closure carries that accessor wherever the function value goes. <code>coords</code> selects the elements; the captured accessor identifies the backing tensor and the load operation.</p><pre class="diagram text"><code>HOST → GPU CAPTURE CHAIN
+<a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1147#L1147" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1147">_BlockKernel.__call__ ↗</a>(self=the enqueued callable)
+├─ Every GPU thread executes this entry; thread_idx.x gives its ID inside the block.
+├─ num_rows = _num_outputs_excluding_axis[Self.params.axis](self.shape) → 64
+└─ <mark class="hl-sync">with PDL()</mark> → wait for required predecessor-grid work
+   ├─ var ctx = Context[Self.params].empty()
+   └─ for row_idx in range(block_idx.x, num_rows, grid_dim.x)
+      ├─ WATCH · grid_dim.x=64 assigns rows as follows
+      │  Block 0  → <mark class="hl-shape">X[0,:]</mark>  → <mark class="hl-output">Y[0,:]</mark>
+      │  Block 1  → <mark class="hl-shape">X[1,:]</mark>  → <mark class="hl-output">Y[1,:]</mark>
+      │  …
+      │  Block 5  → <mark class="hl-shape">X[5,:]</mark>  → <mark class="hl-output">Y[5,:]</mark>   ← all 256 threads cooperate here
+      │  …
+      │  Block 63 → <mark class="hl-shape">X[63,:]</mark> → <mark class="hl-output">Y[63,:]</mark>
+      │  For block 5: first row_idx=5; next is 5+64=69, outside the local 64 rows.
+      │  If the grid is capped below num_rows, this same loop assigns further rows.
+      └─ var row_coords = self.rows.coords(self.shape, row_idx) → Coord(5,0)
+         └─ self.body[Self.params](row_coords, ctx) → <a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a>
+            │  _BlockKernel assigns the row; body performs its RMSNorm calculation.
+            │  All threads get Coord(5,0); Row helpers use thread_idx.x to divide channels.
+            ├─ load(idx) captures <mark class="hl-shape">input_fn</mark>; forwards idx.coord
+            ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=990#L990" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L990">Row ↗</a>(..., is_cached=True)
+            │  └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1126#L1126" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1126">stage this thread’s chunks ↗</a>
+            │     ├─ first_channel = thread_idx.x × 8 + chunk × (256 × 8)
+            │     ├─ Thread 12, chunk 0: 12×8 = 96 → <mark class="hl-shape">X[5,96:104]</mark>
+            │     ├─ Thread 12, chunk 1: 96+2048 = 2144 → <mark class="hl-shape">X[5,2144:2152]</mark>
+            │     ├─ Thread 200, chunk 0: 200×8 = 1600 → <mark class="hl-shape">X[5,1600:1608]</mark>
+            │     └─ Thread 200, chunk 1: 1600+2048 = 3648 &gt;= 3072 → skip load/store.
+            │        Both threads still participate in the reduction and block barriers.
+            │        Private <mark class="hl-shape">_row_regs</mark> retains owned BF16 values for both phases.
+            │        SIMD width 8 means eight values per thread; it is not eight threads.
+            ├─ square(tile): BF16 → FP32; return tile_accum × tile_accum
+            ├─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1154#L1154" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1154">row.reduce ↗</a>(square, load)
+            │  ├─ each thread accumulates its width-8 FP32 state
+            │  │  Thread 12 with 02.2.1&#x27;s values: eight 1² + eight 5² → private sum 208.
+            │  └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=785#L785" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L785">pjoin ↗</a> → state.reduce() → ReduceSum.join_parallel
+            │     └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=307#L307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L307">BlockReducer.sum ↗</a> → block.sum[broadcast=True]
+            │        └─ <a class="source" href="deep_sources.html?file=rms_block_sum&amp;line=50#L50" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/block.mojo · L50">shared-memory block reduction ↗</a>
+            │           ├─ warp sums → eight leaders publish eight shared scalars
+            │           ├─ <mark class="hl-sync">barrier 1</mark> → warp 0 sums the eight scalars
+            │           ├─ warp 0 lane 0 publishes ssq=46,592 for 02.2.1&#x27;s teaching row
+            │           └─ <mark class="hl-sync">barriers 2 and 3</mark> → every thread receives the same ssq
+            ├─ inv_rms = rsqrt(ssq / axis_size_accum + epsilon) ≈ 0.2567763
+            │  All 256 threads use this same row scalar; other blocks reduce their own rows.
+            └─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1307#L1307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1307">row.elementwise ↗</a>(write, load)
+               └─ replay each cached chunk, retaining its original row/channel coordinate
+                  └─ <a class="source" href="deep_sources.html?file=rms_body&amp;line=135#L135" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L135">write ↗</a>(tile, idx)
+                     ├─ col=idx.coord[1]; load <mark class="hl-shape">gamma[col:col+8]</mark>
+                     ├─ normed=FP32(tile) × inv_rms
+                     ├─ <mark class="hl-output">result</mark>=BF16(normed) × <mark class="hl-shape">gamma</mark>  (weight_offset=0)
+                     └─ <mark class="hl-output">output_fn[8,8](idx.coord, result)</mark>
+                        └─ <mark class="hl-output">output._lambda_store</mark> → compiled store accessor
+                           └─ <mark class="hl-mem">device-global write</mark> at <mark class="hl-output">Y[5,col:col+8]</mark>
+                              Thread 12, gamma=1: <mark class="hl-output">Y[5,96:104]=0.255859375</mark>
+                                                  <mark class="hl-output">Y[5,2144:2152]=1.28125</mark>
+                              Other threads store their own channels; downstream GPU work reads Y.</code></pre><p><strong>Which function is enqueued?</strong> The host enqueues the callable object <mark class="hl-gpu">_BlockKernel</mark>. The GPU starts at <mark class="hl-gpu">_BlockKernel.__call__</mark>. <code>ReduceRMSNorm.execute</code> and the outer <code>rms_norm</code> prepare this launch on the host. <code>body</code>, <code>load</code>, <code>square</code>, <code>write</code> and the accessors execute within that GPU entry. <code>row.elementwise</code> is the second phase of this same row body; it does not enqueue Stage 01’s <code>_GridStrideKernel</code>.</p><details class="comment" id="norm-accessors"><summary>02.3.1 · Q&amp;A · How do captured variables survive until the GPU call?</summary><div><p><strong>Why is there no <code>input</code> argument when <code>input_fn(coords)</code> is called?</strong> <mark class="hl-shape">{var input}</mark> copies the surrounding input accessor into the closure. The closure carries that accessor wherever the function value goes. <code>coords</code> selects the elements; the captured accessor identifies the backing tensor and the load operation.</p><pre class="diagram text"><code>HOST → GPU CAPTURE CHAIN
 <mark class="hl-gpu">_BlockKernel</mark>
 ├─ shape = [64,3072]
 └─ body
