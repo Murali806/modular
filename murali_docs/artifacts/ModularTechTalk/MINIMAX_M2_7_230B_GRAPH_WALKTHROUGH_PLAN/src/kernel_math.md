@@ -856,9 +856,19 @@ HOST · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|_launch · 
 ├─ num_rows=1 < 148 → true; num_rows=1 <= 16 → true
 ├─ row_size × dtype_size = 131072 × 2 = 262144 bytes = 256 KiB
 │  256 KiB >= 224 KiB → true
+```
+
+<!-- inline-comment:norm-pointwise-gates -->
+
+```text
 └─ {GPU:All required conditions pass → choose pointwise split-K.}
    ├─ [[rowwise_gpu|var num_splits = min(|num_splits]] = min(128, max(1,4736//1), max(1,1024//1)) = 128
    │  Constants: [[rowwise_gpu|comptime _SPLITK_BLOCK_SIZE =|128 threads/block]], 148×32=4736, [[rowwise_gpu|comptime _SPLITK_TOTAL_BLOCKS_TARGET =|total-block target 1024]].
+```
+
+<!-- inline-comment:norm-pointwise-splits -->
+
+```text
    ├─ total_blocks = num_rows × num_splits = 1 × 128 = 128
    ├─ SIMD gate: 131072 % 8 == 0; 131072 >= 128 × 128 × 8 → use width 8
    ├─ {MEM:ctx.enqueue_create_buffer[.uint8]} → partials_buf  [[rowwise_gpu|var partials_buf = ctx.enqueue_create_buffer[.uint8](|allocation source]]
@@ -870,6 +880,11 @@ HOST · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|_launch · 
          phase=0 → first launch; phase=1 → second launch, on the same stream.
          BOTH launches: {GPU:grid_dim=(128,1,1)}, {GPU:block_dim=(128,1,1)}; 4 warps/block.
          The two launches have separate thread invocations; scratch connects their results.
+```
+
+<!-- inline-comment:norm-pointwise-extra-launches -->
+
+```text
 
 WHO OWNS WHICH CHANNELS?
 [[rowwise_gpu|struct _PointwiseSplitkKernel[|_PointwiseSplitkKernel.__call__]]
@@ -940,6 +955,190 @@ Output channels themselves are not added together.
 SOURCE · [[rowwise_gpu|for phase in range(num_phases):|host launches]] · [[rowwise_gpu|struct _PointwiseSplitkKernel[|GPU entry]]
          [[rowwise_gpu|def _pointwise_splitk_store_partial[|partial stores]] · [[rowwise_gpu|def _pointwise_splitk_combine[|every-block combine]]
          [[rowwise|if Int(self.ctx._phase) == Self.params._num_phases - 1:|final stores only]] · [[rms_body|        def write[|BF16 cast and gamma]]
+```
+
+##### norm-pointwise-gates | 02.3.0.2.1 · Why are these three checks required?
+```text
+SOURCE · Follow the same example: {SHAPE:X: BF16[1,131072]} on the B200 target record.
+
+1 · num_phases > 1 AND dtype_size > 0
+├─ [[rms_body|        num_phases=2,|RMSNorm passes num_phases=2]]:
+│     phase 0 → reduce the row's squares
+│     phase 1 → normalize and store every channel
+├─ [[rowwise|        num_phases: Total phase count|num_phases]] tells this dispatcher that the body has dependent
+│  reduction work followed by per-element output. That fits this phased route.
+├─ [[rms_body|        dtype_size=size_of[dtype](),|dtype_size=2]] means one BF16 input value occupies two bytes.
+│  A positive value opts the body into this route and supplies the byte count
+│  needed by check 3. The default value 0 leaves this tier disabled.
+└─ {GPU:For this split-K route, two phases become two kernel launches.}
+   The block-per-row route handles these same two phases within one launch.
+
+2 · num_rows < sm_count AND num_rows <= 16
+├─ num_rows=1 < sm_count=148 → the block-per-row route exposes only ONE block.
+│  One block executes on one SM. The other SMs cannot help with that block.
+│  Splitting creates independent blocks from the same row, so more SMs can help.
+│
+│     one wide row → [ one block ]
+│                        ↓ split
+│                    [block 0] [block 1] … [block 127]
+│                     Different channel ranges of the SAME row.
+│
+├─ num_rows <= [[rowwise_gpu|comptime _SPLITK_MAX_ROWS_FOR_SPLIT = 16|16]] is an ADDITIONAL tuning gate.
+│  More rows already provide more independent blocks. Extra launches, partial
+│  combines and repeated reads can then cost more than splitting saves.
+│  Source comments describe a B200 crossover near 20 rows; 16 leaves a margin.
+│  Example: 32 < 148 passes the first test, but 32 <= 16 fails this second test.
+└─ Here 1 < 148 AND 1 <= 16 → both pass.
+
+3 · row_size × dtype_size >= 224 KiB
+├─ This counts the input bytes in ONE row:
+│     131072 values × 2 bytes/value = 262144 bytes = 256 KiB.
+├─ Splitting adds a launch, scratch stores/loads and a combine in every block.
+│  A large row has enough work for extra parallelism to repay those costs.
+│  For a short row, doing everything inside one launch is often cheaper.
+├─ [[rowwise_gpu|comptime _SPLITK_MIN_ROW_BYTES =|224 KiB]] is the source's tuning floor.
+│  Its comments describe a B200 softmax crossover near 192 KiB and choose
+│  224 KiB to leave a margin. This is a workload threshold, not shared-memory size.
+└─ Here 256 KiB >= 224 KiB → passes.
+
+READ THE GATES AS THREE QUESTIONS
+   Phase-aware body + known value size? ──yes──▶ Too few rows to use the GPU well?
+                                                            │ yes, and <=16
+                                                            ▼
+                                                Enough bytes in EACH row?
+                                                            │ yes, >=224 KiB
+                                                            ▼
+                                                 Consider pointwise split-K
+
+148 comes from the target's SM record. 16 and 224 KiB are source tuning choices.
+The benchmark rationale above is recorded in source comments; it is not a
+measurement of this illustrated RMSNorm input.
+SOURCE · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|complete gate]] · [[rowwise|        dtype_size: Normalize-shaped|dtype opt-in]]
+         [[rowwise_gpu|# Re-measured on B200 (fixed|byte-floor rationale]] · [[rowwise_gpu|# Upper bound on `num_rows`|row-limit rationale]]
+```
+
+##### norm-pointwise-splits | 02.3.0.2.2 · Why 128, 4736 and 1024 in num_splits?
+```text
+SOURCE · num_splits counts BLOCKS PER ROW. total_blocks counts the WHOLE GRID.
+
+   R = num_rows
+   S = num_splits
+   {GPU:total_blocks = R × S}
+
+[[rowwise_gpu|var num_splits = min(|Source formula]]:
+   S = min(
+       128,                    # maximum partial sums the combine can handle
+       max(1, 4736 // R),       # hardware-scaled total-block budget / rows
+       max(1, 1024 // R),       # tuned total-block budget / rows
+   )
+
+WHY EACH TERM?
+├─ 128 = [[rowwise_gpu|comptime _SPLITK_BLOCK_SIZE =|_SPLITK_BLOCK_SIZE]]
+│  Each block has 128 threads. In [[rowwise_gpu|def _pointwise_splitk_combine[|the combine]], each thread loads ONE partial.
+│  Therefore this implementation caps the row at 128 partials / 128 splits.
+│
+│     launch 1: 128 blocks → [partial 0] [partial 1] … [partial 127]
+│     launch 2: each combining block has 128 threads
+│                              thread 0     → partial 0
+│                              thread 1     → partial 1
+│                              …
+│                              thread 127   → partial 127
+│  Here 128 threads/block and 128 blocks/row are different counts; the
+│  one-partial-per-thread combine is why this code connects their limits.
+│
+├─ 4736 = 148 SMs × [[rowwise_gpu|comptime _SM_OVERPROVISION = 32|_SM_OVERPROVISION=32]]
+│  The source uses 32 as a software tuning multiplier for its grid budget.
+│  This allows more queued blocks than SMs, to be processed as SMs become free.
+│  4736 is a cap on launched work here; it does not mean 4736 resident blocks.
+│  The constant 32 is chosen in source; this formula does not derive it.
+│
+├─ 1024 = [[rowwise_gpu|comptime _SPLITK_TOTAL_BLOCKS_TARGET =|_SPLITK_TOTAL_BLOCKS_TARGET]]
+│  Source comments describe B200 tests with wide BF16 softmax rows.
+│  The useful eight-row configuration had 8 rows × 128 splits = 1024 blocks.
+│  This target keeps the total from growing unchecked as more rows are added.
+│     16 rows × 128 splits = 2048 blocks   ← without this tighter budget
+│     16 rows ×  64 splits = 1024 blocks   ← with this budget
+│  1024 is a software tuning target for the whole launch.
+│
+└─ WHY DIVIDE BY R, WHY max(1,...), AND WHY min(...) ?
+   ├─ A total budget must be shared across R rows: R×S <= budget.
+   │  So the per-row allowance is floor(budget/R), written budget // R.
+   ├─ max(1,...) keeps the formula from producing zero splits.
+   │  For the admitted B200 examples below, both quotients already exceed 1.
+   └─ min(...) takes the smallest allowance, so all three limits are respected.
+
+CALCULATE OUR ONE-ROW EXAMPLE
+   cap from combine       = 128
+   cap from SM budget     = max(1,4736//1) = 4736
+   cap from tuned budget  = max(1,1024//1) = 1024
+                            │
+                            ▼
+   {GPU:S = min(128,4736,1024) = 128}
+   {GPU:grid = R×S = 1×128 = 128 blocks per launch}
+
+SAME WIDE ROW SIZE, DIFFERENT ROW COUNTS
+   Rows R   Combine cap   4736//R   1024//R   Splits S   Total blocks R×S
+      1         128         4736      1024        128          128
+      8         128          592       128        128         1024
+     16         128          296        64         64         1024
+
+For this B200 record, 1024 is tighter than 4736. In the one-row case, the
+128-partial combine cap is tighter than both. A budget sets an upper bound;
+the formula does not require the grid to contain 148, 1024 or 4736 blocks.
+SOURCE · [[rowwise_gpu|# Total-block target for the PER-ELEMENT-OUTPUT split-K tier|why the target is 1024]] · [[rowwise_gpu|var num_splits = min(|selection formula]]
+```
+
+##### norm-pointwise-extra-launches | 02.3.0.2.3 · What is an extra launch? One grid versus two grids
+```text
+SOURCE · A launch is one {GPU:ctx.enqueue_function(...)} submission of a GPU grid.
+Each grid contains many blocks. Each block contains many threads.
+
+Use the SAME {SHAPE:X: BF16[1,131072]} row for this comparison.
+
+BLOCK PER ROW · one enqueue → ONE GPU launch
+   Host: {GPU:ctx.enqueue_function(_BlockKernel(...))}
+                              │
+                              ▼
+   GPU grid: one block owns this row
+   ┌─────────────────────────────────────────────────────────────────┐
+   │ sum all x² → inv_rms → normalize all channels → store Y[0,:]    │
+   └─────────────────────────────────────────────────────────────────┘
+   The same block handles the reduction and the per-element stores.
+
+POINTWISE SPLIT-K · two enqueues → TWO GPU launches
+   Host: {GPU:ctx.enqueue_function(_PointwiseSplitkKernel(..., phase=0))}
+                              │
+                              ▼
+   GPU launch 1: [block 0] [block 1] … [block 127]
+                  │         │              │
+                  ▼         ▼              ▼
+   {MEM:global scratch}: [partial 0] [partial 1] … [partial 127]
+                              │
+                   {SYNC:same-stream launch ordering}
+                              │
+   Host: {GPU:ctx.enqueue_function(_PointwiseSplitkKernel(..., phase=1))}
+                              │
+                              ▼
+   GPU launch 2: [block 0] [block 1] … [block 127]
+   Every block combines ALL partials to obtain the same inv_rms.
+   Each block then normalizes and stores ITS OWN channels of {OUTPUT:Y[0,:]}.
+
+{GPU:2 launches − 1 launch = 1 EXTRA launch for RMSNorm.}
+The two enqueues submit two grids, each containing 128 blocks.
+The host can queue both calls without waiting between them. The stream orders
+their GPU execution and makes first-launch writes available to the second.
+
+WHAT EXTRA WORK DOES THE SPLIT ROUTE PAY FOR?
+├─ Submission and scheduling of the second kernel grid.
+├─ Scratch allocation and partial-sum stores/loads in device-global memory.
+├─ Every second-launch block combines the row's partials.
+└─ Second-launch blocks read their input channels again for the final stores.
+   The previous launch's private registers do not carry over to this launch.
+
+The benefit is more blocks sharing one long row. The byte/row gates choose
+cases where that benefit is expected to repay the added work.
+SOURCE · [[rowwise_gpu|for phase in range(num_phases):|one enqueue per phase]] · [[rowwise_gpu|def _pointwise_splitk_store_partial[|partial stores]]
+         [[rowwise_gpu|def _pointwise_splitk_combine[|combine]] · [[rowwise_gpu|    def dispatch_bs_default() raises|block-per-row enqueue]]
 ```
 
 #### norm-tier-warp | 02.3.0.3 · Warp per row · four separate rows in one block

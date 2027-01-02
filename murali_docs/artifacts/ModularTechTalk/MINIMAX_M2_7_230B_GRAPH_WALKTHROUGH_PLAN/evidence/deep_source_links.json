@@ -29800,5 +29800,47 @@
     "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
     "needle": "struct WarpReducer[",
     "line": 442
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "        num_phases=2,",
+    "line": 173
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "        num_phases: Total phase count",
+    "line": 656
+  },
+  {
+    "alias": "rms_body",
+    "path": "max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo",
+    "needle": "        dtype_size=size_of[dtype](),",
+    "line": 174
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "        dtype_size: Normalize-shaped",
+    "line": 663
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Re-measured on B200 (fixed",
+    "line": 130
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Upper bound on `num_rows`",
+    "line": 193
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "# Total-block target for the PER-ELEMENT-OUTPUT split-K tier",
+    "line": 170
   }
 ]
