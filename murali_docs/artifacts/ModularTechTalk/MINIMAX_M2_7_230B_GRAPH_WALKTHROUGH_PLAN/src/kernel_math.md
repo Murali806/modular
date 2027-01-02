@@ -546,22 +546,43 @@ Target: [[cuda_targets|comptime B200|B200 target record]] → 148 SMs. These are
             ├─ 1 · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|pointwise split-K gate]]
             │  ├─ num_phases > 1 and dtype_size > 0 → 2>1 and 2>0 → true
             │  ├─ num_rows < sm_count → 64 < 148 → true
-            │  ├─ num_rows <= [[rowwise_gpu|comptime _SPLITK_MAX_ROWS_FOR_SPLIT = 16|16-row limit]] → 64 <= 16 → false
+            │  ├─ num_rows <= [[rowwise_gpu|comptime _SPLITK_MAX_ROWS_FOR_SPLIT = 16|16-row limit]] → {FAIL:64 <= 16 → false}
             │  ├─ row_size × dtype_size >= [[rowwise_gpu|comptime _SPLITK_MIN_ROW_BYTES =|224 KiB floor]]
-            │  │  3072 × 2 = 6144 bytes = 6 KiB < 224 KiB → false
-            │  └─ Required conditions fail → skip this tier.
+            │  │  {FAIL:3072 × 2 = 6144 bytes = 6 KiB < 224 KiB → false}
+            │  └─ {FAIL:Required conditions fail → skip this tier.}
+            │     {GPU:Pointwise split-K Several blocks process different channel ranges of one large row,}
+            │     {GPU:with separate launches coordinating partial results and final output.}
+```
+
+<!-- inline-comment:norm-tier-pointwise -->
+
+```text
             │
             ├─ 2 · [[rowwise_gpu|var warp_simd = effective_simd > 1|warp-per-row gate]]
             │  ├─ 3072 % 8 == 0 → SIMD width 8 is eligible
             │  ├─ [[rowwise_gpu|comptime _WARP_TIER_CHUNK_CAP =|warp_cap default]] = 8 chunks
             │  ├─ warp_max = 32 threads × 8 values × 8 chunks = 2048 channels
-            │  └─ 3072 > 2048 → skip this tier.
+            │  └─ {FAIL:3072 > 2048 → skip this tier.}
             │     This is a tuning cutoff; a warp can loop over a longer row.
+            │     {GPU:Warp per row · One warp’s 32 threads cooperate on a row.}
+            │     {GPU:Multiple warps can process different rows in one block.}
+```
+
+<!-- inline-comment:norm-tier-warp -->
+
+```text
             │
             ├─ 3 · [[rowwise_gpu|# Split-K: under-saturated grid|reduce-only, single-launch split-K gate]]
             │  └─ supports_splitk=False for this normalize-shaped route → skip.
             │
             └─ 4 · [[rowwise_gpu|# Block tier: 2D SIMD-width heuristic|block-per-row tier selected]]
+               │  {GPU:Block per row · All threads of one block cooperate on the same row.}
+               │  {GPU:Selected for the current X[64,3072] example.}
+```
+
+<!-- inline-comment:norm-tier-block -->
+
+```text
                ├─ Calculate how many blocks to enqueue
                │  ├─ [[rowwise_gpu|comptime _SM_OVERPROVISION = 32|_SM_OVERPROVISION]] = 32
                │  ├─ grid cap = 148 × 32 = 4736 blocks
@@ -823,6 +844,243 @@ Also, this particular reuse pass rejects buffers used by the same operation. The
 Thus, Y can have storage even when its individual `mgp.buffer.alloc` has disappeared. Pool planning can handle allocations of different sizes; the identical-size key above belongs specifically to `SimpleBufferReusePass`. [[l_memory|// canShare[i][j] = 1 iff all uses of i run after all uses of j, or vice|Source]]
 
 The differentiator is **the required storage plus the proven lifetime of existing buffers**. The similar gather/RMSNorm declarations—and `output_param_decls=[]`—do not decide reuse. Section 02.3’s “reuse may remove a fresh alloc” describes a possible later optimization; it does not establish that reuse occurred for this particular RMSNorm.
+
+#### norm-tier-pointwise | 02.3.0.2 · Pointwise split-K · a large row, partial sums and two launches
+```text
+SOURCE · A wider RMSNorm example that passes this gate
+This illustrates the same source on B200. It does not change MiniMax's 3072-channel width.
+{SHAPE:X: BF16[1,131072]}; {SHAPE:gamma[131072]=1}; {OUTPUT:Y: BF16[1,131072]}; epsilon=1e−6.
+
+HOST · [[rowwise_gpu|comptime if num_phases > 1 and dtype_size > 0:|_launch · pointwise split-K gate]]
+├─ num_phases=2 > 1; dtype_size=2 > 0 → true
+├─ num_rows=1 < 148 → true; num_rows=1 <= 16 → true
+├─ row_size × dtype_size = 131072 × 2 = 262144 bytes = 256 KiB
+│  256 KiB >= 224 KiB → true
+└─ {GPU:All required conditions pass → choose pointwise split-K.}
+   ├─ [[rowwise_gpu|var num_splits = min(|num_splits]] = min(128, max(1,4736//1), max(1,1024//1)) = 128
+   │  Constants: [[rowwise_gpu|comptime _SPLITK_BLOCK_SIZE =|128 threads/block]], 148×32=4736, [[rowwise_gpu|comptime _SPLITK_TOTAL_BLOCKS_TARGET =|total-block target 1024]].
+   ├─ total_blocks = num_rows × num_splits = 1 × 128 = 128
+   ├─ SIMD gate: 131072 % 8 == 0; 131072 >= 128 × 128 × 8 → use width 8
+   ├─ {MEM:ctx.enqueue_create_buffer[.uint8]} → partials_buf  [[rowwise_gpu|var partials_buf = ctx.enqueue_create_buffer[.uint8](|allocation source]]
+   │  1 row × (2−1) reduction × 128 splits × [[rowwise_types|comptime _SPLITK_STATE_BYTES =|128-byte slot]]
+   │  = 16384 bytes = 16 KiB of device-global scratch.
+   │  Each slot holds one block's FP32 sum here; the fixed slot reserves 128 bytes.
+   └─ [[rowwise_gpu|for phase in range(num_phases):|for phase in range(2)]]
+      └─ {GPU:ctx.enqueue_function(_PointwiseSplitkKernel(..., phase), ...)}
+         phase=0 → first launch; phase=1 → second launch, on the same stream.
+         BOTH launches: {GPU:grid_dim=(128,1,1)}, {GPU:block_dim=(128,1,1)}; 4 warps/block.
+         The two launches have separate thread invocations; scratch connects their results.
+
+WHO OWNS WHICH CHANNELS?
+[[rowwise_gpu|struct _PointwiseSplitkKernel[|_PointwiseSplitkKernel.__call__]]
+├─ (row_idx, split) = divmod(block_idx.x, num_splits)
+│  Here row_idx=0 for all 128 blocks; split=block_idx.x.
+└─ [[rowwise_gpu|var row_tid = block_in_row * ctx.BLOCK_SIZE + tid|first channel]] = (split × 128 + thread_idx.x) × 8
+   Later stripes advance by 128 splits × 128 threads × 8 = 131072 channels.
+   This row needs only the first stripe.
+
+{SHAPE:X[0,0:131072]} → 128 disjoint channel ranges, each containing 1024 values
+   block 0   → channels      0…1023
+   block 1   → channels   1024…2047
+   …
+   block 63  → channels  64512…65535
+   block 64  → channels  65536…66559
+   …
+   block 127 → channels 130048…131071
+
+WATCH · block 64, thread 12
+   (64×128 + 12)×8 = 65632 → {SHAPE:X[0,65632:65640]}
+   It owns eight channels inside block 64's range.
+
+TEACHING VALUES · use these to check the partial sums
+   channels 0…65535       : {SHAPE:x=1}
+   channels 65536…131071  : {SHAPE:x=2}
+   {SHAPE:gamma=1} in every channel.
+
+LAUNCH 1 · phase=0 · each block writes ONE partial sum
+[[rms_body|    def body[|RMSNorm body]] → [[rowwise|var i = self._reduce_index|Row.reduce]]
+├─ reduction index i=0; phase=0 → i == phase
+├─ load this block's 1024 input values and square them in FP32
+│  Each thread contributes its eight owned values; all 128 threads join their sums.
+└─ [[rowwise_gpu|def _pointwise_splitk_store_partial[|_pointwise_splitk_store_partial]]
+   ├─ block reduction combines the 128 thread contributions
+   └─ thread 0 writes [[rowwise_types|def phase_partial[|scratch[row=0, reduce=0, split]]]
+      blocks 0…63   → 1024 × 1² = 1024 per block
+      blocks 64…127 → 1024 × 2² = 4096 per block
+
+   scratch: [1024, 1024, … 64 entries …, 4096, 4096, … 64 entries …]
+   [[rowwise|if Int(self.ctx._phase) == Self.params._num_phases - 1:|row.elementwise phase guard]]: phase 0 != final phase 1 → no Y stores yet.
+
+                         {SYNC:Same-stream launch ordering}
+   All first-launch scratch writes become available to the second launch.
+   A block barrier joins only that block's threads. This cross-block handoff
+   uses the launch boundary; this path has no atomic completion counter or PDL scope.
+
+LAUNCH 2 · phase=1 · EVERY block combines, then stores its own channels
+[[rms_body|    def body[|RMSNorm body]] → [[rowwise|if i < phase:|Row.reduce · i=0 < phase=1]]
+└─ [[rowwise_gpu|def _pointwise_splitk_combine[|_pointwise_splitk_combine]]
+   ├─ In EACH block, thread t loads partial[t], for t=0…127.
+   ├─ Block reduction sums all 128 partials and broadcasts the result to its threads.
+   │  ssq = 64×1024 + 64×4096 = 327680
+   │  Every block independently obtains this same whole-row ssq.
+   └─ inv_rms = rsqrt(327680/131072 + 1e−6)
+      mean_sq=2.5; inv_rms≈0.6324554
+
+[[rowwise|if Int(self.ctx._phase) == Self.params._num_phases - 1:|row.elementwise · phase=1 is final]]
+└─ Read this block's input range again; call write for its owned channels.
+   ├─ {OUTPUT:y[0,c]} = BF16(FP32({SHAPE:x[0,c]}) × inv_rms) × {SHAPE:gamma[c]}
+   ├─ blocks 0…63   store {OUTPUT:0.6328125} in channels 0…65535
+   ├─ blocks 64…127 store {OUTPUT:1.265625} in channels 65536…131071
+   └─ block 64 / thread 12 stores {OUTPUT:Y[0,65632:65640]=1.265625}
+
+The block partial sums are added to get ONE row statistic, ssq.
+The 128 blocks' output ranges are placed beside each other to fill {OUTPUT:Y[0,:]}.
+Output channels themselves are not added together.
+
+SOURCE · [[rowwise_gpu|for phase in range(num_phases):|host launches]] · [[rowwise_gpu|struct _PointwiseSplitkKernel[|GPU entry]]
+         [[rowwise_gpu|def _pointwise_splitk_store_partial[|partial stores]] · [[rowwise_gpu|def _pointwise_splitk_combine[|every-block combine]]
+         [[rowwise|if Int(self.ctx._phase) == Self.params._num_phases - 1:|final stores only]] · [[rms_body|        def write[|BF16 cast and gamma]]
+```
+
+#### norm-tier-warp | 02.3.0.3 · Warp per row · four separate rows in one block
+```text
+SOURCE · A narrower RMSNorm example that passes the warp gate
+This illustrates the same B200 source. MiniMax's main example remains X[64,3072].
+Use {SHAPE:X: BF16[64,1024]}, {SHAPE:gamma[1024]=1}, {OUTPUT:Y: BF16[64,1024]}, epsilon=1e−6.
+
+HOST · [[rowwise_gpu|var warp_simd = effective_simd > 1|_launch · choose the warp tier]]
+├─ Pointwise split-K: 64 rows > 16; one row is 1024×2 = 2 KiB < 224 KiB → skip.
+├─ 1024 % 8 == 0 → SIMD width 8 is eligible.
+├─ warp_max = 32 threads × 8 values × 8 allowed chunks = 2048 channels
+├─ {GPU:1024 <= 2048 → warp gate passes.}
+└─ [[rowwise_gpu|comptime WARP_BLOCK_SIZE = warp_size * WARP_BLOCK_WARPS|WARP_BLOCK_WARPS=4]]
+   ├─ block size = 32 × 4 = 128 threads
+   ├─ grid size = min(ceil(64/4), 148×32) = min(16,4736) = 16 blocks
+   └─ [[rowwise_gpu|def dispatch_warp[|dispatch_warp[8]]]
+      └─ {GPU:ctx.enqueue_function(_WarpKernel(...), grid_dim=16, block_dim=128)}
+         One launch: {GPU:grid_dim=(16,1,1)}, {GPU:block_dim=(128,1,1)}.
+
+GPU · [[rowwise_gpu|struct _WarpKernel[|_WarpKernel.__call__]]
+├─ warps_per_block=128/32=4
+├─ block_base = block_idx.x × 4
+└─ row_idx = block_base + warp_id()
+   Each warp calls the RMSNorm body on its own row.
+
+   block 0 : warp 0 → row 0;  warp 1 → row 1;  warp 2 → row 2;  warp 3 → row 3
+   block 5 : warp 0 → row 20; warp 1 → row 21; warp 2 → row 22; warp 3 → row 23
+   block 15: warp 0 → row 60; warp 1 → row 61; warp 2 → row 62; warp 3 → row 63
+
+ZOOM · block 5
+   ┌────────────────────────────────────────────────────────┐
+   │ warp 0 · threads   0…31  · all 1024 channels of row 20 │
+   │ warp 1 · threads  32…63  · all 1024 channels of row 21 │
+   │ warp 2 · threads  64…95  · all 1024 channels of row 22 │
+   │ warp 3 · threads 96…127  · all 1024 channels of row 23 │
+   └────────────────────────────────────────────────────────┘
+
+HOW 32 THREADS COVER ONE 1024-CHANNEL ROW
+   [[rowwise|var pos = participant * Self._W + chunk * Self._PSTRIDE|first channel]] = lane_id × 8 + chunk × (32 × 8)
+   Each chunk covers 256 channels; 1024/256 = 4 chunks.
+
+   chunk 0 → channels   0…255
+   chunk 1 → channels 256…511
+   chunk 2 → channels 512…767
+   chunk 3 → channels 768…1023
+
+WATCH · block 5, thread 76
+   warp_id = 76//32 = 2; lane_id = 76%32 = 12; row_idx = 5×4+2 = 22
+   chunk 0 → {SHAPE:X[22,96:104]}
+   chunk 1 → {SHAPE:X[22,352:360]}
+   chunk 2 → {SHAPE:X[22,608:616]}
+   chunk 3 → {SHAPE:X[22,864:872]}
+   32 threads × 4 chunks × 8 values = 1024 owned channels, exactly once each.
+
+TEACHING VALUES FOR ROW 22
+   channels 0…511: {SHAPE:x=1}; channels 512…1023: {SHAPE:x=2}; {SHAPE:gamma=1}.
+
+[[rms_body|    def body[|RMSNorm body]]
+├─ Each thread loads/caches its four width-8 groups and accumulates FP32 squares.
+│  Thread 76: 8×1² + 8×1² + 8×2² + 8×2² = 80.
+├─ [[rowwise_gpu|def pjoin[|pjoin]] → [[rowwise_gpu|struct WarpReducer[|WarpReducer.sum]] → warp.sum
+│  Only warp 2's 32 threads join this row's sums: 32×80 = 2560.
+│  All 32 threads receive ssq=2560 for row 22.
+├─ inv_rms = rsqrt(2560/1024 + 1e−6) ≈ 0.6324554
+└─ [[rowwise|    def elementwise[|row.elementwise]] → write each thread's owned groups
+   Thread 76 stores {OUTPUT:0.6328125} at columns 96…103 and 352…359.
+   Thread 76 stores {OUTPUT:1.265625} at columns 608…615 and 864…871.
+
+Warp 0 independently normalizes row 20; warp 1 row 21; warp 3 row 23.
+Their row sums are separate. The four warps do not combine four rows into one sum.
+{GPU:Reduce and normalize/store both run inside this ONE warp-kernel launch.}
+
+SOURCE · [[rowwise_gpu|var warp_simd = effective_simd > 1|warp eligibility and enqueue]] · [[rowwise_gpu|struct _WarpKernel[|row mapping]]
+         [[rowwise_gpu|struct WarpReducer[|warp reduction]] · [[rms_body|        def write[|normalization and stores]]
+```
+
+#### norm-tier-block | 02.3.0.4 · Block per row · eight warps cooperate on one row
+```text
+SOURCE · The actual shape used by this walkthrough: {SHAPE:X: BF16[64,3072]} → {OUTPUT:Y: BF16[64,3072]}.
+Use the same 02.2.1 teaching row and {SHAPE:gamma[3072]=1}; the target record is B200.
+
+HOST · [[rowwise_gpu|def dispatch_bs_default()|dispatch_bs_default]]
+└─ {GPU:ctx.enqueue_function(_BlockKernel(...), grid_dim=64, block_dim=256)}
+   One launch; 64 blocks; 256 threads/block; 256/32 = 8 warps/block.
+   SIMD width 8 gives each thread eight adjacent values per chunk.
+
+GPU · [[rowwise_gpu|@1147|_BlockKernel.__call__]]
+├─ block 0  → row 0
+├─ block 5  → row 5 ← ALL eight warps cooperate on this row
+└─ block 63 → row 63
+
+ZOOM · block 5, row 5
+   [[rowwise|var pos = participant * Self._W + chunk * Self._PSTRIDE|first channel]] = thread_idx.x × 8 + chunk × (256 × 8)
+   chunk 0 covers 2048 values; chunk 1 covers the remaining 1024.
+
+   Warp  Threads     Chunk 0 channels    Chunk 1 channels
+     0     0…31           0…255             2048…2303
+     1    32…63         256…511             2304…2559
+     2    64…95         512…767             2560…2815
+     3    96…127        768…1023            2816…3071
+     4   128…159       1024…1279            outside row
+     5   160…191       1280…1535            outside row
+     6   192…223       1536…1791            outside row
+     7   224…255       1792…2047            outside row
+
+   Each row of this table covers different CHANNELS of the SAME token row 5.
+   The warp-tier example above assigns different token rows to different warps.
+
+WATCH · thread 12 / warp 0 / lane 12
+   chunk 0 → {SHAPE:X[5,96:104]}; chunk 1 → {SHAPE:X[5,2144:2152]}.
+   In 02.2.1's values, x=1 for the first group and x=5 for the second.
+   Private sum = 8×1² + 8×5² = 208.
+
+[[rms_body|    def body[|RMSNorm body]] → [[rowwise|    def reduce[|row.reduce]]
+├─ Every thread reduces its private values.
+├─ Each warp joins its 32 thread sums.
+│  warp sums: [6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]
+└─ [[rms_block_sum|def _block_reduce_with_padding[|block reduction]]
+   ├─ warp leaders publish eight scalars to shared memory
+   ├─ {SYNC:block barriers} let warp 0 combine them and broadcast the result
+   └─ ssq = 46592 → same whole-row sum for all 256 threads
+
+inv_rms = rsqrt(46592/3072 + 1e−6) ≈ 0.2567763
+└─ [[rowwise|    def elementwise[|row.elementwise]] → write each thread's original channel groups
+   Thread 12 stores {OUTPUT:Y[5,96:104]=0.255859375}.
+   Thread 12 stores {OUTPUT:Y[5,2144:2152]=1.28125}.
+   Other threads fill the remaining channels of {OUTPUT:Y[5,:]}.
+
+{GPU:All eight warps reduce and store row 5 inside the SAME block-kernel launch.}
+Other blocks independently normalize their own rows.
+
+COMPARE THE THREE EXAMPLES
+   Tier                  Shape          Who cooperates on one row?     Launches
+   Pointwise split-K     [1,131072]      128 blocks                      2
+   Warp per row          [64,1024]      32 threads of one warp          1
+   Block per row         [64,3072]      all 256 threads of one block    1
+
+The RMSNorm formula is the same. The selected tier changes how its work is divided.
+SOURCE · [[rowwise_gpu|def dispatch_bs_default()|enqueue]] · [[rowwise_gpu|@1147|GPU entry]] · [[rms_body|    def body[|RMSNorm body]]
+```
 
 #### norm-accessors | 02.3.1 · Q&A · How do captured variables survive until the GPU call?
 **Why is there no `input` argument when `input_fn(coords)` is called?** {SHAPE:{var input}} copies the surrounding input accessor into the closure. The closure carries that accessor wherever the function value goes. `coords` selects the elements; the captured accessor identifies the backing tensor and the load operation.

@@ -61,6 +61,7 @@ FILES.update({
     'rms_warp_sum': 'max/mojo/max/gpu/primitives/warp.mojo',
     'rowwise': 'max/kernels/src/algorithm/rowwise.mojo',
     'rowwise_gpu': 'max/kernels/src/algorithm/gpu/rowwise.mojo',
+    'rowwise_types': 'max/kernels/src/algorithm/rowwise_types.mojo',
     'elementwise_gpu': 'max/mojo/max/algorithm/backend/gpu/elementwise.mojo',
     'elementwise_host': 'max/mojo/max/algorithm/functional.mojo',
     'cuda_targets': 'max/mojo/max/_plugin/cuda/targets.mojo',
@@ -111,7 +112,7 @@ def inline(raw):
         return f'@@LINK{len(values)-1}@@'
     raw = re.sub(r'\[\[([^\n]*?)\]\](?!\])', take, raw)
     raw = html.escape(raw)
-    raw = re.sub(r'\{(MEM|GPU|SYNC|IR|SHAPE|HOST|OUTPUT):((?:[^{}]|\{[^{}]*\})+)\}',
+    raw = re.sub(r'\{(MEM|GPU|SYNC|IR|SHAPE|HOST|OUTPUT|FAIL):((?:[^{}]|\{[^{}]*\})+)\}',
                  lambda m: f'<mark class="hl-{m[1].lower()}">{m[2]}</mark>', raw)
 
     def format_span(match):

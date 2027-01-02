@@ -1219,23 +1219,248 @@ Target: <a class="source" href="deep_sources.html?file=cuda_targets&amp;line=596
             ├─ 1 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1694#L1694" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1694">pointwise split-K gate ↗</a>
             │  ├─ num_phases &gt; 1 and dtype_size &gt; 0 → 2&gt;1 and 2&gt;0 → true
             │  ├─ num_rows &lt; sm_count → 64 &lt; 148 → true
-            │  ├─ num_rows &lt;= <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=205#L205" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L205">16-row limit ↗</a> → 64 &lt;= 16 → false
+            │  ├─ num_rows &lt;= <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=205#L205" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L205">16-row limit ↗</a> → <mark class="hl-fail">64 &lt;= 16 → false</mark>
             │  ├─ row_size × dtype_size &gt;= <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=138#L138" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L138">224 KiB floor ↗</a>
-            │  │  3072 × 2 = 6144 bytes = 6 KiB &lt; 224 KiB → false
-            │  └─ Required conditions fail → skip this tier.
-            │
+            │  │  <mark class="hl-fail">3072 × 2 = 6144 bytes = 6 KiB &lt; 224 KiB → false</mark>
+            │  └─ <mark class="hl-fail">Required conditions fail → skip this tier.</mark>
+            │     <mark class="hl-gpu">Pointwise split-K Several blocks process different channel ranges of one large row,</mark>
+            │     <mark class="hl-gpu">with separate launches coordinating partial results and final output.</mark></code></pre><details class="comment" id="norm-tier-pointwise"><summary>02.3.0.2 · Pointwise split-K · a large row, partial sums and two launches</summary><div><pre class="diagram text"><code>SOURCE · A wider RMSNorm example that passes this gate
+This illustrates the same source on B200. It does not change MiniMax&#x27;s 3072-channel width.
+<mark class="hl-shape">X: BF16[1,131072]</mark>; <mark class="hl-shape">gamma[131072]=1</mark>; <mark class="hl-output">Y: BF16[1,131072]</mark>; epsilon=1e−6.
+
+HOST · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1694#L1694" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1694">_launch · pointwise split-K gate ↗</a>
+├─ num_phases=2 &gt; 1; dtype_size=2 &gt; 0 → true
+├─ num_rows=1 &lt; 148 → true; num_rows=1 &lt;= 16 → true
+├─ row_size × dtype_size = 131072 × 2 = 262144 bytes = 256 KiB
+│  256 KiB &gt;= 224 KiB → true
+└─ <mark class="hl-gpu">All required conditions pass → choose pointwise split-K.</mark>
+   ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1706#L1706" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1706">num_splits ↗</a> = min(128, max(1,4736//1), max(1,1024//1)) = 128
+   │  Constants: <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=145#L145" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L145">128 threads/block ↗</a>, 148×32=4736, <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=191#L191" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L191">total-block target 1024 ↗</a>.
+   ├─ total_blocks = num_rows × num_splits = 1 × 128 = 128
+   ├─ SIMD gate: 131072 % 8 == 0; 131072 &gt;= 128 × 128 × 8 → use width 8
+   ├─ <mark class="hl-mem">ctx.enqueue_create_buffer[.uint8]</mark> → partials_buf  <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1718#L1718" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1718">allocation source ↗</a>
+   │  1 row × (2−1) reduction × 128 splits × <a class="source" href="deep_sources.html?file=rowwise_types&amp;line=220#L220" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise_types.mojo · L220">128-byte slot ↗</a>
+   │  = 16384 bytes = 16 KiB of device-global scratch.
+   │  Each slot holds one block&#x27;s FP32 sum here; the fixed slot reserves 128 bytes.
+   └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1750#L1750" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1750">for phase in range(2) ↗</a>
+      └─ <mark class="hl-gpu">ctx.enqueue_function(_PointwiseSplitkKernel(..., phase), ...)</mark>
+         phase=0 → first launch; phase=1 → second launch, on the same stream.
+         BOTH launches: <mark class="hl-gpu">grid_dim=(128,1,1)</mark>, <mark class="hl-gpu">block_dim=(128,1,1)</mark>; 4 warps/block.
+         The two launches have separate thread invocations; scratch connects their results.
+
+WHO OWNS WHICH CHANNELS?
+<a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1324#L1324" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1324">_PointwiseSplitkKernel.__call__ ↗</a>
+├─ (row_idx, split) = divmod(block_idx.x, num_splits)
+│  Here row_idx=0 for all 128 blocks; split=block_idx.x.
+└─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=664#L664" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L664">first channel ↗</a> = (split × 128 + thread_idx.x) × 8
+   Later stripes advance by 128 splits × 128 threads × 8 = 131072 channels.
+   This row needs only the first stripe.
+
+<mark class="hl-shape">X[0,0:131072]</mark> → 128 disjoint channel ranges, each containing 1024 values
+   block 0   → channels      0…1023
+   block 1   → channels   1024…2047
+   …
+   block 63  → channels  64512…65535
+   block 64  → channels  65536…66559
+   …
+   block 127 → channels 130048…131071
+
+WATCH · block 64, thread 12
+   (64×128 + 12)×8 = 65632 → <mark class="hl-shape">X[0,65632:65640]</mark>
+   It owns eight channels inside block 64&#x27;s range.
+
+TEACHING VALUES · use these to check the partial sums
+   channels 0…65535       : <mark class="hl-shape">x=1</mark>
+   channels 65536…131071  : <mark class="hl-shape">x=2</mark>
+   <mark class="hl-shape">gamma=1</mark> in every channel.
+
+LAUNCH 1 · phase=0 · each block writes ONE partial sum
+<a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a> → <a class="source" href="deep_sources.html?file=rowwise&amp;line=1206#L1206" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1206">Row.reduce ↗</a>
+├─ reduction index i=0; phase=0 → i == phase
+├─ load this block&#x27;s 1024 input values and square them in FP32
+│  Each thread contributes its eight owned values; all 128 threads join their sums.
+└─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=969#L969" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L969">_pointwise_splitk_store_partial ↗</a>
+   ├─ block reduction combines the 128 thread contributions
+   └─ thread 0 writes <a class="source" href="deep_sources.html?file=rowwise_types&amp;line=424#L424" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise_types.mojo · L424">scratch[row=0, reduce=0, split] ↗</a>
+      blocks 0…63   → 1024 × 1² = 1024 per block
+      blocks 64…127 → 1024 × 2² = 4096 per block
+
+   scratch: [1024, 1024, … 64 entries …, 4096, 4096, … 64 entries …]
+   <a class="source" href="deep_sources.html?file=rowwise&amp;line=1349#L1349" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1349">row.elementwise phase guard ↗</a>: phase 0 != final phase 1 → no Y stores yet.
+
+                         <mark class="hl-sync">Same-stream launch ordering</mark>
+   All first-launch scratch writes become available to the second launch.
+   A block barrier joins only that block&#x27;s threads. This cross-block handoff
+   uses the launch boundary; this path has no atomic completion counter or PDL scope.
+
+LAUNCH 2 · phase=1 · EVERY block combines, then stores its own channels
+<a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a> → <a class="source" href="deep_sources.html?file=rowwise&amp;line=1209#L1209" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1209">Row.reduce · i=0 &lt; phase=1 ↗</a>
+└─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=989#L989" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L989">_pointwise_splitk_combine ↗</a>
+   ├─ In EACH block, thread t loads partial[t], for t=0…127.
+   ├─ Block reduction sums all 128 partials and broadcasts the result to its threads.
+   │  ssq = 64×1024 + 64×4096 = 327680
+   │  Every block independently obtains this same whole-row ssq.
+   └─ inv_rms = rsqrt(327680/131072 + 1e−6)
+      mean_sq=2.5; inv_rms≈0.6324554
+
+<a class="source" href="deep_sources.html?file=rowwise&amp;line=1349#L1349" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1349">row.elementwise · phase=1 is final ↗</a>
+└─ Read this block&#x27;s input range again; call write for its owned channels.
+   ├─ <mark class="hl-output">y[0,c]</mark> = BF16(FP32(<mark class="hl-shape">x[0,c]</mark>) × inv_rms) × <mark class="hl-shape">gamma[c]</mark>
+   ├─ blocks 0…63   store <mark class="hl-output">0.6328125</mark> in channels 0…65535
+   ├─ blocks 64…127 store <mark class="hl-output">1.265625</mark> in channels 65536…131071
+   └─ block 64 / thread 12 stores <mark class="hl-output">Y[0,65632:65640]=1.265625</mark>
+
+The block partial sums are added to get ONE row statistic, ssq.
+The 128 blocks&#x27; output ranges are placed beside each other to fill <mark class="hl-output">Y[0,:]</mark>.
+Output channels themselves are not added together.
+
+SOURCE · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1750#L1750" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1750">host launches ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1324#L1324" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1324">GPU entry ↗</a>
+         <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=969#L969" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L969">partial stores ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=989#L989" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L989">every-block combine ↗</a>
+         <a class="source" href="deep_sources.html?file=rowwise&amp;line=1349#L1349" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1349">final stores only ↗</a> · <a class="source" href="deep_sources.html?file=rms_body&amp;line=135#L135" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L135">BF16 cast and gamma ↗</a></code></pre></div></details><pre class="diagram text"><code>            │
             ├─ 2 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1783#L1783" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1783">warp-per-row gate ↗</a>
             │  ├─ 3072 % 8 == 0 → SIMD width 8 is eligible
             │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=212#L212" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L212">warp_cap default ↗</a> = 8 chunks
             │  ├─ warp_max = 32 threads × 8 values × 8 chunks = 2048 channels
-            │  └─ 3072 &gt; 2048 → skip this tier.
+            │  └─ <mark class="hl-fail">3072 &gt; 2048 → skip this tier.</mark>
             │     This is a tuning cutoff; a warp can loop over a longer row.
-            │
+            │     <mark class="hl-gpu">Warp per row · One warp’s 32 threads cooperate on a row.</mark>
+            │     <mark class="hl-gpu">Multiple warps can process different rows in one block.</mark></code></pre><details class="comment" id="norm-tier-warp"><summary>02.3.0.3 · Warp per row · four separate rows in one block</summary><div><pre class="diagram text"><code>SOURCE · A narrower RMSNorm example that passes the warp gate
+This illustrates the same B200 source. MiniMax&#x27;s main example remains X[64,3072].
+Use <mark class="hl-shape">X: BF16[64,1024]</mark>, <mark class="hl-shape">gamma[1024]=1</mark>, <mark class="hl-output">Y: BF16[64,1024]</mark>, epsilon=1e−6.
+
+HOST · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1783#L1783" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1783">_launch · choose the warp tier ↗</a>
+├─ Pointwise split-K: 64 rows &gt; 16; one row is 1024×2 = 2 KiB &lt; 224 KiB → skip.
+├─ 1024 % 8 == 0 → SIMD width 8 is eligible.
+├─ warp_max = 32 threads × 8 values × 8 allowed chunks = 2048 channels
+├─ <mark class="hl-gpu">1024 &lt;= 2048 → warp gate passes.</mark>
+└─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1799#L1799" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1799">WARP_BLOCK_WARPS=4 ↗</a>
+   ├─ block size = 32 × 4 = 128 threads
+   ├─ grid size = min(ceil(64/4), 148×32) = min(16,4736) = 16 blocks
+   └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1805#L1805" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1805">dispatch_warp[8] ↗</a>
+      └─ <mark class="hl-gpu">ctx.enqueue_function(_WarpKernel(...), grid_dim=16, block_dim=128)</mark>
+         One launch: <mark class="hl-gpu">grid_dim=(16,1,1)</mark>, <mark class="hl-gpu">block_dim=(128,1,1)</mark>.
+
+GPU · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1157#L1157" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1157">_WarpKernel.__call__ ↗</a>
+├─ warps_per_block=128/32=4
+├─ block_base = block_idx.x × 4
+└─ row_idx = block_base + warp_id()
+   Each warp calls the RMSNorm body on its own row.
+
+   block 0 : warp 0 → row 0;  warp 1 → row 1;  warp 2 → row 2;  warp 3 → row 3
+   block 5 : warp 0 → row 20; warp 1 → row 21; warp 2 → row 22; warp 3 → row 23
+   block 15: warp 0 → row 60; warp 1 → row 61; warp 2 → row 62; warp 3 → row 63
+
+ZOOM · block 5
+   ┌────────────────────────────────────────────────────────┐
+   │ warp 0 · threads   0…31  · all 1024 channels of row 20 │
+   │ warp 1 · threads  32…63  · all 1024 channels of row 21 │
+   │ warp 2 · threads  64…95  · all 1024 channels of row 22 │
+   │ warp 3 · threads 96…127  · all 1024 channels of row 23 │
+   └────────────────────────────────────────────────────────┘
+
+HOW 32 THREADS COVER ONE 1024-CHANNEL ROW
+   <a class="source" href="deep_sources.html?file=rowwise&amp;line=1126#L1126" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1126">first channel ↗</a> = lane_id × 8 + chunk × (32 × 8)
+   Each chunk covers 256 channels; 1024/256 = 4 chunks.
+
+   chunk 0 → channels   0…255
+   chunk 1 → channels 256…511
+   chunk 2 → channels 512…767
+   chunk 3 → channels 768…1023
+
+WATCH · block 5, thread 76
+   warp_id = 76//32 = 2; lane_id = 76%32 = 12; row_idx = 5×4+2 = 22
+   chunk 0 → <mark class="hl-shape">X[22,96:104]</mark>
+   chunk 1 → <mark class="hl-shape">X[22,352:360]</mark>
+   chunk 2 → <mark class="hl-shape">X[22,608:616]</mark>
+   chunk 3 → <mark class="hl-shape">X[22,864:872]</mark>
+   32 threads × 4 chunks × 8 values = 1024 owned channels, exactly once each.
+
+TEACHING VALUES FOR ROW 22
+   channels 0…511: <mark class="hl-shape">x=1</mark>; channels 512…1023: <mark class="hl-shape">x=2</mark>; <mark class="hl-shape">gamma=1</mark>.
+
+<a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a>
+├─ Each thread loads/caches its four width-8 groups and accumulates FP32 squares.
+│  Thread 76: 8×1² + 8×1² + 8×2² + 8×2² = 80.
+├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=785#L785" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L785">pjoin ↗</a> → <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=442#L442" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L442">WarpReducer.sum ↗</a> → warp.sum
+│  Only warp 2&#x27;s 32 threads join this row&#x27;s sums: 32×80 = 2560.
+│  All 32 threads receive ssq=2560 for row 22.
+├─ inv_rms = rsqrt(2560/1024 + 1e−6) ≈ 0.6324554
+└─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1307#L1307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1307">row.elementwise ↗</a> → write each thread&#x27;s owned groups
+   Thread 76 stores <mark class="hl-output">0.6328125</mark> at columns 96…103 and 352…359.
+   Thread 76 stores <mark class="hl-output">1.265625</mark> at columns 608…615 and 864…871.
+
+Warp 0 independently normalizes row 20; warp 1 row 21; warp 3 row 23.
+Their row sums are separate. The four warps do not combine four rows into one sum.
+<mark class="hl-gpu">Reduce and normalize/store both run inside this ONE warp-kernel launch.</mark>
+
+SOURCE · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1783#L1783" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1783">warp eligibility and enqueue ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1157#L1157" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1157">row mapping ↗</a>
+         <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=442#L442" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L442">warp reduction ↗</a> · <a class="source" href="deep_sources.html?file=rms_body&amp;line=135#L135" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L135">normalization and stores ↗</a></code></pre></div></details><pre class="diagram text"><code>            │
             ├─ 3 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1847#L1847" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1847">reduce-only, single-launch split-K gate ↗</a>
             │  └─ supports_splitk=False for this normalize-shaped route → skip.
             │
             └─ 4 · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1959#L1959" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1959">block-per-row tier selected ↗</a>
-               ├─ Calculate how many blocks to enqueue
+               │  <mark class="hl-gpu">Block per row · All threads of one block cooperate on the same row.</mark>
+               │  <mark class="hl-gpu">Selected for the current X[64,3072] example.</mark></code></pre><details class="comment" id="norm-tier-block"><summary>02.3.0.4 · Block per row · eight warps cooperate on one row</summary><div><pre class="diagram text"><code>SOURCE · The actual shape used by this walkthrough: <mark class="hl-shape">X: BF16[64,3072]</mark> → <mark class="hl-output">Y: BF16[64,3072]</mark>.
+Use the same 02.2.1 teaching row and <mark class="hl-shape">gamma[3072]=1</mark>; the target record is B200.
+
+HOST · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">dispatch_bs_default ↗</a>
+└─ <mark class="hl-gpu">ctx.enqueue_function(_BlockKernel(...), grid_dim=64, block_dim=256)</mark>
+   One launch; 64 blocks; 256 threads/block; 256/32 = 8 warps/block.
+   SIMD width 8 gives each thread eight adjacent values per chunk.
+
+GPU · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1147#L1147" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1147">_BlockKernel.__call__ ↗</a>
+├─ block 0  → row 0
+├─ block 5  → row 5 ← ALL eight warps cooperate on this row
+└─ block 63 → row 63
+
+ZOOM · block 5, row 5
+   <a class="source" href="deep_sources.html?file=rowwise&amp;line=1126#L1126" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1126">first channel ↗</a> = thread_idx.x × 8 + chunk × (256 × 8)
+   chunk 0 covers 2048 values; chunk 1 covers the remaining 1024.
+
+   Warp  Threads     Chunk 0 channels    Chunk 1 channels
+     0     0…31           0…255             2048…2303
+     1    32…63         256…511             2304…2559
+     2    64…95         512…767             2560…2815
+     3    96…127        768…1023            2816…3071
+     4   128…159       1024…1279            outside row
+     5   160…191       1280…1535            outside row
+     6   192…223       1536…1791            outside row
+     7   224…255       1792…2047            outside row
+
+   Each row of this table covers different CHANNELS of the SAME token row 5.
+   The warp-tier example above assigns different token rows to different warps.
+
+WATCH · thread 12 / warp 0 / lane 12
+   chunk 0 → <mark class="hl-shape">X[5,96:104]</mark>; chunk 1 → <mark class="hl-shape">X[5,2144:2152]</mark>.
+   In 02.2.1&#x27;s values, x=1 for the first group and x=5 for the second.
+   Private sum = 8×1² + 8×5² = 208.
+
+<a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a> → <a class="source" href="deep_sources.html?file=rowwise&amp;line=1154#L1154" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1154">row.reduce ↗</a>
+├─ Every thread reduces its private values.
+├─ Each warp joins its 32 thread sums.
+│  warp sums: [6656, 6656, 10240, 10240, 2304, 2304, 4096, 4096]
+└─ <a class="source" href="deep_sources.html?file=rms_block_sum&amp;line=50#L50" target="_blank" rel="noopener" title="max/mojo/max/gpu/primitives/block.mojo · L50">block reduction ↗</a>
+   ├─ warp leaders publish eight scalars to shared memory
+   ├─ <mark class="hl-sync">block barriers</mark> let warp 0 combine them and broadcast the result
+   └─ ssq = 46592 → same whole-row sum for all 256 threads
+
+inv_rms = rsqrt(46592/3072 + 1e−6) ≈ 0.2567763
+└─ <a class="source" href="deep_sources.html?file=rowwise&amp;line=1307#L1307" target="_blank" rel="noopener" title="max/kernels/src/algorithm/rowwise.mojo · L1307">row.elementwise ↗</a> → write each thread&#x27;s original channel groups
+   Thread 12 stores <mark class="hl-output">Y[5,96:104]=0.255859375</mark>.
+   Thread 12 stores <mark class="hl-output">Y[5,2144:2152]=1.28125</mark>.
+   Other threads fill the remaining channels of <mark class="hl-output">Y[5,:]</mark>.
+
+<mark class="hl-gpu">All eight warps reduce and store row 5 inside the SAME block-kernel launch.</mark>
+Other blocks independently normalize their own rows.
+
+COMPARE THE THREE EXAMPLES
+   Tier                  Shape          Who cooperates on one row?     Launches
+   Pointwise split-K     [1,131072]      128 blocks                      2
+   Warp per row          [64,1024]      32 threads of one warp          1
+   Block per row         [64,3072]      all 256 threads of one block    1
+
+The RMSNorm formula is the same. The selected tier changes how its work is divided.
+SOURCE · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=2008#L2008" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L2008">enqueue ↗</a> · <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1147#L1147" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1147">GPU entry ↗</a> · <a class="source" href="deep_sources.html?file=rms_body&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/graph_compiler/builtin_kernels/rowwise_normalization.mojo · L85">RMSNorm body ↗</a></code></pre></div></details><pre class="diagram text"><code>               ├─ Calculate how many blocks to enqueue
                │  ├─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=85#L85" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L85">_SM_OVERPROVISION ↗</a> = 32
                │  ├─ grid cap = 148 × 32 = 4736 blocks
                │  └─ <a class="source" href="deep_sources.html?file=rowwise_gpu&amp;line=1970#L1970" target="_blank" rel="noopener" title="max/kernels/src/algorithm/gpu/rowwise.mojo · L1970">num_blocks ↗</a> = min(64,4736) = 64

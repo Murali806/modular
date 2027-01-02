@@ -658,5 +658,11 @@
     "lines": 234,
     "sha256": "c4d46d5b33a78399f415c3b626dace37d5ca45b394cf3e64fb630fdd6ae9e86b",
     "revision": "7adaded6b46d1e401c5995770615c7415c62edbb"
+  },
+  "rowwise_types": {
+    "path": "max/kernels/src/algorithm/rowwise_types.mojo",
+    "lines": 553,
+    "sha256": "f45c5c29cbc7b1cfe6f59d8363ba9f9b440809b3c14686bf980c8699aeba2251",
+    "revision": "665f4e7dd7fd4f0541fc43cb197e98a950c0bfa5"
   }
 }

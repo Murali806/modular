@@ -29734,5 +29734,71 @@
     "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
     "needle": "# Block tier: 2D SIMD-width heuristic",
     "line": 1959
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _SPLITK_BLOCK_SIZE =",
+    "line": 145
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "comptime _SPLITK_TOTAL_BLOCKS_TARGET =",
+    "line": 191
+  },
+  {
+    "alias": "rowwise_types",
+    "path": "max/kernels/src/algorithm/rowwise_types.mojo",
+    "needle": "comptime _SPLITK_STATE_BYTES =",
+    "line": 220
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "var row_tid = block_in_row * ctx.BLOCK_SIZE + tid",
+    "line": 664
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "var i = self._reduce_index",
+    "line": 1206
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "def _pointwise_splitk_store_partial[",
+    "line": 969
+  },
+  {
+    "alias": "rowwise_types",
+    "path": "max/kernels/src/algorithm/rowwise_types.mojo",
+    "needle": "def phase_partial[",
+    "line": 424
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "if Int(self.ctx._phase) == Self.params._num_phases - 1:",
+    "line": 1349
+  },
+  {
+    "alias": "rowwise",
+    "path": "max/kernels/src/algorithm/rowwise.mojo",
+    "needle": "if i < phase:",
+    "line": 1209
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "def _pointwise_splitk_combine[",
+    "line": 989
+  },
+  {
+    "alias": "rowwise_gpu",
+    "path": "max/kernels/src/algorithm/gpu/rowwise.mojo",
+    "needle": "struct WarpReducer[",
+    "line": 442
   }
 ]
